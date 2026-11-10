@@ -52,8 +52,8 @@ impl TryFrom<u8> for FieldType {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[bitwarden_ffi::wasm_record]
 pub struct Field {
-    name: Option<EncString>,
-    value: Option<EncString>,
+    pub(crate) name: Option<EncString>,
+    pub(crate) value: Option<EncString>,
     r#type: FieldType,
 
     linked_id: Option<LinkedIdType>,

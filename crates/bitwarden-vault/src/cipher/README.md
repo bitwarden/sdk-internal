@@ -97,6 +97,29 @@ format carries it into the blob through the decrypted view. `CipherLoginModel` h
 it until the server adds one and the API bindings are regenerated, so it does not yet reach the
 server for legacy ciphers.
 
+## Decryption diagnostics
+
+`decryption_report` reports which parts of a cipher fail to decrypt and can remove them, for the
+clients' data recovery tool. `CiphersClient::inspect_decryption` returns a `CipherDecryptionReport`
+per cipher, and `CiphersClient::remove_undecryptable_fields` saves a cipher without its failing
+parts.
+
+- **Independent of the strict flag.** The lenient path drops failing fields silently and the strict
+  path fails the whole cipher without naming the field. The report names each failing field the same
+  way under both, using the cipher's camelCase JSON paths (`login.password`, `fields.value`, …) plus
+  a list index where relevant. It never contains decrypted or encrypted values.
+- **Status.** `Undecryptable` when the cipher key can't be decrypted, sealed or restricted data
+  can't be opened, or every encrypted value fails. `PartiallyDecryptable` when only some fail.
+- **Removal keeps everything else byte-for-byte.** Failing optional values are cleared, list entries
+  whose required value fails (URIs, passkeys, password history) are dropped, and a failing name is
+  replaced with a caller-supplied localized placeholder; nothing else is re-encrypted. `data` is
+  cleared because the server stores it verbatim and it would restore the removed values. The update
+  carries `last_known_revision_date`, so the server rejects it if the cipher changed meanwhile.
+  Undecryptable attachments are deleted through the attachments API after the update succeeds.
+- **Not removable.** A failing SSH private key can't be removed without leaving the cipher invalid,
+  so such ciphers can only be deleted. Blob and restricted ciphers decrypt all-or-nothing, so only
+  their attachments are reported individually.
+
 ## Wrapper types
 
 - **`StrictDecrypt<T>(T)`** — transitional `pub(crate)` variant whose `Decryptable` impl propagates
@@ -111,6 +134,7 @@ server for legacy ciphers.
   view ↔ blob conversions, and test vectors pinning the wire format.
 - `cipher_client/` — `CiphersClient` and its `create`, `edit`, `delete`, `restore`, `share`, and
   attachment sub-clients.
+- `decryption_report` — field-level decryption diagnostics and removal of undecryptable fields.
 - `cipher_permissions`, `cipher_view_type`, `field`, `linked_id`, `local_data` — supporting types.
 - `attachment`, `attachment_client` — attachments (always encrypted outside the blob / field-level
   payload).
