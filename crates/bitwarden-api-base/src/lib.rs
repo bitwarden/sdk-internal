@@ -11,6 +11,7 @@ mod client;
 mod client_certificate;
 mod configuration;
 mod error;
+mod params;
 mod request;
 mod status_code_serializer;
 mod util;
@@ -24,5 +25,6 @@ pub use client_certificate::{
 };
 pub use configuration::Configuration;
 pub use error::{ApiError, Error, ResponseContent};
+pub use params::{FormExt, ParamValue, RequestBuilderExt};
 pub use request::{process_with_empty_response, process_with_json_response};
-pub use util::{AuthRequired, ContentType, parse_deep_object, urlencode};
+pub use util::{AuthRequired, ContentType, urlencode};
