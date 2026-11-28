@@ -175,7 +175,10 @@ fn import_openssh_key(
 fn is_supported_algorithm(algorithm: &Algorithm) -> bool {
     matches!(
         algorithm,
-        Algorithm::Ed25519 | Algorithm::Rsa { .. } | Algorithm::Ecdsa { .. }
+        Algorithm::Ed25519
+            | Algorithm::Rsa { .. }
+            | Algorithm::Ecdsa { .. }
+            | Algorithm::MlDsa44Ed25519
     )
 }
 
@@ -370,6 +373,18 @@ mod tests {
     }
 
     #[test]
+    fn import_mldsa44_ed25519_openssh_unencrypted() {
+        let private_key = include_str!("../resources/generator/mldsa44_ed25519_key");
+        let result = import_key(private_key.to_string(), None).unwrap();
+        assert!(
+            result
+                .public_key
+                .starts_with("ssh-mldsa44-ed25519@openssh.com ")
+        );
+        assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
+    }
+
+    #[test]
     fn import_key_ed25519_putty() {
         let private_key = include_str!("../resources/import/ed25519_putty_openssh_unencrypted");
         let public_key =
@@ -424,6 +439,7 @@ mod tests {
             Algorithm::Ecdsa {
                 curve: ssh_key::EcdsaCurve::NistP521,
             },
+            Algorithm::MlDsa44Ed25519,
         ] {
             assert!(
                 is_supported_algorithm(&algorithm),

@@ -170,6 +170,14 @@ mod tests {
         assert!(!exported_key.is_empty());
     }
 
+    /// Composite keys have no PKCS#8 representation, so Credential Exchange cannot carry them.
+    #[test]
+    fn export_mldsa44_ed25519_is_unsupported() {
+        let private_key = include_str!("../resources/generator/mldsa44_ed25519_key");
+        let result = export_pkcs8_der_key(private_key);
+        assert_eq!(result.unwrap_err(), SshKeyExportError::KeyConversion);
+    }
+
     #[test]
     fn export_ecdsa_p256_roundtrip() {
         let private_key = include_str!("../resources/generator/ecdsa_p256_key");
