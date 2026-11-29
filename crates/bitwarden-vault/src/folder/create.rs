@@ -123,6 +123,7 @@ mod tests {
                     Ok(FolderResponseModel {
                         id: Some(folder_id.into()),
                         name: Some(model.unwrap().name),
+                        icon: None,
                         revision_date: Some("2025-01-01T00:00:00Z".to_string()),
                         object: Some("folder".to_string()),
                     })
@@ -142,6 +143,7 @@ mod tests {
             FolderView {
                 id: Some(folder_id),
                 name: "test".to_string(),
+                icon: None,
                 revision_date: "2025-01-01T00:00:00Z".parse().unwrap(),
             }
         );
