@@ -260,6 +260,7 @@ mod tests {
         let view = FolderView {
             id: Some(FolderId::new(test_id)),
             name: "test_name".to_string(),
+            icon: None,
             revision_date: "2024-01-30T17:55:36.150Z".parse().unwrap(),
         };
 
