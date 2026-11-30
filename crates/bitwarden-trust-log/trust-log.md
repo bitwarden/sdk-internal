@@ -1,10 +1,4 @@
-# Trust log design
-
-**Audience:** engineers implementing or reviewing the trust log in clients, the SDK, or the server.
-
-**Status:** draft — under discussion inside Bitwarden.
-
-**Owner:** Key-management team
+# Trust Log v1
 
 ## Overview
 
@@ -13,33 +7,25 @@ actor — a user, an organization, or a provider — and served by an untrusted 
 is a **link**, split into a small signed **outer link** and an **inner message**. The chain of outer
 links provides completeness: no action can be inserted, removed, or reordered without detection.
 
-This set of logs acts as the key-transparency system for Bitwarden. Additionally, it allows us to
-cryptographically record and attest to permissions (policies around data transfer, etc).
-
-This will serve as the foundation to:
-
-- Organization Encryption V2
-- Organization Cryptographically Enforced Policies
-  - Automatic Key Connector Enrollment
-  - Automatic Data Ownership Transfer
-  - Automatic Retroactive Account Recovery Enrollment
-  - Automatic Activation of Auto-Confirmation
-    - Safer Autoconfirmation
-- Emergency Access V2
-- (Maybe) Device Keys
-
-With the key-transparency effective, this will prevent most fingerprints while preventing the server
-from injecting public keys.
+On top of this data structure, key-transparency for Bitwarden is implemented. Additionally,
+cryptographically attested relationships (policies, organization memberships) are recorded in it.
+The goal of the trust log is NOT to act as a data store, and it should never be the sole copy of
+data. It is a cryptographically attested verifier for data stored separately.
 
 ## Introduction
 
 The trust log is a tamper-resistant, append-only data structure that records actions. Each actor — a
-user, an organization, or a provider — has one trust log each. The goal is to record actions
-concerning that actor in a way that provably came from the actor, that can be revoked (by appending
-an action stating the revocation), and that the server can neither inject into, modify, nor omit
-from.
+user, an organization, or a provider — has one trust log. The goal is to record actions concerning
+that actor in a way that provably came from the actor, that can be revoked, and that the server can
+neither inject into, modify, nor omit from.
 
-The trust log is intended to become the central root from which clients determine:
+From the client's perspective, the server is an untrusted sync fabric. The server can make up any
+number of keys of other actors, permissions and relationships. Without the trust log, the client has
+no other choice but to trust the server. The trust log adds a cryptographic verification layer, so
+that the clients do not have to trust the server anymore for this. The storage however does not
+change.
+
+The trust log is intended to become the central root from which clients can confirm:
 
 - the currently valid keys of other users, organizations, and providers;
 - their own currently valid keys;
@@ -47,15 +33,10 @@ The trust log is intended to become the central root from which clients determin
 - the security-critical permissions an organization holds over a user;
 - the devices currently active for a user.
 
-Each entry in the log is a **link**, and every link has two parts:
-
-- an **outer link** — small, always visible to any authorized reader of the log, and **the thing
-  that is signed**;
-- an **inner message** — the full payload, whose readability is gated by the outer link's declared
-  visibility.
-
-The chain of outer links gives _completeness_: the account holder can prove no action was inserted,
-removed, or reordered.
+This is achieved by recording a message about any of the above on the trust log. Since it is append
+only, and cryptographically verified, the server is unable to inject arbitrary information. The
+trust log protocol will ensure that the server is also unable to omit information without being
+caught.
 
 ### Goals
 
@@ -66,24 +47,29 @@ removed, or reordered.
 | G3  | The server cannot suppress a security-critical action (key revocation, policy change)                                                                  |
 | G4  | Confidential actions (organization membership, device inventory) stay confidential from unauthorized readers while still being _counted_ in the chain. |
 
+> [!NOTE]
+>
+> Note on G1: In this version of the document, modification, re-ordering and infix omission are
+> prevented. Suffix omission is not yet prevented and requires a protocol extension. This can be
+> done by implementing a centralized log that keeps a merkle tree of all tree-heads of all trees,
+> along with a signing quorum to prevent split view attacks. However, this is not implemented here.
+
 ---
 
 ## Architecture overview
 
-The logs and the references between them:
+The trust log consists of two layers, the (linear) outer chain, and the inner message links. The
+separation helps with the visibility levels introduced later.
 
-```mermaid
-flowchart TB
-  subgraph ALICE["Alice's trust log"]
-    direction RL
-    A4["L4 (head)"] --> A3["L3"] --> A2["L2"] --> A1["L1"] --> A0["L0"]
-  end
-  subgraph ORG["Organization's trust log"]
-    direction RL
-    O2["L2"] --> O1["L1"] --> O0["L0"]
-  end
-  A3 -. "pin: at my L3, your log stood at L2 with head h" .-> O2
-```
+Each message on the log places a message on the outer chain, and references an inner link.
+
+- an **outer link** — small, always visible to any authorized reader of the log, and **the thing
+  that is signed**;
+- an **inner message** — the full payload, whose readability is gated by the outer link's declared
+  visibility.
+
+The outer chain construction is linear. This prevents re-ordering and omission of infixes by the
+server. It does not yet prevent suffix omission, which will be dealt with separately later.
 
 A link consists of two parts, and each commits to the next:
 
@@ -92,7 +78,7 @@ flowchart TB
   KEY["Signing key valid at this sequence number"] -. signs .-> OUTER
   OUTER["<b>OuterLink</b> (~75 bytes)<br/>version, sequence_number, type, visibility<br/>previous_outer_link_hash<br/>current_inner_link_hash"]
   PREV["HASH(OuterLink[n-1])"]
-  INNER["<b>InnerMessage</b> (payload)<br/>version, sequence_number, creation_time<br/>body (discriminated by outer.type)<br/>client_metadata"]
+  INNER["<b>InnerMessage</b> (payload)<br/>version, sequence_number, type, creation_time<br/>body (discriminated by outer.type)"]
   OUTER -- previous_outer_link_hash --> PREV
   OUTER -- "current_inner_link_hash = HASH(InnerMessage[n])" --> INNER
   OUTER -. "inner served only to readers entitled by visibility" .-> INNER
@@ -100,21 +86,35 @@ flowchart TB
 
 And the chain, with one inner message withheld from an unauthorized reader:
 
-```mermaid
-flowchart LR
-  subgraph OUTERCHAIN["Outer chain — served whole to every authorized reader"]
-    direction TB
-    O3["seq 3<br/>revoke_key<br/>public"] --> O2["seq 2<br/>join_team<br/>privileged"] --> O1["seq 1<br/>add_key<br/>public"] --> O0["seq 0<br/>add_key (genesis)<br/>public"]
-  end
-  subgraph INNERS["Inner messages — gated by visibility"]
-    direction TB
-    I3["RevokeKeyBody"] ~~~ I2["WITHHELD"] ~~~ I1["AddKeyBody"] ~~~ I0["AddKeyBody"]
-  end
-  OUTERCHAIN ~~~ INNERS
-  O3 -.-> I3
-  O2 -.-> I2
-  O1 -.-> I1
-  O0 -.-> I0
+<!-- ASCII diagram for readability and layout. -->
+
+```
+ Outer chain                          Inner messages
+ (served whole to every               (gated by visibility)
+  authorized reader)
+
+ +--------------------------+
+ | seq 3  revoke_key        |  ----->  RevokeKeyBody
+ |        public            |
+ +--------------------------+
+              |
+              v  previous_outer_link_hash
+ +--------------------------+
+ | seq 2  join_team         |  ----->  WITHHELD
+ |        privileged        |
+ +--------------------------+
+              |
+              v
+ +--------------------------+
+ | seq 1  add_key           |  ----->  AddKeyBody
+ |        public            |
+ +--------------------------+
+              |
+              v
+ +--------------------------+
+ | seq 0  add_key (genesis) |  ----->  AddKeyBody
+ |        public            |
+ +--------------------------+
 ```
 
 ---
@@ -122,6 +122,10 @@ flowchart LR
 ## Data structures
 
 ### Outer link
+
+An outer link should at minimum provide the construction for the outer chain - that is, commit to
+the previous outer link. It should also validly commit to the inner link. These commitments are in
+the form of hashes.
 
 ```
 OuterLink = {
@@ -134,11 +138,8 @@ OuterLink = {
 }
 ```
 
-The key signing the outer link must be of `type = signature` and must be valid at this
-`sequence_number` ([Chain validation](#chain-validation)).
-
-Rationale: `type` and `visibility` are inside the signed structure so the server cannot misrepresent
-what an action was, nor how confidential it is ([Visibility](#visibility)).
+`type` and `visibility` are inside the signed structure so the server cannot misrepresent what an
+action was, nor how confidential it is ([Visibility](#visibility)).
 
 ### Inner message
 
@@ -146,15 +147,9 @@ what an action was, nor how confidential it is ([Visibility](#visibility)).
 InnerMessage = {
   version:                     uint,       // structure + algorithm version
   sequence_number:             uint,       // must equal the outer link's sequence_number
+  type:                        MessageType, // must equal the outer link's type
   creation_time:               uint64,     // client-asserted, UNIX ms — untrusted
   body:                        Body,       // discriminated by the outer link's `type`
-  client_metadata:             ClientMetadata,
-}
-
-ClientMetadata = {
-  client_type:    enum { web, browser_extension, desktop, mobile, cli, server },
-  client_version: string,
-  device_id:      bytes[16] | null,
 }
 ```
 
@@ -166,14 +161,6 @@ SignedOuterLink = {
   signature:  bytes,     // over the canonical encoding of `outer`
 }
 ```
-
-### Genesis link
-
-The link at `sequence_number = 0` must be `add_key` carrying a key of `type = signature`, must be
-self-signed by that key, and must carry `previous_outer_link_hash` of all zeroes. The body carries
-only the key's thumbprint, so checking the genesis self-signature requires the verifying key itself,
-which is fetched separately and checked against that thumbprint. A trust log must always at least
-have one valid signing key.
 
 ---
 
@@ -210,7 +197,7 @@ witness is an open problem here.
 If the server serves the outer link but refuses an inner message the reader is entitled to — this is
 detectable but not preventable by this design. This counts as an attack by the server. It is a
 denial of service, and clients must treat "outer link present, entitled inner message unavailable"
-as a verification failure (the _Entitlement_ check, [Chain validation](#chain-validation)), not as a
+as a verification failure (the _Visibility_ check, [Chain validation](#chain-validation)), not as a
 skippable entry.
 
 ---
@@ -225,8 +212,7 @@ and `revoke_key`.
 | `add_key`    | The actor added a key it controls.     | user, organization, provider | `public`   |
 | `revoke_key` | The actor revoked one of its own keys. | user, organization, provider | `public`   |
 
-Applications specify their own message types on top of these, for instance those in
-[Organization Cryptography V2](./organization-cryptography-v2.md).
+Applications specify their own message types on top of these.
 
 The `private` visibility value is currently unused.
 
@@ -253,9 +239,9 @@ the `add_key` / `revoke_key` links of whichever log the key was read from:
 ```
 KeyState = {
   key_id:               bytes[16],
-  type:                 enum { kem, public_key_encryption, signature },
+  type:                 enum { public_key_encryption, signature },
   algorithm:            enum { ml-dsa, rsa },
-  thumbprint:           bytes[16],         // as carried by the add_key body; the public key
+  thumbprint:           bytes[32],         // COSE key thumbprint, as carried by the add_key body; the public key
                                            // itself is fetched out of band and checked against it
   scope:                enum { default, invite_link },
   added_at_sequence:    uint,              // position in the log this key was read from
@@ -277,16 +263,57 @@ signature made before the revocation, which must stay checkable forever.
 | `add_key`    | Insert into this trust log's key set (`trust_log_keys`). Genesis establishes the first signature key. |
 | `revoke_key` | Set `revoked_at_sequence` + `revocation_reason` on that key of `trust_log_keys`.                      |
 
-Application-specific message types carry their own effects on the rest of the state — memberships,
-policies, and the positions at which this log has witnessed another actor's log. Those are specified
-by the application, for instance in
-[Organization Cryptography V2](./organization-cryptography-v2.md).
-
 ---
 
-## Scaling: sparse replay
+## Trust log operations
 
-### Post-quantum signature size issues
+### Initialization
+
+The link at `sequence_number = 0` must be `add_key` carrying a key of `type = signature`, must be
+self-signed by that key, and must carry `previous_outer_link_hash` of all zeroes. The body carries
+only the key's thumbprint, so checking the genesis self-signature requires the verifying key itself,
+which is fetched separately and checked against that thumbprint. A trust log must always at least
+have one valid signing key.
+
+### Appending
+
+To append link `n + 1`, the actor:
+
+1. builds the `InnerMessage` with `sequence_number = n + 1`;
+2. builds the `OuterLink` with `previous_outer_link_hash = HASH(OuterLink[n])` and
+   `current_inner_link_hash = HASH(InnerMessage[n + 1])`;
+3. signs the outer link with a key of `type = signature` that is valid at `n + 1`;
+4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
+
+Application-specific message types carry their own effects on the rest of the state — memberships,
+policies, and the positions at which this log has witnessed another actor's log. Those are specified
+by the application.
+
+### Verification
+
+#### Chain validation
+
+A verifier processing a trust log must, in sequence order:
+
+1. **Version.** `outer.version` is implemented. Reject otherwise.
+2. **Sequence.** `seq == 0` for the first link; `seq == prev.seq + 1` thereafter.
+3. **Outer chain.** `outer.previous_outer_link_hash == HASH(prev.outer)`; all-zero at genesis.
+4. **Registry.** `outer.visibility == REGISTRY[outer.type].visibility`.
+5. **Signature.** `signature` verifies over `outer` under the key its own envelope identifies, that
+   key is of `type = signature` in this log, and it was **valid at this sequence number**.
+6. **Inner binding.** If the inner message was received:
+   `HASH(inner) == outer.current_inner_link_hash` and
+   `inner.sequence_number == outer.sequence_number` and `inner.type == outer.type`.
+7. **Visibility.** If the verifier is entitled to the inner message under `outer.visibility`,
+   requested it ([Sparse replay](#sparse-replay)), and did not receive it: **fail**. Do not skip.
+8. **Body validity.** The body parses under `outer.type`, and its semantic preconditions hold
+   against derived state ([Log application rules](#log-application-rules)).
+
+Failure of any check invalidates the log **from that link onward**.
+
+#### Sparse replay
+
+##### Post-quantum signature size issues
 
 Post-quantum signatures ([FIPS204], ML-DSA) signatures are large, roughly 2-4KiB per signature. This
 means that for large sets of operations on a chain, we do not want to bear the cost of downloading
@@ -301,7 +328,7 @@ all of the signatures. For example:
 We want to optimize this to eliminate login latency and network transfer, especially for large
 organizations. For this, we introduce sparse replay and checkpoints.
 
-#### Sparse replay — example
+###### Example
 
 A concrete log: an organization with **25,000 current members**.
 
@@ -310,9 +337,9 @@ Per-link sizes, ML-DSA-44:
 ```
 outer link          ~75 bytes     (two 32-byte hashes and small integers)
 signature         ~2,420 bytes    (FIPS 204, ML-DSA-44)
-inner message       ~200 bytes    (chain hash, creation_time, client metadata,
-                                    and a ~70-byte body; an add_key
-                                    body carries a thumbprint, not a public key)
+inner message       ~200 bytes    (chain hash, creation_time, and a ~70-byte
+                                    body; an add_key body carries a
+                                    thumbprint, not a public key)
 ```
 
 Link inventory:
@@ -330,7 +357,7 @@ total                      25,002
 | **Sparse, no types requested** — key events only            | ~1.9 MB     | ~4.8 KB (2)     | ~0.4 KB (2)    | **~1.9 MB** |
 | **Sparse + checkpoint** — one day's activity, ~50 new links | ~3.8 KB     | ~121 KB (50)    | ~10 KB         | **~135 KB** |
 
-### Sparse replay
+##### Replay rules
 
 The key idea of sparse replay is that a reader needs to verify only two things in full: **every
 change to the log's key set**, and **the head**. Everything in between is verified implicitly by the
@@ -354,7 +381,7 @@ A request for the outer chain accordingly names the types wanted and whether sig
 | Registry visibility   | must               | must                         |
 | Signature             | must               | may skip                     |
 | Inner binding         | must               | must, if the inner arrived   |
-| Entitlement           | must               | relative to the types wanted |
+| Visibility            | must               | relative to the types wanted |
 | Body validity + state | must               | may skip                     |
 | Principal kind        | must               | must                         |
 
@@ -367,7 +394,7 @@ A request for the outer chain accordingly names the types wanted and whether sig
    skipping signatures sound at all
    ([Why skipping signatures is sound](#why-skipping-signatures-is-sound)).
 
-### Why skipping signatures is sound
+##### Why skipping signatures is sound
 
 ```mermaid
 flowchart RL
@@ -390,9 +417,9 @@ In practice this means a reader that
 has authenticated the content of every earlier link, including the ones whose signatures it never
 fetched. Note that step 2 is why key events are never skippable: the head's signature counts only if
 the key that made it was valid at the head, and that is knowable only from the complete set of key
-events ([Sparse replay](#sparse-replay) rule 1).
+events ([Replay rules](#replay-rules) rule 1).
 
-### Checkpoints and incremental replay
+##### Checkpoints and incremental replay
 
 A client may persist a verified checkpoint and on the next sync replay only the links after it. This
 is out of scope for this version of the document.
@@ -418,9 +445,7 @@ flowchart LR
 The consequence is that a key revocation can be made effective for the account holder while never
 becoming effective for the relying parties encrypting to that account, and vice versa: an
 attacker-controlled key can be accepted by everyone except the account holder, who would notice it.
-Each party's view is self-consistent, so no local check fires. The `pin` mechanism
-([Log state](#log-state)) narrows the window between parties who exchange pins, but does not close
-it: the server chooses which view each party pins against.
+Each party's view is self-consistent, so no local check fires.
 
 Detecting a split view requires comparing views across parties — gossip between clients, a
 transparency log with an independent witness set, or a signed-tree-head auditing protocol as in
@@ -431,38 +456,15 @@ commits to all latest head hashes.
 
 ---
 
-## Chain validation
-
-A verifier processing a trust log must, in sequence order:
-
-1. **Version.** `outer.version` is implemented. Reject otherwise.
-2. **Sequence.** `seq == 0` for the first link; `seq == prev.seq + 1` thereafter.
-3. **Outer chain.** `outer.previous_outer_link_hash == HASH(prev.outer)`; all-zero at genesis.
-4. **Registry.** `outer.visibility == REGISTRY[outer.type].visibility`.
-5. **Signature.** `signature` verifies over `outer` under the key its own envelope identifies, that
-   key is of `type = signature` in this log, and it was **valid at this sequence number**.
-6. **Inner binding.** If the inner message was received:
-   `HASH(inner) == outer.current_inner_link_hash` and
-   `inner.sequence_number == outer.sequence_number`.
-7. **Entitlement.** If the verifier is entitled to the inner message under `outer.visibility`,
-   requested it ([Sparse replay](#sparse-replay)), and did not receive it: **fail**. Do not skip.
-8. **Body validity.** The body parses under `outer.type`, and its semantic preconditions hold
-   against derived state ([Log application rules](#log-application-rules)).
-
-Failure of any check invalidates the log **from that link onward**. Prefix links already verified
-remain valid — this matters, because it means a compromised tail does not erase provable history.
-
----
-
 ## Security considerations
 
-This whole document is a security consideration; this section states what the construction defends
-against.
+The following table lists attacks, and how they are defended against.
 
 | Attack                                        | Defeated by                                                                                               |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                     |
 | Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
+| Delete a suffix action                        | Not yet implemented, likely a tlog ([Split view attack](#split-view-attack))                              |
 | Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
 | Swap an inner payload between links           | `current_inner_link_hash` + duplicated sequence number ([Chain validation](#chain-validation))            |
 | Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |
