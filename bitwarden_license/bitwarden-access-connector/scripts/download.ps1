@@ -63,11 +63,10 @@
     }
     Write-Output "Checksum OK."
 
-    # The archive holds everything in a top-level bwac folder; $dir takes its contents.
     $unpacked = Join-Path $tmpDir "unpacked"
     Expand-Archive -Path (Join-Path $tmpDir $archive) -DestinationPath $unpacked
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    Move-Item -Path (Join-Path $unpacked "bwac\*") -Destination $dir
+    Copy-Item -Path (Join-Path $unpacked "bwac\*") -Destination $dir -Recurse
   }
   finally {
     Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
