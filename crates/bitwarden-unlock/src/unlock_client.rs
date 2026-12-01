@@ -212,7 +212,14 @@ impl UnlockClient {
     /// doing any work and leaves the client's keys untouched. The check only looks at whether a
     /// user key is present: it does not check which key the client holds, or whether it belongs
     /// to the user or account in the request.
+    ///
+    /// Calls to `unlock` and [`UnlockClient::lock`] on the same client run one at a time, in the
+    /// order they are made. A call waits for any earlier call to finish before it starts, so of
+    /// two concurrent unlocks the second returns [`UnlockError::AlreadyUnlocked`], and a lock
+    /// made during an unlock runs after it and leaves the client locked.
     pub async fn unlock(&self, method: UnlockMethod) -> Result<(), UnlockError> {
+        let _guard = self.client.internal.unlock_mutex().lock().await;
+
         if self.has_user_key() {
             return Err(UnlockError::AlreadyUnlocked);
         }
@@ -238,9 +245,12 @@ impl UnlockClient {
     /// On WASM, unlocking also copies the user key into client-held state through the
     /// key-management state bridge, so locking clears it there as well. The in-memory keys are
     /// cleared first, so the SDK is locked even if the state bridge call fails.
-    // The signature is part of the UniFFI and wasm public surface; only the WASM build awaits.
-    #[cfg_attr(not(feature = "wasm"), allow(clippy::unused_async))]
+    ///
+    /// Waits for an in-flight [`UnlockClient::unlock`] or `lock` on the same client to finish
+    /// first, see [`UnlockClient::unlock`].
     pub async fn lock(&self) {
+        let _guard = self.client.internal.unlock_mutex().lock().await;
+
         self.client.internal.get_key_store().clear();
 
         // Same gate as `copy_user_key_to_state`, which copies the unlocked user key to the state
@@ -562,6 +572,238 @@ mod lock_tests {
             "An AlreadyUnlocked result should leave the state bridge user key in place"
         );
         assert_eq!(user_key_base64(&client), user_key.to_base64().to_string());
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    use std::{
+        future::Future,
+        pin::pin,
+        sync::Arc,
+        task::{Context, Waker},
+    };
+
+    use bitwarden_core::{
+        Client, UserId,
+        key_management::{
+            KeySlotIds, LocalUserDataKeyState, SymmetricKeySlotId,
+            account_cryptographic_state::WrappedAccountCryptographicState,
+            crypto::{InitUserCryptoMethod, InitUserCryptoRequest},
+        },
+    };
+    use bitwarden_crypto::{Kdf, KeyStore, SymmetricCryptoKey};
+    use bitwarden_state::repository::{Repository, RepositoryError};
+    use bitwarden_test::MemoryRepository;
+    use tokio::sync::{Notify, Semaphore};
+
+    use super::*;
+
+    /// Local user data key repository whose `get` waits until the test releases it.
+    ///
+    /// Unlocking reads this repository after it has loaded the user key, so a test can hold an
+    /// unlock in flight at that point and start a competing call.
+    struct GatedRepository {
+        inner: MemoryRepository<LocalUserDataKeyState>,
+        entered: Notify,
+        release: Semaphore,
+    }
+
+    impl GatedRepository {
+        fn new() -> Self {
+            Self {
+                inner: MemoryRepository::default(),
+                entered: Notify::new(),
+                release: Semaphore::new(0),
+            }
+        }
+
+        /// Wait until a call has reached the gate.
+        async fn wait_until_entered(&self) {
+            self.entered.notified().await;
+        }
+
+        /// Let held and later calls through.
+        fn open(&self) {
+            self.release.add_permits(Semaphore::MAX_PERMITS);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Repository<LocalUserDataKeyState> for GatedRepository {
+        async fn get(&self, key: UserId) -> Result<Option<LocalUserDataKeyState>, RepositoryError> {
+            self.entered.notify_one();
+            let _permit = self
+                .release
+                .acquire()
+                .await
+                .expect("semaphore is never closed");
+            self.inner.get(key).await
+        }
+        async fn list(&self) -> Result<Vec<LocalUserDataKeyState>, RepositoryError> {
+            self.inner.list().await
+        }
+        async fn set(
+            &self,
+            key: UserId,
+            value: LocalUserDataKeyState,
+        ) -> Result<(), RepositoryError> {
+            self.inner.set(key, value).await
+        }
+        async fn set_bulk(
+            &self,
+            values: Vec<(UserId, LocalUserDataKeyState)>,
+        ) -> Result<(), RepositoryError> {
+            self.inner.set_bulk(values).await
+        }
+        async fn remove(&self, key: UserId) -> Result<(), RepositoryError> {
+            self.inner.remove(key).await
+        }
+        async fn remove_bulk(&self, keys: Vec<UserId>) -> Result<(), RepositoryError> {
+            self.inner.remove_bulk(keys).await
+        }
+        async fn remove_all(&self) -> Result<(), RepositoryError> {
+            self.inner.remove_all().await
+        }
+    }
+
+    fn client_with_gated_repository() -> (Client, Arc<GatedRepository>) {
+        let client = Client::new_test(None);
+        let repository = Arc::new(GatedRepository::new());
+        client
+            .platform()
+            .state()
+            .register_client_managed::<_, LocalUserDataKeyState>(repository.clone());
+        (client, repository)
+    }
+
+    fn unlock_request() -> (SymmetricCryptoKey, InitUserCryptoRequest) {
+        let store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let (user_key_id, crypto_state) = WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+        #[allow(deprecated)]
+        let user_key = ctx
+            .dangerous_get_symmetric_key(user_key_id)
+            .unwrap()
+            .clone();
+        let request = InitUserCryptoRequest {
+            user_id: Some(
+                "d5b1fde2-a1e3-4c5b-9e0f-1a2b3c4d5e6f"
+                    .parse::<UserId>()
+                    .unwrap(),
+            ),
+            kdf_params: Kdf::default_pbkdf2(),
+            email: "test@bitwarden.com".to_string(),
+            account_cryptographic_state: crypto_state,
+            method: InitUserCryptoMethod::DecryptedKey {
+                decrypted_user_key: user_key.to_base64().to_string(),
+            },
+            upgrade_token: None,
+        };
+        (user_key, request)
+    }
+
+    /// Poll `future` once and report whether it is still pending.
+    fn is_pending<F: Future>(future: std::pin::Pin<&mut F>) -> bool {
+        future
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    }
+
+    fn has_user_key(client: &Client) -> bool {
+        client
+            .internal
+            .get_key_store()
+            .context()
+            .has_symmetric_key(SymmetricKeySlotId::User)
+    }
+
+    #[tokio::test]
+    async fn lock_during_unlock_runs_after_unlock_and_leaves_client_locked() {
+        let (client, repository) = client_with_gated_repository();
+        #[cfg(feature = "wasm")]
+        let bridge = {
+            use bitwarden_core::key_management::state_bridge::test_support::InMemoryStateBridge;
+
+            let bridge = client.km_state_bridge();
+            bridge.register_bridge(Box::new(InMemoryStateBridge::default()));
+            bridge
+        };
+        let (_, request) = unlock_request();
+
+        let unlock = tokio::spawn({
+            let client = client.clone();
+            async move { client.unlock().unlock(UnlockMethod::Legacy(request)).await }
+        });
+        repository.wait_until_entered().await;
+
+        let unlock_client = client.unlock();
+        let mut lock = pin!(unlock_client.lock());
+        assert!(
+            is_pending(lock.as_mut()),
+            "A lock made during an unlock should wait for the unlock to finish"
+        );
+
+        repository.open();
+        unlock.await.unwrap().unwrap();
+        lock.await;
+
+        assert!(
+            !has_user_key(&client),
+            "The lock runs last, so the client should end up locked"
+        );
+        #[cfg(feature = "wasm")]
+        assert!(
+            bridge.get_user_key().await.is_none(),
+            "The lock runs last, so the state bridge user key should be cleared"
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_unlocks_give_one_success_and_one_already_unlocked() {
+        let (client, repository) = client_with_gated_repository();
+        let (user_key, first_request) = unlock_request();
+        let (_, second_request) = unlock_request();
+
+        let first = tokio::spawn({
+            let client = client.clone();
+            async move {
+                client
+                    .unlock()
+                    .unlock(UnlockMethod::Legacy(first_request))
+                    .await
+            }
+        });
+        repository.wait_until_entered().await;
+
+        let unlock_client = client.unlock();
+        let mut second = pin!(unlock_client.unlock(UnlockMethod::Legacy(second_request)));
+        assert!(
+            is_pending(second.as_mut()),
+            "A second unlock should wait for the first to finish"
+        );
+
+        repository.open();
+        first.await.unwrap().unwrap();
+        let second_result = second.await;
+
+        assert!(
+            matches!(second_result, Err(UnlockError::AlreadyUnlocked)),
+            "The second unlock should return AlreadyUnlocked, got {second_result:?}"
+        );
+        let key_store = client.internal.get_key_store();
+        let ctx = key_store.context();
+        #[allow(deprecated)]
+        let held_key = ctx
+            .dangerous_get_symmetric_key(SymmetricKeySlotId::User)
+            .unwrap()
+            .to_base64()
+            .to_string();
+        assert_eq!(
+            held_key,
+            user_key.to_base64().to_string(),
+            "The client should hold the first unlock's user key"
+        );
     }
 }
 
