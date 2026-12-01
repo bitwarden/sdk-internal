@@ -66,44 +66,32 @@ async fn remove_fields(
     cipher: Cipher,
     replacement_name: &str,
 ) -> Result<Cipher, RemoveUndecryptableFieldsError> {
-    let (removal, encrypted_by_key_id) = {
+    let (repaired, encrypted_by_key_id) = {
         let mut ctx = key_store.context();
         let key = cipher.key_identifier();
-        let removal = decryption_report::remove_undecryptable_fields(
+        let repaired = decryption_report::remove_undecryptable_fields(
             &cipher,
             &mut ctx,
             key,
             replacement_name,
         )?;
         let encrypted_by_key_id = ctx.get_symmetric_key_id(key).map(|id| id.to_string());
-        (removal, encrypted_by_key_id)
+        (repaired, encrypted_by_key_id)
     };
-    let cipher_id = removal.cipher.id.ok_or(MissingFieldError("id"))?;
-    let api = api_client.ciphers_api();
+    let cipher_id = repaired.id.ok_or(MissingFieldError("id"))?;
 
-    let mut updated = removal.cipher.clone();
-    if !cipher.is_blob_encrypted() && cipher.partial_data.is_none() {
-        let mut request: CipherRequestModel = removal.cipher.clone().try_into()?;
-        request.encrypted_for = Some(encrypted_for.into());
-        request.encrypted_by_key_id = encrypted_by_key_id;
-        // `last_known_revision_date` comes from the cipher, so the server rejects the update if
-        // the item changed after it was inspected.
-        updated = api
-            .put(cipher_id.into(), Some(request))
-            .await?
-            .merge_with_cipher(Some(removal.cipher))?;
-    }
-
-    for attachment_id in &removal.attachment_ids {
-        let response = api
-            .delete_attachment(cipher_id.into(), attachment_id)
-            .await?;
-        let cipher_response = response
-            .cipher
-            .map(|c| *c)
-            .ok_or(MissingFieldError("cipher"))?;
-        updated = cipher_response.merge_with_cipher(Some(updated))?;
-    }
+    // Only field-level ciphers can be partially decryptable, so this is never a sealed or
+    // restricted cipher. Attachments are carried over unchanged.
+    let mut request: CipherRequestModel = repaired.clone().try_into()?;
+    request.encrypted_for = Some(encrypted_for.into());
+    request.encrypted_by_key_id = encrypted_by_key_id;
+    // `last_known_revision_date` comes from the cipher, so the server rejects the update if the
+    // item changed after it was inspected.
+    let updated = api_client
+        .ciphers_api()
+        .put(cipher_id.into(), Some(request))
+        .await?
+        .merge_with_cipher(Some(repaired))?;
 
     if let Some(repository) = repository {
         repository.set(cipher_id, updated.clone()).await?;
@@ -130,7 +118,7 @@ impl CiphersClient {
     ///   entry) whose required value can't be decrypted is removed.
     /// - A name that can't be decrypted is replaced with `replacement_name`, which the caller
     ///   localizes.
-    /// - Attachments that can't be decrypted are deleted.
+    /// - Attachments are left unchanged; the client checks and repairs them separately.
     ///
     /// Fails with [`RemoveUndecryptableFieldsError::NotRepairable`] when the cipher has nothing
     /// to remove or can't be decrypted at all; such ciphers can only be deleted. The server
@@ -164,15 +152,12 @@ impl CiphersClient {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use bitwarden_api_api::{
-        apis::ApiClient,
-        models::{CipherMiniResponseModel, CipherResponseModel, DeleteAttachmentResponseModel},
-    };
+    use bitwarden_api_api::{apis::ApiClient, models::CipherResponseModel};
     use bitwarden_test::MemoryRepository;
 
     use super::*;
     use crate::{
-        Attachment, CipherId,
+        CipherId,
         cipher::decryption_report::tests::{
             encrypt, foreign_enc_string, login_view, user_key_store,
         },
@@ -258,68 +243,6 @@ mod tests {
         assert!(saved.login.as_ref().unwrap().password.is_none());
         let stored = repository.get(cipher_id).await.unwrap().unwrap();
         assert!(stored.login.unwrap().password.is_none());
-    }
-
-    #[tokio::test]
-    async fn deletes_undecryptable_attachments_after_saving() {
-        let store = user_key_store();
-        let mut cipher = encrypt(&store, login_view());
-        cipher.login.as_mut().unwrap().password = Some(foreign_enc_string());
-        cipher.attachments = Some(vec![Attachment {
-            id: Some("attachment-1".to_string()),
-            url: None,
-            size: None,
-            size_name: None,
-            file_name: Some(foreign_enc_string()),
-            key: None,
-        }]);
-        let cipher_id = cipher.id.unwrap();
-
-        let saved_first = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let put_done = saved_first.clone();
-        let api_client = ApiClient::new_mocked(move |mock| {
-            mock.ciphers_api
-                .expect_put()
-                .once()
-                .returning(move |_, body| {
-                    put_done.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Ok(echo(cipher_id, body.unwrap()))
-                });
-            mock.ciphers_api
-                .expect_delete_attachment()
-                .once()
-                .returning(move |_, attachment_id| {
-                    assert!(
-                        saved_first.load(std::sync::atomic::Ordering::SeqCst),
-                        "attachments must only be deleted once the cipher update succeeded"
-                    );
-                    assert_eq!(attachment_id, "attachment-1");
-                    Ok(DeleteAttachmentResponseModel {
-                        object: None,
-                        cipher: Some(Box::new(CipherMiniResponseModel {
-                            id: Some(cipher_id.into()),
-                            r#type: Some(bitwarden_api_api::models::CipherType::Login),
-                            creation_date: Some("2024-01-30T17:55:36.150Z".to_string()),
-                            revision_date: Some("2025-01-01T00:00:01Z".to_string()),
-                            attachments: None,
-                            ..Default::default()
-                        })),
-                    })
-                });
-        });
-
-        let saved = remove_fields(
-            &store,
-            &api_client,
-            None,
-            USER_ID.parse().unwrap(),
-            cipher,
-            "Recovered item",
-        )
-        .await
-        .unwrap();
-
-        assert!(saved.attachments.is_none());
     }
 
     #[tokio::test]

@@ -5,6 +5,10 @@
 //! parts of a cipher fail, independent of the strict-decryption flag, so a client can show them to
 //! the user and remove only those parts. No new cryptography is involved: every check goes through
 //! the same `Decryptable` impls the normal paths use.
+//!
+//! Attachments are out of scope. They live outside the cipher's own data, and the client checks
+//! and repairs them separately (renaming, upgrading or deleting them), so they are neither
+//! reported nor removed here.
 
 use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
 use bitwarden_crypto::{
@@ -12,7 +16,7 @@ use bitwarden_crypto::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{attachment::AttachmentView, cipher::StrictDecrypt, login::Fido2CredentialFullView};
+use super::{cipher::StrictDecrypt, login::Fido2CredentialFullView};
 use crate::{Cipher, CipherId, CipherView};
 
 /// Overall decryption state of a cipher.
@@ -37,13 +41,11 @@ pub enum CipherDecryptionStatus {
 #[bitwarden_ffi::wasm_record]
 pub struct UndecryptableField {
     /// Stable path of the field, using the cipher's camelCase JSON names, for example `name`,
-    /// `login.password`, `login.uris`, `fields.value`, `passwordHistory` or `attachments`.
+    /// `login.password`, `login.uris`, `fields.value` or `passwordHistory`.
     pub field: String,
     /// Position within the list, for fields that belong to a list entry (URIs, passkeys, custom
-    /// fields, password history entries, attachments).
+    /// fields, password history entries).
     pub index: Option<u32>,
-    /// The attachment's ID, for attachment failures.
-    pub attachment_id: Option<String>,
     /// Whether the field can be removed while keeping the rest of the cipher valid.
     pub removable: bool,
     /// Why the field failed to decrypt.
@@ -70,15 +72,6 @@ pub struct CipherDecryptionReport {
     pub fields_removable: bool,
 }
 
-/// A cipher with its undecryptable fields removed.
-pub(crate) struct RemovalResult {
-    /// The cipher, ready to save.
-    pub(crate) cipher: Cipher,
-    /// IDs of undecryptable attachments, which are deleted through the attachments API rather
-    /// than by editing the cipher.
-    pub(crate) attachment_ids: Vec<String>,
-}
-
 /// Walks every encrypted value on a field-level (legacy) cipher, recording the ones that fail.
 /// When `strip` is set, it also removes each failing value from the cipher in place.
 struct FieldWalker<'a, 'b> {
@@ -90,18 +83,10 @@ struct FieldWalker<'a, 'b> {
 }
 
 impl FieldWalker<'_, '_> {
-    fn record(
-        &mut self,
-        field: &str,
-        index: Option<usize>,
-        attachment_id: Option<String>,
-        removable: bool,
-        error: CryptoError,
-    ) {
+    fn record(&mut self, field: &str, index: Option<usize>, removable: bool, error: CryptoError) {
         self.failures.push(UndecryptableField {
             field: field.to_string(),
             index: index.map(|i| i as u32),
-            attachment_id,
             removable,
             error: error.to_string(),
         });
@@ -119,7 +104,7 @@ impl FieldWalker<'_, '_> {
             return;
         };
         if let Some(error) = self.string_error(enc) {
-            self.record(field, index, None, true, error);
+            self.record(field, index, true, error);
             if self.strip {
                 *value = None;
             }
@@ -129,7 +114,7 @@ impl FieldWalker<'_, '_> {
     /// Checks a value the cipher can't be valid without, so it can't be removed.
     fn required(&mut self, value: &EncString, field: &str) {
         if let Some(error) = self.string_error(value) {
-            self.record(field, None, None, false, error);
+            self.record(field, None, false, error);
         }
     }
 
@@ -148,7 +133,7 @@ impl FieldWalker<'_, '_> {
             self.attempted += 1;
             match check(entry, &mut *self.ctx, self.key) {
                 Some(error) => {
-                    self.record(field, Some(index), None, true, error);
+                    self.record(field, Some(index), true, error);
                     keep.push(!self.strip);
                 }
                 None => keep.push(true),
@@ -163,7 +148,7 @@ impl FieldWalker<'_, '_> {
         if let Some(name) = cipher.name.as_ref()
             && let Some(error) = self.string_error(name)
         {
-            self.record("name", None, None, true, error);
+            self.record("name", None, true, error);
         }
         self.optional(&mut cipher.notes, "notes", None);
 
@@ -178,7 +163,7 @@ impl FieldWalker<'_, '_> {
                     let uri_error = uri.uri.as_ref().and_then(|u| self.string_error(u));
                     match uri_error {
                         Some(error) => {
-                            self.record("login.uris", Some(index), None, true, error);
+                            self.record("login.uris", Some(index), true, error);
                             keep.push(!self.strip);
                         }
                         None => {
@@ -339,21 +324,6 @@ impl FieldWalker<'_, '_> {
                 result.err()
             },
         );
-
-        // Attachments live outside the cipher's own data, so they are reported here but removed
-        // through the attachments API.
-        if let Some(attachments) = cipher.attachments.as_ref() {
-            for (index, attachment) in attachments.iter().enumerate() {
-                self.attempted += 1;
-                let result: Result<AttachmentView, CryptoError> =
-                    attachment.decrypt(self.ctx, self.key);
-                if let Err(error) = result {
-                    let id = attachment.id.clone();
-                    let removable = id.is_some();
-                    self.record("attachments", Some(index), id, removable, error);
-                }
-            }
-        }
     }
 }
 
@@ -375,7 +345,7 @@ fn report(
 }
 
 /// Reports a cipher whose data is sealed or server-restricted. Those formats decrypt
-/// all-or-nothing, so only attachments can fail on their own.
+/// all-or-nothing, so the cipher either decrypts fully or not at all.
 fn report_opaque(
     cipher: &Cipher,
     ctx: &mut KeyStoreContext<KeySlotIds>,
@@ -389,37 +359,9 @@ fn report_opaque(
             Some(error.to_string()),
             vec![],
         ),
-        Ok(view) => {
-            let failures: Vec<UndecryptableField> = view
-                .attachment_decryption_failures
-                .unwrap_or_default()
-                .into_iter()
-                .map(|attachment| {
-                    let index = cipher.attachments.as_ref().and_then(|list| {
-                        list.iter()
-                            .position(|a| a.id.is_some() && a.id == attachment.id)
-                    });
-                    UndecryptableField {
-                        field: "attachments".to_string(),
-                        index: index.map(|i| i as u32),
-                        removable: attachment.id.is_some(),
-                        attachment_id: attachment.id,
-                        error: OPAQUE_ATTACHMENT_ERROR.to_string(),
-                    }
-                })
-                .collect();
-            let status = if failures.is_empty() {
-                CipherDecryptionStatus::Decryptable
-            } else {
-                CipherDecryptionStatus::PartiallyDecryptable
-            };
-            report(cipher.id, status, None, failures)
-        }
+        Ok(_) => report(cipher.id, CipherDecryptionStatus::Decryptable, None, vec![]),
     }
 }
-
-/// Sealed and restricted ciphers report attachment failures without the underlying error.
-const OPAQUE_ATTACHMENT_ERROR: &str = "The attachment could not be decrypted";
 
 fn is_opaque(cipher: &Cipher) -> bool {
     cipher.partial_data.is_some() || cipher.is_blob_encrypted()
@@ -493,8 +435,8 @@ impl std::fmt::Display for NotRepairableReason {
     }
 }
 
-/// Returns a copy of `cipher` with every undecryptable field removed, and lists the IDs of
-/// undecryptable attachments for the caller to delete.
+/// Returns a copy of `cipher` with every undecryptable field removed. Attachments are left as
+/// they are.
 ///
 /// Values that decrypt are left exactly as they were: nothing is re-encrypted except the name,
 /// which is replaced with `replacement_name` when it can't be decrypted.
@@ -503,7 +445,7 @@ pub(crate) fn remove_undecryptable_fields(
     ctx: &mut KeyStoreContext<KeySlotIds>,
     key: SymmetricKeySlotId,
     replacement_name: &str,
-) -> Result<RemovalResult, RemoveFieldsError> {
+) -> Result<Cipher, RemoveFieldsError> {
     if cipher.id.is_none() {
         return Err(RemoveFieldsError::NotRepairable(
             NotRepairableReason::MissingId,
@@ -529,21 +471,6 @@ pub(crate) fn remove_undecryptable_fields(
         ));
     }
 
-    let attachment_ids = report
-        .undecryptable_fields
-        .iter()
-        .filter_map(|f| f.attachment_id.clone())
-        .collect();
-
-    // Sealed and restricted ciphers only report attachment failures, which are removed through
-    // the attachments API, so the cipher itself is returned unchanged.
-    if is_opaque(cipher) {
-        return Ok(RemovalResult {
-            cipher: cipher.clone(),
-            attachment_ids,
-        });
-    }
-
     let cipher_key = Cipher::decrypt_cipher_key(ctx, key, &cipher.key)?;
     let mut repaired = cipher.clone();
     let mut walker = FieldWalker {
@@ -563,10 +490,7 @@ pub(crate) fn remove_undecryptable_fields(
     // the encrypted fields, and would restore the values just removed.
     repaired.data = None;
 
-    Ok(RemovalResult {
-        cipher: repaired,
-        attachment_ids,
-    })
+    Ok(repaired)
 }
 
 /// Error from [`remove_undecryptable_fields`].
@@ -821,35 +745,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reports_undecryptable_attachments_with_their_ids() {
+    fn ignores_undecryptable_attachments() {
         let store = user_key_store();
         let mut cipher = encrypt(&store, login_view());
-        cipher.attachments = Some(vec![Attachment {
+        let attachments = vec![Attachment {
             id: Some("attachment-1".to_string()),
             url: None,
             size: None,
             size_name: None,
             file_name: Some(foreign_enc_string()),
             key: None,
-        }]);
+        }];
+        cipher.attachments = Some(attachments.clone());
 
+        // Attachments are checked and repaired by the client's attachment step.
         let report = inspect(&store, &cipher);
+        assert_eq!(report.status, CipherDecryptionStatus::Decryptable);
+        assert!(report.undecryptable_fields.is_empty());
 
-        assert_eq!(fields(&report), vec![("attachments", Some(0))]);
-        assert_eq!(
-            report.undecryptable_fields[0].attachment_id.as_deref(),
-            Some("attachment-1")
-        );
-        assert!(report.fields_removable);
-
-        let removal = remove_undecryptable_fields(
+        // Removing fields carries attachments over unchanged.
+        cipher.notes = Some(foreign_enc_string());
+        let repaired = remove_undecryptable_fields(
             &cipher,
             &mut store.context(),
             SymmetricKeySlotId::User,
             "x",
         )
         .unwrap();
-        assert_eq!(removal.attachment_ids, vec!["attachment-1".to_string()]);
+        let kept = repaired.attachments.unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, attachments[0].id);
+        assert_eq!(
+            kept[0].file_name.as_ref().map(ToString::to_string),
+            attachments[0].file_name.as_ref().map(ToString::to_string)
+        );
     }
 
     #[test]
@@ -863,14 +792,13 @@ pub(crate) mod tests {
         cipher.fields.as_mut().unwrap()[0].value = Some(foreign_enc_string());
         cipher.password_history.as_mut().unwrap()[1].password = foreign_enc_string();
 
-        let removal = remove_undecryptable_fields(
+        let repaired = remove_undecryptable_fields(
             &cipher,
             &mut store.context(),
             SymmetricKeySlotId::User,
             "Recovered item",
         )
         .unwrap();
-        let repaired = removal.cipher;
 
         // Values that decrypted are carried over exactly, with no re-encryption.
         let login = repaired.login.as_ref().unwrap();
@@ -906,7 +834,6 @@ pub(crate) mod tests {
         assert_eq!(login.uris.as_ref().unwrap().len(), 1);
         assert_eq!(repaired.password_history.as_ref().unwrap().len(), 1);
         assert!(repaired.data.is_none());
-        assert!(removal.attachment_ids.is_empty());
 
         let view: CipherView = store.decrypt(&StrictDecrypt(repaired.clone())).unwrap();
         assert_eq!(view.name, "Recovered item");

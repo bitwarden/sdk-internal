@@ -115,10 +115,12 @@ parts.
   replaced with a caller-supplied localized placeholder; nothing else is re-encrypted. `data` is
   cleared because the server stores it verbatim and it would restore the removed values. The update
   carries `last_known_revision_date`, so the server rejects it if the cipher changed meanwhile.
-  Undecryptable attachments are deleted through the attachments API after the update succeeds.
+- **Attachments are out of scope.** They are neither reported nor removed. The client checks
+  attachments separately (including their contents) and renames, upgrades or deletes them, so each
+  failure has one owner.
 - **Not removable.** A failing SSH private key can't be removed without leaving the cipher invalid,
-  so such ciphers can only be deleted. Blob and restricted ciphers decrypt all-or-nothing, so only
-  their attachments are reported individually.
+  so such ciphers can only be deleted. Blob and restricted ciphers decrypt all-or-nothing, so they
+  are either `Decryptable` or `Undecryptable`.
 
 ## Wrapper types
 
