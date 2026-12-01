@@ -11,7 +11,7 @@ use crate::migration::{EncryptedMigration, MigrationNeed};
 pub(crate) trait DynEncryptedMigration: Send + Sync {
     fn name(&self) -> &'static str;
 
-    fn needs_migration(&self) -> MigrationNeed;
+    fn needs_migration(&self) -> BoxFuture<'_, MigrationNeed>;
 
     fn run<'a>(&'a self, master_password: Option<&'a MasterPassword>) -> BoxFuture<'a, ()>;
 }
@@ -21,8 +21,8 @@ impl<M: EncryptedMigration> DynEncryptedMigration for M {
         M::NAME
     }
 
-    fn needs_migration(&self) -> MigrationNeed {
-        EncryptedMigration::needs_migration(self)
+    fn needs_migration(&self) -> BoxFuture<'_, MigrationNeed> {
+        Box::pin(EncryptedMigration::needs_migration(self))
     }
 
     fn run<'a>(&'a self, master_password: Option<&'a MasterPassword>) -> BoxFuture<'a, ()> {
@@ -39,7 +39,7 @@ pub(crate) async fn run_migrations(
 ) {
     for migration in migrations {
         async {
-            match migration.needs_migration() {
+            match migration.needs_migration().await {
                 MigrationNeed::NotNeeded => {}
                 MigrationNeed::NeedsMasterPassword if master_password.is_none() => {
                     info!("Skipped, because the migration needs the master password");
@@ -72,7 +72,7 @@ pub(crate) mod tests {
     impl EncryptedMigration for FakeMigration {
         const NAME: &'static str = "fake";
 
-        fn needs_migration(&self) -> MigrationNeed {
+        async fn needs_migration(&self) -> MigrationNeed {
             self.need
         }
 

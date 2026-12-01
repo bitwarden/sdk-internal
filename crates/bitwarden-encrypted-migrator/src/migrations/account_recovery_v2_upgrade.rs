@@ -4,7 +4,7 @@
 //! wraps their V1 user key. Only an owner or admin can replace it, so the migration runs for every
 //! organization the account administers.
 
-use bitwarden_core::{Client, FromClient, OrganizationId};
+use bitwarden_core::{Client, FlagsClient, FromClient, OrganizationId};
 use bitwarden_member_administration::OrganizationUsersManagementClient;
 use bitwarden_organizations::{OrganizationsClient, ProfileOrganization};
 use bitwarden_sensitive_value::MasterPassword;
@@ -13,6 +13,7 @@ use tracing::warn;
 use crate::migration::{EncryptedMigration, MigrationNeed};
 
 pub(crate) struct AccountRecoveryV2UpgradeMigration {
+    flags: FlagsClient,
     organizations: OrganizationsClient,
     organization_users_management: OrganizationUsersManagementClient,
 }
@@ -20,6 +21,7 @@ pub(crate) struct AccountRecoveryV2UpgradeMigration {
 impl FromClient for AccountRecoveryV2UpgradeMigration {
     fn from_client(client: &Client) -> Self {
         Self {
+            flags: client.flags(),
             organizations: OrganizationsClient::from_client(client),
             organization_users_management: OrganizationUsersManagementClient::from_client(client),
         }
@@ -30,8 +32,12 @@ impl EncryptedMigration for AccountRecoveryV2UpgradeMigration {
     const NAME: &'static str = "account_recovery_v2_upgrade";
 
     // `run` checks which organizations need the upgrade.
-    fn needs_migration(&self) -> MigrationNeed {
-        MigrationNeed::Needed
+    async fn needs_migration(&self) -> MigrationNeed {
+        if self.flags.get().await.force_upgrade_v2_encryption {
+            MigrationNeed::Needed
+        } else {
+            MigrationNeed::NotNeeded
+        }
     }
 
     async fn run(&self, _master_password: Option<&MasterPassword>) {
@@ -172,6 +178,32 @@ pub(crate) mod tests {
         AccountRecoveryV2UpgradeMigration::from_client(client)
             .run(None)
             .await;
+    }
+
+    #[tokio::test]
+    async fn test_needs_migration_without_the_force_upgrade_v2_encryption_flag_is_not_needed() {
+        let client = Client::new(None);
+
+        let need = AccountRecoveryV2UpgradeMigration::from_client(&client)
+            .needs_migration()
+            .await;
+
+        assert_eq!(need, MigrationNeed::NotNeeded);
+    }
+
+    #[tokio::test]
+    async fn test_needs_migration_with_the_force_upgrade_v2_encryption_flag_is_needed() {
+        let client = Client::new(None);
+        client
+            .flags()
+            .load([("force-upgrade-v2-encryption".to_string(), true)].into())
+            .await;
+
+        let need = AccountRecoveryV2UpgradeMigration::from_client(&client)
+            .needs_migration()
+            .await;
+
+        assert_eq!(need, MigrationNeed::Needed);
     }
 
     /// The API mock fails any request for an organization it does not expect.

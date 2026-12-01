@@ -16,7 +16,7 @@ pub(crate) trait EncryptedMigration: Send + Sync {
     const NAME: &'static str;
 
     /// Checks the current state of the account.
-    fn needs_migration(&self) -> MigrationNeed;
+    fn needs_migration(&self) -> impl Future<Output = MigrationNeed> + MaybeSend;
 
     /// Runs the migration. A migration logs its own failures and runs again after the next unlock
     /// or sync.
