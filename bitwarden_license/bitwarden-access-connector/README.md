@@ -321,7 +321,8 @@ reset, it checks that the value is later than the one it read before. It compare
 timestamps, so clock differences don't matter. It checks every 5 seconds for up to 60 seconds, to
 allow for replication delay, and fails with `verification_failed` if the timestamp doesn't change.
 
-If Entra has no previous value, the connector instead checks that the timestamp is no older than the
+Reading the value before the reset is best effort and never fails the rotation. If the read fails or
+Entra has no previous value, the connector instead checks that the timestamp is no older than the
 start of the rotation, allowing five minutes for clock differences.
 
 With `entra_verify_probe = true`, the connector first tries to sign in as the user with the new
@@ -329,8 +330,8 @@ password. It does this through the app registration, using the client secret, so
 confidential client and doesn't need "Allow public client flows". The result is one of:
 
 - A successful sign-in or an MFA prompt counts as verified.
-- A wrong-password response is retried for up to 5 minutes, because Entra can reject a password for
-  a few minutes after a reset. If it still fails, verification fails.
+- A wrong-password response is retried every minute for up to 5 minutes, because Entra can reject a
+  password for a few minutes after a reset. If it still fails, verification fails.
 - Any other response falls back to the timestamp check. The connector logs the outcome of every
   probe, including the Entra error code when there is one.
 

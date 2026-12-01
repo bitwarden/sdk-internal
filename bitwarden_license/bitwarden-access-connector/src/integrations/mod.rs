@@ -122,10 +122,10 @@ pub(crate) struct RotateContext {
     /// Wall-clock time after password generation (step 2); verify checks
     /// `lastPasswordChangeDateTime` against it.
     pub(crate) rotation_started_at: DateTime<Utc>,
-    /// The target's last password-change time, read before the reset by drivers that can read
-    /// one. `verify` then requires a strictly later value. Unset when the driver can't read one
-    /// or the target has no previous value.
-    pub(crate) password_changed_before_rotate: std::sync::OnceLock<DateTime<Utc>>,
+    /// Set once, by the first `rotate` call that gets this far. `Some` is the target's last
+    /// password-change time before the reset; `None` means it couldn't be read or the target had
+    /// none, and `verify` then falls back to the clock-allowance check.
+    pub(crate) password_changed_before_rotate: std::sync::OnceLock<Option<DateTime<Utc>>>,
 }
 
 // Hand-written to keep new_password, creds and account_identity (often a UPN/email) out of the

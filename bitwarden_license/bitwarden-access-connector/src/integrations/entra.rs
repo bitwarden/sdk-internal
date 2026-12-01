@@ -8,6 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bitwarden_pam::RotationFailureCode;
 use bitwarden_sensitive_value::ExposeSensitive as _;
+use chrono::{DateTime, Utc};
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use url::Url;
@@ -37,11 +38,8 @@ const VERIFY_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// reject a just-reset password for a few minutes (one success was seen after about 2m51s).
 const VERIFY_PROBE_GRACE: Duration = Duration::from_secs(300);
 
-/// Wait before the first probe retry. Each further wait doubles, up to `VERIFY_PROBE_MAX_DELAY`.
-const VERIFY_PROBE_INITIAL_DELAY: Duration = Duration::from_secs(10);
-
-/// Upper bound on the wait between probe retries.
-const VERIFY_PROBE_MAX_DELAY: Duration = Duration::from_secs(60);
+/// Wait between probe retries, so at most six sign-ins fit in `VERIFY_PROBE_GRACE`.
+const VERIFY_PROBE_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// All timings that shape `verify`.
 #[derive(Debug, Clone, Copy)]
@@ -53,10 +51,8 @@ struct VerifyTimings {
     /// How long the probe retries a wrong-password answer, from the first attempt. Zero means a
     /// single attempt.
     probe_grace: Duration,
-    /// Wait before the first probe retry.
-    probe_initial_delay: Duration,
-    /// Cap on the doubling wait between probe retries.
-    probe_max_delay: Duration,
+    /// Wait between probe retries.
+    probe_retry_interval: Duration,
 }
 
 impl VerifyTimings {
@@ -64,8 +60,7 @@ impl VerifyTimings {
         max_wait: VERIFY_MAX_WAIT,
         poll_interval: VERIFY_POLL_INTERVAL,
         probe_grace: VERIFY_PROBE_GRACE,
-        probe_initial_delay: VERIFY_PROBE_INITIAL_DELAY,
-        probe_max_delay: VERIFY_PROBE_MAX_DELAY,
+        probe_retry_interval: VERIFY_PROBE_RETRY_INTERVAL,
     };
 
     /// A single probe attempt and a single poll.
@@ -74,8 +69,7 @@ impl VerifyTimings {
         max_wait: Duration::ZERO,
         poll_interval: Duration::ZERO,
         probe_grace: Duration::ZERO,
-        probe_initial_delay: Duration::ZERO,
-        probe_max_delay: Duration::ZERO,
+        probe_retry_interval: Duration::ZERO,
     };
 }
 
@@ -245,89 +239,69 @@ impl EntraIntegration {
         Ok(url)
     }
 
-    /// Run the ROPC probe, retrying `AADSTS50126` with backoff until `probe_grace` ends.
+    /// Run the ROPC probe, retrying `AADSTS50126` every `probe_retry_interval` until
+    /// `probe_grace` ends.
     ///
     /// Entra can reject a just-reset password for a few minutes, so a wrong-password answer only
-    /// counts if it persists to the end of the grace period. A verified or inconclusive answer
-    /// stops the probing at once. Logs one `info` line with the outcome; the password, client
-    /// secret, token and account identity never reach the log.
+    /// counts if it persists to the end of the grace period. Logs one `info` line; the password,
+    /// client secret, token and account identity never reach the log.
     async fn ropc_probe(
         &self,
         creds: &EntraCredentials<'_>,
         account_identity: &str,
         new_password: &str,
-    ) -> ProbeResult {
+    ) -> ProbeSummary {
         let started = tokio::time::Instant::now();
-        let grace_deadline = started + self.timings.probe_grace;
-        let mut delay = self.timings.probe_initial_delay;
         let mut attempts: u32 = 0;
-
-        loop {
+        let (outcome, status, aadsts) = loop {
             attempts += 1;
-            let attempt = self
+            let (outcome, status, aadsts) = self
                 .ropc_attempt(creds, account_identity, new_password)
                 .await;
-            let elapsed_ms = started.elapsed().as_millis();
-
-            match attempt {
-                ProbeAttempt::Verified { mfa_code } => {
-                    tracing::info!(
-                        outcome = "verified",
-                        mfa_prompt = mfa_code.is_some(),
-                        aadsts = mfa_code.as_ref().map(AadstsCode::as_str),
-                        attempts,
-                        elapsed_ms,
-                        "Entra verify probe finished"
-                    );
-                    return ProbeResult::Verified;
-                }
-                ProbeAttempt::Inconclusive(reason) => {
-                    tracing::info!(
-                        outcome = "inconclusive",
-                        reason = %reason,
-                        attempts,
-                        elapsed_ms,
-                        "Entra verify probe finished; falling back to the timestamp check"
-                    );
-                    return ProbeResult::Inconclusive;
-                }
-                ProbeAttempt::WrongPassword => {
-                    let now = tokio::time::Instant::now();
-                    if now >= grace_deadline {
-                        tracing::info!(
-                            outcome = "wrong_password",
-                            aadsts = "AADSTS50126",
-                            attempts,
-                            elapsed_ms,
-                            "Entra verify probe finished"
-                        );
-                        return ProbeResult::WrongPassword;
-                    }
-                    // The last sleep is clamped so the final attempt lands on the deadline.
-                    let sleep_for = delay.min(grace_deadline - now);
-                    tracing::debug!(
-                        attempts,
-                        retry_in_ms = sleep_for.as_millis(),
-                        "Entra rejected the new password; retrying the probe"
-                    );
-                    tokio::time::sleep(sleep_for).await;
-                    delay = delay.saturating_mul(2).min(self.timings.probe_max_delay);
-                }
+            let elapsed = started.elapsed();
+            if outcome != ProbeOutcome::WrongPassword || elapsed >= self.timings.probe_grace {
+                break (outcome, status, aadsts);
             }
-        }
+            // The last sleep is clamped so the final attempt lands on the grace deadline.
+            let sleep_for = self
+                .timings
+                .probe_retry_interval
+                .min(self.timings.probe_grace - elapsed);
+            tracing::debug!(
+                attempts,
+                retry_in_ms = sleep_for.as_millis(),
+                "Entra rejected the new password; retrying the probe"
+            );
+            tokio::time::sleep(sleep_for).await;
+        };
+        let summary = ProbeSummary {
+            outcome,
+            attempts,
+            status,
+            aadsts,
+        };
+        tracing::info!(
+            outcome = ?summary.outcome,
+            attempts = summary.attempts,
+            elapsed_ms = started.elapsed().as_millis(),
+            status = summary.status,
+            aadsts = summary.aadsts.as_deref(),
+            "Entra verify probe finished"
+        );
+        summary
     }
 
     /// One ROPC grant attempt with the new password, which goes only into the form body and is
-    /// never stored, logged or returned.
+    /// never stored, logged or returned. Returns the outcome, the HTTP status if a response
+    /// arrived, and the validated AADSTS code if there was one.
     async fn ropc_attempt(
         &self,
         creds: &EntraCredentials<'_>,
         account_identity: &str,
         new_password: &str,
-    ) -> ProbeAttempt {
-        let token_url = match self.token_url(creds.tenant_id) {
-            Ok(u) => u,
-            Err(_) => return ProbeAttempt::Inconclusive(InconclusiveReason::InvalidLoginBase),
+    ) -> (ProbeOutcome, Option<u16>, Option<String>) {
+        let Ok(token_url) = self.token_url(creds.tenant_id) else {
+            return (ProbeOutcome::Inconclusive, None, None);
         };
 
         // The README's app registration is a confidential client, which Entra requires to
@@ -341,162 +315,119 @@ impl EntraIntegration {
             ("password", new_password),
         ];
 
-        let response = match self.http.post(token_url.as_str()).form(&form).send().await {
-            Ok(r) => r,
-            Err(_) => return ProbeAttempt::Inconclusive(InconclusiveReason::Network),
+        let Ok(response) = self.http.post(token_url.as_str()).form(&form).send().await else {
+            return (ProbeOutcome::Inconclusive, None, None);
         };
 
-        let status = response.status();
-        if status.is_success() {
+        let status = Some(response.status().as_u16());
+        if response.status().is_success() {
             // Token issued without MFA challenge; password accepted.
-            return ProbeAttempt::Verified { mfa_code: None };
+            return (ProbeOutcome::Verified, status, None);
         }
 
-        let body = match response.bytes().await {
-            Ok(b) => b,
-            Err(_) => return ProbeAttempt::Inconclusive(InconclusiveReason::UnparseableBody),
+        let Ok(body) = response.bytes().await else {
+            return (ProbeOutcome::Inconclusive, status, None);
         };
-
-        let parsed: serde_json::Value = match serde_json::from_slice(&body) {
-            Ok(v) => v,
-            Err(_) => return ProbeAttempt::Inconclusive(InconclusiveReason::UnparseableBody),
-        };
-
-        // The AADSTS code is the first colon/whitespace-delimited token in `error_description`.
-        // The rest of the description is never read or logged.
+        let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
         let code = parsed
-            .get("error_description")
-            .and_then(|v| v.as_str())
-            .and_then(|desc| {
-                desc.split(|c: char| c == ':' || c.is_whitespace())
-                    .next()
-                    .and_then(AadstsCode::parse)
-            });
+            .as_ref()
+            .and_then(|v| v["error_description"].as_str())
+            .and_then(aadsts_code);
 
-        match code {
-            Some(code) => match code.as_str() {
-                "AADSTS50076" | "AADSTS50079" => ProbeAttempt::Verified {
-                    mfa_code: Some(code),
-                },
-                "AADSTS50126" => ProbeAttempt::WrongPassword,
-                _ => ProbeAttempt::Inconclusive(InconclusiveReason::Aadsts(code)),
-            },
-            None => ProbeAttempt::Inconclusive(InconclusiveReason::HttpStatus(status.as_u16())),
-        }
+        let outcome = match code {
+            Some("AADSTS50076" | "AADSTS50079") => ProbeOutcome::Verified,
+            Some("AADSTS50126") => ProbeOutcome::WrongPassword,
+            _ => ProbeOutcome::Inconclusive,
+        };
+        (outcome, status, code.map(str::to_owned))
     }
 
-    /// Graph URL for reading only `lastPasswordChangeDateTime`.
-    fn last_password_change_url(&self, identity: &str) -> Result<Url, IntegrationError> {
-        let mut url = self.graph_user_url(identity, &[])?;
-        url.set_query(Some("$select=lastPasswordChangeDateTime"));
-        Ok(url)
-    }
-
-    /// Read `lastPasswordChangeDateTime` from `url`. Callers map the failure to their own
-    /// [`IntegrationError`], since the effect on the credential differs before and after the reset.
+    /// Read `lastPasswordChangeDateTime` for `identity`. Errors carry `Applied`, as `verify` needs;
+    /// `rotate` ignores them.
     async fn read_last_password_change(
         &self,
-        url: &Url,
+        identity: &str,
         bearer: &str,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, GraphReadFailure> {
+    ) -> Result<Option<DateTime<Utc>>, IntegrationError> {
+        let mut url = self.graph_user_url(identity, &[])?;
+        url.set_query(Some("$select=lastPasswordChangeDateTime"));
+
         let response = self
             .http
             .get(url.as_str())
             .bearer_auth(bearer)
             .send()
             .await
-            .map_err(GraphReadFailure::Send)?;
+            .map_err(|e| {
+                IntegrationError::new(
+                    Retry::Transient,
+                    TargetEffect::Applied,
+                    RotationFailureCode::TargetUnreachable,
+                    SafeDetail::from_kind("NetworkError"),
+                )
+                .with_source(e)
+            })?;
 
-        let status = response.status();
-        let status_u16 = status.as_u16();
-
-        if !status.is_success() {
+        let status_u16 = response.status().as_u16();
+        if !response.status().is_success() {
             let graph_code = read_graph_error_code(response).await;
-            return Err(GraphReadFailure::Status {
-                status: status_u16,
-                graph_code,
-            });
+            let retry = if status_u16 == 429 || status_u16 >= 500 {
+                Retry::Transient
+            } else {
+                Retry::Permanent
+            };
+            return Err(IntegrationError::new(
+                retry,
+                TargetEffect::Applied,
+                RotationFailureCode::TargetUnreachable,
+                SafeDetail::from_http_status_and_graph_code(status_u16, graph_code.as_deref()),
+            ));
         }
 
-        let user: UserResource =
-            response
-                .json()
-                .await
-                .map_err(|source| GraphReadFailure::Body {
-                    status: status_u16,
-                    source,
-                })?;
+        let user: UserResource = response.json().await.map_err(|e| {
+            IntegrationError::new(
+                Retry::Permanent,
+                TargetEffect::Applied,
+                RotationFailureCode::VerificationFailed,
+                SafeDetail::from_http_status_and_graph_code(status_u16, None),
+            )
+            .with_source(e)
+        })?;
         Ok(user.last_password_change_date_time)
     }
 }
 
-/// Why reading `lastPasswordChangeDateTime` failed.
-enum GraphReadFailure {
-    Send(reqwest::Error),
-    Status {
-        status: u16,
-        graph_code: Option<String>,
-    },
-    Body {
-        status: u16,
-        source: reqwest::Error,
-    },
-}
-
-/// A validated AADSTS error code, safe to log.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct AadstsCode(String);
-
-impl AadstsCode {
-    /// Accepts only `^AADSTS[0-9]{1,10}$`. The code comes from a response body, so anything else
-    /// counts as absent, to prevent log injection.
-    fn parse(raw: &str) -> Option<Self> {
-        let digits = raw.strip_prefix("AADSTS")?;
-        let valid = (1..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
-        valid.then(|| Self(raw.to_owned()))
-    }
-
-    fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// Why a single probe attempt could not decide, in a form that is safe to log.
+/// What the ROPC probe did, and exactly what it logs, so it holds no account identity, password,
+/// secret or token.
 #[derive(Debug, PartialEq, Eq)]
-enum InconclusiveReason {
-    /// Entra answered with an AADSTS code the connector doesn't act on.
-    Aadsts(AadstsCode),
-    /// An error status with no usable AADSTS code.
-    HttpStatus(u16),
-    /// The request failed to send or complete.
-    Network,
-    /// The response body could not be read or parsed.
-    UnparseableBody,
-    /// The configured login base is not a usable URL.
-    InvalidLoginBase,
+struct ProbeSummary {
+    outcome: ProbeOutcome,
+    attempts: u32,
+    status: Option<u16>,
+    aadsts: Option<String>,
 }
 
-impl std::fmt::Display for InconclusiveReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Aadsts(code) => write!(f, "{}", code.as_str()),
-            Self::HttpStatus(status) => write!(f, "HTTP {status} without an AADSTS code"),
-            Self::Network => f.write_str("network error"),
-            Self::UnparseableBody => f.write_str("unparseable response body"),
-            Self::InvalidLoginBase => f.write_str("invalid login base"),
-        }
-    }
-}
-
-/// Outcome of one ROPC attempt.
-#[derive(Debug, PartialEq, Eq)]
-enum ProbeAttempt {
-    /// Token issued, or an MFA prompt (`mfa_code`) that confirms the password.
-    Verified { mfa_code: Option<AadstsCode> },
+/// Outcome of the ROPC (Resource Owner Password Credentials) verify probe.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum ProbeOutcome {
+    /// Password accepted (or MFA required, confirming the password is correct).
+    Verified,
     /// Password rejected (`AADSTS50126`).
     WrongPassword,
-    /// Neither confirmed nor rejected.
-    Inconclusive(InconclusiveReason),
+    /// Neither confirmed nor rejected; fall back to the directory check.
+    Inconclusive,
+}
+
+/// The AADSTS code at the start of an `error_description`: its first `:`/whitespace-delimited
+/// token, if it matches `^AADSTS[0-9]{1,10}$`. The description comes from a response body, so
+/// anything else counts as absent, to prevent log injection.
+fn aadsts_code(error_description: &str) -> Option<&str> {
+    let token = error_description
+        .split(|c: char| c == ':' || c.is_whitespace())
+        .next()?;
+    let digits = token.strip_prefix("AADSTS")?;
+    let valid = (1..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
+    valid.then_some(token)
 }
 
 impl std::fmt::Debug for EntraIntegration {
@@ -516,7 +447,7 @@ struct TokenResponse {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UserResource {
-    last_password_change_date_time: Option<chrono::DateTime<chrono::Utc>>,
+    last_password_change_date_time: Option<DateTime<Utc>>,
 }
 
 /// Graph error envelope. `error.message` is never read, since it can echo user-supplied content.
@@ -593,93 +524,26 @@ fn is_safe_graph_error_code(code: &str) -> bool {
         && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Maps a failed baseline read in `rotate`. Nothing has been applied yet, so the effect is always
-/// `NotApplied`.
-fn baseline_read_error(failure: GraphReadFailure) -> IntegrationError {
-    match failure {
-        GraphReadFailure::Send(e) => network_error_before_send(e, TargetEffect::NotApplied),
-        GraphReadFailure::Status { status, graph_code } => {
-            let detail = SafeDetail::from_http_status_and_graph_code(status, graph_code.as_deref());
-            if status == 429 || status >= 500 {
-                IntegrationError::new(
-                    Retry::Transient,
-                    TargetEffect::NotApplied,
-                    RotationFailureCode::TargetUnreachable,
-                    detail,
-                )
-            } else {
-                IntegrationError::new(
-                    Retry::Permanent,
-                    TargetEffect::NotApplied,
-                    RotationFailureCode::TargetRejected,
-                    detail,
-                )
-            }
-        }
-        GraphReadFailure::Body { status, source } => IntegrationError::new(
-            Retry::Permanent,
-            TargetEffect::NotApplied,
-            RotationFailureCode::TargetRejected,
-            SafeDetail::from_http_status_and_graph_code(status, None),
-        )
-        .with_source(source),
-    }
-}
-
-/// Maps a failed directory read in `verify`. The rotation already applied, so the effect is
-/// always `Applied`.
-fn verify_read_error(failure: GraphReadFailure) -> IntegrationError {
-    match failure {
-        // Network error during verify: password was already changed.
-        GraphReadFailure::Send(e) => IntegrationError::new(
-            Retry::Transient,
-            TargetEffect::Applied,
-            RotationFailureCode::TargetUnreachable,
-            SafeDetail::from_kind("NetworkError"),
-        )
-        .with_source(e),
-        // HTTP failures end the poll loop; the executor retries Transient ones.
-        GraphReadFailure::Status { status, graph_code } => {
-            let retry = if status == 429 || status >= 500 {
-                Retry::Transient
-            } else {
-                Retry::Permanent
-            };
-            IntegrationError::new(
-                retry,
-                TargetEffect::Applied,
-                RotationFailureCode::TargetUnreachable,
-                SafeDetail::from_http_status_and_graph_code(status, graph_code.as_deref()),
-            )
-        }
-        GraphReadFailure::Body { status, source } => IntegrationError::new(
-            Retry::Permanent,
-            TargetEffect::Applied,
-            RotationFailureCode::VerificationFailed,
-            SafeDetail::from_http_status_and_graph_code(status, None),
-        )
-        .with_source(source),
-    }
-}
-
 #[async_trait]
 impl Integration for EntraIntegration {
-    /// Read `lastPasswordChangeDateTime` as the baseline for `verify`, then reset the password
-    /// with `PATCH /v1.0/users/{identity}` and a `passwordProfile` body. A failed baseline read
-    /// is `NotApplied`, since nothing has changed yet. For the reset, 429 is `NotApplied`, 5xx is
-    /// `Unknown`, and other rejections are permanent.
+    /// Read `lastPasswordChangeDateTime` as a best-effort baseline for `verify` (once per
+    /// context; a failed read is logged and ignored), then reset the password with
+    /// `PATCH /v1.0/users/{identity}` and a `passwordProfile` body. For the reset, 429 is
+    /// `NotApplied`, 5xx is `Unknown`, and other rejections are permanent.
     async fn rotate(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
         let creds = EntraCredentials::from_ctx(ctx)?;
         let bearer = self.graph_token(&creds).await?;
 
-        let baseline_url = self.last_password_change_url(&ctx.account_identity)?;
-        let baseline = self
-            .read_last_password_change(&baseline_url, &bearer)
-            .await
-            .map_err(baseline_read_error)?;
-        if let Some(baseline) = baseline {
-            // Keep the first value across executor retries of `rotate`: retries within an attempt
-            // set the same password, so any change after the first baseline is ours.
+        // Only the first call reads it: after an applied reset, a retry would read our own change.
+        if ctx.password_changed_before_rotate.get().is_none() {
+            let baseline = self
+                .read_last_password_change(&ctx.account_identity, &bearer)
+                .await
+                .unwrap_or_else(|e| {
+                    // `Display` carries only retry, effect, code and detail, never the identity.
+                    tracing::warn!(error = %e, "Entra baseline read failed; verify will use the clock allowance");
+                    None
+                });
             let _ = ctx.password_changed_before_rotate.set(baseline);
         }
 
@@ -745,8 +609,8 @@ impl Integration for EntraIntegration {
     /// `lastPasswordChangeDateTime`. The probe retries a wrong-password answer for the grace
     /// period, because Entra can reject a just-reset password for a few minutes, and an
     /// inconclusive answer falls through to the poll. The poll accepts a value strictly later
-    /// than the baseline read before the reset, or, with no baseline, one no older than the
-    /// rotation start minus a clock allowance. Errors carry `Applied`.
+    /// than the baseline read before the reset, or, if `rotate` couldn't read one, a value no
+    /// older than the rotation start minus a clock allowance. Errors carry `Applied`.
     async fn verify(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
         let creds = EntraCredentials::from_ctx(ctx)?;
         let bearer = self.graph_token(&creds).await.map_err(|mut e| {
@@ -756,13 +620,13 @@ impl Integration for EntraIntegration {
         })?;
 
         if self.verify_probe {
-            let probe_result = self
+            let summary = self
                 .ropc_probe(&creds, &ctx.account_identity, ctx.new_password.as_str())
                 .await;
 
-            match probe_result {
-                ProbeResult::Verified => return Ok(()),
-                ProbeResult::WrongPassword => {
+            match summary.outcome {
+                ProbeOutcome::Verified => return Ok(()),
+                ProbeOutcome::WrongPassword => {
                     return Err(IntegrationError::new(
                         Retry::Permanent,
                         TargetEffect::Applied,
@@ -770,25 +634,31 @@ impl Integration for EntraIntegration {
                         SafeDetail::from_kind("RopcWrongPassword"),
                     ));
                 }
-                ProbeResult::Inconclusive => {
+                ProbeOutcome::Inconclusive => {
                     // Fall through to the directory poll.
                 }
             }
         }
 
         // Directory poll: tolerates Graph eventual-consistency lag.
-        let url = self.last_password_change_url(&ctx.account_identity)?;
-
-        let deadline = tokio::time::Instant::now() + self.timings.max_wait;
+        let baseline = ctx.password_changed_before_rotate.get().copied().flatten();
+        let started = tokio::time::Instant::now();
+        let deadline = started + self.timings.max_wait;
+        let check = if baseline.is_some() {
+            "baseline"
+        } else {
+            "clock_allowance"
+        };
+        let mut polls: u32 = 0;
 
         loop {
             let changed_at = self
-                .read_last_password_change(&url, &bearer)
-                .await
-                .map_err(verify_read_error)?;
+                .read_last_password_change(&ctx.account_identity, &bearer)
+                .await?;
+            polls += 1;
 
-            let is_fresh = match (changed_at, ctx.password_changed_before_rotate.get()) {
-                (Some(changed_at), Some(baseline)) => changed_at > *baseline,
+            let is_fresh = match (changed_at, baseline) {
+                (Some(changed_at), Some(baseline)) => changed_at > baseline,
                 (Some(changed_at), None) => {
                     changed_at >= ctx.rotation_started_at - VERIFY_CLOCK_SLACK
                 }
@@ -796,11 +666,25 @@ impl Integration for EntraIntegration {
             };
 
             if is_fresh {
+                tracing::info!(
+                    outcome = "fresh",
+                    check,
+                    polls,
+                    elapsed_ms = started.elapsed().as_millis(),
+                    "Entra verify timestamp check finished"
+                );
                 return Ok(());
             }
 
             let now = tokio::time::Instant::now();
             if now >= deadline {
+                tracing::info!(
+                    outcome = "stale",
+                    check,
+                    polls,
+                    elapsed_ms = started.elapsed().as_millis(),
+                    "Entra verify timestamp check finished"
+                );
                 // Budget exhausted; a zero max_wait means a single check.
                 return Err(IntegrationError::new(
                     Retry::Permanent,
@@ -811,6 +695,13 @@ impl Integration for EntraIntegration {
             }
             let remaining = deadline - now;
             let sleep_for = self.timings.poll_interval.min(remaining);
+            tracing::debug!(
+                polls,
+                changed_at = ?changed_at,
+                baseline = ?baseline,
+                retry_in_ms = sleep_for.as_millis(),
+                "Entra lastPasswordChangeDateTime not updated yet; polling again"
+            );
             tokio::time::sleep(sleep_for).await;
         }
     }
@@ -859,17 +750,6 @@ impl Integration for EntraIntegration {
             ))
         }
     }
-}
-
-/// Result of the ROPC (Resource Owner Password Credentials) verify probe.
-#[derive(Debug, PartialEq, Eq)]
-enum ProbeResult {
-    /// Password accepted (or MFA required, confirming the password is correct).
-    Verified,
-    /// Password rejected (`AADSTS50126`).
-    WrongPassword,
-    /// Outcome inconclusive; fall back to the directory check.
-    Inconclusive,
 }
 
 /// The app-registration credentials every Graph call needs, borrowed from the resolved credentials.
@@ -971,8 +851,8 @@ mod tests {
             .await;
     }
 
-    /// Mount a persistent `GET` returning `lastPasswordChangeDateTime`, or none when `None`.
-    async fn mount_baseline(
+    /// Mount a persistent `GET` returning `lastPasswordChangeDateTime`, or null when `None`.
+    async fn mount_last_change(
         server: &MockServer,
         identity: &str,
         at: Option<chrono::DateTime<Utc>>,
@@ -1028,8 +908,6 @@ mod tests {
             .mount(&login)
             .await;
 
-        mount_baseline(&graph, "user@example.com", None).await;
-
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/user@example.com"))
             .respond_with(ResponseTemplate::new(204))
@@ -1049,8 +927,6 @@ mod tests {
         let tenant = "t1";
 
         mount_token_ok(&login, tenant, "bearer-tok").await;
-
-        mount_baseline(&graph, "user@example.com", None).await;
 
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/user@example.com"))
@@ -1074,8 +950,6 @@ mod tests {
 
         mount_token_ok(&login, tenant, "bearer-tok").await;
 
-        mount_baseline(&graph, "user@example.com", None).await;
-
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/user@example.com"))
             .respond_with(ResponseTemplate::new(200))
@@ -1095,8 +969,6 @@ mod tests {
         let tenant = "t1";
 
         mount_token_ok(&login, tenant, "tok").await;
-
-        mount_baseline(&graph, "missing-user", None).await;
 
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/missing-user"))
@@ -1126,8 +998,6 @@ mod tests {
 
         mount_token_ok(&login, tenant, "tok").await;
 
-        mount_baseline(&graph, "some-user", None).await;
-
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/some-user"))
             .respond_with(ResponseTemplate::new(403))
@@ -1150,8 +1020,6 @@ mod tests {
         let tenant = "t1";
 
         mount_token_ok(&login, tenant, "tok").await;
-
-        mount_baseline(&graph, "some-user", None).await;
 
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/some-user"))
@@ -1196,8 +1064,6 @@ mod tests {
         let tenant = "t1";
 
         mount_token_ok(&login, tenant, "tok").await;
-
-        mount_baseline(&graph, "some-user", None).await;
 
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/some-user"))
@@ -1531,8 +1397,6 @@ mod tests {
         mount_token_ok(&login, tenant, "tok").await;
 
         let sensitive_message = "super-secret-account-name-that-must-not-leak";
-        mount_baseline(&graph, "some-user", None).await;
-
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/some-user"))
             .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
@@ -1595,8 +1459,6 @@ mod tests {
         mount_token_ok(&login, tenant, "tok").await;
 
         let hostile_code = "Inject\r\nEvil: value\x00\x01".repeat(5); // >64 chars with control chars
-        mount_baseline(&graph, "some-user", None).await;
-
         Mock::given(method("PATCH"))
             .and(path("/v1.0/users/some-user"))
             .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
@@ -1781,8 +1643,7 @@ mod tests {
     fn probe_timings(grace_ms: u64) -> VerifyTimings {
         VerifyTimings {
             probe_grace: Duration::from_millis(grace_ms),
-            probe_initial_delay: Duration::from_millis(5),
-            probe_max_delay: Duration::from_millis(20),
+            probe_retry_interval: Duration::from_millis(5),
             ..VerifyTimings::ZERO
         }
     }
@@ -1815,38 +1676,8 @@ mod tests {
         integ.verify(&ctx).await.unwrap();
     }
 
-    #[derive(Clone, Default)]
-    struct CaptureWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for CaptureWriter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureWriter {
-        type Writer = CaptureWriter;
-
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
-
     #[tokio::test]
-    async fn inconclusive_probe_is_logged_without_secrets() {
-        let capture = CaptureWriter::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(capture.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::INFO)
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-
+    async fn inconclusive_probe_summary_has_status_and_aadsts_only() {
         let login = MockServer::start().await;
         let graph = MockServer::start().await;
         let tenant = "t1";
@@ -1861,42 +1692,41 @@ mod tests {
             None,
         )
         .await;
-        mount_token_ok(&login, tenant, "graph-tok-SENTINEL").await;
-        mount_baseline(&graph, "alice@contoso.example", Some(Utc::now())).await;
 
         let creds = make_creds(tenant, "cid", "the-client-secret");
-        let ctx = make_ctx(creds, "alice@contoso.example", "Sup3rSecretPw!");
         let integ = integration(&login, &graph, true);
-        integ.verify(&ctx).await.unwrap();
-
-        let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-        assert!(logged.contains("AADSTS7000218"), "log: {logged}");
-        assert!(logged.contains("inconclusive"), "log: {logged}");
-        for secret in [
-            "Sup3rSecretPw!",
-            "the-client-secret",
-            "alice@contoso.example",
-            "graph-tok-SENTINEL",
-            "client_assertion",
-        ] {
-            assert!(!logged.contains(secret), "{secret} leaked: {logged}");
-        }
+        let ctx = make_ctx(creds, "alice@contoso.example", "Sup3rSecretPw!");
+        let creds_ref = EntraCredentials::from_ctx(&ctx).unwrap();
+        let summary = integ
+            .ropc_probe(&creds_ref, "alice@contoso.example", "Sup3rSecretPw!")
+            .await;
+        assert_eq!(
+            summary,
+            ProbeSummary {
+                outcome: ProbeOutcome::Inconclusive,
+                attempts: 1,
+                status: Some(401),
+                aadsts: Some("AADSTS7000218".into()),
+            }
+        );
     }
 
     #[test]
     fn aadsts_code_sanitiser() {
-        assert!(AadstsCode::parse("AADSTS50126").is_some());
-        assert!(AadstsCode::parse("AADSTS1").is_some());
-        assert!(AadstsCode::parse("AADSTS1234567890").is_some());
-        assert!(AadstsCode::parse("AADSTS12345678901").is_none());
-        assert!(AadstsCode::parse("AADSTS").is_none());
-        assert!(AadstsCode::parse("").is_none());
-        assert!(AadstsCode::parse("aadsts50126").is_none());
-        assert!(AadstsCode::parse("AADSTS50126x").is_none());
-        assert!(AadstsCode::parse("AADSTS5012\n6").is_none());
-        assert!(AadstsCode::parse("AADSTS50126\r\nEvil: 1").is_none());
-        assert!(AadstsCode::parse("AADSTS-1").is_none());
-        assert!(AadstsCode::parse("AADSTS５０１２６").is_none());
+        assert_eq!(aadsts_code("AADSTS50126: bad"), Some("AADSTS50126"));
+        assert_eq!(aadsts_code("AADSTS1"), Some("AADSTS1"));
+        assert_eq!(aadsts_code("AADSTS1234567890"), Some("AADSTS1234567890"));
+        assert_eq!(aadsts_code("AADSTS12345678901"), None);
+        assert_eq!(aadsts_code("AADSTS"), None);
+        assert_eq!(aadsts_code(""), None);
+        assert_eq!(aadsts_code("aadsts50126"), None);
+        assert_eq!(aadsts_code("AADSTS50126x"), None);
+        assert_eq!(aadsts_code("AADSTS-1"), None);
+        assert_eq!(aadsts_code("AADSTS５０１２６"), None);
+        assert_eq!(aadsts_code("Evil\nAADSTS50126"), None);
+        // Only the first token counts, and it is cut at whitespace or a colon.
+        assert_eq!(aadsts_code("AADSTS5012\n6"), Some("AADSTS5012"));
+        assert_eq!(aadsts_code("AADSTS50126\r\nEvil: 1"), Some("AADSTS50126"));
     }
 
     // ----- PAM-723: retry wrong password within the grace period -----
@@ -1914,7 +1744,7 @@ mod tests {
 
         // Stale, so only the probe can make verify pass.
         let stale = Utc::now() - chrono::Duration::minutes(10);
-        mount_baseline(&graph, "user@example.com", Some(stale)).await;
+        mount_last_change(&graph, "user@example.com", Some(stale)).await;
 
         let creds = make_creds(tenant, "cid", "csecret");
         let ctx = make_ctx(creds, "user@example.com", "P@ss1");
@@ -1943,7 +1773,7 @@ mod tests {
         .await;
         mount_token_ok(&login, tenant, "graph-tok").await;
         // A fresh timestamp, which the persistent rejection overrides.
-        mount_baseline(
+        mount_last_change(
             &graph,
             "user@example.com",
             Some(Utc::now() + chrono::Duration::seconds(1)),
@@ -2011,7 +1841,7 @@ mod tests {
         mount_token_ok(&login, tenant, "graph-tok").await;
 
         let now = Utc::now();
-        mount_baseline(
+        mount_last_change(
             &graph,
             "user@example.com",
             Some(now + chrono::Duration::seconds(1)),
@@ -2067,7 +1897,10 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(ctx.password_changed_before_rotate.get(), Some(&before));
+        assert_eq!(
+            ctx.password_changed_before_rotate.get(),
+            Some(&Some(before))
+        );
         let methods: Vec<String> = graph
             .received_requests()
             .await
@@ -2079,68 +1912,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rotate_baseline_403_is_rejected_and_sends_no_patch() {
-        let login = MockServer::start().await;
-        let graph = MockServer::start().await;
-        let tenant = "t1";
+    async fn rotate_ignores_failed_baseline_read() {
+        for status in [403, 503] {
+            let login = MockServer::start().await;
+            let graph = MockServer::start().await;
+            let tenant = "t1";
 
-        mount_token_ok(&login, tenant, "tok").await;
-        Mock::given(method("GET"))
-            .and(path("/v1.0/users/user@example.com"))
-            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
-                "error": { "code": "Authorization_RequestDenied", "message": "nope" }
-            })))
-            .mount(&graph)
-            .await;
-        Mock::given(method("PATCH"))
-            .respond_with(ResponseTemplate::new(204))
-            .expect(0)
-            .mount(&graph)
-            .await;
+            mount_token_ok(&login, tenant, "tok").await;
+            Mock::given(method("GET"))
+                .and(path("/v1.0/users/user@example.com"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&graph)
+                .await;
+            Mock::given(method("PATCH"))
+                .respond_with(ResponseTemplate::new(204))
+                .expect(1)
+                .mount(&graph)
+                .await;
 
-        let creds = make_creds(tenant, "cid", "csecret");
-        let ctx = make_ctx(creds, "user@example.com", "P@ss1");
-        let err = integration(&login, &graph, false)
-            .rotate(&ctx)
-            .await
-            .unwrap_err();
-        assert_eq!(err.retry, Retry::Permanent);
-        assert_eq!(err.effect, TargetEffect::NotApplied);
-        assert_eq!(err.code, RotationFailureCode::TargetRejected);
-        assert!(err.detail.as_str().contains("Authorization_RequestDenied"));
+            let creds = make_creds(tenant, "cid", "csecret");
+            let ctx = make_ctx(creds, "user@example.com", "P@ss1");
+            integration(&login, &graph, false)
+                .rotate(&ctx)
+                .await
+                .unwrap();
+            assert_eq!(
+                ctx.password_changed_before_rotate.get(),
+                Some(&None),
+                "status {status}"
+            );
+        }
     }
 
     #[tokio::test]
-    async fn rotate_baseline_503_is_transient_not_applied() {
-        let login = MockServer::start().await;
-        let graph = MockServer::start().await;
-        let tenant = "t1";
-
-        mount_token_ok(&login, tenant, "tok").await;
-        Mock::given(method("GET"))
-            .and(path("/v1.0/users/user@example.com"))
-            .respond_with(ResponseTemplate::new(503))
-            .mount(&graph)
-            .await;
-        Mock::given(method("PATCH"))
-            .respond_with(ResponseTemplate::new(204))
-            .expect(0)
-            .mount(&graph)
-            .await;
-
-        let creds = make_creds(tenant, "cid", "csecret");
-        let ctx = make_ctx(creds, "user@example.com", "P@ss1");
-        let err = integration(&login, &graph, false)
-            .rotate(&ctx)
-            .await
-            .unwrap_err();
-        assert_eq!(err.retry, Retry::Transient);
-        assert_eq!(err.effect, TargetEffect::NotApplied);
-        assert_eq!(err.code, RotationFailureCode::TargetUnreachable);
-    }
-
-    #[tokio::test]
-    async fn rotate_null_baseline_stores_nothing_and_verify_uses_slack() {
+    async fn rotate_null_baseline_stores_none_and_verify_uses_slack() {
         let login = MockServer::start().await;
         let graph = MockServer::start().await;
         let tenant = "t1";
@@ -2154,7 +1959,7 @@ mod tests {
             .up_to_n_times(1)
             .mount(&graph)
             .await;
-        mount_baseline(
+        mount_last_change(
             &graph,
             "user@example.com",
             Some(now - chrono::Duration::seconds(120)),
@@ -2169,8 +1974,75 @@ mod tests {
         let ctx = make_ctx_started_at(creds, "user@example.com", "P@ss1", now);
         let integ = integration(&login, &graph, false);
         integ.rotate(&ctx).await.unwrap();
-        assert!(ctx.password_changed_before_rotate.get().is_none());
+        assert_eq!(ctx.password_changed_before_rotate.get(), Some(&None));
         integ.verify(&ctx).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn retried_rotate_does_not_read_baseline_again() {
+        let first = fixed_time("2026-01-01T00:00:00Z");
+        // A null first read must be kept too, not replaced by a later (our own) change.
+        for first_read in [Some(first), None] {
+            let login = MockServer::start().await;
+            let graph = MockServer::start().await;
+            let tenant = "t1";
+
+            mount_token_ok(&login, tenant, "tok").await;
+            Mock::given(method("GET"))
+                .and(path("/v1.0/users/user@example.com"))
+                .respond_with(last_change_response(first_read))
+                .expect(1)
+                .mount(&graph)
+                .await;
+            Mock::given(method("PATCH"))
+                .respond_with(ResponseTemplate::new(204))
+                .mount(&graph)
+                .await;
+
+            let creds = make_creds(tenant, "cid", "csecret");
+            let ctx = make_ctx(creds, "user@example.com", "P@ss1");
+            let integ = integration(&login, &graph, false);
+            integ.rotate(&ctx).await.unwrap();
+            integ.rotate(&ctx).await.unwrap();
+            assert_eq!(ctx.password_changed_before_rotate.get(), Some(&first_read));
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_after_patch_5xx_reports_the_patch_error_not_the_baseline() {
+        let login = MockServer::start().await;
+        let graph = MockServer::start().await;
+        let tenant = "t1";
+
+        mount_token_ok(&login, tenant, "tok").await;
+        // The retry doesn't re-read the baseline, so the PATCH's Unknown error is what's reported.
+        Mock::given(method("GET"))
+            .and(path("/v1.0/users/user@example.com"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&graph)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(2)
+            .mount(&graph)
+            .await;
+
+        let creds = make_creds(tenant, "cid", "csecret");
+        let ctx = make_ctx(creds, "user@example.com", "P@ss1");
+        let integ = integration(&login, &graph, false);
+        for _ in 0..2 {
+            let err = integ.rotate(&ctx).await.unwrap_err();
+            assert_eq!(err.retry, Retry::Transient);
+            assert_eq!(err.effect, TargetEffect::Unknown);
+        }
+        let gets = graph
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.method == wiremock::http::Method::GET)
+            .count();
+        assert_eq!(gets, 1);
     }
 
     #[tokio::test]
@@ -2183,11 +2055,13 @@ mod tests {
         let previous = now - chrono::Duration::seconds(60);
 
         mount_token_ok(&login, tenant, "tok").await;
-        mount_baseline(&graph, "user@example.com", Some(previous)).await;
+        mount_last_change(&graph, "user@example.com", Some(previous)).await;
 
         let creds = make_creds(tenant, "cid", "csecret");
         let ctx = make_ctx_started_at(creds, "user@example.com", "P@ss1", now);
-        ctx.password_changed_before_rotate.set(previous).unwrap();
+        ctx.password_changed_before_rotate
+            .set(Some(previous))
+            .unwrap();
         let err = integration(&login, &graph, false)
             .verify(&ctx)
             .await
@@ -2212,7 +2086,7 @@ mod tests {
             .up_to_n_times(1)
             .mount(&graph)
             .await;
-        mount_baseline(
+        mount_last_change(
             &graph,
             "user@example.com",
             Some(baseline + chrono::Duration::seconds(1)),
@@ -2221,7 +2095,9 @@ mod tests {
 
         let creds = make_creds(tenant, "cid", "csecret");
         let ctx = make_ctx(creds, "user@example.com", "P@ss1");
-        ctx.password_changed_before_rotate.set(baseline).unwrap();
+        ctx.password_changed_before_rotate
+            .set(Some(baseline))
+            .unwrap();
         let integ = EntraIntegration::new_with_bases_and_timings(
             false,
             login.uri(),
@@ -2233,34 +2109,5 @@ mod tests {
             },
         );
         integ.verify(&ctx).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn retried_rotate_keeps_first_baseline() {
-        let login = MockServer::start().await;
-        let graph = MockServer::start().await;
-        let tenant = "t1";
-        let first = fixed_time("2026-01-01T00:00:00Z");
-        let second = fixed_time("2026-01-01T00:05:00Z");
-
-        mount_token_ok(&login, tenant, "tok").await;
-        Mock::given(method("GET"))
-            .and(path("/v1.0/users/user@example.com"))
-            .respond_with(last_change_response(Some(first)))
-            .up_to_n_times(1)
-            .mount(&graph)
-            .await;
-        mount_baseline(&graph, "user@example.com", Some(second)).await;
-        Mock::given(method("PATCH"))
-            .respond_with(ResponseTemplate::new(204))
-            .mount(&graph)
-            .await;
-
-        let creds = make_creds(tenant, "cid", "csecret");
-        let ctx = make_ctx(creds, "user@example.com", "P@ss1");
-        let integ = integration(&login, &graph, false);
-        integ.rotate(&ctx).await.unwrap();
-        integ.rotate(&ctx).await.unwrap();
-        assert_eq!(ctx.password_changed_before_rotate.get(), Some(&first));
     }
 }
