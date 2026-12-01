@@ -7,7 +7,7 @@
 #   curl -fsSL https://bwac.bitwarden.com/install | sh -s -- https://bitwarden.example.com --name acme
 #
 # It downloads the bundle for this host, checks it against the release checksums, unpacks it
-# into a temporary folder and runs the bundled install-access-connector.sh with sudo. Arguments
+# into a temporary folder and runs the bundled bwac/install.sh with sudo. Arguments
 # after "--" go to that installer; run it with --help to see them. Running it again upgrades the
 # connector.
 #
@@ -25,7 +25,7 @@ set -eu
 DEFAULT_BWAC_VERSION="0.1.0"
 BWAC_VERSION="${BWAC_VERSION:-$DEFAULT_BWAC_VERSION}"
 RELEASE_URL="https://github.com/bitwarden/access-connector/releases/download/v${BWAC_VERSION}"
-INSTALLER="install-access-connector.sh"
+INSTALLER="bwac/install.sh"
 
 error() {
   echo "Error: $1" >&2
@@ -49,19 +49,19 @@ check_required() {
 
 platform_detect() {
   case "$(uname -s)" in
-  Linux) PLATFORM="unknown-linux-gnu" ;;
-  Darwin) PLATFORM="apple-darwin" ;;
+  Linux) PLATFORM="linux" ;;
+  Darwin) PLATFORM="macos" ;;
   *) error "Unsupported platform: $(uname -s). On Windows, use install.ps1." ;;
   esac
 }
 
 arch_detect() {
   case "$(uname -m)" in
-  x86_64 | amd64) ARCH="x86_64" ;;
-  aarch64 | arm64) ARCH="aarch64" ;;
+  x86_64 | amd64) ARCH="x64" ;;
+  aarch64 | arm64) ARCH="arm64" ;;
   *) error "Unsupported architecture: $(uname -m)" ;;
   esac
-  if [ "$PLATFORM" = "apple-darwin" ] && [ "$ARCH" != "aarch64" ]; then
+  if [ "$PLATFORM" = "macos" ] && [ "$ARCH" != "arm64" ]; then
     error "On macOS, the Access Connector is only released for Apple silicon."
   fi
 }
@@ -113,8 +113,8 @@ main() {
   platform_detect
   arch_detect
 
-  archive="bwac-${ARCH}-${PLATFORM}-${BWAC_VERSION}.tar.gz"
-  checksums="bwac-sha256-checksums-${BWAC_VERSION}.txt"
+  archive="bwac-${PLATFORM}-${ARCH}.tar.gz"
+  checksums="bwac-sha256-checksums.txt"
 
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' EXIT
