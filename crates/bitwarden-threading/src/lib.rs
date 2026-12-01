@@ -29,7 +29,7 @@ pub fn spawn(future: impl std::future::Future<Output = ()> + 'static) {
 
 /// A boxed future with the same `Send` bound as [`spawn`]: `Send` natively, and not `Send` in
 /// WebAssembly.
-pub type BoxFuture<'a, T> = Pin<Box<dyn MaybeSendFuture<Output = T> + 'a>>;
+pub type BoxMaybeSendFuture<'a, T> = Pin<Box<dyn MaybeSendFuture<Output = T> + 'a>>;
 
 /// The same `Send` bound as [`spawn`]: `Send` natively, and nothing in WebAssembly.
 #[cfg(not(target_arch = "wasm32"))]

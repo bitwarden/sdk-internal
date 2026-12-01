@@ -1,7 +1,7 @@
 //! Runs a list of encrypted migrations of different types.
 
 use bitwarden_sensitive_value::MasterPassword;
-use bitwarden_threading::BoxFuture;
+use bitwarden_threading::BoxMaybeSendFuture;
 use tracing::{Instrument, info, info_span};
 
 use crate::migration::{EncryptedMigration, MigrationNeed};
@@ -11,9 +11,10 @@ use crate::migration::{EncryptedMigration, MigrationNeed};
 pub(crate) trait DynEncryptedMigration: Send + Sync {
     fn name(&self) -> &'static str;
 
-    fn needs_migration(&self) -> BoxFuture<'_, MigrationNeed>;
+    fn needs_migration(&self) -> BoxMaybeSendFuture<'_, MigrationNeed>;
 
-    fn run<'a>(&'a self, master_password: Option<&'a MasterPassword>) -> BoxFuture<'a, ()>;
+    fn run<'a>(&'a self, master_password: Option<&'a MasterPassword>)
+    -> BoxMaybeSendFuture<'a, ()>;
 }
 
 impl<M: EncryptedMigration> DynEncryptedMigration for M {
@@ -21,11 +22,14 @@ impl<M: EncryptedMigration> DynEncryptedMigration for M {
         M::NAME
     }
 
-    fn needs_migration(&self) -> BoxFuture<'_, MigrationNeed> {
+    fn needs_migration(&self) -> BoxMaybeSendFuture<'_, MigrationNeed> {
         Box::pin(EncryptedMigration::needs_migration(self))
     }
 
-    fn run<'a>(&'a self, master_password: Option<&'a MasterPassword>) -> BoxFuture<'a, ()> {
+    fn run<'a>(
+        &'a self,
+        master_password: Option<&'a MasterPassword>,
+    ) -> BoxMaybeSendFuture<'a, ()> {
         Box::pin(EncryptedMigration::run(self, master_password))
     }
 }
