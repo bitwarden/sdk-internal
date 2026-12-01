@@ -221,6 +221,8 @@ impl ClientBuilder {
                 state_bridge: StateBridge::new(),
                 #[cfg(feature = "internal")]
                 crypto_settings: CryptoSettings::new(),
+                #[cfg(feature = "internal")]
+                unlock_mutex: tokio::sync::Mutex::new(()),
                 state_registry: Arc::new(state_registry),
                 managed_profile,
             }),

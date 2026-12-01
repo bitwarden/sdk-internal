@@ -1803,11 +1803,13 @@ dependencies = [
 name = "bitwarden-unlock"
 version = "4.0.0"
 dependencies = [
+ "async-trait",
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-error",
  "bitwarden-ffi",
  "bitwarden-state",
+ "bitwarden-test",
  "serde",
  "thiserror",
  "tokio",

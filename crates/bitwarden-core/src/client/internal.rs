@@ -136,6 +136,11 @@ pub struct InternalClient {
     #[cfg(feature = "internal")]
     pub(crate) crypto_settings: CryptoSettings,
 
+    /// Serializes lock and unlock transitions on this client, see
+    /// [`InternalClient::unlock_mutex`].
+    #[cfg(feature = "internal")]
+    pub(crate) unlock_mutex: tokio::sync::Mutex<()>,
+
     /// Administrator-forced settings acquired from the operating system's device-management
     /// channel. The host application owns this cell and pushes profiles into it. The SDK only
     /// reads. Shared with the host, so updates are observed without rebuilding the client.
@@ -233,6 +238,21 @@ impl InternalClient {
     #[allow(missing_docs)]
     pub fn get_key_store(&self) -> &KeyStore<KeySlotIds> {
         &self.key_store
+    }
+
+    /// Mutex that serializes lock and unlock transitions on this client.
+    ///
+    /// Unlocking writes the user key to the key store and then awaits further work (on WASM, a
+    /// copy of the user key into the state bridge). Locking clears the key store and then awaits
+    /// clearing that copy. A caller holds this mutex for the whole transition, so a concurrent
+    /// lock and unlock cannot interleave and leave the key store and client-held state
+    /// disagreeing. Callers acquire it in call order and run one at a time.
+    ///
+    /// Sub-clients are rebuilt from the [`Client`](crate::Client) on every call, so the mutex lives
+    /// here to be shared by all of them.
+    #[cfg(feature = "internal")]
+    pub fn unlock_mutex(&self) -> &tokio::sync::Mutex<()> {
+        &self.unlock_mutex
     }
 
     /// Returns the security version of the user.
