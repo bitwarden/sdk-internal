@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_post_user_password_registration_sends_normalized_salt() {
+    async fn test_post_user_password_registration_sends_salt_derived_from_email() {
         let registration_client = RegistrationClient::new(Client::new(None));
 
         let identity_client = IdentityApiClient::new_mocked(|mock| {

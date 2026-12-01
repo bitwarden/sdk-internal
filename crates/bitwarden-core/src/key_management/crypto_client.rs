@@ -226,8 +226,8 @@ impl CryptoClient {
 
     /// Creates a new V2 account cryptographic state for SSO JIT master password registration.
     /// This generates fresh cryptographic keys (private key, signing key, signed public key,
-    /// and security state) wrapped with a new user key. `email` is the email of the account
-    /// being registered; the returned master password data contains the salt to store.
+    /// and security state) wrapped with a new user key. The master password salt is derived from
+    /// `email`, and the returned master password data contains that salt.
     pub fn make_user_jit_master_password_registration(
         &self,
         master_password: String,
@@ -244,8 +244,8 @@ impl CryptoClient {
 
     /// Creates new V2 account cryptographic state for password-based registration
     /// This generates fresh cryptographic keys (private key, signing key, signed public key,
-    /// security state) wrapped with a new user key. `email` is the email of the account being
-    /// registered; the returned master password data contains the salt to store.
+    /// security state) wrapped with a new user key. The master password salt is derived from
+    /// `email`, and the returned master password data contains that salt.
     pub fn make_user_password_registration(
         &self,
         master_password: String,

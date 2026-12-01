@@ -11,7 +11,7 @@ use bitwarden_core::{
     },
     require,
 };
-use bitwarden_crypto::{CryptoError, Kdf, UnsignedSharedKey};
+use bitwarden_crypto::{CryptoError, Kdf, UnsignedSharedKey, derive_salt_from_email};
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
 
@@ -76,7 +76,7 @@ impl EmergencyAccessClient {
     /// Sets a new master password on the grantor's account of an approved takeover emergency
     /// access.
     ///
-    /// `grantor_email` is used as salt when the server doesn't return one.
+    /// The salt is derived from `grantor_email` when the server doesn't return one.
     ///
     /// Called by the grantee.
     pub async fn takeover(
@@ -97,7 +97,7 @@ impl EmergencyAccessClient {
         // TODO: PM-32059 - drop the fallback once the salt is decoupled from the email.
         let salt = data
             .salt
-            .unwrap_or_else(|| grantor_email.trim().to_lowercase());
+            .unwrap_or_else(|| derive_salt_from_email(&grantor_email));
 
         // The key store context must not be held across the await below, so it is scoped here.
         // TODO: Move this crypto into a dedicated bitwarden-emergency-access-crypto crate.

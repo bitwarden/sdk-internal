@@ -577,7 +577,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_post_keys_for_jit_password_registration_sends_normalized_salt() {
+    async fn test_post_keys_for_jit_password_registration_sends_salt_derived_from_email() {
         let registration_client = RegistrationClient::new(Client::new(None));
 
         let api_client = ApiClient::new_mocked(|mock| {
