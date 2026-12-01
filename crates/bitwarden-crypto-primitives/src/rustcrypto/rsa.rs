@@ -1,5 +1,5 @@
 use rsa::{
-    BoxedUint, Oaep, RsaPrivateKey, RsaPublicKey,
+    BoxedUint, Oaep,
     pkcs1::DecodeRsaPrivateKey,
     pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey},
     traits::{PrivateKeyParts, PublicKeyParts},
@@ -16,13 +16,13 @@ use crate::{
 const TWO_PRIMES: usize = 2;
 
 #[derive(Clone)]
-pub(crate) struct PrivateKey(RsaPrivateKey);
+pub(crate) struct PrivateKey(rsa::PrivateKey);
 
 // The wrapped key wipes itself on drop.
 impl zeroize::ZeroizeOnDrop for PrivateKey {}
 const _: fn() = || {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-    assert_zeroize_on_drop::<RsaPrivateKey>();
+    assert_zeroize_on_drop::<rsa::PrivateKey>();
 };
 
 impl PrivateKey {
@@ -30,23 +30,23 @@ impl PrivateKey {
         let bits = match size {
             KeySize::Rsa2048 => 2048,
         };
-        Self(RsaPrivateKey::new(&mut SystemRng, bits).expect("RSA key generation does not fail"))
+        Self(rsa::PrivateKey::new(&mut SystemRng, bits).expect("RSA key generation does not fail"))
     }
 
     pub(crate) fn from_pkcs8_der(der: &[u8]) -> Result<Self, Error> {
-        RsaPrivateKey::from_pkcs8_der(der)
+        rsa::PrivateKey::from_pkcs8_der(der)
             .map(Self)
             .map_err(|_| Error::InvalidKey)
     }
 
     pub(crate) fn from_pkcs8_pem(pem: &str) -> Result<Self, Error> {
-        RsaPrivateKey::from_pkcs8_pem(pem)
+        rsa::PrivateKey::from_pkcs8_pem(pem)
             .map(Self)
             .map_err(|_| Error::InvalidKey)
     }
 
     pub(crate) fn from_pkcs1_der(der: &[u8]) -> Result<Self, Error> {
-        RsaPrivateKey::from_pkcs1_der(der)
+        rsa::PrivateKey::from_pkcs1_der(der)
             .map(Self)
             .map_err(|_| Error::InvalidKey)
     }
@@ -64,7 +64,7 @@ impl PrivateKey {
         }
 
         let uint = |b: &[u8]| BoxedUint::from_be_slice_vartime(b);
-        RsaPrivateKey::from_components(
+        rsa::PrivateKey::from_components(
             uint(n),
             uint(e),
             uint(d),
@@ -115,11 +115,11 @@ impl PrivateKey {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct PublicKey(RsaPublicKey);
+pub(crate) struct PublicKey(rsa::PublicKey);
 
 impl PublicKey {
     pub(crate) fn from_spki_der(der: &[u8]) -> Result<Self, Error> {
-        RsaPublicKey::from_public_key_der(der)
+        rsa::PublicKey::from_public_key_der(der)
             .map(Self)
             .map_err(|_| Error::InvalidKey)
     }
