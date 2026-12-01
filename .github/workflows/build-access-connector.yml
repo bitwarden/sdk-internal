@@ -45,19 +45,23 @@ jobs:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             binary: bwac
-            installer: install-access-connector.sh
+            installer: install.sh
+            archive: bwac-linux-x64.tar.gz
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             binary: bwac
-            installer: install-access-connector.sh
+            installer: install.sh
+            archive: bwac-linux-arm64.tar.gz
           - os: macos-26
             target: aarch64-apple-darwin
             binary: bwac
-            installer: install-access-connector.sh
+            installer: install.sh
+            archive: bwac-macos-arm64.tar.gz
           - os: windows-2022
             target: x86_64-pc-windows-msvc
             binary: bwac.exe
-            installer: Install-AccessConnector.ps1
+            installer: install.ps1
+            archive: bwac-windows-x64.zip
             rustflags: "-C target-feature=+crt-static"
 
     steps:
@@ -122,7 +126,7 @@ jobs:
 
       - name: Check the shell install script
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: shellcheck bitwarden_license/bitwarden-access-connector/installers/install-access-connector.sh
+        run: shellcheck bitwarden_license/bitwarden-access-connector/installers/install.sh
 
       - name: Check the PowerShell scripts parse
         if: startsWith(matrix.os, 'windows')
@@ -131,7 +135,7 @@ jobs:
           $failed = $false
           foreach ($path in @(
               "bitwarden_license\bitwarden-access-connector\bundle\templates\bwac-launcher.ps1",
-              "bitwarden_license\bitwarden-access-connector\installers\Install-AccessConnector.ps1")) {
+              "bitwarden_license\bitwarden-access-connector\installers\install.ps1")) {
               $errors = $null
               $tokens = $null
               [void] [System.Management.Automation.Language.Parser]::ParseFile(
@@ -226,6 +230,33 @@ jobs:
         with:
           name: bwac-${{ matrix.target }}
           path: package/
+          if-no-files-found: error
+
+      - name: Package release archive
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          mkdir archive
+          cp -R package archive/bwac
+          case "$ARCHIVE" in
+            *.zip)
+              (cd archive && 7z a -tzip "../${ARCHIVE}" bwac)
+              ;;
+            *.tar.gz)
+              chmod 0755 archive/bwac/bwac archive/bwac/install.sh
+              if [[ "$RUNNER_OS" == "macOS" ]]; then
+                tar -czf "$ARCHIVE" -C archive --uid 0 --gid 0 --numeric-owner bwac
+              else
+                tar -czf "$ARCHIVE" -C archive --owner=0 --group=0 --numeric-owner bwac
+              fi
+              ;;
+          esac
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
           if-no-files-found: error
 
   ci-pass:
