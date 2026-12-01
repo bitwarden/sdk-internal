@@ -36,7 +36,7 @@ check_required() {
 
 platform_detect() {
   case "$(uname -s)" in
-  Linux) PLATFORM="unknown-linux-gnu" ;;
+  Linux) PLATFORM="linux" ;;
   Darwin) error "The Access Connector isn't released for macOS yet." ;;
   *) error "Unsupported platform: $(uname -s). On Windows, use download.ps1." ;;
   esac
@@ -44,8 +44,8 @@ platform_detect() {
 
 arch_detect() {
   case "$(uname -m)" in
-  x86_64 | amd64) ARCH="x86_64" ;;
-  aarch64 | arm64) ARCH="aarch64" ;;
+  x86_64 | amd64) ARCH="x64" ;;
+  aarch64 | arm64) ARCH="arm64" ;;
   *) error "Unsupported architecture: $(uname -m)" ;;
   esac
 }
@@ -77,8 +77,8 @@ main() {
     error "$BWAC_DIR already exists and isn't empty. Remove it or set BWAC_DIR to another folder."
   fi
 
-  archive="bwac-${ARCH}-${PLATFORM}-${BWAC_VERSION}.tar.gz"
-  checksums="bwac-sha256-checksums-${BWAC_VERSION}.txt"
+  archive="bwac-${PLATFORM}-${ARCH}.tar.gz"
+  checksums="bwac-sha256-checksums.txt"
 
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' EXIT
@@ -94,7 +94,8 @@ main() {
   echo "Checksum OK."
 
   mkdir -p "$BWAC_DIR"
-  tar -xzf "${tmp_dir}/${archive}" -C "$BWAC_DIR"
+  # The archive holds everything in a top-level bwac/ folder.
+  tar -xzf "${tmp_dir}/${archive}" -C "$BWAC_DIR" --strip-components=1
 
   echo
   echo "Bitwarden Access Connector ${BWAC_VERSION} is in ${BWAC_DIR}"
