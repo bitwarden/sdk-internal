@@ -20,8 +20,8 @@ use crate::{
 /// Gives the data of the unlock or the sync time to reach state before the run.
 const TRIGGER_DELAY: Duration = Duration::from_secs(5);
 
-/// Global to the process, not per [`Client`], because the TypeScript clients replace the SDK client
-/// each time the account's keys change in their state.
+/// Global to the process, not per [`Client`], so that a user's runs do not overlap when the host
+/// has more than one client for the user, for example after it replaces the client.
 static SCHEDULER: LazyLock<Arc<Scheduler>> =
     LazyLock::new(|| Arc::new(Scheduler::new(migrations::all)));
 

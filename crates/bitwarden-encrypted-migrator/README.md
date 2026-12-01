@@ -33,5 +33,5 @@ Only one run of a user is in progress at a time. An unlock or a sync during a ru
 run when the run ends, because a sync can bring data that the run did not see. A failed migration
 runs again after the next unlock or sync.
 
-All SDK clients of a user share one schedule, because the TypeScript clients replace the SDK client
-each time the keys of the account change in their state.
+All SDK clients of a user share one schedule, so that the user's runs do not overlap when the host
+has more than one client for the user, for example after it replaces the client.

@@ -9,7 +9,7 @@ use bitwarden_threading::cancellation_token::CancellationToken;
 enum RunState {
     Scheduled(CancellationToken),
     /// `follow_up` is the client of the last trigger during the run. The trigger can come from
-    /// another client than the run, because the TypeScript clients replace the SDK client.
+    /// another client than the run, for example after the host replaces the client.
     InProgress {
         follow_up: Option<Weak<InternalClient>>,
     },
