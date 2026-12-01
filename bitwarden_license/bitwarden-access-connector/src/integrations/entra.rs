@@ -13,7 +13,7 @@ use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use url::Url;
 
-use super::{Integration, IntegrationError, RotateContext, TargetEffect};
+use super::{Integration, IntegrationError, PasswordChangeBaseline, RotateContext, TargetEffect};
 use crate::error::{Retry, SafeDetail};
 
 const DEFAULT_LOGIN_BASE: &str = "https://login.microsoftonline.com";
@@ -27,19 +27,6 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// Clock-slack tolerance for the `lastPasswordChangeDateTime` freshness check. It applies only
 /// when there is no baseline from before the reset (the property was null or absent then).
 const VERIFY_CLOCK_SLACK: chrono::Duration = chrono::Duration::seconds(300);
-
-/// How long `verify` polls Graph for a fresh `lastPasswordChangeDateTime`.
-const VERIFY_MAX_WAIT: Duration = Duration::from_secs(60);
-
-/// How often `verify` polls Graph for `lastPasswordChangeDateTime`.
-const VERIFY_POLL_INTERVAL: Duration = Duration::from_secs(5);
-
-/// How long the ROPC probe keeps retrying `AADSTS50126`, measured from the first attempt. Entra can
-/// reject a just-reset password for a few minutes (one success was seen after about 2m51s).
-const VERIFY_PROBE_GRACE: Duration = Duration::from_secs(300);
-
-/// Wait between probe retries, so at most six sign-ins fit in `VERIFY_PROBE_GRACE`.
-const VERIFY_PROBE_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// All timings that shape `verify`.
 #[derive(Debug, Clone, Copy)]
@@ -56,11 +43,14 @@ struct VerifyTimings {
 }
 
 impl VerifyTimings {
+    /// Entra can reject a just-reset password for a few minutes (the slowest success seen took
+    /// about 2m51s), so the probe grace is five minutes. With a 60 second retry interval, at most
+    /// six sign-ins fit in it.
     const PRODUCTION: Self = Self {
-        max_wait: VERIFY_MAX_WAIT,
-        poll_interval: VERIFY_POLL_INTERVAL,
-        probe_grace: VERIFY_PROBE_GRACE,
-        probe_retry_interval: VERIFY_PROBE_RETRY_INTERVAL,
+        max_wait: Duration::from_secs(60),
+        poll_interval: Duration::from_secs(5),
+        probe_grace: Duration::from_secs(300),
+        probe_retry_interval: Duration::from_secs(60),
     };
 
     /// A single probe attempt and a single poll.
@@ -253,14 +243,15 @@ impl EntraIntegration {
     ) -> ProbeSummary {
         let started = tokio::time::Instant::now();
         let mut attempts: u32 = 0;
-        let (outcome, status, aadsts) = loop {
+        let last_attempt = loop {
             attempts += 1;
-            let (outcome, status, aadsts) = self
+            let attempt = self
                 .ropc_attempt(creds, account_identity, new_password)
                 .await;
             let elapsed = started.elapsed();
-            if outcome != ProbeOutcome::WrongPassword || elapsed >= self.timings.probe_grace {
-                break (outcome, status, aadsts);
+            if attempt.outcome != ProbeOutcome::WrongPassword || elapsed >= self.timings.probe_grace
+            {
+                break attempt;
             }
             // The last sleep is clamped so the final attempt lands on the grace deadline.
             let sleep_for = self
@@ -275,33 +266,31 @@ impl EntraIntegration {
             tokio::time::sleep(sleep_for).await;
         };
         let summary = ProbeSummary {
-            outcome,
             attempts,
-            status,
-            aadsts,
+            last_attempt,
         };
         tracing::info!(
-            outcome = ?summary.outcome,
+            outcome = ?summary.last_attempt.outcome,
             attempts = summary.attempts,
             elapsed_ms = started.elapsed().as_millis(),
-            status = summary.status,
-            aadsts = summary.aadsts.as_deref(),
+            status = summary.last_attempt.status,
+            aadsts = summary.last_attempt.aadsts.as_ref().map(AadstsCode::as_str),
             "Entra verify probe finished"
         );
         summary
     }
 
     /// One ROPC grant attempt with the new password, which goes only into the form body and is
-    /// never stored, logged or returned. Returns the outcome, the HTTP status if a response
-    /// arrived, and the validated AADSTS code if there was one.
+    /// never stored, logged or returned. The result holds the outcome, the HTTP status if a
+    /// response arrived, and the validated AADSTS code if there was one.
     async fn ropc_attempt(
         &self,
         creds: &EntraCredentials<'_>,
         account_identity: &str,
         new_password: &str,
-    ) -> (ProbeOutcome, Option<u16>, Option<String>) {
+    ) -> ProbeAttempt {
         let Ok(token_url) = self.token_url(creds.tenant_id) else {
-            return (ProbeOutcome::Inconclusive, None, None);
+            return ProbeAttempt::inconclusive(None);
         };
 
         // The README's app registration is a confidential client, which Entra requires to
@@ -316,34 +305,41 @@ impl EntraIntegration {
         ];
 
         let Ok(response) = self.http.post(token_url.as_str()).form(&form).send().await else {
-            return (ProbeOutcome::Inconclusive, None, None);
+            return ProbeAttempt::inconclusive(None);
         };
 
         let status = Some(response.status().as_u16());
         if response.status().is_success() {
             // Token issued without MFA challenge; password accepted.
-            return (ProbeOutcome::Verified, status, None);
+            return ProbeAttempt {
+                outcome: ProbeOutcome::Verified,
+                status,
+                aadsts: None,
+            };
         }
 
         let Ok(body) = response.bytes().await else {
-            return (ProbeOutcome::Inconclusive, status, None);
+            return ProbeAttempt::inconclusive(status);
         };
-        let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
-        let code = parsed
-            .as_ref()
-            .and_then(|v| v["error_description"].as_str())
-            .and_then(aadsts_code);
+        let aadsts = serde_json::from_slice::<RopcErrorBody>(&body)
+            .ok()
+            .and_then(|b| b.error_description)
+            .and_then(|d| AadstsCode::parse(&d));
 
-        let outcome = match code {
+        let outcome = match aadsts.as_ref().map(AadstsCode::as_str) {
             Some("AADSTS50076" | "AADSTS50079") => ProbeOutcome::Verified,
             Some("AADSTS50126") => ProbeOutcome::WrongPassword,
             _ => ProbeOutcome::Inconclusive,
         };
-        (outcome, status, code.map(str::to_owned))
+        ProbeAttempt {
+            outcome,
+            status,
+            aadsts,
+        }
     }
 
-    /// Read `lastPasswordChangeDateTime` for `identity`. Errors carry `Applied`, as `verify` needs;
-    /// `rotate` ignores them.
+    /// Read `lastPasswordChangeDateTime` for `identity`. A read changes nothing, so errors carry
+    /// `NotApplied`; `verify` overrides that, since its rotation already applied.
     async fn read_last_password_change(
         &self,
         identity: &str,
@@ -361,24 +357,20 @@ impl EntraIntegration {
             .map_err(|e| {
                 IntegrationError::new(
                     Retry::Transient,
-                    TargetEffect::Applied,
+                    TargetEffect::NotApplied,
                     RotationFailureCode::TargetUnreachable,
                     SafeDetail::from_kind("NetworkError"),
                 )
                 .with_source(e)
             })?;
 
-        let status_u16 = response.status().as_u16();
-        if !response.status().is_success() {
+        let response_status = response.status();
+        let status_u16 = response_status.as_u16();
+        if !response_status.is_success() {
             let graph_code = read_graph_error_code(response).await;
-            let retry = if status_u16 == 429 || status_u16 >= 500 {
-                Retry::Transient
-            } else {
-                Retry::Permanent
-            };
             return Err(IntegrationError::new(
-                retry,
-                TargetEffect::Applied,
+                retry_for_status(response_status),
+                TargetEffect::NotApplied,
                 RotationFailureCode::TargetUnreachable,
                 SafeDetail::from_http_status_and_graph_code(status_u16, graph_code.as_deref()),
             ));
@@ -387,7 +379,7 @@ impl EntraIntegration {
         let user: UserResource = response.json().await.map_err(|e| {
             IntegrationError::new(
                 Retry::Permanent,
-                TargetEffect::Applied,
+                TargetEffect::NotApplied,
                 RotationFailureCode::VerificationFailed,
                 SafeDetail::from_http_status_and_graph_code(status_u16, None),
             )
@@ -397,14 +389,33 @@ impl EntraIntegration {
     }
 }
 
-/// What the ROPC probe did, and exactly what it logs, so it holds no account identity, password,
-/// secret or token.
+/// What the ROPC probe did: the attempt count and the last attempt. It holds the logged fields
+/// except elapsed time, which tests can't compare, and no account identity, password, secret or
+/// token.
 #[derive(Debug, PartialEq, Eq)]
 struct ProbeSummary {
-    outcome: ProbeOutcome,
     attempts: u32,
+    last_attempt: ProbeAttempt,
+}
+
+/// One ROPC attempt: its outcome, the HTTP status if a response arrived, and the validated AADSTS
+/// code if there was one.
+#[derive(Debug, PartialEq, Eq)]
+struct ProbeAttempt {
+    outcome: ProbeOutcome,
     status: Option<u16>,
-    aadsts: Option<String>,
+    aadsts: Option<AadstsCode>,
+}
+
+impl ProbeAttempt {
+    /// An attempt that neither confirmed nor rejected the password, with no AADSTS code.
+    fn inconclusive(status: Option<u16>) -> Self {
+        Self {
+            outcome: ProbeOutcome::Inconclusive,
+            status,
+            aadsts: None,
+        }
+    }
 }
 
 /// Outcome of the ROPC (Resource Owner Password Credentials) verify probe.
@@ -419,15 +430,28 @@ enum ProbeOutcome {
 }
 
 /// The AADSTS code at the start of an `error_description`: its first `:`/whitespace-delimited
-/// token, if it matches `^AADSTS[0-9]{1,10}$`. The description comes from a response body, so
-/// anything else counts as absent, to prevent log injection.
-fn aadsts_code(error_description: &str) -> Option<&str> {
-    let token = error_description
-        .split(|c: char| c == ':' || c.is_whitespace())
-        .next()?;
-    let digits = token.strip_prefix("AADSTS")?;
-    let valid = (1..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
-    valid.then_some(token)
+/// token, if it matches `^AADSTS[0-9]{1,10}$`.
+///
+/// The description comes from a response body, so anything else counts as absent, to prevent log
+/// injection. `parse` is the only constructor, so holding an `AadstsCode` is the proof that it is
+/// safe to log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AadstsCode(String);
+
+impl AadstsCode {
+    /// The leading AADSTS code of `error_description`, or `None` if it isn't a valid one.
+    fn parse(error_description: &str) -> Option<Self> {
+        let token = error_description
+            .split(|c: char| c == ':' || c.is_whitespace())
+            .next()?;
+        let digits = token.strip_prefix("AADSTS")?;
+        let valid = (1..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
+        valid.then(|| Self(token.to_owned()))
+    }
+
+    fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl std::fmt::Debug for EntraIntegration {
@@ -450,6 +474,13 @@ struct UserResource {
     last_password_change_date_time: Option<DateTime<Utc>>,
 }
 
+/// ROPC token-endpoint error body. Only the leading AADSTS code of `error_description` is ever
+/// used; the rest of the text can echo user-supplied content.
+#[derive(Deserialize)]
+struct RopcErrorBody {
+    error_description: Option<String>,
+}
+
 /// Graph error envelope. `error.message` is never read, since it can echo user-supplied content.
 #[derive(Deserialize, Default)]
 struct GraphError {
@@ -461,6 +492,15 @@ struct GraphError {
 struct GraphErrorInner {
     #[serde(default)]
     code: Option<String>,
+}
+
+/// Whether a failed response is worth retrying: throttling and server errors are, the rest are not.
+fn retry_for_status(status: StatusCode) -> Retry {
+    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        Retry::Transient
+    } else {
+        Retry::Permanent
+    }
 }
 
 /// Maps a send error for a request with no credential effect; always Transient.
@@ -536,15 +576,22 @@ impl Integration for EntraIntegration {
 
         // Only the first call reads it: after an applied reset, a retry would read our own change.
         if ctx.password_changed_before_rotate.get().is_none() {
-            let baseline = self
+            let baseline = match self
                 .read_last_password_change(&ctx.account_identity, &bearer)
                 .await
-                .unwrap_or_else(|e| {
+            {
+                Ok(Some(changed_at)) => PasswordChangeBaseline::Known(changed_at),
+                Ok(None) => PasswordChangeBaseline::Unavailable,
+                Err(e) => {
                     // `Display` carries only retry, effect, code and detail, never the identity.
                     tracing::warn!(error = %e, "Entra baseline read failed; verify will use the clock allowance");
-                    None
-                });
-            let _ = ctx.password_changed_before_rotate.set(baseline);
+                    PasswordChangeBaseline::Unavailable
+                }
+            };
+            // The `get().is_none()` guard above means this can't fail: `rotate` calls don't run
+            // concurrently on one context.
+            let set = ctx.password_changed_before_rotate.set(baseline);
+            debug_assert!(set.is_ok(), "baseline was set concurrently");
         }
 
         let url = self.graph_user_url(&ctx.account_identity, &[])?;
@@ -624,7 +671,7 @@ impl Integration for EntraIntegration {
                 .ropc_probe(&creds, &ctx.account_identity, ctx.new_password.as_str())
                 .await;
 
-            match summary.outcome {
+            match summary.last_attempt.outcome {
                 ProbeOutcome::Verified => return Ok(()),
                 ProbeOutcome::WrongPassword => {
                     return Err(IntegrationError::new(
@@ -641,7 +688,10 @@ impl Integration for EntraIntegration {
         }
 
         // Directory poll: tolerates Graph eventual-consistency lag.
-        let baseline = ctx.password_changed_before_rotate.get().copied().flatten();
+        let baseline = match ctx.password_changed_before_rotate.get() {
+            Some(PasswordChangeBaseline::Known(changed_at)) => Some(*changed_at),
+            Some(PasswordChangeBaseline::Unavailable) | None => None,
+        };
         let started = tokio::time::Instant::now();
         let deadline = started + self.timings.max_wait;
         let check = if baseline.is_some() {
@@ -654,7 +704,12 @@ impl Integration for EntraIntegration {
         loop {
             let changed_at = self
                 .read_last_password_change(&ctx.account_identity, &bearer)
-                .await?;
+                .await
+                .map_err(|mut e| {
+                    // The rotation already applied.
+                    e.effect = TargetEffect::Applied;
+                    e
+                })?;
             polls += 1;
 
             let is_fresh = match (changed_at, baseline) {
@@ -733,22 +788,17 @@ impl Integration for EntraIntegration {
         let graph_code = read_graph_error_code(response).await;
         let detail = SafeDetail::from_http_status_and_graph_code(status_u16, graph_code.as_deref());
 
-        if status_u16 == 429 || status_u16 >= 500 {
-            Err(IntegrationError::new(
-                Retry::Transient,
-                TargetEffect::NotApplied,
-                RotationFailureCode::TargetUnreachable,
-                detail,
-            ))
-        } else {
-            // 4xx
-            Err(IntegrationError::new(
-                Retry::Permanent,
-                TargetEffect::NotApplied,
-                RotationFailureCode::TargetRejected,
-                detail,
-            ))
-        }
+        let retry = retry_for_status(status);
+        let code = match retry {
+            Retry::Transient => RotationFailureCode::TargetUnreachable,
+            Retry::Permanent => RotationFailureCode::TargetRejected,
+        };
+        Err(IntegrationError::new(
+            retry,
+            TargetEffect::NotApplied,
+            code,
+            detail,
+        ))
     }
 }
 
@@ -813,30 +863,28 @@ mod tests {
     }
 
     fn make_ctx(creds: ResolvedCredentials, identity: &str, new_password: &str) -> RotateContext {
-        RotateContext {
-            target_system_id: Uuid::nil(),
-            account_identity: identity.to_string(),
-            new_password: new_password.to_string(),
+        RotateContext::new(
+            Uuid::nil(),
+            identity.to_string(),
+            new_password.to_string(),
             creds,
-            rotation_started_at: Utc::now(),
-            password_changed_before_rotate: std::sync::OnceLock::new(),
-        }
+            Utc::now(),
+        )
     }
 
     fn make_ctx_started_at(
         creds: ResolvedCredentials,
         identity: &str,
         new_password: &str,
-        rotation_started_at: chrono::DateTime<Utc>,
+        rotation_started_at: DateTime<Utc>,
     ) -> RotateContext {
-        RotateContext {
-            target_system_id: Uuid::nil(),
-            account_identity: identity.to_string(),
-            new_password: new_password.to_string(),
+        RotateContext::new(
+            Uuid::nil(),
+            identity.to_string(),
+            new_password.to_string(),
             creds,
             rotation_started_at,
-            password_changed_before_rotate: std::sync::OnceLock::new(),
-        }
+        )
     }
 
     async fn mount_token_ok(server: &MockServer, tenant: &str, bearer: &str) {
@@ -852,11 +900,7 @@ mod tests {
     }
 
     /// Mount a persistent `GET` returning `lastPasswordChangeDateTime`, or null when `None`.
-    async fn mount_last_change(
-        server: &MockServer,
-        identity: &str,
-        at: Option<chrono::DateTime<Utc>>,
-    ) {
+    async fn mount_last_change(server: &MockServer, identity: &str, at: Option<DateTime<Utc>>) {
         Mock::given(method("GET"))
             .and(path(format!("/v1.0/users/{identity}")))
             .respond_with(last_change_response(at))
@@ -864,7 +908,7 @@ mod tests {
             .await;
     }
 
-    fn last_change_response(at: Option<chrono::DateTime<Utc>>) -> ResponseTemplate {
+    fn last_change_response(at: Option<DateTime<Utc>>) -> ResponseTemplate {
         let body = match at {
             Some(at) => serde_json::json!({ "lastPasswordChangeDateTime": at.to_rfc3339() }),
             None => serde_json::json!({ "lastPasswordChangeDateTime": null }),
@@ -1703,30 +1747,42 @@ mod tests {
         assert_eq!(
             summary,
             ProbeSummary {
-                outcome: ProbeOutcome::Inconclusive,
                 attempts: 1,
-                status: Some(401),
-                aadsts: Some("AADSTS7000218".into()),
+                last_attempt: ProbeAttempt {
+                    outcome: ProbeOutcome::Inconclusive,
+                    status: Some(401),
+                    aadsts: AadstsCode::parse("AADSTS7000218"),
+                },
             }
         );
     }
 
     #[test]
     fn aadsts_code_sanitiser() {
-        assert_eq!(aadsts_code("AADSTS50126: bad"), Some("AADSTS50126"));
-        assert_eq!(aadsts_code("AADSTS1"), Some("AADSTS1"));
-        assert_eq!(aadsts_code("AADSTS1234567890"), Some("AADSTS1234567890"));
-        assert_eq!(aadsts_code("AADSTS12345678901"), None);
-        assert_eq!(aadsts_code("AADSTS"), None);
-        assert_eq!(aadsts_code(""), None);
-        assert_eq!(aadsts_code("aadsts50126"), None);
-        assert_eq!(aadsts_code("AADSTS50126x"), None);
-        assert_eq!(aadsts_code("AADSTS-1"), None);
-        assert_eq!(aadsts_code("AADSTS５０１２６"), None);
-        assert_eq!(aadsts_code("Evil\nAADSTS50126"), None);
+        fn code(description: &str) -> Option<String> {
+            AadstsCode::parse(description).map(|c| c.as_str().to_owned())
+        }
+
+        assert_eq!(code("AADSTS50126: bad"), Some("AADSTS50126".to_owned()));
+        assert_eq!(code("AADSTS1"), Some("AADSTS1".to_owned()));
+        assert_eq!(
+            code("AADSTS1234567890"),
+            Some("AADSTS1234567890".to_owned())
+        );
+        assert_eq!(code("AADSTS12345678901"), None);
+        assert_eq!(code("AADSTS"), None);
+        assert_eq!(code(""), None);
+        assert_eq!(code("aadsts50126"), None);
+        assert_eq!(code("AADSTS50126x"), None);
+        assert_eq!(code("AADSTS-1"), None);
+        assert_eq!(code("AADSTS５０１２６"), None);
+        assert_eq!(code("Evil\nAADSTS50126"), None);
         // Only the first token counts, and it is cut at whitespace or a colon.
-        assert_eq!(aadsts_code("AADSTS5012\n6"), Some("AADSTS5012"));
-        assert_eq!(aadsts_code("AADSTS50126\r\nEvil: 1"), Some("AADSTS50126"));
+        assert_eq!(code("AADSTS5012\n6"), Some("AADSTS5012".to_owned()));
+        assert_eq!(
+            code("AADSTS50126\r\nEvil: 1"),
+            Some("AADSTS50126".to_owned())
+        );
     }
 
     // ----- PAM-723: retry wrong password within the grace period -----
@@ -1862,10 +1918,8 @@ mod tests {
 
     // ----- PAM-724: baseline before the reset -----
 
-    fn fixed_time(s: &str) -> chrono::DateTime<Utc> {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .unwrap()
-            .with_timezone(&Utc)
+    fn fixed_time(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
     }
 
     #[tokio::test]
@@ -1899,7 +1953,7 @@ mod tests {
 
         assert_eq!(
             ctx.password_changed_before_rotate.get(),
-            Some(&Some(before))
+            Some(&PasswordChangeBaseline::Known(before))
         );
         let methods: Vec<String> = graph
             .received_requests()
@@ -1911,37 +1965,44 @@ mod tests {
         assert_eq!(methods, ["GET", "PATCH"]);
     }
 
+    async fn assert_rotate_ignores_baseline_read_status(status: u16) {
+        let login = MockServer::start().await;
+        let graph = MockServer::start().await;
+        let tenant = "t1";
+
+        mount_token_ok(&login, tenant, "tok").await;
+        Mock::given(method("GET"))
+            .and(path("/v1.0/users/user@example.com"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&graph)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&graph)
+            .await;
+
+        let creds = make_creds(tenant, "cid", "csecret");
+        let ctx = make_ctx(creds, "user@example.com", "P@ss1");
+        integration(&login, &graph, false)
+            .rotate(&ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            ctx.password_changed_before_rotate.get(),
+            Some(&PasswordChangeBaseline::Unavailable),
+            "status {status}"
+        );
+    }
+
     #[tokio::test]
-    async fn rotate_ignores_failed_baseline_read() {
-        for status in [403, 503] {
-            let login = MockServer::start().await;
-            let graph = MockServer::start().await;
-            let tenant = "t1";
+    async fn rotate_ignores_forbidden_baseline_read() {
+        assert_rotate_ignores_baseline_read_status(403).await;
+    }
 
-            mount_token_ok(&login, tenant, "tok").await;
-            Mock::given(method("GET"))
-                .and(path("/v1.0/users/user@example.com"))
-                .respond_with(ResponseTemplate::new(status))
-                .mount(&graph)
-                .await;
-            Mock::given(method("PATCH"))
-                .respond_with(ResponseTemplate::new(204))
-                .expect(1)
-                .mount(&graph)
-                .await;
-
-            let creds = make_creds(tenant, "cid", "csecret");
-            let ctx = make_ctx(creds, "user@example.com", "P@ss1");
-            integration(&login, &graph, false)
-                .rotate(&ctx)
-                .await
-                .unwrap();
-            assert_eq!(
-                ctx.password_changed_before_rotate.get(),
-                Some(&None),
-                "status {status}"
-            );
-        }
+    #[tokio::test]
+    async fn rotate_ignores_server_error_baseline_read() {
+        assert_rotate_ignores_baseline_read_status(503).await;
     }
 
     #[tokio::test]
@@ -1974,38 +2035,52 @@ mod tests {
         let ctx = make_ctx_started_at(creds, "user@example.com", "P@ss1", now);
         let integ = integration(&login, &graph, false);
         integ.rotate(&ctx).await.unwrap();
-        assert_eq!(ctx.password_changed_before_rotate.get(), Some(&None));
+        assert_eq!(
+            ctx.password_changed_before_rotate.get(),
+            Some(&PasswordChangeBaseline::Unavailable)
+        );
         integ.verify(&ctx).await.unwrap();
     }
 
+    async fn assert_retried_rotate_keeps_baseline(
+        first_read: Option<DateTime<Utc>>,
+        expected: PasswordChangeBaseline,
+    ) {
+        let login = MockServer::start().await;
+        let graph = MockServer::start().await;
+        let tenant = "t1";
+
+        mount_token_ok(&login, tenant, "tok").await;
+        Mock::given(method("GET"))
+            .and(path("/v1.0/users/user@example.com"))
+            .respond_with(last_change_response(first_read))
+            .expect(1)
+            .mount(&graph)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&graph)
+            .await;
+
+        let creds = make_creds(tenant, "cid", "csecret");
+        let ctx = make_ctx(creds, "user@example.com", "P@ss1");
+        let integ = integration(&login, &graph, false);
+        integ.rotate(&ctx).await.unwrap();
+        integ.rotate(&ctx).await.unwrap();
+        assert_eq!(ctx.password_changed_before_rotate.get(), Some(&expected));
+    }
+
     #[tokio::test]
-    async fn retried_rotate_does_not_read_baseline_again() {
+    async fn retried_rotate_keeps_known_baseline() {
         let first = fixed_time("2026-01-01T00:00:00Z");
-        // A null first read must be kept too, not replaced by a later (our own) change.
-        for first_read in [Some(first), None] {
-            let login = MockServer::start().await;
-            let graph = MockServer::start().await;
-            let tenant = "t1";
+        assert_retried_rotate_keeps_baseline(Some(first), PasswordChangeBaseline::Known(first))
+            .await;
+    }
 
-            mount_token_ok(&login, tenant, "tok").await;
-            Mock::given(method("GET"))
-                .and(path("/v1.0/users/user@example.com"))
-                .respond_with(last_change_response(first_read))
-                .expect(1)
-                .mount(&graph)
-                .await;
-            Mock::given(method("PATCH"))
-                .respond_with(ResponseTemplate::new(204))
-                .mount(&graph)
-                .await;
-
-            let creds = make_creds(tenant, "cid", "csecret");
-            let ctx = make_ctx(creds, "user@example.com", "P@ss1");
-            let integ = integration(&login, &graph, false);
-            integ.rotate(&ctx).await.unwrap();
-            integ.rotate(&ctx).await.unwrap();
-            assert_eq!(ctx.password_changed_before_rotate.get(), Some(&first_read));
-        }
+    // A null first read must be kept too, not replaced by a later (our own) change.
+    #[tokio::test]
+    async fn retried_rotate_keeps_unavailable_baseline() {
+        assert_retried_rotate_keeps_baseline(None, PasswordChangeBaseline::Unavailable).await;
     }
 
     #[tokio::test]
@@ -2060,7 +2135,7 @@ mod tests {
         let creds = make_creds(tenant, "cid", "csecret");
         let ctx = make_ctx_started_at(creds, "user@example.com", "P@ss1", now);
         ctx.password_changed_before_rotate
-            .set(Some(previous))
+            .set(PasswordChangeBaseline::Known(previous))
             .unwrap();
         let err = integration(&login, &graph, false)
             .verify(&ctx)
@@ -2096,7 +2171,7 @@ mod tests {
         let creds = make_creds(tenant, "cid", "csecret");
         let ctx = make_ctx(creds, "user@example.com", "P@ss1");
         ctx.password_changed_before_rotate
-            .set(Some(baseline))
+            .set(PasswordChangeBaseline::Known(baseline))
             .unwrap();
         let integ = EntraIntegration::new_with_bases_and_timings(
             false,

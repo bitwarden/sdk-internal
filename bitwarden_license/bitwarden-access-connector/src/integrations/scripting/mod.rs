@@ -229,14 +229,13 @@ mod tests {
         if creds.get("SCRIPT").is_none() {
             creds.insert("SCRIPT".to_string(), SH_SCRIPT.to_string());
         }
-        RotateContext {
-            target_system_id: Uuid::nil(),
-            account_identity: "user@example.com".to_string(),
-            new_password: "super-secret-pw-SENTINEL".to_string(),
+        RotateContext::new(
+            Uuid::nil(),
+            "user@example.com".to_string(),
+            "super-secret-pw-SENTINEL".to_string(),
             creds,
-            rotation_started_at: Utc::now(),
-            password_changed_before_rotate: std::sync::OnceLock::new(),
-        }
+            Utc::now(),
+        )
     }
 
     fn ctx() -> RotateContext {

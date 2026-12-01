@@ -429,14 +429,13 @@ mod tests {
     }
 
     fn attempt(target_system_id: Uuid, rotation_started_at: DateTime<Utc>) -> RotateContext {
-        RotateContext {
+        RotateContext::new(
             target_system_id,
-            account_identity: "svc-app".to_string(),
-            new_password: SENTINEL_PASSWORD.to_string(),
-            creds: ResolvedCredentials::new(),
+            "svc-app".to_string(),
+            SENTINEL_PASSWORD.to_string(),
+            ResolvedCredentials::new(),
             rotation_started_at,
-            password_changed_before_rotate: std::sync::OnceLock::new(),
-        }
+        )
     }
 
     fn failure(effect: TargetEffect) -> Result<(), IntegrationError> {

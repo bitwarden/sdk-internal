@@ -38,7 +38,11 @@ pub(crate) mod active_directory;
 pub(crate) mod entra;
 pub(crate) mod scripting;
 
-use std::{collections::HashMap, error::Error, sync::Arc};
+use std::{
+    collections::HashMap,
+    error::Error,
+    sync::{Arc, OnceLock},
+};
 
 use async_trait::async_trait;
 use bitwarden_pam::{RotationFailureCode, RotationSyncState};
@@ -122,10 +126,39 @@ pub(crate) struct RotateContext {
     /// Wall-clock time after password generation (step 2); verify checks
     /// `lastPasswordChangeDateTime` against it.
     pub(crate) rotation_started_at: DateTime<Utc>,
-    /// Set once, by the first `rotate` call that gets this far. `Some` is the target's last
-    /// password-change time before the reset; `None` means it couldn't be read or the target had
-    /// none, and `verify` then falls back to the clock-allowance check.
-    pub(crate) password_changed_before_rotate: std::sync::OnceLock<Option<DateTime<Utc>>>,
+    /// Set once, by the first `rotate` call that reads the baseline. An empty lock means `rotate`
+    /// hasn't reached the read yet.
+    pub(crate) password_changed_before_rotate: OnceLock<PasswordChangeBaseline>,
+}
+
+impl RotateContext {
+    /// Build a context with no password-change baseline recorded yet.
+    pub(crate) fn new(
+        target_system_id: Uuid,
+        account_identity: String,
+        new_password: String,
+        creds: ResolvedCredentials,
+        rotation_started_at: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            target_system_id,
+            account_identity,
+            new_password,
+            creds,
+            rotation_started_at,
+            password_changed_before_rotate: OnceLock::new(),
+        }
+    }
+}
+
+/// The target's last password-change time as read before the reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PasswordChangeBaseline {
+    /// The last password-change time before the reset.
+    Known(DateTime<Utc>),
+    /// The read failed or the target had no previous value; `verify` then uses the clock-allowance
+    /// check.
+    Unavailable,
 }
 
 // Hand-written to keep new_password, creds and account_identity (often a UPN/email) out of the
@@ -276,14 +309,13 @@ mod tests {
 
     #[test]
     fn rotate_context_debug_redacts_password_and_identity() {
-        let ctx = RotateContext {
-            target_system_id: Uuid::nil(),
-            account_identity: "user@example.com".to_string(),
-            new_password: "super-secret-pw".to_string(),
-            creds: ResolvedCredentials::new(),
-            rotation_started_at: Utc::now(),
-            password_changed_before_rotate: std::sync::OnceLock::new(),
-        };
+        let ctx = RotateContext::new(
+            Uuid::nil(),
+            "user@example.com".to_string(),
+            "super-secret-pw".to_string(),
+            ResolvedCredentials::new(),
+            Utc::now(),
+        );
         let debug = format!("{ctx:?}");
         assert!(
             !debug.contains("super-secret-pw"),
