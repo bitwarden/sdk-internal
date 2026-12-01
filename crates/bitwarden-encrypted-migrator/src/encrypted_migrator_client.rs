@@ -23,8 +23,8 @@ impl EncryptedMigratorClient {
     /// Schedules the background migrations of the client's user after a short delay, replacing a
     /// scheduled run that has not started.
     ///
-    /// Does not schedule a run while a run is in progress, for example when the server pushes a
-    /// sync to the client before the run ends.
+    /// A trigger during a run, for example a sync that the server pushes before the run ends,
+    /// schedules one more run after the run ends.
     pub fn trigger_background_migrations(&self) {
         scheduler::trigger(&self.client);
     }
