@@ -9,7 +9,6 @@ use bitwarden_core::{
     Client, UserId, client::internal::InternalClient, key_management::SymmetricKeySlotId,
 };
 use bitwarden_threading::cancellation_token::CancellationToken;
-use tokio::sync::oneshot;
 
 use crate::{
     migrations,
@@ -57,9 +56,7 @@ impl Scheduler {
         }
     }
 
-    /// Spawns a task that runs the migrations after [`TRIGGER_DELAY`]. After a trigger during the
-    /// run, spawns the follow-up run, because a sync during the run can bring data that the run
-    /// did not see.
+    /// Spawns a task that runs the migrations after [`TRIGGER_DELAY`].
     ///
     /// The task holds only a weak reference while it waits, so it does not keep a dropped client
     /// and its keys in memory.
@@ -80,30 +77,42 @@ impl Scheduler {
                 return;
             };
             // At this point, a newer trigger might have replaced this schedule.
-            if !scheduler
-                .user_run_states
-                .try_mark_run_in_progress(user_id, &token)
-            {
+            let Some(_run) = scheduler.try_start_run(user_id, &token) else {
                 return;
-            }
-            scheduler.run_background_migrations(&client).await;
-            if let Some((follow_up, client)) = scheduler.user_run_states.finish_run(user_id) {
-                scheduler.spawn_delayed_run(client, user_id, follow_up);
-            }
+            };
+            run_migrations(&(scheduler.make_migrations)(&client), None).await;
         });
     }
 
-    /// Runs the migrations in a separate task and returns when the task ends, also when a
-    /// migration panics.
-    async fn run_background_migrations(&self, client: &Client) {
-        let (finished_sender, finished_receiver) = oneshot::channel::<()>();
-        let migrations = (self.make_migrations)(client);
-        bitwarden_threading::spawn(async move {
-            let _finished_sender = finished_sender;
-            run_migrations(&migrations, None).await;
-        });
-        // The sender never sends, so the receiver resolves with an error once the task drops it.
-        let _ = finished_receiver.await;
+    /// Marks the user's run as in progress. Returns `None` if a newer trigger canceled `token`.
+    fn try_start_run(
+        self: &Arc<Self>,
+        user_id: UserId,
+        token: &CancellationToken,
+    ) -> Option<RunInProgress> {
+        self.user_run_states
+            .try_mark_run_in_progress(user_id, token)
+            .then(|| RunInProgress {
+                scheduler: Arc::clone(self),
+                user_id,
+            })
+    }
+}
+
+/// Ends the user's run when dropped, also when a migration panics. After a trigger during the
+/// run, spawns the follow-up run, because a sync during the run can bring data that the run did
+/// not see.
+struct RunInProgress {
+    scheduler: Arc<Scheduler>,
+    user_id: UserId,
+}
+
+impl Drop for RunInProgress {
+    fn drop(&mut self) {
+        if let Some((follow_up, client)) = self.scheduler.user_run_states.finish_run(self.user_id) {
+            self.scheduler
+                .spawn_delayed_run(client, self.user_id, follow_up);
+        }
     }
 }
 
@@ -319,5 +328,31 @@ pub(crate) mod tests {
         wait_past(TRIGGER_DELAY).await;
 
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_trigger_after_a_run_that_panicked_runs_again_and_removes_the_entry() {
+        let (client, user_id) = unlocked_client().await;
+        let runs = Arc::new(AtomicUsize::new(0));
+        let runs_in_migration = Arc::clone(&runs);
+        let run: FakeRun = Arc::new(move |_| {
+            if runs_in_migration.fetch_add(1, Ordering::SeqCst) == 0 {
+                panic!("the first run panics");
+            }
+        });
+        let scheduler = Arc::new(Scheduler::new(move |_| {
+            vec![Box::new(FakeMigration {
+                need: MigrationNeed::Needed,
+                run: Arc::clone(&run),
+            })]
+        }));
+
+        scheduler.trigger(&client);
+        wait_past(TRIGGER_DELAY).await;
+        scheduler.trigger(&client);
+        wait_past(TRIGGER_DELAY).await;
+
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        assert!(!scheduler.user_run_states.contains(user_id));
     }
 }

@@ -31,7 +31,6 @@ bitwarden-member-administration = { workspace = true }
 bitwarden-organizations = { workspace = true }
 bitwarden-sensitive-value = { workspace = true }
 bitwarden-threading = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
