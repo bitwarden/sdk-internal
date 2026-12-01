@@ -935,16 +935,21 @@ async fn on_unlock_handler(client: &Client) -> Result<(), EncryptionSettingsErro
     Ok(())
 }
 
+/// Creates the master password salt for a new account.
+fn make_master_password_salt(email: &str) -> String {
+    // The server stores the salt as sent, and key derivation trims and lowercases the salt. The
+    // salt must already be in that form, so the stored salt matches the salt used for derivation.
+    MasterKey::normalize_salt(email)
+}
+
 /// Create the data needed to register for JIT master password
 pub(crate) fn make_user_jit_master_password_registration(
     client: &Client,
     master_password: String,
-    salt: String,
+    email: String,
     org_public_key: B64,
 ) -> Result<MakeJitMasterPasswordRegistrationResponse, MakeKeysError> {
-    // A new salt is stored as sent, and key derivation uses the trimmed, lowercased salt. Send
-    // the normalized salt so the stored salt matches the salt used for derivation.
-    let salt = MasterKey::normalize_salt(&salt);
+    let salt = make_master_password_salt(&email);
 
     let mut ctx = client.internal.get_key_store().context_mut();
     let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
@@ -1001,11 +1006,9 @@ pub struct MakeUserMasterPasswordRegistrationResponse {
 pub(crate) fn make_user_password_registration(
     client: &Client,
     master_password: String,
-    salt: String,
+    email: String,
 ) -> Result<MakeUserMasterPasswordRegistrationResponse, MakeKeysError> {
-    // A new salt is stored as sent, and key derivation uses the trimmed, lowercased salt. Send
-    // the normalized salt so the stored salt matches the salt used for derivation.
-    let salt = MasterKey::normalize_salt(&salt);
+    let salt = make_master_password_salt(&email);
 
     // make_user_v2_crypto_state() - Creates user key (XAES-256-GCM), RSA key pair, ML-DSA
     // signing key pair, and signed security state

@@ -30,8 +30,8 @@ pub struct JitMasterPasswordRegistrationRequest {
     pub organization_sso_identifier: String,
     /// User ID for the account being initialized
     pub user_id: UserId,
-    /// Salt for master password hashing, usually email
-    pub salt: String,
+    /// Email for the account being initialized
+    pub email: String,
     /// Master password for the account
     pub master_password: String,
     /// Optional hint for the master password
@@ -91,7 +91,7 @@ async fn internal_post_keys_for_jit_password_registration(
             // Take the password out of the request instead of cloning it, so no second copy of
             // it is made.
             std::mem::take(&mut request.master_password),
-            request.salt.clone(),
+            request.email.clone(),
             request.org_public_key.clone(),
         )
         .map_err(|_| RegistrationError::Crypto)?;
@@ -399,7 +399,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some(expected_hint.to_string()),
             reset_password_enroll: true,
@@ -462,7 +462,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll: true,
@@ -509,7 +509,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll: true,
@@ -553,7 +553,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll: false,
@@ -597,7 +597,7 @@ mod tests {
         });
 
         let mut request = sso_jit_password_request(false, Some(false));
-        request.salt = " Test@Example.com ".to_string();
+        request.email = "Test@Example.com".to_string();
 
         let result = internal_post_keys_for_jit_password_registration(
             &registration_client,
@@ -635,7 +635,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll,
