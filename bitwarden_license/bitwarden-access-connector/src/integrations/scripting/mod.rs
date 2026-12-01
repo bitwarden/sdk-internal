@@ -235,6 +235,7 @@ mod tests {
             new_password: "super-secret-pw-SENTINEL".to_string(),
             creds,
             rotation_started_at: Utc::now(),
+            password_changed_before_rotate: std::sync::OnceLock::new(),
         }
     }
 

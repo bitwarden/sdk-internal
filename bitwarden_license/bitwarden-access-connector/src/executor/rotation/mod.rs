@@ -234,6 +234,7 @@ impl Attempt<'_> {
             new_password,
             creds,
             rotation_started_at,
+            password_changed_before_rotate: std::sync::OnceLock::new(),
         };
 
         self.run_required_step(&*integration, &rotate_ctx, TargetStep::Rotate)

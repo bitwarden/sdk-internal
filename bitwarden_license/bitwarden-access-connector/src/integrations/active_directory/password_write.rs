@@ -435,6 +435,7 @@ mod tests {
             new_password: SENTINEL_PASSWORD.to_string(),
             creds: ResolvedCredentials::new(),
             rotation_started_at,
+            password_changed_before_rotate: std::sync::OnceLock::new(),
         }
     }
 
