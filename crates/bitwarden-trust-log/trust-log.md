@@ -50,9 +50,9 @@ caught.
 > [!NOTE]
 >
 > Note on G1: In this version of the document, modification, re-ordering and infix omission are
-> prevented. Log truncation is not yet prevented and requires a protocol extension. This can be
-> done by implementing a centralized log that keeps a merkle tree of all tree-heads of all trees,
-> along with a signing quorum to prevent split view attacks. However, this is not implemented here.
+> prevented. Log truncation is not yet prevented and requires a protocol extension. This can be done
+> by implementing a centralized log that keeps a merkle tree of all tree-heads of all trees, along
+> with a signing quorum to prevent split view attacks. However, this is not implemented here.
 
 ---
 
@@ -69,7 +69,7 @@ Each message on the log places a message on the outer chain, and references an i
   visibility.
 
 The outer chain construction is linear. This prevents re-ordering and omission of infixes by the
-server. It does not yet prevent suffix omission, which will be dealt with separately later.
+server. It does not yet prevent truncation, which will be dealt with separately later.
 
 A link consists of two parts, and each commits to the next:
 
@@ -464,7 +464,7 @@ The following table lists attacks, and how they are defended against.
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                     |
 | Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
-| Delete a suffix action                        | Not yet implemented, likely a tlog ([Split view attack](#split-view-attack))                              |
+| Truncate the log                              | Not yet implemented, likely a tlog ([Split view attack](#split-view-attack))                              |
 | Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
 | Swap an inner payload between links           | `current_inner_link_hash` + duplicated sequence number ([Chain validation](#chain-validation))            |
 | Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |
