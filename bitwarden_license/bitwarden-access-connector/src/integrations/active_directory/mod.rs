@@ -195,13 +195,13 @@ mod tests {
     use crate::integrations::active_directory::test_support::SENTINEL_PASSWORD;
 
     fn make_ctx(creds: ResolvedCredentials) -> RotateContext {
-        RotateContext {
-            target_system_id: Uuid::nil(),
-            account_identity: "svc-app".to_string(),
-            new_password: SENTINEL_PASSWORD.to_string(),
+        RotateContext::new(
+            Uuid::nil(),
+            "svc-app".to_string(),
+            SENTINEL_PASSWORD.to_string(),
             creds,
-            rotation_started_at: Utc::now(),
-        }
+            Utc::now(),
+        )
     }
 
     fn complete_creds(host: &str) -> ResolvedCredentials {

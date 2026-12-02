@@ -298,11 +298,11 @@ The connector resets Entra passwords through Microsoft Graph, signing in as a se
 
 Create an app registration and grant it these application permissions, with admin consent:
 
-| Permission                           | Used for                                       |
-| ------------------------------------ | ---------------------------------------------- |
-| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password                  |
-| `User.Read.All`                      | Reading `lastPasswordChangeDateTime` to verify |
-| `User.RevokeSessions.All`            | Ending the user's sessions                     |
+| Permission                           | Used for                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------- |
+| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password                                          |
+| `User.Read.All`                      | Reading `lastPasswordChangeDateTime` before the reset and to verify it |
+| `User.RevokeSessions.All`            | Ending the user's sessions                                             |
 
 Entra won't let the service principal reset a user who holds a higher-privileged directory role. To
 limit which accounts it can reach, see
@@ -316,15 +316,34 @@ isn't asked to change the password at next sign-in.
 
 ### Verification
 
-The connector reads the user's `lastPasswordChangeDateTime` from Graph and checks that it's no older
-than the start of the rotation, allowing five minutes for clock differences. It checks every 5
-seconds for up to 60 seconds, to allow for replication delay, and fails with `verification_failed`
-if the timestamp doesn't update.
+Before the reset, the connector reads the user's `lastPasswordChangeDateTime` from Graph. After the
+reset, it checks that the value is later than the one it read before. It compares two Entra
+timestamps, so clock differences don't matter. It checks every 5 seconds for up to 60 seconds, to
+allow for replication delay, and fails with `verification_failed` if the timestamp doesn't change.
+
+Reading the value before the reset is best effort and never fails the rotation. If the read fails or
+Entra has no previous value, the connector instead checks that the timestamp is no older than the
+start of the rotation, allowing five minutes for clock differences.
 
 With `entra_verify_probe = true`, the connector first tries to sign in as the user with the new
-password. A successful sign-in or an MFA prompt counts as verified, and a wrong-password response
-fails verification. Any other response falls back to the timestamp check. The probe is off by
-default because MFA or Conditional Access blocks this kind of sign-in in most tenants.
+password. It does this through the app registration, using the client secret, so the app can be a
+confidential client and doesn't need "Allow public client flows". The result is one of:
+
+- A successful sign-in or an MFA prompt counts as verified.
+- A wrong-password response is retried every minute for up to 5 minutes, because Entra can reject a
+  password for a few minutes after a reset. If it still fails, verification fails.
+- Any other response falls back to the timestamp check. The connector logs the outcome of every
+  probe, including the Entra error code when there is one.
+
+Each probe is a real sign-in as the user, so it shows in the tenant's sign-in logs. It appears as a
+failure whenever it doesn't succeed, including the retries and the MFA prompt. Sign-in risk
+policies, alerts or smart lockout may react to it.
+
+Entra's delay also affects people. Someone who uses the vault item right after a rotation can see
+the same delay of a few minutes before the new password works.
+
+The probe is off by default because MFA or Conditional Access blocks this kind of sign-in in most
+tenants.
 
 ## Active Directory
 
