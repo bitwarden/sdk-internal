@@ -105,9 +105,7 @@ impl PasswordManagerClient {
     ) -> Self {
         let client = Self::client_tokens_builder(settings, tokens, managed_settings).build();
         #[cfg(feature = "wasm")]
-        client.register_unlock_handler(Arc::new(
-            bitwarden_encrypted_migrator::EncryptedMigratorUnlockHandler,
-        ));
+        bitwarden_encrypted_migrator::setup_encrypted_migrator(&client);
         Self(client)
     }
 
