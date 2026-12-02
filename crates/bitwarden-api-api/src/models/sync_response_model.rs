@@ -56,7 +56,7 @@ pub struct SyncResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub policies: Option<Vec<models::PolicyResponseModel>>,
-    /// Policies for organizations where the user is in the Confirmed or Accepted status. New
+    /// Policies for organizations where the user is in the Confirmed or Accepted status.  New
     /// clients should prefer this property and fall back to
     /// Bit.Api.Vault.Models.Response.SyncResponseModel.Policies if absent.
     #[serde(
@@ -71,6 +71,14 @@ pub struct SyncResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sends: Option<Vec<models::SendResponseModel>>,
+    /// The user's agent-access connections. Each carries the user-key-encrypted PSK for an
+    /// authorized  \"Login with Bitwarden\" partner; clients decrypt locally.
+    #[serde(
+        rename = "connectedApps",
+        alias = "ConnectedApps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps: Option<Vec<models::ConnectedAppResponseModel>>,
     #[serde(
         rename = "userDecryption",
         alias = "UserDecryption",
@@ -91,6 +99,7 @@ impl SyncResponseModel {
             policies: None,
             policies_new: None,
             sends: None,
+            connected_apps: None,
             user_decryption: None,
         }
     }

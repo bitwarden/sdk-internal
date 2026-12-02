@@ -13,6 +13,9 @@ use std::sync::Arc;
 use bitwarden_auth::AuthClientExt as _;
 #[cfg(not(target_arch = "wasm32"))]
 use bitwarden_core::ClientCertificate;
+use bitwarden_connected_apps::{
+    ConnectedAppSyncHandler, ConnectedAppSyncHandlerClientExt as _, ConnectedAppsClientExt as _,
+};
 use bitwarden_core::{
     ClientBuilder, FromClient,
     auth::{ClientManagedTokenHandler, ClientManagedTokens},
@@ -46,6 +49,7 @@ uniffi::setup_scaffolding!();
 pub mod clients {
     pub use bitwarden_auth::AuthClient;
     pub use bitwarden_collections::collection_client::CollectionsClient;
+    pub use bitwarden_connected_apps::{ConnectedAppSyncHandlerClient, ConnectedAppsClient};
     pub use bitwarden_core::key_management::CryptoClient;
     pub use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClient;
     pub use bitwarden_crypto_sync_handler::CryptoSyncHandlerClient;
@@ -155,6 +159,7 @@ impl PasswordManagerClient {
         sync.register_sync_handler(Arc::new(FolderSyncHandler::from_client(&client.0)));
         sync.register_sync_handler(Arc::new(SendSyncHandler::from_client(&client.0)));
         sync.register_sync_handler(Arc::new(PolicySyncHandler::from_client(&client.0)));
+        sync.register_sync_handler(Arc::new(ConnectedAppSyncHandler::from_client(&client.0)));
 
         // TODO: Add more sync handlers here!
 
@@ -248,6 +253,18 @@ impl PasswordManagerClient {
     /// Send operations
     pub fn sends(&self) -> bitwarden_send::SendClient {
         self.0.sends()
+    }
+
+    /// Connected-apps operations (agent-access connection CRUD + PSK sealing/opening).
+    pub fn connected_apps(&self) -> bitwarden_connected_apps::ConnectedAppsClient {
+        self.0.connected_apps()
+    }
+
+    /// Connected-app sync handler operations.
+    pub fn connected_app_sync_handler(
+        &self,
+    ) -> bitwarden_connected_apps::ConnectedAppSyncHandlerClient {
+        self.0.connected_app_sync_handler()
     }
 
     /// Send sync handler operations

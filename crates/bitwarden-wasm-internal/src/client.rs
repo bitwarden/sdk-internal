@@ -169,6 +169,16 @@ impl PasswordManagerClient {
         self.0.send_sync_handler()
     }
 
+    /// Connected-apps operations (agent-access connection CRUD + PSK sealing/opening).
+    pub fn connected_apps(&self) -> ConnectedAppsClient {
+        self.0.connected_apps()
+    }
+
+    /// Connected-app sync handler operations.
+    pub fn connected_app_sync_handler(&self) -> ConnectedAppSyncHandlerClient {
+        self.0.connected_app_sync_handler()
+    }
+
     /// Organization invite link operations.
     pub fn invite_link(&self) -> InviteLinkClient {
         self.0.invite_link()

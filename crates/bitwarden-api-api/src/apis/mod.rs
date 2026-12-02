@@ -14,6 +14,7 @@ pub mod cipher_lease_api;
 pub mod ciphers_api;
 pub mod collections_api;
 pub mod config_api;
+pub mod connected_apps_api;
 pub mod counts_api;
 pub mod devices_api;
 pub mod emergency_access_api;
@@ -27,6 +28,7 @@ pub mod installations_api;
 pub mod leases_api;
 pub mod licenses_api;
 pub mod notifications_api;
+pub mod oidc_consent_api;
 pub mod organization_auth_requests_api;
 pub mod organization_billing_api;
 pub mod organization_billing_v_next_api;
@@ -112,6 +114,7 @@ struct ApiClientReal {
     ciphers_api: ciphers_api::CiphersApiClient,
     collections_api: collections_api::CollectionsApiClient,
     config_api: config_api::ConfigApiClient,
+    connected_apps_api: connected_apps_api::ConnectedAppsApiClient,
     counts_api: counts_api::CountsApiClient,
     devices_api: devices_api::DevicesApiClient,
     emergency_access_api: emergency_access_api::EmergencyAccessApiClient,
@@ -125,6 +128,7 @@ struct ApiClientReal {
     leases_api: leases_api::LeasesApiClient,
     licenses_api: licenses_api::LicensesApiClient,
     notifications_api: notifications_api::NotificationsApiClient,
+    oidc_consent_api: oidc_consent_api::OidcConsentApiClient,
     organization_auth_requests_api: organization_auth_requests_api::OrganizationAuthRequestsApiClient,
     organization_billing_api: organization_billing_api::OrganizationBillingApiClient,
     organization_billing_v_next_api: organization_billing_v_next_api::OrganizationBillingVNextApiClient,
@@ -198,6 +202,7 @@ pub struct ApiClientMock {
     pub ciphers_api: ciphers_api::MockCiphersApi,
     pub collections_api: collections_api::MockCollectionsApi,
     pub config_api: config_api::MockConfigApi,
+    pub connected_apps_api: connected_apps_api::MockConnectedAppsApi,
     pub counts_api: counts_api::MockCountsApi,
     pub devices_api: devices_api::MockDevicesApi,
     pub emergency_access_api: emergency_access_api::MockEmergencyAccessApi,
@@ -211,6 +216,7 @@ pub struct ApiClientMock {
     pub leases_api: leases_api::MockLeasesApi,
     pub licenses_api: licenses_api::MockLicensesApi,
     pub notifications_api: notifications_api::MockNotificationsApi,
+    pub oidc_consent_api: oidc_consent_api::MockOidcConsentApi,
     pub organization_auth_requests_api: organization_auth_requests_api::MockOrganizationAuthRequestsApi,
     pub organization_billing_api: organization_billing_api::MockOrganizationBillingApi,
     pub organization_billing_v_next_api: organization_billing_v_next_api::MockOrganizationBillingVNextApi,
@@ -285,6 +291,7 @@ impl ApiClient {
             ciphers_api: ciphers_api::CiphersApiClient::new(configuration.clone()),
             collections_api: collections_api::CollectionsApiClient::new(configuration.clone()),
             config_api: config_api::ConfigApiClient::new(configuration.clone()),
+            connected_apps_api: connected_apps_api::ConnectedAppsApiClient::new(configuration.clone()),
             counts_api: counts_api::CountsApiClient::new(configuration.clone()),
             devices_api: devices_api::DevicesApiClient::new(configuration.clone()),
             emergency_access_api: emergency_access_api::EmergencyAccessApiClient::new(configuration.clone()),
@@ -298,6 +305,7 @@ impl ApiClient {
             leases_api: leases_api::LeasesApiClient::new(configuration.clone()),
             licenses_api: licenses_api::LicensesApiClient::new(configuration.clone()),
             notifications_api: notifications_api::NotificationsApiClient::new(configuration.clone()),
+            oidc_consent_api: oidc_consent_api::OidcConsentApiClient::new(configuration.clone()),
             organization_auth_requests_api: organization_auth_requests_api::OrganizationAuthRequestsApiClient::new(configuration.clone()),
             organization_billing_api: organization_billing_api::OrganizationBillingApiClient::new(configuration.clone()),
             organization_billing_v_next_api: organization_billing_v_next_api::OrganizationBillingVNextApiClient::new(configuration.clone()),
@@ -373,6 +381,7 @@ impl ApiClient {
             ciphers_api: ciphers_api::MockCiphersApi::new(),
             collections_api: collections_api::MockCollectionsApi::new(),
             config_api: config_api::MockConfigApi::new(),
+            connected_apps_api: connected_apps_api::MockConnectedAppsApi::new(),
             counts_api: counts_api::MockCountsApi::new(),
             devices_api: devices_api::MockDevicesApi::new(),
             emergency_access_api: emergency_access_api::MockEmergencyAccessApi::new(),
@@ -386,6 +395,7 @@ impl ApiClient {
             leases_api: leases_api::MockLeasesApi::new(),
             licenses_api: licenses_api::MockLicensesApi::new(),
             notifications_api: notifications_api::MockNotificationsApi::new(),
+            oidc_consent_api: oidc_consent_api::MockOidcConsentApi::new(),
             organization_auth_requests_api: organization_auth_requests_api::MockOrganizationAuthRequestsApi::new(),
             organization_billing_api: organization_billing_api::MockOrganizationBillingApi::new(),
             organization_billing_v_next_api: organization_billing_v_next_api::MockOrganizationBillingVNextApi::new(),
@@ -544,6 +554,13 @@ impl ApiClient {
             ApiClient::Mock(mock) => &mock.config_api,
         }
     }
+    pub fn connected_apps_api(&self) -> &dyn connected_apps_api::ConnectedAppsApi {
+        match self {
+            ApiClient::Real(real) => &real.connected_apps_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.connected_apps_api,
+        }
+    }
     pub fn counts_api(&self) -> &dyn counts_api::CountsApi {
         match self {
             ApiClient::Real(real) => &real.counts_api,
@@ -633,6 +650,13 @@ impl ApiClient {
             ApiClient::Real(real) => &real.notifications_api,
             #[cfg(feature = "mockall")]
             ApiClient::Mock(mock) => &mock.notifications_api,
+        }
+    }
+    pub fn oidc_consent_api(&self) -> &dyn oidc_consent_api::OidcConsentApi {
+        match self {
+            ApiClient::Real(real) => &real.oidc_consent_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.oidc_consent_api,
         }
     }
     pub fn organization_auth_requests_api(

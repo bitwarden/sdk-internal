@@ -496,6 +496,10 @@ pub enum DataEnvelopeNamespace {
     /// Namespace for PAM rotation configs (`bitwarden-pam-sealed::RotationConfigSealed`), sealed
     /// for the same reason as [`DataEnvelopeNamespace::PamTargetSystem`].
     PamRotationConfig = 5,
+    /// Namespace for "connected app" (agent-access) secrets — the PSK, and later the derived
+    /// transport keys — sealed under the user key so a hostile server cannot swap the stored key
+    /// for another known-plaintext value.
+    ConnectedAppSecrets = 6,
     /// This namespace is only used in tests
     #[cfg(test)]
     ExampleNamespace = -1,
@@ -521,6 +525,7 @@ impl TryFrom<i128> for DataEnvelopeNamespace {
             3 => Ok(DataEnvelopeNamespace::RegistrationOpenOrgInviteData),
             4 => Ok(DataEnvelopeNamespace::PamTargetSystem),
             5 => Ok(DataEnvelopeNamespace::PamRotationConfig),
+            6 => Ok(DataEnvelopeNamespace::ConnectedAppSecrets),
             #[cfg(test)]
             -1 => Ok(DataEnvelopeNamespace::ExampleNamespace),
             #[cfg(test)]
