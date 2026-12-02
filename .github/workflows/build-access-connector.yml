@@ -393,7 +393,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
-      # The layer cache saves the apt install, which runs under emulation for arm64. Only pushes
+      # The layer cache saves the apk install, which runs under emulation for arm64. Only pushes
       # write it, so pull requests read it without evicting other caches.
       - name: Build amd64 image for the smoke test
         uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0
