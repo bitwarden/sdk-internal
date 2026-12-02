@@ -4,8 +4,8 @@
 
 The trust log is a tamper-resistant, append-only, signed log of security-critical actions, kept per
 actor — a user, an organization, or a provider — and served by an untrusted server. Each log entry
-is a **link**, split into a small signed **outer link** and an **inner message**. The chain of outer
-links provides completeness: no action can be inserted, removed, or reordered without detection.
+is a small signed **outer link** paired with an **inner message**. The chain of outer links provides
+completeness: no action can be inserted, removed, or reordered without detection.
 
 On top of this data structure, key-transparency for Bitwarden is implemented. Additionally,
 cryptographically attested relationships (policies, organization memberships) are recorded in it.
@@ -61,7 +61,7 @@ caught.
 The trust log consists of two layers, the (linear) outer chain, and an inner message associated with
 each outer chain link. The separation helps with the visibility levels introduced later.
 
-Each message on the log places a message on the outer chain, and references an inner link.
+Each message on the log places a message on the outer chain, and references an inner message.
 
 - an **outer link** — small, always visible to any authorized reader of the log, and **the thing
   that is signed**;
@@ -139,8 +139,8 @@ And the chain, with one inner message withheld from an unauthorized reader:
 ### Outer link
 
 An outer link should at minimum provide the construction for the outer chain - that is, commit to
-the previous outer link. It should also validly commit to the inner link. These commitments are in
-the form of content hashes.
+the previous outer link. It should also validly commit to the inner message. These commitments are
+in the form of content hashes.
 
 ```
 OuterLink = {
