@@ -23,7 +23,6 @@ use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClientExt as _;
 use bitwarden_crypto_sync_handler::CryptoSyncHandler;
 use bitwarden_crypto_sync_handler::CryptoSyncHandlerClientExt as _;
 use bitwarden_emergency_access::EmergencyAccessClientExt as _;
-use bitwarden_encrypted_migrator::EncryptedMigratorClientExt as _;
 use bitwarden_exporters::ExporterClientExt as _;
 use bitwarden_generators::GeneratorClientsExt as _;
 use bitwarden_importers::ImporterClientExt as _;
@@ -51,7 +50,6 @@ pub mod clients {
     pub use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClient;
     pub use bitwarden_crypto_sync_handler::CryptoSyncHandlerClient;
     pub use bitwarden_emergency_access::EmergencyAccessClient;
-    pub use bitwarden_encrypted_migrator::EncryptedMigratorClient;
     pub use bitwarden_exporters::ExporterClient;
     pub use bitwarden_generators::GeneratorClient;
     pub use bitwarden_importers::ImporterClient;
@@ -105,7 +103,12 @@ impl PasswordManagerClient {
         tokens: Arc<dyn ClientManagedTokens>,
         managed_settings: &ManagedSettingsClient,
     ) -> Self {
-        Self(Self::client_tokens_builder(settings, tokens, managed_settings).build())
+        let client = Self::client_tokens_builder(settings, tokens, managed_settings).build();
+        #[cfg(feature = "wasm")]
+        client.register_unlock_handler(Arc::new(
+            bitwarden_encrypted_migrator::EncryptedMigratorUnlockHandler,
+        ));
+        Self(client)
     }
 
     /// Like [`new_with_client_tokens`](Self::new_with_client_tokens), and presents
@@ -284,11 +287,6 @@ impl PasswordManagerClient {
         &self,
     ) -> bitwarden_member_administration::OrganizationUsersManagementClient {
         self.0.organization_users_management()
-    }
-
-    /// Encrypted migrations that bring the account's keys and encrypted data to the current format.
-    pub fn encrypted_migrator(&self) -> bitwarden_encrypted_migrator::EncryptedMigratorClient {
-        self.0.encrypted_migrator()
     }
 
     /// Sync operations
