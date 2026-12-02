@@ -45,15 +45,23 @@ jobs:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             binary: bwac
+            installer: install.sh
+            archive: bwac-linux-x64.tar.gz
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             binary: bwac
+            installer: install.sh
+            archive: bwac-linux-arm64.tar.gz
           - os: macos-26
             target: aarch64-apple-darwin
             binary: bwac
+            installer: install.sh
+            archive: bwac-macos-arm64.tar.gz
           - os: windows-2022
             target: x86_64-pc-windows-msvc
             binary: bwac.exe
+            installer: install.ps1
+            archive: bwac-windows-x64.zip
             rustflags: "-C target-feature=+crt-static"
 
     steps:
@@ -116,33 +124,53 @@ jobs:
           python3 -c "import tomllib,sys; tomllib.load(open(sys.argv[1],'rb')); print(sys.argv[1], 'is valid TOML')" \
               bitwarden_license/bitwarden-access-connector/bundle/templates/config.toml.in
 
-      - name: Check the launcher template parses
+      - name: Check the shell install script
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: shellcheck bitwarden_license/bitwarden-access-connector/installers/install.sh
+
+      - name: Check the PowerShell scripts parse
         if: startsWith(matrix.os, 'windows')
         shell: powershell
         run: |
-          $path = "bitwarden_license\bitwarden-access-connector\bundle\templates\bwac-launcher.ps1"
-          $errors = $null
-          $tokens = $null
-          [void] [System.Management.Automation.Language.Parser]::ParseFile(
-              (Resolve-Path $path).Path, [ref] $tokens, [ref] $errors)
-          if ($errors) {
-              $errors | ForEach-Object {
-                  Write-Host "::error file=$path,line=$($_.Extent.StartLineNumber)::$($_.Message)"
+          $failed = $false
+          foreach ($path in @(
+              "bitwarden_license\bitwarden-access-connector\bundle\templates\bwac-launcher.ps1",
+              "bitwarden_license\bitwarden-access-connector\installers\install.ps1")) {
+              $errors = $null
+              $tokens = $null
+              [void] [System.Management.Automation.Language.Parser]::ParseFile(
+                  (Resolve-Path $path).Path, [ref] $tokens, [ref] $errors)
+              if ($errors) {
+                  $errors | ForEach-Object {
+                      Write-Host "::error file=$path,line=$($_.Extent.StartLineNumber)::$($_.Message)"
+                  }
+                  $failed = $true
+              } else {
+                  Write-Host "$path parses clean"
               }
-              exit 1
           }
-          Write-Host "$path parses clean"
+          if ($failed) { exit 1 }
 
       - name: Stage binary and bundle
         env:
           BINARY: target/${{ matrix.target }}/release/${{ matrix.binary }}
           BUNDLE: bitwarden_license/bitwarden-access-connector/bundle
+          INSTALLER: ${{ matrix.installer }}
         run: |
           mkdir package
           cp -R "${BUNDLE}/." package/
           cp "${BINARY}" package/
+          if [ -n "${INSTALLER}" ]; then
+            cp "bitwarden_license/bitwarden-access-connector/installers/${INSTALLER}" package/
+          fi
 
-      - name: Log in to Azure
+      - name: Install AzureSignTool
+        if: ${{ env._SIGN_WINDOWS == 'true' }}
+        run: dotnet tool install --global AzureSignTool --version 4.0.1
+
+      # Same flow as clients' build-desktop.yml: read the vault URL and certificate name with the CI identity,
+      # then mint a short-lived Key Vault access token as the dedicated win-code-signing identity.
+      - name: Log in to Azure for signing
         if: ${{ env._SIGN_WINDOWS == 'true' }}
         uses: bitwarden/gh-actions/azure-login@main
         with:
@@ -150,34 +178,50 @@ jobs:
           tenant_id: ${{ secrets.AZURE_TENANT_ID }}
           client_id: ${{ secrets.AZURE_CLIENT_ID }}
 
-      - name: Get Azure Key Vault secrets
+      - name: Retrieve secrets
+        id: retrieve-secrets
         if: ${{ env._SIGN_WINDOWS == 'true' }}
-        id: get-kv-secrets
         uses: bitwarden/gh-actions/get-keyvault-secrets@main
         with:
-          keyvault: "bitwarden-ci"
-          secrets: "code-signing-vault-url,
-            code-signing-client-id,
-            code-signing-tenant-id,
-            code-signing-client-secret,
-            code-signing-cert-name"
+          keyvault: "gh-org-bitwarden"
+          secrets: "CODE-SIGNING-VAULT-URL,
+            CODE-SIGNING-CERT-NAME"
 
       - name: Log out from Azure
         if: ${{ env._SIGN_WINDOWS == 'true' }}
         uses: bitwarden/gh-actions/azure-logout@main
 
-      - name: Install AzureSignTool
+      - name: Log in to Azure as the code-signing identity
         if: ${{ env._SIGN_WINDOWS == 'true' }}
-        run: dotnet tool install --global AzureSignTool --version 4.0.1
+        uses: bitwarden/gh-actions/azure-login@main
+        with:
+          tenant_id: ${{ secrets.AZURE_TENANT_ID }}
+          client_id: ${{ secrets.AZURE_CLIENT_ID_CODE_SIGNING }}
+          allow_no_subscriptions: "true"
+
+      - name: Get signing access token
+        id: signing-token
+        if: ${{ env._SIGN_WINDOWS == 'true' }}
+        shell: pwsh
+        run: |
+          $token = az account get-access-token --resource https://vault.azure.net --query accessToken --output tsv
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrEmpty($token)) {
+            Write-Error "Failed to get a Key Vault access token for signing"
+            exit 1
+          }
+          Write-Output "::add-mask::$token"
+          "token=$token" >> $env:GITHUB_OUTPUT
+
+      - name: Log out from Azure
+        if: ${{ env._SIGN_WINDOWS == 'true' }}
+        uses: bitwarden/gh-actions/azure-logout@main
 
       - name: Sign Windows binary and launcher script
         if: ${{ env._SIGN_WINDOWS == 'true' }}
         env:
-          SIGNING_VAULT_URL: ${{ steps.get-kv-secrets.outputs.code-signing-vault-url }}
-          SIGNING_CLIENT_ID: ${{ steps.get-kv-secrets.outputs.code-signing-client-id }}
-          SIGNING_TENANT_ID: ${{ steps.get-kv-secrets.outputs.code-signing-tenant-id }}
-          SIGNING_CLIENT_SECRET: ${{ steps.get-kv-secrets.outputs.code-signing-client-secret }}
-          SIGNING_CERT_NAME: ${{ steps.get-kv-secrets.outputs.code-signing-cert-name }}
+          SIGNING_VAULT_URL: ${{ steps.retrieve-secrets.outputs.CODE-SIGNING-VAULT-URL }}
+          SIGNING_ACCESS_TOKEN: ${{ steps.signing-token.outputs.token }}
+          SIGNING_CERT_NAME: ${{ steps.retrieve-secrets.outputs.CODE-SIGNING-CERT-NAME }}
           # Sign the staged copies so target/ (saved by the build cache) and bundle/ stay unsigned.
           BINARY: package/${{ matrix.binary }}
         run: |
@@ -194,9 +238,7 @@ jobs:
           printf 'Signing %s\n' "${BINARY}" "${SCRIPTS[@]}"
           azuresigntool sign -v \
             -kvu "$SIGNING_VAULT_URL" \
-            -kvi "$SIGNING_CLIENT_ID" \
-            -kvt "$SIGNING_TENANT_ID" \
-            -kvs "$SIGNING_CLIENT_SECRET" \
+            -kva "$SIGNING_ACCESS_TOKEN" \
             -kvc "$SIGNING_CERT_NAME" \
             -fd sha256 \
             -du https://bitwarden.com \
@@ -208,6 +250,33 @@ jobs:
         with:
           name: bwac-${{ matrix.target }}
           path: package/
+          if-no-files-found: error
+
+      - name: Package release archive
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          mkdir archive
+          cp -R package archive/bwac
+          case "$ARCHIVE" in
+            *.zip)
+              (cd archive && 7z a -tzip "../${ARCHIVE}" bwac)
+              ;;
+            *.tar.gz)
+              chmod 0755 archive/bwac/bwac archive/bwac/install.sh
+              if [[ "$RUNNER_OS" == "macOS" ]]; then
+                tar -czf "$ARCHIVE" -C archive --uid 0 --gid 0 --numeric-owner bwac
+              else
+                tar -czf "$ARCHIVE" -C archive --owner=0 --group=0 --numeric-owner bwac
+              fi
+              ;;
+          esac
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
           if-no-files-found: error
 
   ci-pass:

@@ -298,11 +298,11 @@ The connector resets Entra passwords through Microsoft Graph, signing in as a se
 
 Create an app registration and grant it these application permissions, with admin consent:
 
-| Permission                           | Used for                                       |
-| ------------------------------------ | ---------------------------------------------- |
-| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password                  |
-| `User.Read.All`                      | Reading `lastPasswordChangeDateTime` to verify |
-| `User.RevokeSessions.All`            | Ending the user's sessions                     |
+| Permission                           | Used for                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------- |
+| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password                                          |
+| `User.Read.All`                      | Reading `lastPasswordChangeDateTime` before the reset and to verify it |
+| `User.RevokeSessions.All`            | Ending the user's sessions                                             |
 
 Entra won't let the service principal reset a user who holds a higher-privileged directory role. To
 limit which accounts it can reach, see
@@ -316,15 +316,34 @@ isn't asked to change the password at next sign-in.
 
 ### Verification
 
-The connector reads the user's `lastPasswordChangeDateTime` from Graph and checks that it's no older
-than the start of the rotation, allowing five minutes for clock differences. It checks every 5
-seconds for up to 60 seconds, to allow for replication delay, and fails with `verification_failed`
-if the timestamp doesn't update.
+Before the reset, the connector reads the user's `lastPasswordChangeDateTime` from Graph. After the
+reset, it checks that the value is later than the one it read before. It compares two Entra
+timestamps, so clock differences don't matter. It checks every 5 seconds for up to 60 seconds, to
+allow for replication delay, and fails with `verification_failed` if the timestamp doesn't change.
+
+Reading the value before the reset is best effort and never fails the rotation. If the read fails or
+Entra has no previous value, the connector instead checks that the timestamp is no older than the
+start of the rotation, allowing five minutes for clock differences.
 
 With `entra_verify_probe = true`, the connector first tries to sign in as the user with the new
-password. A successful sign-in or an MFA prompt counts as verified, and a wrong-password response
-fails verification. Any other response falls back to the timestamp check. The probe is off by
-default because MFA or Conditional Access blocks this kind of sign-in in most tenants.
+password. It does this through the app registration, using the client secret, so the app can be a
+confidential client and doesn't need "Allow public client flows". The result is one of:
+
+- A successful sign-in or an MFA prompt counts as verified.
+- A wrong-password response is retried every minute for up to 5 minutes, because Entra can reject a
+  password for a few minutes after a reset. If it still fails, verification fails.
+- Any other response falls back to the timestamp check. The connector logs the outcome of every
+  probe, including the Entra error code when there is one.
+
+Each probe is a real sign-in as the user, so it shows in the tenant's sign-in logs. It appears as a
+failure whenever it doesn't succeed, including the retries and the MFA prompt. Sign-in risk
+policies, alerts or smart lockout may react to it.
+
+Entra's delay also affects people. Someone who uses the vault item right after a rotation can see
+the same delay of a few minutes before the new password works.
+
+The probe is off by default because MFA or Conditional Access blocks this kind of sign-in in most
+tenants.
 
 ## Active Directory
 
@@ -547,8 +566,11 @@ shebang line, or a `.ps1` file.
 - The account's current password is never included. The script has to reset the password as an admin
   rather than change it. See
   [Rotation is an administrative reset](SECURITY.md#rotation-is-an-administrative-reset).
-- `accountIdentity` is untrusted input. Don't put it unescaped into a shell command, SQL query or
-  API path.
+- `accountIdentity` is untrusted input. Check that it names an account the script should manage, and
+  don't put it unescaped into a shell command, SQL query or API path.
+- Read stdin to the end for every operation, even if the script doesn't need the input. If the
+  script exits before the connector has written all of it, the run fails with `internal` and
+  `ScriptStdinWriteFailed`, and a `rotate` is reported as `indeterminate`.
 
 ### Exit codes
 
@@ -556,18 +578,19 @@ The exit code tells the connector whether to retry and whether the target's pass
 reports the wrong state, the vault and the target can end up with different passwords and nothing
 will flag it.
 
-| Code   | Retried | Target password                      | Use when                                            |
-| ------ | ------- | ------------------------------------ | --------------------------------------------------- |
-| `0`    |         |                                      | The operation succeeded                             |
-| `1`    | No      | Unchanged                            | It was rejected before anything changed             |
-| `2`    | No      | Changed                              | The password was set, then a later step failed      |
-| `3`    | No      | Unknown                              | You can't tell whether it was set                   |
-| `4`    | Yes     | Unchanged                            | A retry might work: network error, rate limit, 5xx  |
-| other  | No      | Unknown for `rotate`, else unchanged | Anything unexpected                                 |
-| signal | No      | Unknown for `rotate`, else unchanged | The script was killed. The failure names the signal |
+| Code   | Retried | Target password | Use when                                            |
+| ------ | ------- | --------------- | --------------------------------------------------- |
+| `0`    |         |                 | The operation succeeded                             |
+| `1`    | No      | Unchanged       | It was rejected before anything changed             |
+| `2`    | No      | Changed         | The password was set, then a later step failed      |
+| `3`    | No      | Unknown         | You can't tell whether it was set                   |
+| `4`    | Yes     | Unchanged       | A retry might work: network error, rate limit, 5xx  |
+| other  | No      | Unknown         | Anything unexpected                                 |
+| signal | No      | Unknown         | The script was killed. The failure names the signal |
 
-If the script times out, the connector assumes the password state is unknown for `rotate`, changed
-for `verify`, and unchanged for `terminate`.
+The target password column is for `rotate`, and a `rotate` that times out counts as unknown. Once
+`rotate` has succeeded, the password has already changed: if `verify` then fails for any reason, the
+rotation fails with `target_updated`. If `terminate` fails, the rotation still succeeds.
 
 ### Example
 
@@ -641,6 +664,7 @@ esac
 ### Checklist
 
 - [ ] `PATH` is set, or every tool is called by its full path.
+- [ ] The script reads stdin to the end, even for operations that don't need the input.
 - [ ] `rotate` resets the password without needing the current one.
 - [ ] Running `rotate` twice with the same password succeeds. Retries reuse the password.
 - [ ] `verify` really checks. If you can't sign in as the account, check a last-changed timestamp or
@@ -649,7 +673,28 @@ esac
 - [ ] Nothing logs `newPassword`, and there's no `set -x`.
 - [ ] The script finishes well within `script_timeout`.
 
-There are minimal shell and PowerShell examples in `bundle/examples/`.
+There are minimal shell and PowerShell examples in `bundle/examples/`. `always-succeeds` and
+`succeeds-half-the-time` don't rotate anything, so you can use them to test the connector's setup
+before writing a real script.
+
+### Testing a script
+
+Run the script the way the connector does: as the connector's user, with an empty environment and
+the input on stdin. `verify` changes nothing, so it's a safe first test:
+
+```sh
+jq -nc '{operation: "verify",
+         targetSystemId: "85808642-baba-4b8e-8c34-b48000d60a0a",
+         accountIdentity: "svc-backup@corp.example.com",
+         newPassword: "not-the-real-password",
+         credentials: {API_URL: "https://appliance.internal/api", ADMIN_TOKEN: "…"}}' |
+  sudo -u bwac env -i /opt/bwac/scripts/rotate-appliance.sh verify
+echo "exit $?"
+```
+
+With a wrong password, this should print `exit 1`. Unlike the connector, it also shows the script's
+output. On macOS the connector's user is `_bwac`. When the script works, rotate a non-production
+account by hand before setting a schedule.
 
 ## PowerShell scripts
 
@@ -790,6 +835,10 @@ WantedBy=multi-user.target
 `/etc/bwac/env` holds `BWAC_TOKEN` and the target credentials, owned by root with mode `0400`.
 systemd reads it directly, so variable names starting with a digit work.
 
+`ProtectSystem=strict` makes the whole file system read-only for the connector and its scripts. If a
+script writes to a file, such as an `htpasswd` file or a local config, add that path to
+`ReadWritePaths=`, then run `systemctl daemon-reload` and restart the service.
+
 `Restart=always` is fine to use. If the token is refused or the connector isn't eligible, it keeps
 restarting and logging the reason until someone fixes it.
 
@@ -911,6 +960,22 @@ recorded in Bitwarden.
 
 ### Debugging scripts
 
+These failures happen before the script runs, so the target is unchanged:
+
+| `failure_code`           | `detail`                             | Cause                                                                                               |
+| ------------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `credentials_unresolved` | The missing variable's name          | `SCRIPT` isn't set for the target                                                                   |
+| `credentials_unresolved` | `error kind: ScriptNotFound`         | The `SCRIPT` path doesn't exist                                                                     |
+| `credentials_unresolved` | `error kind: ScriptOutsideRoot`      | The script isn't inside `script_root`, after following symlinks                                     |
+| `credentials_unresolved` | `error kind: ScriptRootInvalid`      | `script_root` can't be resolved, for example because it doesn't exist                               |
+| `credentials_unresolved` | `error kind: UnknownScriptType`      | `script_type` isn't `direct` or `powershell`                                                        |
+| `credentials_unresolved` | `error kind: PowerShellHostNotFound` | `powershell_path` isn't set and there's no PowerShell host on `PATH`                                |
+| `internal`               | `error kind: ScriptSpawnError`       | The script isn't executable, its shebang names a missing interpreter, or `powershell_path` is wrong |
+
+While the script runs, `internal` with `ScriptStdinWriteFailed` usually means the script exited
+without reading all of stdin, and `ScriptWaitFailed` means waiting for the process failed. During
+`rotate`, both are reported as `indeterminate`.
+
 Script output is thrown away, so have the script write to its own log file instead, without logging
 `newPassword`. You can also point a test target at `tests/fixtures/copy_stdin.sh` (or
 `copy_stdin.ps1`), which saves the payload it receives to a file.
@@ -936,6 +1001,32 @@ cargo test -p bitwarden-access-connector --all-features
 BWAC_TOKEN="…" cargo run -p bitwarden-access-connector -- run \
   --config bitwarden_license/bitwarden-access-connector/dev-config.toml
 ```
+
+### End-to-end tests
+
+The `e2e` tests run the connector against a live server, seeding state through the Seeder API.
+`cargo test` skips them. To run them:
+
+1. Start the server stack and the SeederApi, with the `pm-42354-rotation-daemon` feature flag on.
+2. Point the tests at it:
+
+   ```sh
+   export BITWARDEN_API_URL=https://localhost:8080/api
+   export BITWARDEN_IDENTITY_URL=https://localhost:8080/identity
+   export BITWARDEN_SEEDER_URL=http://localhost:5047
+   export BITWARDEN_SEEDER_USERNAME=<the SeederApi's seederSettings account username>
+   export BITWARDEN_SEEDER_PASSWORD=<the SeederApi's seederSettings account password>
+   ```
+
+3. Run `cargo test -p bitwarden-access-connector --test e2e`.
+
+The server needs IP rate limiting off for localhost: set `globalSettings:selfHosted` to true, or set
+`IpRateLimitOptions:IpWhitelist` to contain `127.0.0.1` and `::1` on both the Api and Identity. The
+tests run in parallel from one IP, and each starts its own connector, which requests its own token.
+That exceeds the cloud's per-IP limits of 10 token requests and 200 API GETs a minute.
+
+The failure tests assume the default `globalSettings:pam:rotation` retry options (`MaxAttempts` 5,
+`RetryBaseDelay` 1 s). Don't override them on the server under test.
 
 Test scripts used by the integration tests are in `tests/fixtures/`. The build workflow in
 `.github/workflows/build-access-connector.yml` produces release binaries for each supported
