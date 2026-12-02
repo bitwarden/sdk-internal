@@ -50,7 +50,7 @@ caught.
 > [!NOTE]
 >
 > Note on G1: In this version of the document, modification, re-ordering and infix omission are
-> prevented. Suffix omission is not yet prevented and requires a protocol extension. This can be
+> prevented. Log truncation is not yet prevented and requires a protocol extension. This can be
 > done by implementing a centralized log that keeps a merkle tree of all tree-heads of all trees,
 > along with a signing quorum to prevent split view attacks. However, this is not implemented here.
 
