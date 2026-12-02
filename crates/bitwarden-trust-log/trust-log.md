@@ -199,8 +199,9 @@ Each message type maps statically to one visibility ([Message types](#message-ty
 must reject any link whose `outer.visibility` disagrees with that mapping; the server therefore
 cannot claim an action is more confidential than it is in order to withhold it (G3).
 
-Private links are not yet specified in this document. If they are implemented, then the body would
-be encrypted when stored on the server, so that the server cannot read the body.
+Link types with private or privileged visibility are not yet specified in this document. If they are
+implemented, then the body would be encrypted when stored on the server, so that the server cannot
+read the body, but the intended recipients could.
 
 ### Preventing omission by the server
 
