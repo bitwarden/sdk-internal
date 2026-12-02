@@ -6,15 +6,17 @@ use uuid::Uuid;
 
 /// The kind of connected app a record represents. Agent access is the only type today; the
 /// discriminator lets other "connected app" integrations reuse the same storage later.
+///
+/// Uses `#[wasm_object]` (like `SendType`) rather than `Tsify` so the generated TypeScript is a
+/// numeric enum matching the `serde_repr` wire format, not a string union.
 #[derive(Serialize_repr, Deserialize_repr, Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[repr(u8)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[bitwarden_ffi::wasm_object]
 pub enum ConnectedAppType {
     /// A "Login with Bitwarden" agent-access connection.
     AgentAccess = 1,
 }
-bitwarden_ffi::impl_wire_record!(ConnectedAppType);
 
 impl From<ConnectedAppType> for bitwarden_api_api::models::ConnectedAppType {
     fn from(value: ConnectedAppType) -> Self {
