@@ -86,10 +86,10 @@ visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the c
  | OuterLink (~75 bytes)                           |
  |   version, sequence_number, type, visibility    |
  |   previous_outer_link_hash                      |  ----->  HASH(OuterLink[n-1])
- |   current_inner_link_hash                       |
+ |   inner_message_hash                            |
  +-------------------------------------------------+
               |
-              |  current_inner_link_hash = HASH(InnerMessage[n])
+              |  inner_message_hash = HASH(InnerMessage[n])
               |  (inner served only to readers entitled by visibility)
               v
  +-------------------------------------------------+
@@ -147,7 +147,7 @@ OuterLink = {
   version:                  uint,        // structure + algorithm version
   sequence_number:          uint,        // 0 for genesis, strictly +1 thereafter
   previous_outer_link_hash: bytes[32],   // HASH of the previous OuterLink; all-zero for genesis
-  current_inner_link_hash:  bytes[32],   // HASH of this link's InnerMessage
+  inner_message_hash:       bytes[32],   // HASH of this link's InnerMessage
   type:                     MessageType, // see message types
   visibility:               Visibility,  // public, privileged or private; see visibility
 }
@@ -296,7 +296,7 @@ To append link `n + 1`, the actor:
 
 1. builds the `InnerMessage` with `sequence_number = n + 1`;
 2. builds the `OuterLink` with `previous_outer_link_hash = HASH(OuterLink[n])` and
-   `current_inner_link_hash = HASH(InnerMessage[n + 1])`;
+   `inner_message_hash = HASH(InnerMessage[n + 1])`;
 3. signs the outer link with a key of `type = signature` that is valid at `n + 1`;
 4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
 
@@ -316,9 +316,8 @@ A verifier processing a trust log must, in sequence order:
 4. **Registry.** `outer.visibility == REGISTRY[outer.type].visibility`.
 5. **Signature.** `signature` verifies over `outer` under the key its own envelope identifies, that
    key is of `type = signature` in this log, and it was **valid at this sequence number**.
-6. **Inner binding.** If the inner message was received:
-   `HASH(inner) == outer.current_inner_link_hash` and
-   `inner.sequence_number == outer.sequence_number` and `inner.type == outer.type`.
+6. **Inner binding.** If the inner message was received: `HASH(inner) == outer.inner_message_hash`
+   and `inner.sequence_number == outer.sequence_number` and `inner.type == outer.type`.
 7. **Visibility.** If the verifier is entitled to the inner message under `outer.visibility`,
    requested it ([Sparse replay](#sparse-replay)), and did not receive it: **fail**. Do not skip.
 8. **Body validity.** The body parses under `outer.type`, and its semantic preconditions hold
@@ -481,7 +480,7 @@ The following table lists attacks, and how they are defended against.
 | Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
 | Truncate the log                              | Not yet implemented, likely a tlog ([Split view attack](#split-view-attack))                              |
 | Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
-| Swap an inner payload between links           | `current_inner_link_hash` + duplicated sequence number ([Chain validation](#chain-validation))            |
+| Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                 |
 | Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |
 | Misrepresent which key signed a link          | The signature names its own key, checked against the validity set ([Chain validation](#chain-validation)) |
 | Backdate an action to before a key revocation | Position-based key validity — timestamps are not consulted ([Chain validation](#chain-validation))        |
