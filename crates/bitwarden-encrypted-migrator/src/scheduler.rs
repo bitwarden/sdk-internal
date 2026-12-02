@@ -9,6 +9,7 @@ use bitwarden_core::{
     Client, UserId, client::internal::InternalClient, key_management::SymmetricKeySlotId,
 };
 use bitwarden_threading::cancellation_token::CancellationToken;
+use tracing::error;
 
 use crate::{
     migrations,
@@ -40,11 +41,14 @@ pub(crate) fn replace(scheduler: Option<Arc<Scheduler>>) {
 }
 
 /// Schedules the background migrations of the client's user on the process-wide scheduler.
-/// Schedules nothing before a client is set up.
+/// Before a client is set up, logs an error and schedules nothing.
 pub(crate) fn trigger(client: &Client) {
     let scheduler = SCHEDULER.read().expect("RwLock is not poisoned").clone();
-    if let Some(scheduler) = scheduler {
-        scheduler.trigger(client);
+    match scheduler {
+        Some(scheduler) => scheduler.trigger(client),
+        None => error!(
+            "The encrypted migrations could not be scheduled, because no client set up the encrypted migrator"
+        ),
     }
 }
 
