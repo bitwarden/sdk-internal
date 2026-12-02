@@ -22,10 +22,10 @@
     'Bitwarden PAM access connector (<name>)'. Use up to 32 lowercase letters, digits, '-' and '_'.
 
 .EXAMPLE
-    .\Install-AccessConnector.ps1 https://bitwarden.example.com
+    .\install.ps1 https://bitwarden.example.com
 
 .EXAMPLE
-    .\Install-AccessConnector.ps1 https://bitwarden.example.com -Name acme
+    .\install.ps1 https://bitwarden.example.com -Name acme
 #>
 param(
     [Parameter(Position = 0)]
@@ -262,6 +262,6 @@ try {
     Write-Host "Target credentials go in $($layout.EnvFile), and rotation scripts in $ScriptDir."
     Write-Host 'Restart the task after you change either file.'
 } catch {
-    Write-Host "Install-AccessConnector.ps1: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "install.ps1: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
