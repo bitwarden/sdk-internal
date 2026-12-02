@@ -2,6 +2,7 @@ import {
   reset_test_encrypted_migrator_scheduler,
   set_test_encrypted_migrator_scheduler,
   type TestMigration,
+  type TestMigrationNeed,
 } from "@bitwarden/sdk-internal";
 
 import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-emulator";
@@ -20,9 +21,16 @@ const SETTLE_MS = TRIGGER_DELAY_MS + 1_000;
 const VECTOR = testVectors.users.withMasterPassword().get("v1-pbkdf2-min-iterations");
 
 class CountingMigration implements TestMigration {
+  need: TestMigrationNeed = "Needed";
+  checks = 0;
   runs = 0;
 
   private hold: { started: () => void; released: Promise<void> } | undefined;
+
+  async needs_migration(): Promise<TestMigrationNeed> {
+    this.checks++;
+    return this.need;
+  }
 
   async run(): Promise<void> {
     this.runs++;
@@ -100,6 +108,40 @@ describe("encrypted migrator", () => {
       // 3. Verify the sync replaced the run of the unlock
       await waitPastTriggerDelay();
       expect(migration.runs).toBe(1);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "does not run a migration that the account does not need",
+    async () => {
+      const client = await login();
+      migration.need = "NotNeeded";
+
+      // 1. Unlock
+      await client.unlock(VECTOR.account.password);
+
+      // 2. Verify the run checked the migration, and did not run it
+      await waitPastTriggerDelay();
+      expect(migration.checks).toBe(1);
+      expect(migration.runs).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "does not run a migration that needs the master password",
+    async () => {
+      const client = await login();
+      migration.need = "NeedsMasterPassword";
+
+      // 1. Unlock with the master password
+      await client.unlock(VECTOR.account.password);
+
+      // 2. Verify the run checked the migration, and did not run it
+      await waitPastTriggerDelay();
+      expect(migration.checks).toBe(1);
+      expect(migration.runs).toBe(0);
     },
     TIMEOUT,
   );

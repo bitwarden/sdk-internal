@@ -11,4 +11,8 @@ mod user_run_states;
 pub use encrypted_migrator_client::{
     EncryptedMigratorClient, EncryptedMigratorClientExt, setup_encrypted_migrator,
 };
-pub use test_scheduler::{TestMigrationRun, reset_test_scheduler, set_test_scheduler};
+pub use migration::MigrationNeed;
+pub use test_scheduler::{
+    TestMigration, TestMigrationNeedsMigration, TestMigrationRun, reset_test_scheduler,
+    set_test_scheduler,
+};

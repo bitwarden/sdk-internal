@@ -10,19 +10,27 @@ use crate::{
     scheduler::{self, SchedulerBuilder},
 };
 
-/// The run of the test migration.
+/// Checks whether the account needs the test migration.
+pub type TestMigrationNeedsMigration =
+    Arc<dyn Fn() -> BoxMaybeSendFuture<'static, MigrationNeed> + Send + Sync>;
+
+/// Runs the test migration.
 pub type TestMigrationRun = Arc<dyn Fn() -> BoxMaybeSendFuture<'static, ()> + Send + Sync>;
 
-/// A migration that every account needs, and that runs [`TestMigrationRun`].
-struct TestMigration {
-    run: TestMigrationRun,
+/// A migration that a test implements.
+#[derive(Clone)]
+pub struct TestMigration {
+    /// Runs before each run of the migration.
+    pub needs_migration: TestMigrationNeedsMigration,
+    /// Runs when `needs_migration` allows it.
+    pub run: TestMigrationRun,
 }
 
 impl EncryptedMigration for TestMigration {
     const NAME: &'static str = "test";
 
     async fn needs_migration(&self) -> MigrationNeed {
-        MigrationNeed::Needed
+        (self.needs_migration)().await
     }
 
     async fn run(&self, _master_password: Option<&MasterPassword>) {
@@ -31,16 +39,12 @@ impl EncryptedMigration for TestMigration {
 }
 
 /// Replaces the process-wide scheduler with one that runs `trigger_delay` after the last trigger.
-/// It runs only `run`, or every migration when `run` is `None`. Runs that the replaced scheduler
-/// scheduled or started still run.
-pub fn set_test_scheduler(run: Option<TestMigrationRun>, trigger_delay: Duration) {
+/// It runs only `migration`, or every migration when `migration` is `None`. Runs that the replaced
+/// scheduler scheduled or started still run.
+pub fn set_test_scheduler(migration: Option<TestMigration>, trigger_delay: Duration) {
     let mut builder = SchedulerBuilder::default().trigger_delay(trigger_delay);
-    if let Some(run) = run {
-        builder = builder.migrations(move |_| {
-            vec![Box::new(TestMigration {
-                run: Arc::clone(&run),
-            })]
-        });
+    if let Some(migration) = migration {
+        builder = builder.migrations(move |_| vec![Box::new(migration.clone())]);
     }
     scheduler::replace(Some(builder.build()));
 }
@@ -63,19 +67,26 @@ mod tests {
         },
     };
 
+    /// A test migration with `need`, and the number of its runs.
+    fn counting_migration(need: MigrationNeed) -> (TestMigration, Arc<AtomicUsize>) {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let runs_in_migration = Arc::clone(&runs);
+        let migration = TestMigration {
+            needs_migration: Arc::new(move || Box::pin(async move { need })),
+            run: Arc::new(move || {
+                runs_in_migration.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async {})
+            }),
+        };
+        (migration, runs)
+    }
+
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn test_set_test_scheduler_runs_the_test_migration_after_the_trigger_delay() {
         let _lock = lock_process_wide_scheduler().await;
         let (client, _) = unlocked_client().await;
-        let runs = Arc::new(AtomicUsize::new(0));
-        let runs_in_migration = Arc::clone(&runs);
-        set_test_scheduler(
-            Some(Arc::new(move || {
-                runs_in_migration.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async {})
-            })),
-            Duration::from_millis(100),
-        );
+        let (migration, runs) = counting_migration(MigrationNeed::Needed);
+        set_test_scheduler(Some(migration), Duration::from_millis(100));
 
         scheduler::trigger(&client);
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -84,6 +95,19 @@ mod tests {
 
         assert_eq!(runs_before_the_trigger_delay, 0);
         assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_set_test_scheduler_does_not_run_a_test_migration_that_is_not_needed() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, _) = unlocked_client().await;
+        let (migration, runs) = counting_migration(MigrationNeed::NotNeeded);
+        set_test_scheduler(Some(migration), Duration::from_millis(100));
+
+        scheduler::trigger(&client);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
