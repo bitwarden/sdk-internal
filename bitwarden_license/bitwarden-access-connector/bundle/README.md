@@ -2,9 +2,9 @@
 
 The archive contains `bwac` (`bwac.exe` on Windows), the access connector, and a `templates/` folder
 with the files you copy and fill in while installing it. Each archive also contains an install
-script that does the steps for you: `install.sh` on Linux and macOS, and
-`install.ps1` on Windows. The steps below install the connector as a service on
-Linux, macOS or Windows. Their paths are a suggested layout, so change them to suit your host.
+script that does the steps for you: `install.sh` on Linux and macOS, and `install.ps1` on Windows.
+The steps below install the connector as a service on Linux, macOS or Windows. Their paths are a
+suggested layout, so change them to suit your host.
 
 ## Before you start
 
@@ -343,15 +343,15 @@ sudo install -m 0755 -o root -g wheel bwac /usr/local/bin/bwac
 sudo launchctl kickstart -k system/com.bitwarden.bwac
 ```
 
-On Linux and macOS you can run `install.sh` from the new archive instead, with the
-same `--name` if you gave one. Other connectors on the host keep running the old binary until they
-restart, so run the script once for each of them.
+On Linux and macOS you can run `install.sh` from the new archive instead, with the same `--name` if
+you gave one. Other connectors on the host keep running the old binary until they restart, so run
+the script once for each of them.
 
-On Windows, run `install.ps1` from the new archive, with the same `-Name` if you
-gave one. Windows can't replace a running program, so if another connector on the host runs the same
-`bwac.exe`, stop its task first. The script tells you if one is in the way. To upgrade by hand, stop
-every connector task on the host, copy the new `bwac.exe` over
-`C:\Program Files\Bitwarden\bwac\bwac.exe` and start the tasks again.
+On Windows, run `install.ps1` from the new archive, with the same `-Name` if you gave one. Windows
+can't replace a running program, so if another connector on the host runs the same `bwac.exe`, stop
+its task first. The script tells you if one is in the way. To upgrade by hand, stop every connector
+task on the host, copy the new `bwac.exe` over `C:\Program Files\Bitwarden\bwac\bwac.exe` and start
+the tasks again.
 
 ## More than one connector
 
@@ -361,9 +361,9 @@ service, for example `/etc/bwac/acme/config.toml`, `/etc/bwac/acme/env`, `/var/l
 `bwac-acme.service`. The connectors can share the binary, the service account and the scripts
 directory, but not a token: a second `bwac` started with the same token exits with `5`.
 
-On Linux and macOS, pass `--name acme` to `install.sh`. It sets up that layout,
-with a service named `bwac-acme` on Linux or `com.bitwarden.bwac.acme` on macOS, where the log goes
-in `/var/log/bwac/acme`.
+On Linux and macOS, pass `--name acme` to `install.sh`. It sets up that layout, with a service named
+`bwac-acme` on Linux or `com.bitwarden.bwac.acme` on macOS, where the log goes in
+`/var/log/bwac/acme`.
 
 On Windows, pass `-Name acme` to `install.ps1`. The connector gets its own
 `C:\ProgramData\Bitwarden\bwac\acme` folder for `config.toml`, `env` and `logs`, and a task named
