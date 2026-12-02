@@ -140,7 +140,7 @@ And the chain, with one inner message withheld from an unauthorized reader:
 
 An outer link should at minimum provide the construction for the outer chain - that is, commit to
 the previous outer link. It should also validly commit to the inner link. These commitments are in
-the form of hashes.
+the form of content hashes.
 
 ```
 OuterLink = {
