@@ -153,8 +153,10 @@ OuterLink = {
 }
 ```
 
-`type` and `visibility` are inside the signed structure so the server cannot misrepresent what an
-action was, nor how confidential it is ([Visibility](#visibility)).
+The entirety of `OuterLink` comprises the signed data. Note that `type` and `visibility` are
+included so the server cannot misrepresent what an action was, nor how confidential it is
+([Visibility](#visibility)). Similarly, the signature precludes the server from being able to tamper
+with the link's position or content through the included hashes.
 
 ### Inner message
 
