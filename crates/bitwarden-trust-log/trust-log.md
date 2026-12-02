@@ -109,17 +109,11 @@ And the chain, with one inner message withheld from an unauthorized reader:
   authorized reader)
 
  +--------------------------+
- | seq 3  revoke_key        |  ----->  RevokeKeyBody
+ | seq 0  add_key (genesis) |  ----->  AddKeyBody
  |        public            |
  +--------------------------+
               |
-              v  previous_outer_link_hash
- +--------------------------+
- | seq 2  join_team         |  ----->  WITHHELD
- |        privileged        |
- +--------------------------+
-              |
-              v
+              v  next link carries previous_outer_link_hash = HASH(this link)
  +--------------------------+
  | seq 1  add_key           |  ----->  AddKeyBody
  |        public            |
@@ -127,7 +121,13 @@ And the chain, with one inner message withheld from an unauthorized reader:
               |
               v
  +--------------------------+
- | seq 0  add_key (genesis) |  ----->  AddKeyBody
+ | seq 2  join_team         |  ----->  WITHHELD
+ |        privileged        |
+ +--------------------------+
+              |
+              v
+ +--------------------------+
+ | seq 3  revoke_key        |  ----->  RevokeKeyBody
  |        public            |
  +--------------------------+
 ```
