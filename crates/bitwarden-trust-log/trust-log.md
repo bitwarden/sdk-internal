@@ -58,8 +58,8 @@ caught.
 
 ## Architecture overview
 
-The trust log consists of two layers, the (linear) outer chain, and the inner message links. The
-separation helps with the visibility levels introduced later.
+The trust log consists of two layers, the (linear) outer chain, and an inner message associated with
+each outer chain link. The separation helps with the visibility levels introduced later.
 
 Each message on the log places a message on the outer chain, and references an inner link.
 
