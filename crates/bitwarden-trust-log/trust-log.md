@@ -75,17 +75,28 @@ The outer chain is comprised of `OuterLink`s, which declare its type, position i
 visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the chain's previous head
 `OuterLink` and the `InnerMessage` it contains:
 
+<!-- ASCII diagram for readability and layout. -->
 
-
-```mermaid
-flowchart TB
-  KEY["Signing key valid at this sequence number"] -. signs .-> OUTER
-  OUTER["<b>OuterLink</b> (~75 bytes)<br/>version, sequence_number, type, visibility<br/>previous_outer_link_hash<br/>current_inner_link_hash"]
-  PREV["HASH(OuterLink[n-1])"]
-  INNER["<b>InnerMessage</b> (payload)<br/>version, sequence_number, type, creation_time<br/>body (discriminated by outer.type)"]
-  OUTER -- previous_outer_link_hash --> PREV
-  OUTER -- "current_inner_link_hash = HASH(InnerMessage[n])" --> INNER
-  OUTER -. "inner served only to readers entitled by visibility" .-> INNER
+```
+ Signing key valid at this sequence number
+              :
+              : signs
+              v
+ +-------------------------------------------------+
+ | OuterLink (~75 bytes)                           |
+ |   version, sequence_number, type, visibility    |
+ |   previous_outer_link_hash                      |  ----->  HASH(OuterLink[n-1])
+ |   current_inner_link_hash                       |
+ +-------------------------------------------------+
+              |
+              |  current_inner_link_hash = HASH(InnerMessage[n])
+              |  (inner served only to readers entitled by visibility)
+              v
+ +-------------------------------------------------+
+ | InnerMessage (payload)                          |
+ |   version, sequence_number, type, creation_time |
+ |   body (discriminated by outer.type)            |
+ +-------------------------------------------------+
 ```
 
 And the chain, with one inner message withheld from an unauthorized reader:
