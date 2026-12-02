@@ -460,29 +460,23 @@ mod tests {
         );
     }
 
-    /// A valid key whose primes differ in size: `p = 2^127 - 1` and `q = 2^61 - 1`.
+    /// A key whose primes differ in size: `p = 2^127 - 1` and `q = 2^61 - 1`.
     const UNEQUAL_PRIMES_MODULUS: &str = "0fffffffffffffff7fffffffffffffffe000000000000001";
     const UNEQUAL_PRIMES_PUBLIC_EXPONENT: &str = "010001";
     const UNEQUAL_PRIMES_PRIVATE_EXPONENT: &str = "0cfb1fb7ab75075555aaaa5555aaaa5521be2b76a7d68d";
     const LARGER_PRIME: &str = "7fffffffffffffffffffffffffffffff";
     const SMALLER_PRIME: &str = "1fffffffffffffff";
-    /// `SMALLER_PRIME^-1 mod LARGER_PRIME`.
-    const UNEQUAL_PRIMES_COEFFICIENT: &str = "04210842108421082108421084210841";
-
     #[test]
-    fn components_of_key_with_unequal_prime_sizes() {
-        let key = PrivateKey::from_components(
+    fn rejects_key_with_unequal_prime_sizes() {
+        // `rsa` 0.10 cannot precompute CRT values for primes of different sizes.
+        let result = PrivateKey::from_components(
             &bytes(UNEQUAL_PRIMES_MODULUS),
             &bytes(UNEQUAL_PRIMES_PUBLIC_EXPONENT),
             &bytes(UNEQUAL_PRIMES_PRIVATE_EXPONENT),
             &[&bytes(LARGER_PRIME), &bytes(SMALLER_PRIME)],
-        )
-        .expect("valid");
-
-        assert_eq!(
-            hex::encode(key.components().iqmp.as_slice()),
-            UNEQUAL_PRIMES_COEFFICIENT
         );
+
+        assert_eq!(result.err(), Some(Error::InvalidKey));
     }
 
     #[test]
