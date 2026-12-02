@@ -71,7 +71,11 @@ Each message on the log places a message on the outer chain, and references an i
 The outer chain construction is linear. This prevents re-ordering and omission of infixes by the
 server. It does not yet prevent truncation, which will be dealt with separately later.
 
-A link consists of two parts, and each commits to the next:
+The outer chain is comprised of `OuterLink`s, which declare its type, position in the chain, and
+visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the chain's previous head
+`OuterLink` and the `InnerMessage` it contains:
+
+
 
 ```mermaid
 flowchart TB
