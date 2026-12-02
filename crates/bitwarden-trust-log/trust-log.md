@@ -170,6 +170,8 @@ InnerMessage = {
 }
 ```
 
+The entirety of `InnerMessage` is hashed to form `inner_message_hash`.
+
 ### Signed outer link
 
 ```
