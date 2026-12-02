@@ -7,6 +7,7 @@ mod init;
 mod platform;
 mod pure_crypto;
 mod ssh;
+mod test_scheduler;
 
 pub use bitwarden_autotype::wasm::*;
 pub use bitwarden_emergency_access::*;

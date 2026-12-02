@@ -1928,6 +1928,7 @@ dependencies = [
  "bitwarden-crypto-primitives",
  "bitwarden-crypto-sync-handler",
  "bitwarden-emergency-access",
+ "bitwarden-encrypted-migrator",
  "bitwarden-error",
  "bitwarden-ffi",
  "bitwarden-ipc",
