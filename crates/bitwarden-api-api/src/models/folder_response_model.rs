@@ -28,6 +28,8 @@ pub struct FolderResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub name: Option<String>,
+    #[serde(rename = "icon", alias = "Icon", skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(
         rename = "revisionDate",
         alias = "RevisionDate",
@@ -42,6 +44,7 @@ impl FolderResponseModel {
             object: None,
             id: None,
             name: None,
+            icon: None,
             revision_date: None,
         }
     }
