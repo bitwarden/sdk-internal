@@ -181,7 +181,15 @@ jobs:
           cache: "npm"
           cache-dependency-path: e2e/wasm/package-lock.json
 
-      - name: Download SDK artifact
+      # The tests run against the commercial build. The GPL build is only here for the typecheck
+      # below.
+      - name: Download commercial SDK artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: commercial-sdk-internal
+          path: crates/bitwarden-wasm-internal/bitwarden_license/npm
+
+      - name: Download GPL SDK artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: sdk-internal
@@ -201,8 +209,15 @@ jobs:
         run: npm ci
         working-directory: e2e/wasm
 
-      - name: Run e2e tests
-        run: npm test
+      # Tests outside `e2e/wasm/bitwarden_license` also have to work on the GPL build, which lacks
+      # the commercial APIs. This catches one that uses a commercial API by mistake.
+      - name: Typecheck against the GPL build
+        run: npm run typecheck
+        working-directory: e2e/wasm
+
+      # The commercial build is a superset of the GPL build, so this run covers both.
+      - name: Run e2e tests against the commercial build
+        run: npm run test:commercial
         working-directory: e2e/wasm
         env:
           E2E_HOST_BINARIES_DIR: ${{ runner.temp }}/e2e-host-binaries
