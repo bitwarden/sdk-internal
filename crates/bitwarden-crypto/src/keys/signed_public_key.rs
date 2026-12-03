@@ -187,7 +187,7 @@ mod tests {
     fn test_debug() {
         let public_key =
             PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1).to_public_key();
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
         let message = SignedPublicKeyMessage::from_public_key(&public_key).unwrap();
         let signed_public_key = message.sign(&signing_key).unwrap();
         println!("{:?}", signed_public_key);
@@ -197,7 +197,7 @@ mod tests {
     fn test_signed_asymmetric_public_key() {
         let public_key =
             PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1).to_public_key();
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
         let message = SignedPublicKeyMessage::from_public_key(&public_key).unwrap();
         let signed_public_key = message.sign(&signing_key).unwrap();
         let verifying_key = signing_key.to_verifying_key();
