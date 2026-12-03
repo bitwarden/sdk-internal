@@ -71,6 +71,14 @@ pub struct UriMatchResults(
     #[cfg_attr(feature = "wasm", tsify(type = "UriMatchStatus[]"))] pub Vec<UriMatchStatus>,
 );
 
+/// Results of [`uri_regex_matches_targets`], one per target in input order.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi))]
+#[serde(transparent)]
+pub struct TargetMatchResults(
+    #[cfg_attr(feature = "wasm", tsify(type = "boolean[]"))] pub Vec<bool>,
+);
+
 /// Returns whether `target` matches `pattern`, case-insensitively. Invalid, oversized, and
 /// unsupported patterns never match.
 #[cfg_attr(feature = "wasm", wasm_bindgen)]
@@ -123,6 +131,22 @@ fn matches_batch_within(
         };
     }
     Ok(results)
+}
+
+/// Evaluates `pattern` against each target, compiling it once; targets needn't be URIs.
+/// Matching is linear in target length, so no time budget is needed.
+#[cfg_attr(feature = "wasm", wasm_bindgen)]
+pub fn uri_regex_matches_targets(pattern: &str, targets: Vec<String>) -> TargetMatchResults {
+    let matcher = compile(pattern).ok();
+    TargetMatchResults(
+        targets
+            .iter()
+            .map(|target| {
+                target.len() <= MAX_TARGET_LENGTH
+                    && matcher.as_ref().is_some_and(|m| m.is_match(target))
+            })
+            .collect(),
+    )
 }
 
 /// Checks that `pattern` is short enough, uses only supported constructs, and compiles, for
@@ -457,6 +481,33 @@ mod tests {
                 "{pattern}"
             );
         }
+    }
+
+    fn targets(pattern: &str, targets: &[&str]) -> Vec<bool> {
+        uri_regex_matches_targets(pattern, targets.iter().map(|t| (*t).to_owned()).collect()).0
+    }
+
+    #[test]
+    fn targets_match_like_single_calls() {
+        let values = [
+            "Username",
+            "user_email",
+            "password",
+            "https://www.example.com/",
+        ];
+        for pattern in [r"^user", r"^https://(?!admin\.)", r"\bemail\b", "("] {
+            let expected: Vec<_> = values
+                .iter()
+                .map(|v| uri_regex_matches(pattern, v))
+                .collect();
+            assert_eq!(targets(pattern, &values), expected, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn oversized_targets_never_match() {
+        let long = "a".repeat(MAX_TARGET_LENGTH + 1);
+        assert_eq!(targets("a", &["a", &long]), [true, false]);
     }
 
     fn batch<S: AsRef<str>>(patterns: &[S], target: &str) -> Vec<UriMatchStatus> {

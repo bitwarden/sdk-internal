@@ -80,6 +80,11 @@ impl VaultClient {
         Ok(bitwarden_vault::uri_regex_matches_batch(patterns, &target)?.0)
     }
 
+    /// Evaluates `pattern` against each target, compiling it once; one result per target.
+    pub fn uri_regex_matches_targets(&self, pattern: String, targets: Vec<String>) -> Vec<bool> {
+        bitwarden_vault::uri_regex_matches_targets(&pattern, targets).0
+    }
+
     /// Checks whether `pattern` can be saved as a regular-expression URI match rule.
     pub fn validate_uri_regex(&self, pattern: String) -> Result<()> {
         Ok(bitwarden_vault::validate_uri_regex(&pattern)?)
