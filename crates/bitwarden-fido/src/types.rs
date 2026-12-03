@@ -1193,3 +1193,277 @@ mod tests {
         assert_eq!(prf1, transformed.prf.unwrap().results.first);
     }
 }
+
+#[cfg(test)]
+mod autofill_view_tests {
+    use bitwarden_core::key_management::create_test_crypto_with_user_key;
+    use bitwarden_crypto::{SymmetricCryptoKey, SymmetricKeyAlgorithm};
+    use bitwarden_vault::{
+        Cipher, CipherListView, CipherRepromptType, CipherType, CipherView, EncryptMode,
+        Fido2CredentialView, LoginView,
+    };
+
+    use super::{Fido2CredentialAutofillView, Fido2CredentialAutofillViewError};
+    use crate::string_to_guid_bytes;
+
+    const CIPHER_ID: &str = "c2c7e624-dcfd-4f23-af41-b177014ffcb5";
+    const CREDENTIAL_ID: &str = "a36f3d35-5dae-4d07-8b24-f89e11082090";
+    const OTHER_CREDENTIAL_ID: &str = "0b1e1b9d-0c9a-4b8e-9f64-1d6c4b1f2a3e";
+    // "abcd" encoded as base64url
+    const USER_HANDLE: &str = "YWJjZA";
+
+    fn credential(credential_id: &str) -> Fido2CredentialView {
+        Fido2CredentialView {
+            credential_id: credential_id.to_string(),
+            key_type: "public-key".to_string(),
+            key_algorithm: "ECDSA".to_string(),
+            key_curve: "P-256".to_string(),
+            key_value: "AAAA".to_string(),
+            rp_id: "example.com".to_string(),
+            user_handle: Some(USER_HANDLE.to_string()),
+            user_name: Some("user_name".to_string()),
+            counter: "0".to_string(),
+            rp_name: None,
+            user_display_name: Some("user_display_name".to_string()),
+            discoverable: "true".to_string(),
+            creation_date: "2024-06-07T14:12:36.150Z".parse().unwrap(),
+        }
+    }
+
+    fn cipher(credentials: Option<Vec<Fido2CredentialView>>) -> CipherView {
+        CipherView {
+            partial: false,
+            id: Some(CIPHER_ID.parse().unwrap()),
+            organization_id: None,
+            folder_id: None,
+            collection_ids: vec![],
+            key: None,
+            name: "cipher_name".to_string(),
+            notes: None,
+            r#type: CipherType::Login,
+            login: Some(LoginView {
+                username: Some("login_username".to_string()),
+                password: None,
+                password_revision_date: None,
+                uris: None,
+                totp: None,
+                autofill_on_page_load: None,
+                http_authentication_enabled: None,
+                fido2_credentials: credentials,
+            }),
+            identity: None,
+            card: None,
+            secure_note: None,
+            ssh_key: None,
+            bank_account: None,
+            passport: None,
+            drivers_license: None,
+            favorite: false,
+            reprompt: CipherRepromptType::None,
+            organization_use_totp: false,
+            edit: true,
+            permissions: None,
+            view_password: true,
+            local_data: None,
+            attachments: None,
+            attachment_decryption_failures: None,
+            fields: None,
+            password_history: None,
+            creation_date: "2024-01-30T17:55:36.150Z".parse().unwrap(),
+            deleted_date: None,
+            revision_date: "2024-01-30T17:55:36.150Z".parse().unwrap(),
+            archived_date: None,
+        }
+    }
+
+    /// Produces the `CipherListView`s for `view` the way clients get them: by encrypting it with
+    /// each storage format and decrypting the result as a list view.
+    fn to_list_views(view: &CipherView) -> [(&'static str, CipherListView); 2] {
+        let store = create_test_crypto_with_user_key(SymmetricCryptoKey::make(
+            SymmetricKeyAlgorithm::Aes256CbcHmac,
+        ));
+        let decrypt = |mode: EncryptMode<CipherView>| -> CipherListView {
+            let encrypted: Cipher = store.encrypt(mode).unwrap();
+            store.decrypt(&encrypted).unwrap()
+        };
+        [
+            ("legacy", decrypt(EncryptMode::Legacy(view.clone()))),
+            ("blob", decrypt(EncryptMode::Blob(view.clone()))),
+        ]
+    }
+
+    /// Converts `view` through `from_cipher_view` and through `from_cipher_list_view` for every
+    /// storage format, asserts that they all agree, and returns the result.
+    fn autofill_views(
+        view: &CipherView,
+    ) -> Result<Vec<Fido2CredentialAutofillView>, Fido2CredentialAutofillViewError> {
+        let from_view = Fido2CredentialAutofillView::from_cipher_view(view);
+
+        for (format, list_view) in to_list_views(view) {
+            let from_list_view = Fido2CredentialAutofillView::from_cipher_list_view(&list_view);
+            match (&from_view, &from_list_view) {
+                (Ok(a), Ok(b)) => assert_eq!(
+                    serde_json::to_value(a).unwrap(),
+                    serde_json::to_value(b).unwrap(),
+                    "CipherView and {format} CipherListView conversions disagree"
+                ),
+                (Err(a), Err(b)) => assert_eq!(
+                    std::mem::discriminant(a),
+                    std::mem::discriminant(b),
+                    "CipherView and {format} CipherListView conversions return different errors"
+                ),
+                _ => panic!(
+                    "CipherView and {format} CipherListView conversions disagree: {from_view:?} vs {from_list_view:?}"
+                ),
+            }
+        }
+
+        from_view
+    }
+
+    fn user_name_for_ui(view: &CipherView) -> Option<String> {
+        let mut views = autofill_views(view).unwrap();
+        assert_eq!(views.len(), 1);
+        views.remove(0).user_name_for_ui
+    }
+
+    #[test]
+    fn test_autofill_view_maps_credential_fields() {
+        let views = autofill_views(&cipher(Some(vec![credential(CREDENTIAL_ID)]))).unwrap();
+
+        assert_eq!(views.len(), 1);
+        let view = &views[0];
+        assert_eq!(
+            view.credential_id,
+            string_to_guid_bytes(CREDENTIAL_ID).unwrap()
+        );
+        assert_eq!(view.cipher_id, CIPHER_ID.parse::<uuid::Uuid>().unwrap());
+        assert_eq!(view.rp_id, "example.com");
+        assert_eq!(view.user_handle, b"abcd");
+        assert_eq!(view.user_name_for_ui.as_deref(), Some("user_name"));
+        assert!(!view.has_counter);
+    }
+
+    #[test]
+    fn test_autofill_view_returns_every_credential() {
+        let views = autofill_views(&cipher(Some(vec![
+            credential(CREDENTIAL_ID),
+            credential(OTHER_CREDENTIAL_ID),
+        ])))
+        .unwrap();
+
+        let ids: Vec<_> = views.iter().map(|v| v.credential_id.clone()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                string_to_guid_bytes(CREDENTIAL_ID).unwrap(),
+                string_to_guid_bytes(OTHER_CREDENTIAL_ID).unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_autofill_view_without_credentials_is_empty() {
+        assert!(autofill_views(&cipher(None)).unwrap().is_empty());
+        assert!(autofill_views(&cipher(Some(vec![]))).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_autofill_view_skips_credentials_without_user_handle() {
+        let mut without_handle = credential(OTHER_CREDENTIAL_ID);
+        without_handle.user_handle = None;
+
+        let views = autofill_views(&cipher(Some(vec![
+            without_handle,
+            credential(CREDENTIAL_ID),
+        ])))
+        .unwrap();
+
+        assert_eq!(views.len(), 1);
+        assert_eq!(
+            views[0].credential_id,
+            string_to_guid_bytes(CREDENTIAL_ID).unwrap()
+        );
+    }
+
+    #[test]
+    fn test_autofill_view_user_name_for_ui_fallback() {
+        let mut cred = credential(CREDENTIAL_ID);
+        let mut view = cipher(None);
+
+        // Credential user name wins.
+        view.login.as_mut().unwrap().fido2_credentials = Some(vec![cred.clone()]);
+        assert_eq!(user_name_for_ui(&view).as_deref(), Some("user_name"));
+
+        // Whitespace-only user name falls back to the display name.
+        cred.user_name = Some("  ".to_string());
+        view.login.as_mut().unwrap().fido2_credentials = Some(vec![cred.clone()]);
+        assert_eq!(
+            user_name_for_ui(&view).as_deref(),
+            Some("user_display_name")
+        );
+
+        // Then to the login username.
+        cred.user_display_name = None;
+        view.login.as_mut().unwrap().fido2_credentials = Some(vec![cred.clone()]);
+        assert_eq!(user_name_for_ui(&view).as_deref(), Some("login_username"));
+
+        // Then to the cipher name.
+        view.login.as_mut().unwrap().username = Some(" ".to_string());
+        assert_eq!(user_name_for_ui(&view).as_deref(), Some("cipher_name"));
+
+        // And finally to nothing.
+        view.name = " ".to_string();
+        assert_eq!(user_name_for_ui(&view), None);
+    }
+
+    #[test]
+    fn test_autofill_view_has_counter() {
+        for (counter, expected) in [
+            ("0", false),
+            ("", false),
+            (" ", false),
+            ("not a number", false),
+            ("-1", false),
+            ("1", true),
+            ("42", true),
+        ] {
+            let mut cred = credential(CREDENTIAL_ID);
+            cred.counter = counter.to_string();
+            let views = autofill_views(&cipher(Some(vec![cred]))).unwrap();
+            assert_eq!(views[0].has_counter, expected, "counter {counter:?}");
+        }
+    }
+
+    #[test]
+    fn test_autofill_view_missing_cipher_id() {
+        let mut view = cipher(Some(vec![credential(CREDENTIAL_ID)]));
+        view.id = None;
+
+        assert!(matches!(
+            autofill_views(&view),
+            Err(Fido2CredentialAutofillViewError::MissingCipherId)
+        ));
+    }
+
+    #[test]
+    fn test_autofill_view_invalid_credential_id() {
+        let view = cipher(Some(vec![credential("not-a-guid")]));
+
+        assert!(matches!(
+            autofill_views(&view),
+            Err(Fido2CredentialAutofillViewError::InvalidGuid(_))
+        ));
+    }
+
+    #[test]
+    fn test_autofill_view_invalid_user_handle() {
+        let mut cred = credential(CREDENTIAL_ID);
+        cred.user_handle = Some("not base64url!".to_string());
+
+        assert!(matches!(
+            autofill_views(&cipher(Some(vec![cred]))),
+            Err(Fido2CredentialAutofillViewError::Base64Decode(_))
+        ));
+    }
+}
