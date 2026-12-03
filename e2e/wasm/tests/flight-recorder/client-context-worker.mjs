@@ -18,19 +18,12 @@ const {
   ipcRegisterDiscoverHandler,
 } = await import(workerData.sdkPackage);
 
-// Fail the worker if it loaded the other build. Mirrors `assertSdkVersionMatches` in
-// `sdk-license.ts`, which plain Node cannot import.
+// Reported to the parent, which checks that this is the build the run asked for.
 const version = new PasswordManagerClient(
   { get_access_token: async () => undefined },
   undefined,
   new ManagedSettingsClient(),
 ).version();
-const loadedLicense = version.startsWith("COMMERCIAL-") ? "commercial" : "gpl";
-if (loadedLicense !== workerData.sdkLicense) {
-  throw new Error(
-    `the worker was asked for the ${workerData.sdkLicense} SDK build, but ${workerData.sdkPackage} is the ${loadedLicense} build (version ${JSON.stringify(version)})`,
-  );
-}
 
 init_sdk(LogLevel.Error);
 
@@ -48,6 +41,7 @@ const client = IpcClient.newWithSdkInMemorySessions(backend);
 const recorder = new FlightRecorderClient();
 
 const commands = {
+  version: () => version,
   start: () => client.start(),
   registerDiscoverHandler: () => ipcRegisterDiscoverHandler(client, { version: "e2e" }),
   enableCollection: ({ role }) => enableFlightRecorderCollection(client, role),

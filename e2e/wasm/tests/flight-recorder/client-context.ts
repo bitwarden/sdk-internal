@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 import type { Endpoint, FlightRecorderCollectorRole, Source } from "@bitwarden/sdk-internal";
 
-import { SDK_LICENSE, SDK_PACKAGE } from "../../sdk-license";
+import { SDK_LICENSE, SDK_PACKAGE, assertSdkVersionMatches } from "../../sdk-license";
 
 export type RecordedEvent = { message: string; process?: string };
 
@@ -16,7 +16,7 @@ export class ClientContext {
   // Node loads the worker file itself, so the worker does not see the redirect that makes a
   // commercial run load the commercial SDK. It is told which package to import instead.
   private readonly worker = new Worker(new URL("./client-context-worker.mjs", import.meta.url), {
-    workerData: { sdkPackage: SDK_PACKAGE, sdkLicense: SDK_LICENSE },
+    workerData: { sdkPackage: SDK_PACKAGE },
   });
   private nextId = 0;
   private readonly calls = new Map<
@@ -36,8 +36,8 @@ export class ClientContext {
       this.calls.delete(msg.id);
       msg.error === undefined ? call.resolve(msg.result) : call.reject(new Error(msg.error));
     });
-    // A worker that fails to load, for instance because it got the wrong SDK build, would
-    // otherwise leave its callers waiting until the test times out.
+    // A worker that fails to load would otherwise leave its callers waiting until the test times
+    // out.
     this.worker.on("error", (error) => {
       for (const call of this.calls.values()) {
         call.reject(error instanceof Error ? error : new Error(String(error)));
@@ -49,6 +49,13 @@ export class ClientContext {
   /** Create a context with its IPC client started. */
   static async start(): Promise<ClientContext> {
     const context = new ClientContext();
+    try {
+      // The worker has its own SDK instance, so the check the test files get does not cover it.
+      assertSdkVersionMatches(await context.call<string>("version"), SDK_LICENSE);
+    } catch (error) {
+      await context.worker.terminate();
+      throw error;
+    }
     await context.call("start");
     return context;
   }
