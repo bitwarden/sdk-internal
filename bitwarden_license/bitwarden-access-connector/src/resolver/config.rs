@@ -11,8 +11,8 @@ use uuid::Uuid;
 use super::{CredentialResolver, ResolveError, ResolvedCredentials};
 use crate::{
     resolver::env::{
-        BASE_DN_SUFFIX, BIND_DN_SUFFIX, CA_CERTIFICATE_SUFFIX, LDAP_HOST_SUFFIX, legacy_prefix_for,
-        prefix_for, required_suffixes,
+        BASE_DN_SUFFIX, BIND_DN_SUFFIX, CA_CERTIFICATE_SUFFIX, LDAP_HOST_SUFFIX, prefix_for,
+        required_suffixes,
     },
     sys::EnvSource,
 };
@@ -78,19 +78,14 @@ impl CredentialResolver for ConfigCredentialResolver {
         kind: SealedTargetSystemKind,
     ) -> Result<ResolvedCredentials, ResolveError> {
         let prefix = prefix_for(target_system_id);
-        let legacy_prefix = legacy_prefix_for(target_system_id);
         let required = required_suffixes(kind);
-        let vars = self.env.vars();
 
         let mut creds = ResolvedCredentials::new();
-        // Legacy names first, so the `BWAC_` name wins.
-        for p in [&legacy_prefix, &prefix] {
-            for (name, value) in &vars {
-                if let Some(suffix) = name.strip_prefix(p.as_str())
-                    && !suffix.is_empty()
-                {
-                    creds.insert(suffix.to_string(), value.clone());
-                }
+        for (name, value) in self.env.vars() {
+            if let Some(suffix) = name.strip_prefix(&prefix)
+                && !suffix.is_empty()
+            {
+                creds.insert(suffix.to_string(), value);
             }
         }
 
@@ -122,10 +117,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{
-        resolver::env::{legacy_prefix_for, prefix_for},
-        sys::FakeEnv,
-    };
+    use crate::{resolver::env::prefix_for, sys::FakeEnv};
 
     /// Runs the resolver against exactly `vars`, touching no process state.
     fn run_resolver_with_env(
@@ -426,50 +418,6 @@ bind_password = "should-not-be-accepted"
         use bitwarden_sensitive_value::ExposeSensitive as _;
         let script = creds.get("SCRIPT").expect("SCRIPT present").expose();
         assert_eq!(*script, "/usr/local/bin/rotate.sh");
-    }
-
-    #[test]
-    fn legacy_names_without_bwac_prefix_still_resolve() {
-        let id = Uuid::new_v4();
-        let legacy = legacy_prefix_for(id);
-        let mut vars = HashMap::new();
-        vars.insert(format!("{legacy}TENANT_ID"), "my-tenant".to_string());
-        vars.insert(format!("{legacy}CLIENT_ID"), "my-client".to_string());
-        vars.insert(format!("{legacy}CLIENT_SECRET"), "my-secret".to_string());
-
-        let creds = run_resolver_with_env(id, SealedTargetSystemKind::Entra, HashMap::new(), &vars)
-            .expect("legacy names should resolve");
-        assert!(creds.get("TENANT_ID").is_some());
-        assert!(creds.get("CLIENT_ID").is_some());
-        assert!(creds.get("CLIENT_SECRET").is_some());
-    }
-
-    #[test]
-    fn bwac_name_wins_over_legacy_name() {
-        let id = Uuid::new_v4();
-        let mut vars = HashMap::new();
-        vars.insert(
-            format!("{}SCRIPT", legacy_prefix_for(id)),
-            "/opt/legacy.sh".to_string(),
-        );
-        vars.insert(
-            format!("{}SCRIPT", prefix_for(id)),
-            "/opt/bwac.sh".to_string(),
-        );
-
-        let creds = run_resolver_with_env(
-            id,
-            SealedTargetSystemKind::CustomScript,
-            HashMap::new(),
-            &vars,
-        )
-        .unwrap();
-
-        use bitwarden_sensitive_value::ExposeSensitive as _;
-        assert_eq!(
-            *creds.get("SCRIPT").expect("SCRIPT").expose(),
-            "/opt/bwac.sh"
-        );
     }
 
     #[test]
