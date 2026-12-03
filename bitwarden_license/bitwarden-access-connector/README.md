@@ -303,8 +303,6 @@ Create an app registration and grant it these application permissions, with admi
 | `User-PasswordProfile.ReadWrite.All` | Resetting the user's password, and reading `lastPasswordChangeDateTime` to verify the change |
 | `User.RevokeSessions.All`            | Ending the user's sessions                                                                   |
 
-The connector doesn't need `User.Read.All`, which would let it read every user's full profile.
-
 Entra won't let the service principal reset a user who holds a higher-privileged directory role. To
 limit which accounts it can reach, see
 [Scope the target credentials](SECURITY.md#scope-the-target-credentials).
