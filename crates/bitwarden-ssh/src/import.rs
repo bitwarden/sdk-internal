@@ -186,15 +186,15 @@ fn import_rsa_pkcs8_der(encoded_key: &[u8]) -> Result<ssh_key::PrivateKey, SshKe
     // Cross from primitives into ssh-key via the big-endian components.
     let c = private_key.components();
     let public = ssh_key::public::RsaPublicKey::new(
-        Mpint::from_positive_bytes(&c.e),
-        Mpint::from_positive_bytes(&c.n),
+        Mpint::from_bytes(&c.e).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.n).map_err(|_| SshKeyImportError::Parsing)?,
     )
     .map_err(|_| SshKeyImportError::Parsing)?;
     let private = ssh_key::private::RsaPrivateKey::new(
-        Mpint::from_positive_bytes(&c.d),
-        Mpint::from_positive_bytes(&c.iqmp),
-        Mpint::from_positive_bytes(&c.p),
-        Mpint::from_positive_bytes(&c.q),
+        Mpint::from_bytes(&c.d).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.iqmp).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.p).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.q).map_err(|_| SshKeyImportError::Parsing)?,
     )
     .map_err(|_| SshKeyImportError::Parsing)?;
     let keypair = RsaKeypair::new(public, private).map_err(|_| SshKeyImportError::Parsing)?;
