@@ -2,6 +2,8 @@
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
+#[cfg(feature = "uniffi")]
+mod uniffi_support;
 
 mod connected_app;
 pub use connected_app::{ConnectedApp, ConnectedAppParseError, ConnectedAppType, ConnectedAppView};
@@ -12,7 +14,7 @@ pub use connected_app_sync_handler::{
 };
 mod connected_apps_client;
 pub use connected_apps_client::{
-    ConnectedAppCryptoError, ConnectedAppsClient, ConnectedAppsClientExt, PrepareConnectedAppResult,
+    ConnectedAppCryptoError, ConnectedAppsClient, ConnectedAppsClientExt,
 };
 mod crud;
 pub use crud::{ConnectedAppCreateRequest, ConnectedAppCreateResult, ConnectedAppsError};

@@ -67,6 +67,7 @@ pub enum ConnectedAppParseError {
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct ConnectedApp {
     /// Server id; `None` for a record that has not been persisted yet.

@@ -5,13 +5,11 @@ use bitwarden_crypto::{BitwardenLegacyKeyBytes, SymmetricCryptoKey};
 use bitwarden_encoding::B64;
 use bitwarden_error::bitwarden_error;
 use bitwarden_state::repository::{Repository, RepositoryError};
-use chrono::Utc;
 use rand::Rng;
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    ConnectedApp, ConnectedAppType, ConnectedAppView,
+    ConnectedApp, ConnectedAppView,
     secrets::{ConnectedAppSecretsV1, SealedConnectedAppSecrets},
 };
 
@@ -28,19 +26,6 @@ pub enum ConnectedAppCryptoError {
     Secrets(String),
 }
 
-/// Result of preparing a new connected app: the record to persist (carrying the sealed PSK) and the
-/// plaintext PSK the caller delivers to the agent over the one-time loopback channel. The PSK is
-/// Protected Data — it must not be sent to the server or logged.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-pub struct PrepareConnectedAppResult {
-    /// The record to POST to `/connected-apps`.
-    pub connected_app: ConnectedApp,
-    /// The plaintext PSK for the one-time hand-off.
-    pub psk: String,
-}
-bitwarden_ffi::impl_wire_record!(PrepareConnectedAppResult);
-
 #[allow(missing_docs)]
 #[bitwarden_ffi::wasm_object]
 pub struct ConnectedAppsClient {
@@ -49,31 +34,6 @@ pub struct ConnectedAppsClient {
 
 #[bitwarden_ffi::wasm_export]
 impl ConnectedAppsClient {
-    /// Generate a fresh agent-access PSK, seal it under the user key, and return the record to
-    /// persist along with the plaintext PSK for the one-time hand-off to the agent.
-    pub fn prepare(
-        &self,
-        r#type: ConnectedAppType,
-        partner_client_id: String,
-        name: String,
-    ) -> Result<PrepareConnectedAppResult, ConnectedAppCryptoError> {
-        let (protected_data, psk) = self.seal_new_secret()?;
-
-        let now = Utc::now();
-        let connected_app = ConnectedApp {
-            id: None,
-            r#type,
-            partner_client_id,
-            name,
-            protected_data,
-            creation_date: now,
-            revision_date: now,
-            revoked_date: None,
-        };
-
-        Ok(PrepareConnectedAppResult { connected_app, psk })
-    }
-
     /// Decrypt a stored [`ConnectedApp`] into a [`ConnectedAppView`], opening the sealed PSK.
     pub fn decrypt(
         &self,
@@ -97,40 +57,6 @@ impl ConnectedAppsClient {
             creation_date: connected_app.creation_date,
             revision_date: connected_app.revision_date,
             revoked_date: connected_app.revoked_date,
-        })
-    }
-
-    /// Re-wrap a connected app's sealed secret from the current user key to `new_user_key`, for a
-    /// user-key rotation. Only the wrapped content-encryption-key is re-encrypted — the secret
-    /// envelope itself is untouched, so the PSK is never exposed. The returned record carries the
-    /// re-wrapped `protected_data` to send in the rotation request.
-    ///
-    /// The client must be unlocked with the *current* (pre-rotation) user key; `new_user_key` is
-    /// the encoded bytes of the freshly generated user key. This is the entry point for the
-    /// TypeScript-driven (legacy) rotation path, where the SDK does not own the new key.
-    pub fn rotate(
-        &self,
-        connected_app: ConnectedApp,
-        new_user_key: Vec<u8>,
-    ) -> Result<ConnectedApp, ConnectedAppCryptoError> {
-        let protected_data = {
-            let new_key =
-                SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(new_user_key))
-                    .map_err(|e| ConnectedAppCryptoError::Secrets(e.to_string()))?;
-
-            let key_store = self.client.internal.get_key_store();
-            let mut ctx = key_store.context_mut();
-            let new_slot = ctx.add_local_symmetric_key(new_key);
-
-            SealedConnectedAppSecrets::from_opaque_string(&connected_app.protected_data)
-                .and_then(|sealed| sealed.rewrap(&SymmetricKeySlotId::User, &new_slot, &mut ctx))
-                .and_then(|rewrapped| rewrapped.to_opaque_string())
-                .map_err(|e| ConnectedAppCryptoError::Secrets(e.to_string()))?
-        };
-
-        Ok(ConnectedApp {
-            protected_data,
-            ..connected_app
         })
     }
 

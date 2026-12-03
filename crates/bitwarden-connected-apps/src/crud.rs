@@ -94,12 +94,21 @@ impl ConnectedAppsClient {
     }
 
     /// List the locally-stored connected apps, decrypted. The local store is populated by sync (see
-    /// `ConnectedAppSyncHandler`).
+    /// `ConnectedAppSyncHandler`). An app whose sealed secret fails to open is logged and skipped
+    /// rather than failing the whole list — one bad record must not hide every other connection.
     pub async fn list(&self) -> Result<Vec<ConnectedAppView>, ConnectedAppsError> {
         let apps = self.get_repository()?.list().await?;
-        apps.into_iter()
-            .map(|app| self.decrypt(app).map_err(Into::into))
-            .collect()
+        Ok(apps
+            .into_iter()
+            .filter_map(|app| {
+                let id = app.id;
+                self.decrypt(app)
+                    .inspect_err(|e| {
+                        tracing::error!(id = ?id, error = ?e, "Failed to decrypt connected app")
+                    })
+                    .ok()
+            })
+            .collect())
     }
 
     /// Get a locally-stored connected app by id, decrypted.

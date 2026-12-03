@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bitwarden_core::{Client, FromClient, require};
+use bitwarden_core::{Client, FromClient};
 use bitwarden_error::bitwarden_error;
 use bitwarden_state::repository::{Repository, RepositoryError, RepositoryOption};
 use bitwarden_sync::{SyncHandler, SyncHandlerError};
@@ -42,7 +42,12 @@ impl SyncHandler for ConnectedAppSyncHandler {
         response: &bitwarden_api_api::models::SyncResponseModel,
     ) -> Result<(), SyncHandlerError> {
         let repository = self.repository.require()?.clone();
-        let api_apps = require!(response.connected_apps.as_ref());
+        // Optional field: a server that predates the feature (or an older self-hosted install)
+        // omits it entirely. That is not an error — there is simply nothing to persist, and we must
+        // not clear the existing local store on its absence.
+        let Some(api_apps) = response.connected_apps.as_ref() else {
+            return Ok(());
+        };
 
         let apps: Vec<ConnectedApp> = api_apps
             .iter()
@@ -189,5 +194,34 @@ mod tests {
 
         // The unparseable record is dropped (logged), the valid one persists.
         assert_eq!(repository.list().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn on_sync_absent_field_is_a_noop() {
+        let repository = Arc::new(MemoryRepository::<ConnectedApp>::default());
+        let handler = ConnectedAppSyncHandler {
+            repository: Some(repository.clone()),
+        };
+
+        // Seed an existing app, as if from an earlier sync against a newer server.
+        let existing = uuid::Uuid::new_v4();
+        handler
+            .on_sync(&SyncResponseModel {
+                connected_apps: Some(vec![make_response(existing)]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        // A server that predates the feature omits the field entirely (`None`). This must not error
+        // the whole sync, and must not clear the previously-stored apps.
+        let response = SyncResponseModel {
+            connected_apps: None,
+            ..Default::default()
+        };
+        handler.on_sync(&response).await.unwrap();
+
+        assert_eq!(repository.list().await.unwrap().len(), 1);
+        assert!(repository.get(existing.to_string()).await.unwrap().is_some());
     }
 }
