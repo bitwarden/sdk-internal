@@ -298,11 +298,12 @@ The connector resets Entra passwords through Microsoft Graph, signing in as a se
 
 Create an app registration and grant it these application permissions, with admin consent:
 
-| Permission                           | Used for                                                               |
-| ------------------------------------ | ---------------------------------------------------------------------- |
-| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password                                          |
-| `User.Read.All`                      | Reading `lastPasswordChangeDateTime` before the reset and to verify it |
-| `User.RevokeSessions.All`            | Ending the user's sessions                                             |
+| Permission                           | Used for                                                                                     |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password, and reading `lastPasswordChangeDateTime` to verify the change |
+| `User.RevokeSessions.All`            | Ending the user's sessions                                                                   |
+
+The connector doesn't need `User.Read.All`, which would let it read every user's full profile.
 
 Entra won't let the service principal reset a user who holds a higher-privileged directory role. To
 limit which accounts it can reach, see
