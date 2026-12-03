@@ -141,8 +141,7 @@ INFO access connector starting api_url=… identity_url=… poll_interval_secs=1
 INFO session authenticated
 ```
 
-This is fine for a first test, but a shell can't load variables whose names start with a digit,
-which most target credentials have. For a real deployment, use the [systemd unit](#systemd).
+This is fine for a first test. For a real deployment, use the [systemd unit](#systemd).
 
 ## Configuration
 
@@ -157,14 +156,14 @@ Everything else is set in the config file or the environment.
 
 ### Environment variables
 
-| Variable               | Purpose                                                           |
-| ---------------------- | ----------------------------------------------------------------- |
-| `BWAC_TOKEN`           | Required. The access connector token                              |
-| `BWAC_CONFIG`          | Path to the config file                                           |
-| `BWAC_API_URL`         | Bitwarden API URL. Overrides the config file                      |
-| `BWAC_IDENTITY_URL`    | Bitwarden identity URL. Overrides the config file                 |
-| `RUST_LOG`             | Log filter. Defaults to `info`                                    |
-| `<TARGET_ID>_<SUFFIX>` | Target credentials. See [Target credentials](#target-credentials) |
+| Variable                    | Purpose                                                           |
+| --------------------------- | ----------------------------------------------------------------- |
+| `BWAC_TOKEN`                | Required. The access connector token                              |
+| `BWAC_CONFIG`               | Path to the config file                                           |
+| `BWAC_API_URL`              | Bitwarden API URL. Overrides the config file                      |
+| `BWAC_IDENTITY_URL`         | Bitwarden identity URL. Overrides the config file                 |
+| `RUST_LOG`                  | Log filter. Defaults to `info`                                    |
+| `BWAC_<TARGET_ID>_<SUFFIX>` | Target credentials. See [Target credentials](#target-credentials) |
 
 The token can only be set with `BWAC_TOKEN`. A `token` key in the config file fails at startup.
 
@@ -233,12 +232,13 @@ Other target kinds, such as Microsoft SQL Server, aren't available in this build
 
 ### Environment variables
 
-Take the UUID, make it uppercase, replace the hyphens with underscores, and add `_` and a suffix:
+Take the UUID, make it uppercase, replace the hyphens with underscores, put `BWAC_` in front, and
+add `_` and a suffix:
 
 ```
-85808642_BABA_4B8E_8C34_B48000D60A0A_SCRIPT=/opt/bwac/scripts/rotate.sh
-85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
-85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_SCRIPT=/opt/bwac/scripts/rotate.sh
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
 ```
 
 | Target kind      | Suffix           | Required | `[targets]` key  |
@@ -284,13 +284,6 @@ needs, has to come from the environment. If a key is set in both places, the `[t
 
 `script_type` is only needed for scripts whose file extension doesn't say how to run them. See
 [PowerShell scripts](#powershell-scripts).
-
-### UUIDs that start with a digit
-
-A POSIX shell can't `export` a variable whose name starts with a digit, and most target UUIDs do.
-The `[targets]` section avoids this for the keys it accepts. For everything else, load the variables
-without going through a shell: systemd's `Environment=` and `EnvironmentFile=` both work, as does
-Docker's `--env-file`.
 
 ## Microsoft Entra ID
 
@@ -388,7 +381,7 @@ base_dn        = "OU=Managed Accounts,DC=corp,DC=example"
 ca_certificate = "/etc/bwac/ad-ca.pem"
 ```
 
-Or set `<TARGET_ID>_CA_CERTIFICATE` in the environment.
+Or set `BWAC_<TARGET_ID>_CA_CERTIFICATE` in the environment.
 
 The file's anchors are trusted in addition to the platform's, for that target's connections only.
 The chain and host name are checked as they are for a public certificate, so `ldap_host` must match
@@ -484,10 +477,10 @@ lifetime).
 Example (target id `abc-1234-…`):
 
 ```
-ABC_1234_…_LDAP_HOST=dc01.corp.example
-ABC_1234_…_BIND_DN=CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example
-ABC_1234_…_BASE_DN=OU=Managed Accounts,DC=corp,DC=example
-ABC_1234_…_BIND_PASSWORD=<secret>
+BWAC_ABC_1234_…_LDAP_HOST=dc01.corp.example
+BWAC_ABC_1234_…_BIND_DN=CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example
+BWAC_ABC_1234_…_BASE_DN=OU=Managed Accounts,DC=corp,DC=example
+BWAC_ABC_1234_…_BIND_PASSWORD=<secret>
 ```
 
 ### Error classification
@@ -833,7 +826,6 @@ WantedBy=multi-user.target
 ```
 
 `/etc/bwac/env` holds `BWAC_TOKEN` and the target credentials, owned by root with mode `0400`.
-systemd reads it directly, so variable names starting with a digit work.
 
 `ProtectSystem=strict` makes the whole file system read-only for the connector and its scripts. If a
 script writes to a file, such as an `htpasswd` file or a local config, add that path to
