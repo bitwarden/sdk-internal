@@ -2,6 +2,8 @@ import { Worker } from "node:worker_threads";
 
 import type { Endpoint, FlightRecorderCollectorRole, Source } from "@bitwarden/sdk-internal";
 
+import { SDK_LICENSE, SDK_PACKAGE } from "../../sdk-license";
+
 export type RecordedEvent = { message: string; process?: string };
 
 type IpcMessage = { payload: Uint8Array; destination: Endpoint; topic?: string };
@@ -11,7 +13,11 @@ type IpcMessage = { payload: Uint8Array; destination: Endpoint; topic?: string }
  * The Flight Recorder is global to a wasm instance, so contexts sharing one would share a buffer.
  */
 export class ClientContext {
-  private readonly worker = new Worker(new URL("./client-context-worker.mjs", import.meta.url));
+  // Node loads the worker file itself, so the worker does not see the redirect that makes a
+  // commercial run load the commercial SDK. It is told which package to import instead.
+  private readonly worker = new Worker(new URL("./client-context-worker.mjs", import.meta.url), {
+    workerData: { sdkPackage: SDK_PACKAGE, sdkLicense: SDK_LICENSE },
+  });
   private nextId = 0;
   private readonly calls = new Map<
     number,
@@ -29,6 +35,14 @@ export class ClientContext {
       const call = this.calls.get(msg.id)!;
       this.calls.delete(msg.id);
       msg.error === undefined ? call.resolve(msg.result) : call.reject(new Error(msg.error));
+    });
+    // A worker that fails to load, for instance because it got the wrong SDK build, would
+    // otherwise leave its callers waiting until the test times out.
+    this.worker.on("error", (error) => {
+      for (const call of this.calls.values()) {
+        call.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+      this.calls.clear();
     });
   }
 
