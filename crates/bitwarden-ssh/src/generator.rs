@@ -18,8 +18,8 @@ pub enum KeyAlgorithm {
     EcdsaP256,
     EcdsaP384,
     EcdsaP521,
-    /// `ssh-mldsa44-ed25519@openssh.com`, the ML-DSA-44 + Ed25519 composite of
-    /// [draft-miller-sshm-composite-sigs](https://www.ietf.org/archive/id/draft-miller-sshm-composite-sigs-01.html).
+    /// `ssh-mldsa44-ed25519`, the ML-DSA-44 + Ed25519 composite of
+    /// [draft-ietf-sshm-composite-sigs](https://www.ietf.org/archive/id/draft-ietf-sshm-composite-sigs-01.html).
     MlDsa44Ed25519,
 }
 
@@ -169,11 +169,7 @@ mod tests {
         let mut rng = rand_chacha::ChaCha12Rng::from_seed([1u8; 32]);
         let generated = generate_sshkey_internal(KeyAlgorithm::MlDsa44Ed25519, &mut rng)
             .expect("generation should succeed");
-        assert!(
-            generated
-                .public_key
-                .starts_with("ssh-mldsa44-ed25519@openssh.com ")
-        );
+        assert!(generated.public_key.starts_with("ssh-mldsa44-ed25519 "));
 
         let imported =
             import_key(generated.private_key.clone(), None).expect("import should succeed");

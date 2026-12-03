@@ -376,11 +376,7 @@ mod tests {
     fn import_mldsa44_ed25519_openssh_unencrypted() {
         let private_key = include_str!("../resources/generator/mldsa44_ed25519_key");
         let result = import_key(private_key.to_string(), None).unwrap();
-        assert!(
-            result
-                .public_key
-                .starts_with("ssh-mldsa44-ed25519@openssh.com ")
-        );
+        assert!(result.public_key.starts_with("ssh-mldsa44-ed25519 "));
         assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
     }
 
