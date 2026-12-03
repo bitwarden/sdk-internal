@@ -52,6 +52,8 @@ chrono = { workspace = true }
 data-encoding = { workspace = true }
 futures = { workspace = true }
 percent-encoding = ">=2.1, <3.0"
+regex = { workspace = true }
+regex-syntax = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "multipart"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

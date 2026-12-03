@@ -1898,6 +1898,8 @@ dependencies = [
  "data-encoding",
  "futures",
  "percent-encoding",
+ "regex",
+ "regex-syntax",
  "reqwest",
  "serde",
  "serde_json",
