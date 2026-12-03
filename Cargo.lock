@@ -218,6 +218,104 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "ap-client"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43466681e78c64cfa17d6f7f299cbb5fb4816fca434a7cb08f27c6091fe2a5cd"
+dependencies = [
+ "ap-error",
+ "ap-noise",
+ "ap-proxy-client",
+ "ap-proxy-protocol",
+ "async-trait",
+ "base64 0.22.1",
+ "futures-util",
+ "gloo-timers 0.3.0",
+ "hex",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "wasm-bindgen-futures",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
+name = "ap-error"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e3cb7d261590d06df04ee24ef70a20cc21d68b4af8110453e0259f7f59695f2"
+dependencies = [
+ "ap-error-macro",
+]
+
+[[package]]
+name = "ap-error-macro"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0bac79900c329c2f880ae4706d65ce80d489b7e0961bffcd53cf8918aff1fe0"
+dependencies = [
+ "darling 0.20.11",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "ap-noise"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50d017dd5277c1663b3e94dcdaaad9e46a1e9a22b6783b7e044a773c10fdf86a"
+dependencies = [
+ "ap-error",
+ "base64 0.22.1",
+ "chacha20poly1305 0.10.1",
+ "ciborium",
+ "clatter",
+ "hex",
+ "hkdf 0.12.4",
+ "js-sys",
+ "rand 0.8.8",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "ap-proxy-client"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc808f7dcaa20da3010a4dcaa3743f8b626dc67e4f5fc6e483f2d3155de1cb26"
+dependencies = [
+ "ap-proxy-protocol",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ap-proxy-protocol"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51ab023cdf05c8fd50785f0160e656b09b30572da2806e004b90e63a18addfc6"
+dependencies = [
+ "ap-error",
+ "coset",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "ml-dsa",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "argon2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -237,6 +335,9 @@ name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "ascii"
@@ -309,7 +410,7 @@ dependencies = [
  "nom",
  "num-traits",
  "rusticata-macros",
- "thiserror",
+ "thiserror 2.0.21",
  "time",
 ]
 
@@ -476,7 +577,7 @@ dependencies = [
  "syn 2.0.119",
  "syntect",
  "terminal-colorsaurus",
- "thiserror",
+ "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
  "unicode-segmentation",
  "unicode-width",
@@ -562,7 +663,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "toml 1.1.8+spec-1.1.0",
  "tracing",
@@ -580,7 +681,7 @@ dependencies = [
  "bitwarden-crypto",
  "bitwarden-encoding",
  "bitwarden-sensitive-value",
- "thiserror",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -594,7 +695,7 @@ dependencies = [
  "rand 0.10.3",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "uuid",
  "zeroize",
 ]
@@ -628,7 +729,7 @@ dependencies = [
  "rustls-webpki",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tracing",
  "uniffi",
  "url",
@@ -691,7 +792,7 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "serde_urlencoded",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -738,7 +839,7 @@ dependencies = [
  "bitwarden-uuid",
  "serde",
  "serde_repr",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tsify",
  "uniffi",
@@ -787,7 +888,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_repr",
- "thiserror 1.0.69",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -837,7 +938,7 @@ dependencies = [
  "serde_json",
  "serde_qs",
  "serde_repr",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -877,7 +978,7 @@ dependencies = [
  "coset",
  "criterion",
  "hex",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "js-sys",
  "num-bigint",
  "num-traits",
@@ -891,7 +992,7 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "subtle",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -926,7 +1027,7 @@ dependencies = [
  "cbc",
  "chacha20poly1305 0.11.0",
  "curve25519-dalek 5.0.0",
- "ed25519-dalek",
+ "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
  "hex",
  "hkdf 0.13.0",
@@ -939,7 +1040,7 @@ dependencies = [
  "sha1",
  "sha2 0.11.1",
  "subtle",
- "thiserror",
+ "thiserror 2.0.21",
  "xaes-256-gcm",
  "zeroize",
 ]
@@ -956,7 +1057,7 @@ dependencies = [
  "bitwarden-ffi",
  "bitwarden-sync",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -981,7 +1082,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_repr",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tsify",
  "uuid",
@@ -1000,7 +1101,7 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tsify",
  "uniffi",
  "wasm-bindgen",
@@ -1048,7 +1149,7 @@ dependencies = [
  "quote",
  "serde",
  "syn 2.0.119",
- "thiserror",
+ "thiserror 2.0.21",
  "tsify",
  "wasm-bindgen",
 ]
@@ -1072,7 +1173,7 @@ dependencies = [
  "num-traits",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tsify",
  "uniffi",
@@ -1092,7 +1193,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "trybuild",
  "tsify",
  "wasm-bindgen",
@@ -1129,7 +1230,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uniffi",
@@ -1153,7 +1254,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tsify",
  "uniffi",
@@ -1192,7 +1293,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tsify",
  "uniffi",
@@ -1221,7 +1322,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "snow",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1280,7 +1381,7 @@ dependencies = [
  "bitwarden-ffi",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tsify",
  "uniffi",
  "wasm-bindgen",
@@ -1298,7 +1399,7 @@ dependencies = [
  "bitwarden-organization-crypto",
  "bitwarden-organizations",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1320,7 +1421,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
- "thiserror",
+ "thiserror 2.0.21",
  "tsify",
  "uuid",
  "wasm-bindgen",
@@ -1339,7 +1440,7 @@ dependencies = [
  "bitwarden-organizations",
  "bitwarden-state",
  "bitwarden-test",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "wasm-bindgen",
@@ -1354,7 +1455,7 @@ dependencies = [
  "bitwarden-core",
  "bitwarden-error",
  "bitwarden-ffi",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1375,7 +1476,7 @@ dependencies = [
  "http",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1426,7 +1527,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1444,7 +1545,7 @@ dependencies = [
  "bitwarden-encoding",
  "bitwarden-generators",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -1484,7 +1585,7 @@ dependencies = [
  "bitwarden-user-crypto-management",
  "bitwarden-vault",
  "reqwest-middleware",
- "thiserror",
+ "thiserror 2.0.21",
  "tracing",
  "tsify",
  "uniffi",
@@ -1509,7 +1610,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_repr",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1529,7 +1630,7 @@ dependencies = [
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "snow",
- "thiserror",
+ "thiserror 2.0.21",
  "uniffi",
  "uuid",
  "wasm-bindgen",
@@ -1561,7 +1662,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "serde_repr",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1599,7 +1700,7 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1623,7 +1724,7 @@ dependencies = [
  "bitwarden-threading",
  "js-sys",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1648,7 +1749,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
@@ -1665,7 +1766,7 @@ dependencies = [
  "bitwarden-ffi",
  "bitwarden-random",
  "block-padding",
- "ed25519",
+ "ed25519 3.0.0",
  "p384",
  "p521",
  "pem-rfc7468 1.0.0",
@@ -1675,7 +1776,7 @@ dependencies = [
  "serde",
  "ssh-cipher",
  "ssh-key",
- "thiserror",
+ "thiserror 2.0.21",
  "tsify",
  "uniffi",
  "wasm-bindgen",
@@ -1694,7 +1795,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1727,7 +1828,7 @@ dependencies = [
  "reqwest",
  "reqwest-middleware",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
 ]
@@ -1745,7 +1846,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
@@ -1769,10 +1870,10 @@ dependencies = [
  "bitwarden-error",
  "bitwarden-ffi",
  "console_error_panic_hook",
- "gloo-timers",
+ "gloo-timers 0.4.0",
  "js-sys",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-test",
  "tokio-util",
@@ -1817,7 +1918,7 @@ dependencies = [
  "jni",
  "libloading",
  "rustls-platform-verifier",
- "thiserror",
+ "thiserror 2.0.21",
  "tracing",
  "tracing-android",
  "tracing-oslog",
@@ -1843,7 +1944,7 @@ dependencies = [
  "bitwarden-ffi",
  "bitwarden-state",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1858,6 +1959,7 @@ version = "4.0.0"
 dependencies = [
  "bitwarden-api-api",
  "bitwarden-api-key-connector",
+ "bitwarden-connected-apps",
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-encoding",
@@ -1873,7 +1975,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tsify",
@@ -1936,7 +2038,7 @@ dependencies = [
  "serde_repr",
  "serde_with",
  "subtle",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
@@ -1953,7 +2055,12 @@ dependencies = [
 name = "bitwarden-wasm-internal"
 version = "0.1.0"
 dependencies = [
+ "ap-client",
+ "ap-noise",
+ "ap-proxy-client",
+ "ap-proxy-protocol",
  "async-trait",
+ "base64 0.22.1",
  "bitwarden-autotype",
  "bitwarden-commercial-vault",
  "bitwarden-connected-apps",
@@ -1984,8 +2091,12 @@ dependencies = [
  "bitwarden-vault",
  "bitwarden-web-connector",
  "console_error_panic_hook",
+ "js-sys",
  "rand 0.10.3",
  "serde",
+ "serde_json",
+ "sha1",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "tracing-web",
@@ -2005,7 +2116,7 @@ dependencies = [
  "bitwarden-random",
  "rand 0.10.3",
  "snow",
- "thiserror",
+ "thiserror 2.0.21",
  "url",
  "wasm-bindgen",
 ]
@@ -2053,7 +2164,7 @@ version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "zeroize",
 ]
 
@@ -2069,7 +2180,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "710f1dd022ef4e93f8a438b4ba958de7f64308434fa6a87104481645cc30068b"
 dependencies = [
- "hybrid-array",
+ "hybrid-array 0.4.15",
 ]
 
 [[package]]
@@ -2156,7 +2267,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2220,7 +2331,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2428,6 +2539,24 @@ name = "clap_lex"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
+
+[[package]]
+name = "clatter"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b16a94521ffa1f8116782dfa8d0aef3c921c3b73f7072f9a5079899eec13b92"
+dependencies = [
+ "arrayvec",
+ "chacha20poly1305 0.10.1",
+ "displaydoc",
+ "getrandom 0.3.4",
+ "ml-kem",
+ "rand_core 0.6.4",
+ "sha2 0.10.9",
+ "thiserror-no-std",
+ "x25519-dalek",
+ "zeroize",
+]
 
 [[package]]
 name = "clircle"
@@ -2764,7 +2893,7 @@ dependencies = [
  "cpubits",
  "ctutils",
  "getrandom 0.4.3",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "num-traits",
  "rand_core 0.10.1",
  "serdect 0.4.3",
@@ -2779,6 +2908,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
 dependencies = [
  "generic-array",
+ "rand_core 0.6.4",
  "typenum",
 ]
 
@@ -2789,7 +2919,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "getrandom 0.4.3",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "rand_core 0.10.1",
 ]
 
@@ -2861,9 +2991,11 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "curve25519-dalek-derive",
+ "digest 0.10.7",
  "fiat-crypto 0.2.9",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -3069,7 +3201,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3267,6 +3399,16 @@ dependencies = [
 
 [[package]]
 name = "ed25519"
+version = "2.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
+dependencies = [
+ "pkcs8 0.10.2",
+ "signature 2.2.0",
+]
+
+[[package]]
+name = "ed25519"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
@@ -3277,12 +3419,26 @@ dependencies = [
 
 [[package]]
 name = "ed25519-dalek"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+dependencies = [
+ "curve25519-dalek 4.1.3",
+ "ed25519 2.2.3",
+ "serde",
+ "sha2 0.10.9",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "ed25519-dalek"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
  "curve25519-dalek 5.0.0",
- "ed25519",
+ "ed25519 3.0.0",
  "rand_core 0.10.1",
  "sha2 0.11.1",
  "signature 3.0.0",
@@ -3333,7 +3489,7 @@ dependencies = [
  "ff 0.14.0",
  "group 0.14.0",
  "hkdf 0.13.0",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
  "sec1 0.8.1",
@@ -3767,6 +3923,18 @@ dependencies = [
 
 [[package]]
 name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "gloo-timers"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "482ce8a491a501da4cd806bd190275363d674f2845005c6ddbd5d3e1dd54495d"
@@ -3979,6 +4147,15 @@ name = "httpdate"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
+
+[[package]]
+name = "hybrid-array"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2d35805454dc9f8662a98d6d61886ffe26bd465f5960e0e55345c70d5c0d2a9"
+dependencies = [
+ "typenum",
+]
 
 [[package]]
 name = "hybrid-array"
@@ -4214,7 +4391,7 @@ dependencies = [
  "futures-util",
  "pin-project-lite",
  "scoped-tls",
- "thiserror",
+ "thiserror 2.0.21",
  "web-sys",
 ]
 
@@ -4257,7 +4434,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b5cf4372d022092674a83b8febf5865f7a573cc0c5baec5e49c879b6a20978f"
 dependencies = [
  "block-padding",
- "hybrid-array",
+ "hybrid-array 0.4.15",
 ]
 
 [[package]]
@@ -4391,7 +4568,7 @@ dependencies = [
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror",
+ "thiserror 2.0.21",
  "walkdir",
  "windows-link",
 ]
@@ -4447,6 +4624,15 @@ checksum = "fb9652713a34bd7a2f539adcab233163943bed9c685970db62eb3cb264d625a1"
 
 [[package]]
 name = "keccak"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653"
+dependencies = [
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
+name = "keccak"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8f198d1db720e4940b5a493201d199d9f24f568f8f746bd13706243a2f71598"
@@ -4474,7 +4660,7 @@ dependencies = [
  "hex",
  "hex-literal",
  "hmac 0.13.0",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "indexmap 2.14.2",
  "js-sys",
  "quick-xml",
@@ -4483,9 +4669,19 @@ dependencies = [
  "secrecy",
  "serde",
  "sha2 0.11.1",
- "thiserror",
+ "thiserror 2.0.21",
  "twofish",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "kem"
+version = "0.3.0-pre.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b8645470337db67b01a7f966decf7d0bafedbae74147d33e641c67a91df239f"
+dependencies = [
+ "rand_core 0.6.4",
  "zeroize",
 ]
 
@@ -4521,7 +4717,7 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-native-certs",
- "thiserror",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
@@ -4698,11 +4894,24 @@ dependencies = [
  "const-oid 0.10.2",
  "crypto-common 0.2.2",
  "ctutils",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "module-lattice",
  "pkcs8 0.11.0",
  "shake",
  "signature 3.0.0",
+ "zeroize",
+]
+
+[[package]]
+name = "ml-kem"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8de49b3df74c35498c0232031bb7e85f9389f913e2796169c8ab47a53993a18f"
+dependencies = [
+ "hybrid-array 0.2.3",
+ "kem",
+ "rand_core 0.6.4",
+ "sha3",
  "zeroize",
 ]
 
@@ -4739,7 +4948,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4a1e412c8ee83a1c678f427806219c49c96b2511b9f07497514f0e43fb26155"
 dependencies = [
  "ctutils",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "num-traits",
  "zeroize",
 ]
@@ -5692,7 +5901,7 @@ dependencies = [
  "http",
  "reqwest",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "tower-service",
 ]
 
@@ -5706,7 +5915,7 @@ dependencies = [
  "nix",
  "regex",
  "tempfile",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5801,7 +6010,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6101,7 +6310,7 @@ dependencies = [
  "base16ct 1.0.0",
  "ctutils",
  "der 0.8.3",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "subtle",
  "zeroize",
 ]
@@ -6386,13 +6595,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha3"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
+dependencies = [
+ "digest 0.10.7",
+ "keccak 0.1.6",
+]
+
+[[package]]
 name = "shake"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a"
 dependencies = [
  "digest 0.11.3",
- "keccak",
+ "keccak 0.2.2",
  "sponge-cursor",
 ]
 
@@ -6620,7 +6839,7 @@ checksum = "0701b552e6bd8f13a6e07bde25307c32d7daad80a79b65832d110c0416e7b638"
 dependencies = [
  "bcrypt-pbkdf",
  "ctutils",
- "ed25519-dalek",
+ "ed25519-dalek 3.0.0",
  "p256 0.14.0",
  "p384",
  "p521",
@@ -6696,6 +6915,17 @@ dependencies = [
 
 [[package]]
 name = "syn"
+version = "1.0.109"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-ident",
+]
+
+[[package]]
+name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
@@ -6761,7 +6991,7 @@ dependencies = [
  "regex-syntax",
  "serde",
  "serde_derive",
- "thiserror",
+ "thiserror 2.0.21",
  "walkdir",
 ]
 
@@ -6837,11 +7067,31 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
+version = "1.0.69"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+dependencies = [
+ "thiserror-impl 1.0.69",
+]
+
+[[package]]
+name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
- "thiserror-impl",
+ "thiserror-impl 2.0.21",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "1.0.69"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -6853,6 +7103,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "thiserror-impl-no-std"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "58e6318948b519ba6dc2b442a6d0b904ebfb8d411a3ad3e07843615a72249758"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 1.0.109",
+]
+
+[[package]]
+name = "thiserror-no-std"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3ad459d94dd517257cc96add8a43190ee620011bb6e6cdc82dafd97dfafafea"
+dependencies = [
+ "thiserror-impl-no-std",
 ]
 
 [[package]]
@@ -8207,7 +8477,7 @@ checksum = "795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa"
 dependencies = [
  "ff 0.14.0",
  "group 0.14.0",
- "hybrid-array",
+ "hybrid-array 0.4.15",
  "primefield",
 ]
 
@@ -8216,6 +8486,17 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "x25519-dalek"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
+dependencies = [
+ "curve25519-dalek 4.1.3",
+ "rand_core 0.6.4",
+ "zeroize",
+]
 
 [[package]]
 name = "x509-parser"
@@ -8230,7 +8511,7 @@ dependencies = [
  "nom",
  "oid-registry",
  "rusticata-macros",
- "thiserror",
+ "thiserror 2.0.21",
  "time",
 ]
 

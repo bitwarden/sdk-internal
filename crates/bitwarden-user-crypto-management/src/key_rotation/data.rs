@@ -1,7 +1,8 @@
 //! Functionality for re-encrypting user data during key rotation.
 
 use bitwarden_api_api::models::{
-    AccountDataRequestModel, CipherWithIdRequestModel, SendWithIdRequestModel,
+    AccountDataRequestModel, CipherWithIdRequestModel, ConnectedAppWithIdRequestModel,
+    SendWithIdRequestModel,
 };
 use bitwarden_core::{
     UserId,
@@ -26,6 +27,8 @@ pub(crate) enum DataReencryptionError {
     DataConversion,
     /// CipherKeyRewrap
     CipherKeyRewrap,
+    /// Failed to re-wrap a connected app's sealed PSK
+    ConnectedAppRewrap,
 }
 
 /// Checks that no cipher contains legacy attachments (attachments where `key` is `None`).
@@ -57,6 +60,7 @@ pub(super) fn reencrypt_data(
     folders: &[bitwarden_vault::Folder],
     ciphers: &[bitwarden_vault::Cipher],
     sends: &[bitwarden_send::Send],
+    connected_apps: &[bitwarden_connected_apps::ConnectedApp],
     current_user_key_id: SymmetricKeySlotId,
     new_user_key_id: SymmetricKeySlotId,
     ctx: &mut KeyStoreContext<KeySlotIds>,
@@ -67,6 +71,8 @@ pub(super) fn reencrypt_data(
     let reencrypted_ciphers =
         reencrypt_ciphers(ciphers, current_user_key_id, new_user_key_id, ctx)?;
     let reencrypted_sends = reencrypt_sends(sends, current_user_key_id, new_user_key_id, ctx)?;
+    let reencrypted_connected_apps =
+        reencrypt_connected_apps(connected_apps, current_user_key_id, new_user_key_id, ctx)?;
 
     // Every cipher here was just re-encrypted under the new user key, so that is the key id the
     // server needs to validate this rotation's cipher writes against. `reencrypt_data` is only
@@ -104,7 +110,41 @@ pub(super) fn reencrypt_data(
                 .map(|send| Ok(send.into()))
                 .collect::<Result<Vec<SendWithIdRequestModel>, DataReencryptionError>>()?,
         ),
+        connected_apps: Some(reencrypted_connected_apps),
     })
+}
+
+/// Re-wraps every connected app's sealed PSK from the current user key to the new one. The sealed
+/// envelope is untouched — only the wrapped content-encryption-key moves — so the plaintext PSK is
+/// never exposed during rotation.
+#[bitwarden_logging::instrument(name = "reencrypt_connected_apps", fields(current_key = ?current_key, new_key = ?new_key))]
+fn reencrypt_connected_apps(
+    connected_apps: &[bitwarden_connected_apps::ConnectedApp],
+    current_key: SymmetricKeySlotId,
+    new_key: SymmetricKeySlotId,
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+) -> Result<Vec<ConnectedAppWithIdRequestModel>, DataReencryptionError> {
+    connected_apps
+        .iter()
+        .map(|app| {
+            let _span = debug_span!("reencrypt_connected_app", connected_app_id = ?app.id).entered();
+            let key = bitwarden_connected_apps::rewrap_sealed_secret(
+                &app.protected_data,
+                &current_key,
+                &new_key,
+                ctx,
+            )
+            .map_err(|_| DataReencryptionError::ConnectedAppRewrap)?;
+
+            Ok(ConnectedAppWithIdRequestModel {
+                partner_client_id: app.partner_client_id.clone(),
+                name: app.name.clone(),
+                r#type: Some(app.r#type.into()),
+                key,
+                id: app.id,
+            })
+        })
+        .collect()
 }
 
 #[bitwarden_logging::instrument(name = "reencrypt_folders", fields(current_key = ?current_key, new_key = ?new_key))]

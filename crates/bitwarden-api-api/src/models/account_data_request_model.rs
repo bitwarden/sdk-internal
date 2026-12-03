@@ -20,6 +20,12 @@ pub struct AccountDataRequestModel {
     pub folders: Option<Vec<models::FolderWithIdRequestModel>>,
     #[serde(rename = "sends", alias = "Sends")]
     pub sends: Option<Vec<models::SendWithIdRequestModel>>,
+    #[serde(
+        rename = "connectedApps",
+        alias = "ConnectedApps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps: Option<Vec<models::ConnectedAppWithIdRequestModel>>,
 }
 
 impl AccountDataRequestModel {
@@ -32,6 +38,7 @@ impl AccountDataRequestModel {
             ciphers,
             folders,
             sends,
+            connected_apps: None,
         }
     }
 }

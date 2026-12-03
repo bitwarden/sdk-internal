@@ -366,6 +366,7 @@ mod tests {
             folders: vec![],
             ciphers: vec![],
             sends: vec![],
+            connected_apps: vec![],
             emergency_access_memberships: ea_memberships,
             organization_memberships: org_memberships,
             trusted_devices: vec![],

@@ -31,7 +31,7 @@ generate_versioned_sealable!(
 
 /// Error type for sealing/unsealing connected-app secrets.
 #[derive(Debug, Error)]
-pub(crate) enum SealedConnectedAppSecretsError {
+pub enum SealedConnectedAppSecretsError {
     /// The stored format version is newer or older than this client supports.
     #[error("Unsupported format version: {0}")]
     UnsupportedFormatVersion(u8),
@@ -132,6 +132,21 @@ impl SealedConnectedAppSecrets {
     }
 }
 
+/// Re-wraps a sealed connected-app secret blob from `old_wrapping_key` to `new_wrapping_key`,
+/// returning the new opaque blob. This is the key-rotation operation: the encrypted envelope is left
+/// untouched; only the wrapped content-encryption-key moves to the new user key. Both keys must be
+/// present in `ctx`. Used by the SDK's user-key rotation to re-wrap every connection in one pass.
+pub fn rewrap_sealed_secret(
+    protected_data: &str,
+    old_wrapping_key: &SymmetricKeySlotId,
+    new_wrapping_key: &SymmetricKeySlotId,
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+) -> Result<String, SealedConnectedAppSecretsError> {
+    let sealed = SealedConnectedAppSecrets::from_opaque_string(protected_data)?;
+    let rewrapped = sealed.rewrap(old_wrapping_key, new_wrapping_key, ctx)?;
+    rewrapped.to_opaque_string()
+}
+
 #[cfg(test)]
 mod tests {
     use bitwarden_crypto::KeyStore;
@@ -204,6 +219,26 @@ mod tests {
             sealed.to_opaque_string().is_ok(),
             rewrapped.to_opaque_string().is_ok()
         );
+    }
+
+    #[test]
+    fn rewrap_sealed_secret_round_trips_to_new_key() {
+        let store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let old_key = ctx.generate_symmetric_key();
+        let new_key = ctx.generate_symmetric_key();
+
+        let blob = SealedConnectedAppSecrets::seal(secrets(), &old_key, &mut ctx)
+            .unwrap()
+            .to_opaque_string()
+            .unwrap();
+
+        // The rotation entry point: re-wrap the opaque blob from the old to the new user key.
+        let rewrapped = rewrap_sealed_secret(&blob, &old_key, &new_key, &mut ctx).unwrap();
+        let restored = SealedConnectedAppSecrets::from_opaque_string(&rewrapped).unwrap();
+
+        assert_eq!(secrets(), restored.unseal(&new_key, &mut ctx).unwrap());
+        assert!(restored.unseal(&old_key, &mut ctx).is_err());
     }
 
     #[test]

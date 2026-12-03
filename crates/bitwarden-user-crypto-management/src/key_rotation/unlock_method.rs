@@ -119,6 +119,7 @@ mod tests {
             folders: vec![],
             ciphers: vec![],
             sends: vec![],
+            connected_apps: vec![],
             emergency_access_memberships: vec![],
             organization_memberships: vec![],
             trusted_devices: vec![],

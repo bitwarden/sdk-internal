@@ -296,6 +296,8 @@ pub mod connected_app_type;
 pub use self::connected_app_type::ConnectedAppType;
 pub mod connected_app_update_request_model;
 pub use self::connected_app_update_request_model::ConnectedAppUpdateRequestModel;
+pub mod connected_app_with_id_request_model;
+pub use self::connected_app_with_id_request_model::ConnectedAppWithIdRequestModel;
 pub mod create_client_organization_request_body;
 pub use self::create_client_organization_request_body::CreateClientOrganizationRequestBody;
 pub mod create_collection_request_model;

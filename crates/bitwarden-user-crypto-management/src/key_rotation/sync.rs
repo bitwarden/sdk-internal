@@ -1,5 +1,6 @@
 //! Functionality for syncing the latest account data from the server
 use bitwarden_api_api::apis::ApiClient;
+use bitwarden_connected_apps::ConnectedApp;
 use bitwarden_core::key_management::account_cryptographic_state::WrappedAccountCryptographicState;
 use bitwarden_crypto::Kdf;
 use bitwarden_error::bitwarden_error;
@@ -31,6 +32,7 @@ pub(super) struct SyncedAccountData {
     pub(super) folders: Vec<Folder>,
     pub(super) ciphers: Vec<Cipher>,
     pub(super) sends: Vec<bitwarden_send::Send>,
+    pub(super) connected_apps: Vec<ConnectedApp>,
     pub(super) emergency_access_memberships: Vec<V1EmergencyAccessMembership>,
     pub(super) organization_memberships: Vec<V1OrganizationMembership>,
     pub(super) trusted_devices: Vec<PartialRotateableKeyset>,
@@ -171,6 +173,22 @@ fn parse_sends(
     Ok(sends)
 }
 
+fn parse_connected_apps(
+    connected_apps: Option<Vec<bitwarden_api_api::models::ConnectedAppResponseModel>>,
+) -> Result<Vec<ConnectedApp>, SyncError> {
+    // Optional field: an older server (or a sync without the feature) omits it, which is not an error.
+    let connected_apps = connected_apps
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| {
+            let _span = debug_span!("deserializing_connected_app", connected_app_id = ?c.id).entered();
+            ConnectedApp::try_from(c).debug_map_err(SyncError::Data)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    info!("Deserialized {} connected apps", connected_apps.len());
+    Ok(connected_apps)
+}
+
 fn from_kdf(
     kdf: &bitwarden_api_api::models::MasterPasswordUnlockKdfResponseModel,
 ) -> Result<Kdf, ()> {
@@ -230,6 +248,7 @@ pub(super) async fn sync_current_account_data(
     let ciphers = parse_ciphers(sync.ciphers)?;
     let folders = parse_folders(sync.folders)?;
     let sends = parse_sends(sync.sends)?;
+    let connected_apps = parse_connected_apps(sync.connected_apps)?;
     let wrapped_account_cryptographic_state =
         WrappedAccountCryptographicState::try_from(account_cryptographic_state.as_ref())
             .debug_map_err(SyncError::Data)?;
@@ -244,6 +263,7 @@ pub(super) async fn sync_current_account_data(
         folders,
         ciphers,
         sends,
+        connected_apps,
         emergency_access_memberships: key_rotation_data.emergency_access_memberships,
         organization_memberships: key_rotation_data.organization_memberships,
         trusted_devices: key_rotation_data.trusted_devices,

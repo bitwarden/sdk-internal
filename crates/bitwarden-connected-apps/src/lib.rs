@@ -17,3 +17,4 @@ pub use connected_apps_client::{
 mod crud;
 pub use crud::{ConnectedAppCreateRequest, ConnectedAppCreateResult, ConnectedAppsError};
 mod secrets;
+pub use secrets::{SealedConnectedAppSecretsError, rewrap_sealed_secret};
