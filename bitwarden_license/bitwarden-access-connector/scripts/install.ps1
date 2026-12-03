@@ -4,12 +4,12 @@
 #
 #   $env:BWAC_SERVER_URL = 'https://bitwarden.example.com'; irm https://bwac.bitwarden.com/install.ps1 | iex
 #
-# or, to pass arguments the way Install-AccessConnector.ps1 takes them:
+# or, to pass arguments the way the bundled bwac\install.ps1 takes them:
 #
 #   & ([scriptblock]::Create((irm https://bwac.bitwarden.com/install.ps1))) https://bitwarden.example.com -Name acme
 #
 # It downloads the bundle, checks it against the release checksums, unpacks it into a temporary
-# folder and runs the bundled Install-AccessConnector.ps1. Running it again upgrades the
+# folder and runs the bundled bwac\install.ps1. Running it again upgrades the
 # connector.
 #
 # The installer prompts for the access connector token. To install without a prompt, set
@@ -44,7 +44,7 @@ param(
   $defaultBwacVersion = "0.1.0"
   $version = if ($env:BWAC_VERSION) { $env:BWAC_VERSION } else { $defaultBwacVersion }
   $releaseUrl = "https://github.com/bitwarden/access-connector/releases/download/v$version"
-  $installer = "Install-AccessConnector.ps1"
+  $installer = "bwac\install.ps1"
 
   $principal = [Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
   if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -55,12 +55,12 @@ param(
   # and the real architecture in PROCESSOR_ARCHITEW6432.
   $processorArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
   switch ($processorArch) {
-    "AMD64" { $arch = "x86_64" }
+    "AMD64" { $arch = "x64" }
     default { throw "Unsupported architecture: $processorArch. The Access Connector is released for 64-bit x86 Windows only." }
   }
 
-  $archive = "bwac-$arch-pc-windows-msvc-$version.zip"
-  $checksums = "bwac-sha256-checksums-$version.txt"
+  $archive = "bwac-windows-$arch.zip"
+  $checksums = "bwac-sha256-checksums.txt"
   $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $tmpDir | Out-Null
 

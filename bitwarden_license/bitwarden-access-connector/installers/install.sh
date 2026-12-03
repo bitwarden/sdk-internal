@@ -3,8 +3,8 @@
 # Installs the Bitwarden access connector as a systemd service on Linux or a launchd daemon on
 # macOS, following the steps in README.md. Run it with sudo from the unpacked archive:
 #
-#   sudo bash install-access-connector.sh https://bitwarden.example.com
-#   sudo bash install-access-connector.sh https://bitwarden.example.com --name acme
+#   sudo bash install.sh https://bitwarden.example.com
+#   sudo bash install.sh https://bitwarden.example.com --name acme
 #
 # The token comes from BWAC_TOKEN or a hidden prompt, so it never appears on a command line.
 # Running it again upgrades the binary and restarts the service. It leaves an existing config.toml,
@@ -14,7 +14,7 @@ set -eu
 umask 022
 export LC_ALL=C
 
-readonly PROGRAM=install-access-connector.sh
+readonly PROGRAM=install.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 readonly HERE
 readonly BINARY=/usr/local/bin/bwac
@@ -164,7 +164,7 @@ case $(uname -s) in
         follow="sudo tail -f $log"
         restart="sudo launchctl bootout system/$service && sudo launchctl bootstrap system $secrets"
         ;;
-    *) die 'This script is for Linux and macOS. On Windows, use Install-AccessConnector.ps1.' ;;
+    *) die 'This script is for Linux and macOS. On Windows, use install.ps1.' ;;
 esac
 [ "$(id -u)" -eq 0 ] || die 'Run this with sudo.'
 
