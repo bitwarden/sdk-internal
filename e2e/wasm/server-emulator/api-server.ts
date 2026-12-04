@@ -39,7 +39,10 @@ import {
   type ChangeKdfRequest,
 } from "./dto/key-rotation";
 import { MasterPasswordUnlockDataModel } from "./dto/master-password";
-import type { OrganizationKeyIdRequest } from "./dto/organization-keys";
+import type {
+  OrganizationKeyIdRequest,
+  ResetPasswordEnrollmentRequest,
+} from "./dto/organization-keys";
 import { KeysResponse, ProfileOrganizationResponse, SyncResponse } from "./dto/sync";
 import {
   type CipherCreateRequest,
@@ -98,6 +101,21 @@ export class ApiServer {
             user,
             request.params.orgId,
             request.json<OrganizationKeyIdRequest>(),
+          ),
+      ),
+
+      "GET /organizations/:orgId/public-key": authenticatedRoute(this.db, (_user, request) =>
+        this.organizationPublicKey(request.params.orgId),
+      ),
+
+      "PUT /organizations/:orgId/users/:userId/reset-password-enrollment": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.setResetPasswordEnrollment(
+            user,
+            request.params.orgId,
+            request.params.userId,
+            request.json<ResetPasswordEnrollmentRequest>(),
           ),
       ),
 
@@ -518,6 +536,74 @@ export class ApiServer {
     organization.organizationKeyId = posted.organizationKeyId;
     this.db.revisions.next();
 
+    return {};
+  }
+
+  /**
+   * The organization's public key, which a member encapsulates its user key to when enrolling in
+   * account recovery.
+   *
+   * The real server serves this to any authenticated caller: the key is public, and a member has
+   * to be able to read it before it has any relationship to the organization's data.
+   */
+  private organizationPublicKey(organizationId: string): MockReply {
+    const organization = this.db.organizations.get(organizationId);
+    if (organization === undefined) {
+      return error(HTTP_NOT_FOUND, `no organization ${organizationId}`);
+    }
+
+    return { json: { object: "organizationPublicKey", publicKey: organization.publicKey } };
+  }
+
+  /**
+   * Enrolls the member in account recovery, or withdraws it.
+   *
+   * The single endpoint does both: a request carrying a key stores it, and a request with none
+   * clears it. That is the server's own shape, so the emulator keeps it rather than splitting it
+   * into two routes the SDK would never call.
+   *
+   * A member may only change its own enrollment through this route, which is what makes the
+   * SDK's use of the signed-in user's id rather than a caller-supplied one observable here.
+   */
+  private setResetPasswordEnrollment(
+    user: UserEntity,
+    organizationId: string,
+    userId: string,
+    posted: ResetPasswordEnrollmentRequest,
+  ): MockReply {
+    if (userId !== user.userId) {
+      return error(HTTP_FORBIDDEN, "cannot change another member's account recovery enrollment");
+    }
+
+    const organization = this.db.organizations.get(organizationId);
+    const member = organization?.members.find((candidate) => candidate.userId === user.userId);
+    if (organization === undefined || member === undefined) {
+      return error(HTTP_NOT_FOUND, `not a member of organization ${organizationId}`);
+    }
+
+    // An absent key is a withdrawal; the stored key is removed rather than set to an empty one.
+    if (posted.resetPasswordKey === undefined || posted.resetPasswordKey === null) {
+      delete member.accountRecoveryKey;
+      return {};
+    }
+
+    // The real server rejects an empty key rather than storing one a recovery could never use.
+    if (posted.resetPasswordKey === "") {
+      return error(HTTP_BAD_REQUEST, "resetPasswordKey must not be empty");
+    }
+
+    // Proof of possession: enrolling shares the member's user key, so the server checks the
+    // member proved who they are before storing it. The same field carries a one-time code for
+    // a member with no master password, which this emulator does not model — so the check is
+    // scoped to accounts that have a hash to compare against, as `changeKdf` does.
+    if (
+      user.masterPasswordAuthenticationHash !== null &&
+      posted.masterPasswordHash !== user.masterPasswordAuthenticationHash
+    ) {
+      return error(HTTP_BAD_REQUEST, "invalid master password hash");
+    }
+
+    member.accountRecoveryKey = posted.resetPasswordKey;
     return {};
   }
 
