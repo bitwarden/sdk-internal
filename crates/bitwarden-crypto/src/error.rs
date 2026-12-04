@@ -34,6 +34,10 @@ pub enum CryptoError {
     EncryptRestrictedView,
     #[error("A restricted (partial) cipher can only be decrypted when it is organization-owned")]
     RestrictedCipherRequiresOrganization,
+    #[error("The cipher notes are too long")]
+    NotesTooLong,
+    #[error("The cipher name is too long")]
+    NameTooLong,
 
     // Note: These variants will be moved into their own key store error in a follow up ticket,
     // since the crypto error is growing too large
