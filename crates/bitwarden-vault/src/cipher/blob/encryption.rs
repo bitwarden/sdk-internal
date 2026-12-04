@@ -1,6 +1,7 @@
 use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
 use bitwarden_crypto::{
     CompositeEncryptable, CryptoError, Decryptable, IdentifyKey, KeyStoreContext,
+    PrimitiveEncryptable,
 };
 use bitwarden_logging::instrument;
 use thiserror::Error;
@@ -33,6 +34,34 @@ impl From<BlobEncryptionError> for CryptoError {
             BlobEncryptionError::SealedBlob(_) => CryptoError::Decrypt,
         }
     }
+}
+
+/// Maximum encrypted length of an item's notes. The server enforces this on the notes `EncString`
+/// of legacy field-level ciphers, but blob ciphers never expose their notes to the server, so the
+/// same limit is enforced here before sealing.
+const MAX_ENCRYPTED_NOTES_LENGTH: usize = 10_000;
+
+/// Minimum plaintext length at which to check if the encrypted note size exceeds
+/// [`MAX_ENCRYPTED_NOTES_LENGTH`].
+const NOTES_LENGTH_FAST_PATH_BYTES: usize = 4_000;
+
+/// Rejects notes that would exceed the encrypted-notes length limit.
+fn validate_notes_length(
+    view: &CipherView,
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+    cipher_key: SymmetricKeySlotId,
+) -> Result<(), CryptoError> {
+    let Some(notes) = view.notes.as_deref() else {
+        return Ok(());
+    };
+    if notes.len() <= NOTES_LENGTH_FAST_PATH_BYTES {
+        return Ok(());
+    }
+    let encrypted = notes.encrypt(ctx, cipher_key)?;
+    if encrypted.to_string().len() > MAX_ENCRYPTED_NOTES_LENGTH {
+        return Err(CryptoError::NotesTooLong);
+    }
+    Ok(())
 }
 
 /// Seals a `CipherView` into an opaque blob string under the given `cipher_key` slot.
@@ -100,6 +129,8 @@ pub(crate) fn encrypt_blob_cipher_with_wrapping_key(
     }
 
     let cipher_key = view.load_cipher_key_slot(ctx)?;
+
+    validate_notes_length(view, ctx, cipher_key)?;
 
     let sealed_string = seal_cipher(view, ctx, cipher_key)?;
 
@@ -413,6 +444,71 @@ mod tests {
         .unwrap();
         assert_eq!(view.name, "Round Trip");
         assert_eq!(view.notes, Some("Some notes".to_string()));
+    }
+
+    fn blob_encrypt_with_notes(notes: String) -> Result<Cipher, BlobEncryptionError> {
+        let (key_store, _) = create_test_key_store();
+        let mut ctx = key_store.context_mut();
+        let mut view = create_shell_cipher_view(CipherType::SecureNote);
+        view.secure_note = Some(SecureNoteView {
+            r#type: SecureNoteType::Generic,
+        });
+        view.notes = Some(notes);
+        encrypt_blob_cipher(&mut view, &mut ctx)
+    }
+
+    fn is_notes_too_long(result: Result<Cipher, BlobEncryptionError>) -> bool {
+        matches!(
+            result,
+            Err(BlobEncryptionError::Crypto(CryptoError::NotesTooLong))
+        )
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_accepts_notes_within_limit() {
+        assert!(blob_encrypt_with_notes("a".repeat(5_000)).is_ok());
+        assert!(blob_encrypt_with_notes("a".repeat(6_000)).is_ok());
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_rejects_oversized_notes() {
+        assert!(is_notes_too_long(blob_encrypt_with_notes(
+            "a".repeat(10_000)
+        )));
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_notes_limit_matches_legacy_encstring_length() {
+        // Find the largest plaintext whose legacy EncString fits, and check blob agrees on both
+        // sides of the boundary.
+        let (key_store, _) = create_test_key_store();
+        let mut ctx = key_store.context_mut();
+        let key = bitwarden_core::key_management::SymmetricKeySlotId::User;
+        let mut legacy_len = |n: usize| {
+            "a".repeat(n)
+                .encrypt(&mut ctx, key)
+                .unwrap()
+                .to_string()
+                .len()
+        };
+        let max_fit = (5_001..10_000)
+            .take_while(|n| legacy_len(*n) <= MAX_ENCRYPTED_NOTES_LENGTH)
+            .last()
+            .unwrap();
+        drop(ctx);
+
+        assert!(blob_encrypt_with_notes("a".repeat(max_fit)).is_ok());
+        assert!(is_notes_too_long(blob_encrypt_with_notes(
+            "a".repeat(max_fit + 1)
+        )));
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_notes_limit_counts_bytes_not_chars() {
+        // 4,000 four-byte characters = 16,000 bytes, but only 4,000 chars.
+        assert!(is_notes_too_long(blob_encrypt_with_notes(
+            "😀".repeat(4_000)
+        )));
     }
 
     #[test]
