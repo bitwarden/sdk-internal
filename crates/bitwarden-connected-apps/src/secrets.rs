@@ -8,16 +8,16 @@ use bitwarden_crypto::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::AgentAccessData;
+
 const FORMAT_VERSION: u8 = 1;
 
 /// The secret material for a connected app. Sealed under the user key so the server never sees it.
+/// Wraps the typed [`AgentAccessData`] so the sealed JSON stays versioned (a future `V2` can change
+/// the schema), while clients work against the stable `AgentAccessData` type.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub(crate) struct ConnectedAppSecretsV1 {
-    /// The agent-access pre-shared key, base64-encoded.
-    pub(crate) psk: String,
-    // Forward-looking: the one or two transport keys the live runtime derives after the PSK will
-    // be added as an `Option` field in a future version, populated when the agent-access runtime
-    // (R8) lands. A new field with a default keeps old sealed blobs decryptable.
+    pub(crate) data: AgentAccessData,
 }
 impl SealableData for ConnectedAppSecretsV1 {}
 
@@ -155,7 +155,10 @@ mod tests {
 
     fn secrets() -> ConnectedAppSecretsV1 {
         ConnectedAppSecretsV1 {
-            psk: "dGVzdC1wc2stMzItYnl0ZXMtYmFzZTY0LWVuY29kZWQ=".to_string(),
+            data: AgentAccessData {
+                psk: Some("dGVzdC1wc2stMzItYnl0ZXMtYmFzZTY0LWVuY29kZWQ=".to_string()),
+                transport: None,
+            },
         }
     }
 

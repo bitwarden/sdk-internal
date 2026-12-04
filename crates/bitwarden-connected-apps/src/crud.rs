@@ -6,7 +6,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
-    ConnectedApp, ConnectedAppType, ConnectedAppView,
+    AgentAccessData, ConnectedApp, ConnectedAppType, ConnectedAppView,
     connected_app::ConnectedAppParseError,
     connected_apps_client::{ConnectedAppCryptoError, ConnectedAppsClient},
 };
@@ -31,7 +31,7 @@ pub enum ConnectedAppsError {
     NotFound,
 }
 
-/// Input for creating a connected app. The PSK is generated and sealed inside the SDK, so the
+/// Input for creating a connected app. The PSK is generated inside the SDK during the call, so the
 /// caller only supplies the non-secret descriptors.
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -44,9 +44,9 @@ pub struct ConnectedAppCreateRequest {
 }
 bitwarden_ffi::impl_wire_record!(ConnectedAppCreateRequest);
 
-/// Result of [`ConnectedAppsClient::create`]: the stored record (now carrying its server id) and
-/// the one-time plaintext PSK the caller delivers to the agent over the loopback channel. The PSK
-/// is Protected Data — never send it to the server or log it.
+/// Result of [`ConnectedAppsClient::create`]: the stored record plus the one-time plaintext PSK the
+/// caller hands to the agent over the loopback channel. The PSK is Protected Data — never send it to
+/// the server or log it.
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
@@ -58,20 +58,24 @@ bitwarden_ffi::impl_wire_record!(ConnectedAppCreateResult);
 
 #[bitwarden_ffi::wasm_export]
 impl ConnectedAppsClient {
-    /// Create a connected app: seal a fresh PSK, persist the record on the server, store it
-    /// locally, and return the stored record plus the one-time plaintext PSK for the agent
-    /// hand-off.
+    /// Create a connected app: generate a fresh PSK in the SDK, seal it under the user key, persist
+    /// the record on the server, store it locally, and return the stored record plus the one-time
+    /// plaintext PSK for the agent hand-off.
     pub async fn create(
         &self,
         request: ConnectedAppCreateRequest,
     ) -> Result<ConnectedAppCreateResult, ConnectedAppsError> {
-        let (protected_data, psk) = self.seal_new_secret()?;
+        let psk = Self::generate_psk();
+        let key = self.seal_secret(AgentAccessData {
+            psk: Some(psk.clone()),
+            transport: None,
+        })?;
 
         let model = bitwarden_api_api::models::ConnectedAppRequestModel {
             partner_client_id: request.partner_client_id,
             name: request.name,
             r#type: Some(request.r#type.into()),
-            key: protected_data,
+            key,
         };
 
         let config = self.client.internal.get_api_configurations();
@@ -126,27 +130,34 @@ impl ConnectedAppsClient {
         &self,
         id: String,
         name: String,
-    ) -> Result<ConnectedAppView, ConnectedAppsError> {
-        let uuid = Uuid::parse_str(&id).map_err(|_| ConnectedAppsError::NotFound)?;
-        let model = bitwarden_api_api::models::ConnectedAppUpdateRequestModel { name };
+    ) -> Result<ConnectedApp, ConnectedAppsError> {
+        self.update(
+            id,
+            bitwarden_api_api::models::ConnectedAppUpdateRequestModel {
+                name: Some(name),
+                key: None,
+            },
+        )
+        .await
+    }
 
-        let config = self.client.internal.get_api_configurations();
-        let resp = config
-            .api_client
-            .connected_apps_api()
-            .put(uuid, Some(model))
-            .await?;
-
-        let connected_app: ConnectedApp = resp.try_into()?;
-
-        self.get_repository()?
-            .set(
-                require!(connected_app.id).to_string(),
-                connected_app.clone(),
-            )
-            .await?;
-
-        Ok(self.decrypt(connected_app)?)
+    /// Re-seal and store a new agent-access `data` blob for a connected app — the sync path for
+    /// transport state once a client has initialized it. The client owns the blob's structure; this
+    /// seals it under the user key, writes it to the server, and refreshes the local store.
+    pub async fn update_data(
+        &self,
+        id: String,
+        data: AgentAccessData,
+    ) -> Result<ConnectedApp, ConnectedAppsError> {
+        let key = self.seal_secret(data)?;
+        self.update(
+            id,
+            bitwarden_api_api::models::ConnectedAppUpdateRequestModel {
+                name: None,
+                key: Some(key),
+            },
+        )
+        .await
     }
 
     /// Revoke a connected app: delete it on the server (which also revokes its OAuth consent grant)
@@ -159,5 +170,31 @@ impl ConnectedAppsClient {
 
         self.get_repository()?.remove(id).await?;
         Ok(())
+    }
+}
+
+impl ConnectedAppsClient {
+    /// Shared `PUT /connected-apps/{id}` + local-store refresh for the `update_*` methods.
+    async fn update(
+        &self,
+        id: String,
+        model: bitwarden_api_api::models::ConnectedAppUpdateRequestModel,
+    ) -> Result<ConnectedApp, ConnectedAppsError> {
+        let uuid = Uuid::parse_str(&id).map_err(|_| ConnectedAppsError::NotFound)?;
+
+        let config = self.client.internal.get_api_configurations();
+        let resp = config
+            .api_client
+            .connected_apps_api()
+            .put(uuid, Some(model))
+            .await?;
+
+        let connected_app: ConnectedApp = resp.try_into()?;
+
+        self.get_repository()?
+            .set(require!(connected_app.id).to_string(), connected_app.clone())
+            .await?;
+
+        Ok(connected_app)
     }
 }

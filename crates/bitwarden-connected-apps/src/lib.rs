@@ -6,7 +6,9 @@ uniffi::setup_scaffolding!();
 mod uniffi_support;
 
 mod connected_app;
-pub use connected_app::{ConnectedApp, ConnectedAppParseError, ConnectedAppType, ConnectedAppView};
+pub use connected_app::{
+    AgentAccessData, ConnectedApp, ConnectedAppParseError, ConnectedAppType, ConnectedAppView,
+};
 mod connected_app_sync_handler;
 pub use connected_app_sync_handler::{
     ConnectedAppSyncError, ConnectedAppSyncHandler, ConnectedAppSyncHandlerClient,

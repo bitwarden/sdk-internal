@@ -9,12 +9,9 @@ use rand::Rng;
 use thiserror::Error;
 
 use crate::{
-    ConnectedApp, ConnectedAppView,
+    AgentAccessData, ConnectedApp, ConnectedAppView,
     secrets::{ConnectedAppSecretsV1, SealedConnectedAppSecrets},
 };
-
-/// 256-bit pre-shared key, matching the agent-access PSK size.
-const PSK_SIZE_BYTES: usize = 32;
 
 /// Error type for connected-app sealing/opening.
 #[allow(missing_docs)]
@@ -34,18 +31,19 @@ pub struct ConnectedAppsClient {
 
 #[bitwarden_ffi::wasm_export]
 impl ConnectedAppsClient {
-    /// Decrypt a stored [`ConnectedApp`] into a [`ConnectedAppView`], opening the sealed PSK.
+    /// Decrypt a stored [`ConnectedApp`] into a [`ConnectedAppView`], opening the sealed agent-access
+    /// data blob (Protected Data — never log it or send it to the server).
     pub fn decrypt(
         &self,
         connected_app: ConnectedApp,
     ) -> Result<ConnectedAppView, ConnectedAppCryptoError> {
-        let psk = {
+        let data = {
             let key_store = self.client.internal.get_key_store();
             let mut ctx = key_store.context_mut();
             SealedConnectedAppSecrets::from_opaque_string(&connected_app.protected_data)
                 .and_then(|sealed| sealed.unseal(&SymmetricKeySlotId::User, &mut ctx))
                 .map_err(|e| ConnectedAppCryptoError::Secrets(e.to_string()))?
-                .psk
+                .data
         };
 
         Ok(ConnectedAppView {
@@ -53,21 +51,21 @@ impl ConnectedAppsClient {
             r#type: connected_app.r#type,
             partner_client_id: connected_app.partner_client_id,
             name: connected_app.name,
-            psk,
+            data,
             creation_date: connected_app.creation_date,
             revision_date: connected_app.revision_date,
             revoked_date: connected_app.revoked_date,
         })
     }
 
-    /// Seal a caller-provided PSK under the user key, returning the opaque `protected_data` blob to
-    /// store server-side. Thin string-in/string-out entry point for clients that keep their own
-    /// connected-app model and only delegate the crypto (R9).
-    pub fn seal_secret(&self, psk: String) -> Result<String, ConnectedAppCryptoError> {
+    /// Seal the typed agent-access [`AgentAccessData`] under the user key, returning the opaque
+    /// `protected_data` to store server-side. The client fills whichever fields apply (the PSK during
+    /// pairing, the transport state once initialized); this JSON-encodes and applies the user-key seal.
+    pub fn seal_secret(&self, data: AgentAccessData) -> Result<String, ConnectedAppCryptoError> {
         let key_store = self.client.internal.get_key_store();
         let mut ctx = key_store.context_mut();
         SealedConnectedAppSecrets::seal(
-            ConnectedAppSecretsV1 { psk },
+            ConnectedAppSecretsV1 { data },
             &SymmetricKeySlotId::User,
             &mut ctx,
         )
@@ -75,13 +73,17 @@ impl ConnectedAppsClient {
         .map_err(|e| ConnectedAppCryptoError::Secrets(e.to_string()))
     }
 
-    /// Open an opaque `protected_data` blob to the plaintext PSK (Protected Data — never log it).
-    pub fn unseal_secret(&self, protected_data: String) -> Result<String, ConnectedAppCryptoError> {
+    /// Open an opaque `protected_data` blob back to the typed agent-access [`AgentAccessData`]
+    /// (Protected Data — never log it).
+    pub fn unseal_secret(
+        &self,
+        protected_data: String,
+    ) -> Result<AgentAccessData, ConnectedAppCryptoError> {
         let key_store = self.client.internal.get_key_store();
         let mut ctx = key_store.context_mut();
         SealedConnectedAppSecrets::from_opaque_string(&protected_data)
             .and_then(|sealed| sealed.unseal(&SymmetricKeySlotId::User, &mut ctx))
-            .map(|secrets| secrets.psk)
+            .map(|secrets| secrets.data)
             .map_err(|e| ConnectedAppCryptoError::Secrets(e.to_string()))
     }
 
@@ -112,27 +114,13 @@ impl ConnectedAppsClient {
         Self { client }
     }
 
-    /// Generate a fresh 256-bit PSK, seal it under the user key, and return the opaque
-    /// `protected_data` blob to store server-side together with the plaintext PSK for hand-off.
-    pub(crate) fn seal_new_secret(&self) -> Result<(String, String), ConnectedAppCryptoError> {
-        // 32 random bytes, base64 — the existing PSK wire format.
-        let mut psk_bytes = [0u8; PSK_SIZE_BYTES];
+    /// Generate a fresh 256-bit agent-access PSK (base64) from the SDK's CRNG. Minted here rather
+    /// than in client code so every platform shares one vetted generator and no key-generation logic
+    /// lives in the clients.
+    pub(crate) fn generate_psk() -> String {
+        let mut psk_bytes = [0u8; 32];
         bitwarden_random::rng().fill_bytes(&mut psk_bytes);
-        let psk = B64::from(psk_bytes.as_slice()).to_string();
-
-        let protected_data = {
-            let key_store = self.client.internal.get_key_store();
-            let mut ctx = key_store.context_mut();
-            SealedConnectedAppSecrets::seal(
-                ConnectedAppSecretsV1 { psk: psk.clone() },
-                &SymmetricKeySlotId::User,
-                &mut ctx,
-            )
-            .and_then(|sealed| sealed.to_opaque_string())
-            .map_err(|e| ConnectedAppCryptoError::Secrets(e.to_string()))?
-        };
-
-        Ok((protected_data, psk))
+        B64::from(psk_bytes.as_slice()).to_string()
     }
 
     pub(crate) fn get_repository(

@@ -14,13 +14,26 @@ use crate::models;
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ConnectedAppUpdateRequestModel {
-    /// The user-chosen display name for the connection.
-    #[serde(rename = "name", alias = "Name")]
-    pub name: String,
+    /// The user-chosen display name for the connection. Omitted to leave the name unchanged.
+    #[serde(
+        rename = "name",
+        alias = "Name",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub name: Option<String>,
+    /// The re-sealed agent-access data blob. Omitted to leave the stored data unchanged.
+    #[serde(
+        rename = "key",
+        alias = "Key",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub key: Option<String>,
 }
 
 impl ConnectedAppUpdateRequestModel {
-    pub fn new(name: String) -> ConnectedAppUpdateRequestModel {
-        ConnectedAppUpdateRequestModel { name }
+    pub fn new() -> ConnectedAppUpdateRequestModel {
+        ConnectedAppUpdateRequestModel::default()
     }
 }
