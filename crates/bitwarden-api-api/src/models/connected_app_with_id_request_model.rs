@@ -25,9 +25,9 @@ pub struct ConnectedAppWithIdRequestModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub r#type: Option<models::ConnectedAppType>,
-    /// The agent-access PSK re-wrapped under the new user key. Server-opaque ciphertext.
-    #[serde(rename = "key", alias = "Key")]
-    pub key: String,
+    /// The agent-access PSK re-wrapped under the new user data. Server-opaque ciphertext.
+    #[serde(rename = "data", alias = "Data")]
+    pub data: String,
     #[serde(rename = "id", alias = "Id", skip_serializing_if = "Option::is_none")]
     pub id: Option<uuid::Uuid>,
 }
@@ -36,13 +36,13 @@ impl ConnectedAppWithIdRequestModel {
     pub fn new(
         partner_client_id: String,
         name: String,
-        key: String,
+        data: String,
     ) -> ConnectedAppWithIdRequestModel {
         ConnectedAppWithIdRequestModel {
             partner_client_id,
             name,
             r#type: None,
-            key,
+            data,
             id: None,
         }
     }

@@ -24,12 +24,12 @@ pub struct ConnectedAppUpdateRequestModel {
     pub name: Option<String>,
     /// The re-sealed agent-access data blob. Omitted to leave the stored data unchanged.
     #[serde(
-        rename = "key",
-        alias = "Key",
+        rename = "data",
+        alias = "Data",
         skip_serializing_if = "Option::is_none",
         default
     )]
-    pub key: Option<String>,
+    pub data: Option<String>,
 }
 
 impl ConnectedAppUpdateRequestModel {

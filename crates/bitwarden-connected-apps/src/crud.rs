@@ -66,7 +66,7 @@ impl ConnectedAppsClient {
         request: ConnectedAppCreateRequest,
     ) -> Result<ConnectedAppCreateResult, ConnectedAppsError> {
         let psk = Self::generate_psk();
-        let key = self.seal_secret(AgentAccessData {
+        let sealed = self.seal_secret(AgentAccessData {
             psk: Some(psk.clone()),
             transport: None,
         })?;
@@ -75,7 +75,7 @@ impl ConnectedAppsClient {
             partner_client_id: request.partner_client_id,
             name: request.name,
             r#type: Some(request.r#type.into()),
-            key,
+            data: sealed,
         };
 
         let config = self.client.internal.get_api_configurations();
@@ -135,7 +135,7 @@ impl ConnectedAppsClient {
             id,
             bitwarden_api_api::models::ConnectedAppUpdateRequestModel {
                 name: Some(name),
-                key: None,
+                data: None,
             },
         )
         .await
@@ -149,12 +149,12 @@ impl ConnectedAppsClient {
         id: String,
         data: AgentAccessData,
     ) -> Result<ConnectedApp, ConnectedAppsError> {
-        let key = self.seal_secret(data)?;
+        let sealed = self.seal_secret(data)?;
         self.update(
             id,
             bitwarden_api_api::models::ConnectedAppUpdateRequestModel {
                 name: None,
-                key: Some(key),
+                data: Some(sealed),
             },
         )
         .await

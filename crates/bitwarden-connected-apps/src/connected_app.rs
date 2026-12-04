@@ -59,11 +59,11 @@ pub enum ConnectedAppParseError {
     InvalidDate(#[from] chrono::ParseError),
 }
 
-/// Storage-layer connected app, as synced to and from the server. [`protected_data`] is the sealed
-/// secret blob (a `DataEnvelope` plus its wrapped content-encryption-key); the server stores and
-/// relays it as ciphertext it cannot read.
+/// Storage-layer connected app, as synced to and from the server. [`data`] is the sealed secret blob
+/// (a `DataEnvelope` plus its wrapped content-encryption-key); the server stores and relays it as
+/// ciphertext it cannot read.
 ///
-/// [`protected_data`]: ConnectedApp::protected_data
+/// [`data`]: ConnectedApp::data
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -78,7 +78,7 @@ pub struct ConnectedApp {
     /// User-chosen display name.
     pub name: String,
     /// Opaque sealed secret blob. Never interpreted by the server.
-    pub protected_data: String,
+    pub data: String,
     pub creation_date: DateTime<Utc>,
     pub revision_date: DateTime<Utc>,
     pub revoked_date: Option<DateTime<Utc>>,
@@ -100,7 +100,7 @@ impl TryFrom<bitwarden_api_api::models::ConnectedAppResponseModel> for Connected
             r#type: require!(model.r#type).try_into()?,
             partner_client_id: require!(model.partner_client_id),
             name: require!(model.name),
-            protected_data: require!(model.key),
+            data: require!(model.data),
             creation_date: require!(model.creation_date).parse()?,
             revision_date: require!(model.revision_date).parse()?,
             revoked_date: model.revoked_date.map(|d| d.parse()).transpose()?,

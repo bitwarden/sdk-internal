@@ -128,8 +128,8 @@ fn reencrypt_connected_apps(
         .iter()
         .map(|app| {
             let _span = debug_span!("reencrypt_connected_app", connected_app_id = ?app.id).entered();
-            let key = bitwarden_connected_apps::rewrap_sealed_secret(
-                &app.protected_data,
+            let rewrapped = bitwarden_connected_apps::rewrap_sealed_secret(
+                &app.data,
                 &current_key,
                 &new_key,
                 ctx,
@@ -140,7 +140,7 @@ fn reencrypt_connected_apps(
                 partner_client_id: app.partner_client_id.clone(),
                 name: app.name.clone(),
                 r#type: Some(app.r#type.into()),
-                key,
+                data: rewrapped,
                 id: app.id,
             })
         })

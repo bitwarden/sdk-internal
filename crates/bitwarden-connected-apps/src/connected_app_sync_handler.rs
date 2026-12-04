@@ -132,7 +132,7 @@ mod tests {
             name: Some("My Agent".to_string()),
             // The sync handler does not decrypt, so any opaque string stands in for the sealed
             // blob.
-            key: Some("opaque-sealed-blob".to_string()),
+            data: Some("opaque-sealed-blob".to_string()),
             creation_date: Some("2025-01-01T00:00:00Z".to_string()),
             revision_date: Some("2025-01-01T00:00:00Z".to_string()),
             revoked_date: None,

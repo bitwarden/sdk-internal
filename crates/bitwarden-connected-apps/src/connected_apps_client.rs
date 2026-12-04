@@ -40,7 +40,7 @@ impl ConnectedAppsClient {
         let data = {
             let key_store = self.client.internal.get_key_store();
             let mut ctx = key_store.context_mut();
-            SealedConnectedAppSecrets::from_opaque_string(&connected_app.protected_data)
+            SealedConnectedAppSecrets::from_opaque_string(&connected_app.data)
                 .and_then(|sealed| sealed.unseal(&SymmetricKeySlotId::User, &mut ctx))
                 .map_err(|e| ConnectedAppCryptoError::Secrets(e.to_string()))?
                 .data

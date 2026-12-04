@@ -40,9 +40,9 @@ pub struct ConnectedAppResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub name: Option<String>,
-    /// The user-key-encrypted PSK, returned for clients to decrypt locally.
-    #[serde(rename = "key", alias = "Key", skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
+    /// The user-data-encrypted PSK, returned for clients to decrypt locally.
+    #[serde(rename = "data", alias = "Data", skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
     #[serde(
         rename = "creationDate",
         alias = "CreationDate",
@@ -71,7 +71,7 @@ impl ConnectedAppResponseModel {
             r#type: None,
             partner_client_id: None,
             name: None,
-            key: None,
+            data: None,
             creation_date: None,
             revision_date: None,
             revoked_date: None,

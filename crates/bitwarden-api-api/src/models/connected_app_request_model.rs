@@ -25,19 +25,19 @@ pub struct ConnectedAppRequestModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub r#type: Option<models::ConnectedAppType>,
-    /// The agent-access PSK encrypted with the user's key. Server-opaque ciphertext — the
+    /// The agent-access PSK encrypted with the user's data. Server-opaque ciphertext — the
     /// plaintext PSK  never reaches the server.
-    #[serde(rename = "key", alias = "Key")]
-    pub key: String,
+    #[serde(rename = "data", alias = "Data")]
+    pub data: String,
 }
 
 impl ConnectedAppRequestModel {
-    pub fn new(partner_client_id: String, name: String, key: String) -> ConnectedAppRequestModel {
+    pub fn new(partner_client_id: String, name: String, data: String) -> ConnectedAppRequestModel {
         ConnectedAppRequestModel {
             partner_client_id,
             name,
             r#type: None,
-            key,
+            data,
         }
     }
 }
