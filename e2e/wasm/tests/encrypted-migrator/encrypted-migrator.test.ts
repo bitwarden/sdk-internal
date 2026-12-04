@@ -202,23 +202,26 @@ describe("encrypted migrator", () => {
   );
 
   /**
+   * A sync during a run does not start a second run at the same time. After the run ends, a
+   * follow-up run starts after the trigger delay.
+   *
    * ```
    * unlock ─► run starts ─► sync ──────────────► run ends ─► follow-up run
-   *           (held open)   (no second run         (+ trigger delay)
-   *                          while the run is open)
+   *                         (no second run         (+ trigger delay)
+   *                          during the run)
    * ```
    */
   it(
-    "runs once more after a run during which a sync arrived",
+    "starts a follow-up run when a sync happens during a run",
     async () => {
       const client = await login();
       const held = migration.holdNextRun();
 
-      // 1. Unlock, and hold the run open when it starts
+      // 1. Unlock, and wait for the run to start. The run continues until step 3.
       await client.unlock(VECTOR.account.password);
       await held.started;
 
-      // 2. Sync during the run, and verify no other run starts while it is open
+      // 2. Sync during the run, and verify no second run starts
       await client.sync();
       await waitPastTriggerDelay();
       expect(migration.runs).toBe(1);
