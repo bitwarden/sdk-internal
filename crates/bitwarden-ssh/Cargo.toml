@@ -37,17 +37,15 @@ pem-rfc7468 = "1.0.0"
 pkcs8 = { version = "0.11.0", features = ["encryption"] }
 rand = { workspace = true }
 serde.workspace = true
-# ssh-cipher, ssh-encoding and ssh-key are redirected to unreleased RustCrypto/SSH master by
-# `[patch.crates-io]` in the workspace manifest, for the `mldsa44-ed25519` composite key type.
-ssh-cipher = "0.4.0-pre"
-ssh-key = { version = "0.7.0-rc.12", features = [
+ssh-cipher = "0.4.0-rc.0"
+ssh-key = { version = "0.7.0-rc.13", features = [
     "ed25519",
     "encryption",
     "p256",
     "p384",
     "p521",
     "rsa",
-    "unstable-mldsa-eddsa",
+    "mldsa44-ed25519",
 ], default-features = false }
 thiserror = { workspace = true }
 tsify = { workspace = true, optional = true }
