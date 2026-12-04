@@ -26,6 +26,8 @@ pub struct ClientBuilder {
     managed_profile: Option<Arc<RwLock<Option<ManagementProfile>>>>,
     #[cfg(not(target_arch = "wasm32"))]
     client_certificate: Option<Arc<super::ClientCertificate>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    local_network_callback: Option<Arc<dyn super::LocalNetworkCallback>>,
     #[cfg(feature = "test-fixtures")]
     api_configurations: Option<Arc<ApiConfigurations>>,
 }
@@ -41,6 +43,8 @@ impl ClientBuilder {
             managed_profile: None,
             #[cfg(not(target_arch = "wasm32"))]
             client_certificate: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            local_network_callback: None,
             #[cfg(feature = "test-fixtures")]
             api_configurations: None,
         }
@@ -63,6 +67,20 @@ impl ClientBuilder {
         client_certificate: Arc<super::ClientCertificate>,
     ) -> Self {
         self.client_certificate = Some(client_certificate);
+        self
+    }
+
+    /// Awaits `callback` before the identity and API clients connect to a local-network address,
+    /// and fails the request if it returns `false`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_local_network_callback(
+        mut self,
+        callback: Arc<dyn super::LocalNetworkCallback>,
+    ) -> Self {
+        // One wrapper for the identity and API clients, so they share the remembered allow.
+        self.local_network_callback = Some(Arc::new(
+            bitwarden_api_base::CachingLocalNetworkCallback::new(callback),
+        ));
         self
     }
 
@@ -109,7 +127,7 @@ impl ClientBuilder {
         let settings = self.settings.unwrap_or_default();
 
         // Every HTTP client gets the transport settings, and only the identity and API clients
-        // present the client certificate.
+        // present the client certificate and check local-network access.
         #[cfg(not(target_arch = "wasm32"))]
         let (external_builder, bitwarden_builder) = (
             || {
@@ -126,6 +144,11 @@ impl ClientBuilder {
                         )
                     }
                     None => new_http_client_builder(),
+                };
+                let builder = match self.local_network_callback.clone() {
+                    Some(callback) => builder
+                        .dns_resolver(bitwarden_api_base::LocalNetworkResolver::new(callback)),
+                    None => builder,
                 };
                 super::transport::apply_transport(builder, settings.transport.as_ref())
             },
@@ -150,9 +173,23 @@ impl ClientBuilder {
             .default_headers(headers.clone())
             .build()
             .expect("Bw HTTP Client build should not fail");
+        // The resolver only sees hostnames, so IP-address hosts are checked by middleware.
+        #[cfg(not(target_arch = "wasm32"))]
+        let local_network_middleware = self.local_network_callback.clone().map(|callback| {
+            Arc::new(bitwarden_api_base::LocalNetworkMiddleware::new(callback))
+                as Arc<dyn reqwest_middleware::Middleware>
+        });
+        #[cfg(target_arch = "wasm32")]
+        let local_network_middleware: Option<Arc<dyn reqwest_middleware::Middleware>> = None;
+
+        let mut identity_middleware_builder =
+            reqwest_middleware::ClientBuilder::new(identity_http_client);
+        if let Some(mw) = &local_network_middleware {
+            identity_middleware_builder = identity_middleware_builder.with_arc(mw.clone());
+        }
         let identity = bitwarden_api_identity::Configuration {
             base_path: settings.identity_url,
-            client: identity_http_client.into(),
+            client: identity_middleware_builder.build(),
         };
 
         // Create the client for the API service, with authentication middleware.
@@ -188,7 +225,7 @@ impl ClientBuilder {
 
         // Chain additional middleware outermost, then auth middleware innermost.
         let mut middleware_builder = reqwest_middleware::ClientBuilder::new(api_http_client);
-        for mw in self.middleware {
+        for mw in local_network_middleware.into_iter().chain(self.middleware) {
             middleware_builder = middleware_builder.with_arc(mw);
         }
         let bw_http_client = middleware_builder.with_arc(auth_middleware).build();
@@ -400,5 +437,41 @@ mod tests {
         let _client = ClientBuilder::new()
             .with_middleware(vec![arc_middleware])
             .build();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn test_client_builder_local_network_callback_covers_identity_and_api() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct DenyingCallback {
+            calls: AtomicUsize,
+        }
+
+        #[async_trait::async_trait]
+        impl crate::LocalNetworkCallback for DenyingCallback {
+            async fn on_local_network_request(
+                &self,
+                _host: String,
+            ) -> Result<bool, crate::LocalNetworkCallbackError> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(false)
+            }
+        }
+
+        let callback = Arc::new(DenyingCallback::default());
+        let client = ClientBuilder::new()
+            .with_local_network_callback(callback.clone())
+            .build();
+        let configs = client.internal.get_api_configurations();
+
+        // An IP-address host goes through the middleware, a hostname through the resolver.
+        let identity = configs.identity_config.client.get("http://127.0.0.1:1/");
+        assert!(identity.send().await.is_err());
+        let api = configs.api_config.client.get("http://localhost:1/");
+        assert!(api.send().await.is_err());
+
+        assert_eq!(callback.calls.load(Ordering::SeqCst), 2);
     }
 }

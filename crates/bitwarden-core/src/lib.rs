@@ -33,7 +33,7 @@ pub use client::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{
     ClientCertSigner, ClientCertSignerError, ClientCertificate, ClientCertificateError,
-    TlsSigScheme,
+    LocalNetworkAccessDenied, LocalNetworkCallback, LocalNetworkCallbackError, TlsSigScheme,
 };
 #[cfg(feature = "internal")]
 pub use client::{FetchFlagsError, FlagsClient, RehydrationError, SaveStateData};

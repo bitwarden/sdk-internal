@@ -572,6 +572,7 @@ dependencies = [
 name = "bitwarden-api-base"
 version = "4.0.0"
 dependencies = [
+ "async-trait",
  "bitwarden-uniffi-error",
  "http",
  "reqwest",
@@ -582,10 +583,12 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "tracing",
  "uniffi",
  "url",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -2721,7 +2724,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6250a2d96a09edbe8e75ed29c87d05512ee2cbb24c7e8c684657f7930ffd3c6"
 dependencies = [
- "digest 0.11.3",
+ "digest",
  "keccak",
  "sponge-cursor",
 ]
