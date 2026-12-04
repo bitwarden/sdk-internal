@@ -72,7 +72,8 @@ crates/bitwarden-vault/** @bitwarden/team-vault-dev
 protocols/** @bitwarden/team-key-management-dev
 
 # Team-owned folders in other crates (to be avoided if possible)
-# E2E tests and test vectors are shared between teams; only team folders have an owner.
+# E2E tests and test vectors are shared between teams; only team folders have an owner. That
+# includes team folders under e2e/wasm/bitwarden_license, which holds the commercial-only tests.
 e2e/wasm/**
 test-vectors/**
 e2e/wasm/server-emulator/emergency-access-server.ts @bitwarden/team-auth-dev
