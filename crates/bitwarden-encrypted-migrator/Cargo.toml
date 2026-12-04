@@ -39,7 +39,7 @@ bitwarden-core = { workspace = true, features = ["internal", "test-fixtures"] }
 bitwarden-crypto = { workspace = true }
 bitwarden-state = { workspace = true }
 bitwarden-test = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util"] }
 
 [lints]
 workspace = true

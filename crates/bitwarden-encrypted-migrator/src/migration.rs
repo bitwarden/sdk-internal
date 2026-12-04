@@ -28,9 +28,8 @@ pub(crate) trait EncryptedMigration: Send + Sync {
 }
 
 /// Whether the account needs a migration, and what the migration needs to run.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MigrationNeed {
+pub enum MigrationNeed {
     /// The data of the account is already in the current format.
     NotNeeded,
     /// The account needs the migration. The migration needs only the unlocked account.
