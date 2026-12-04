@@ -62,10 +62,7 @@ pub trait CiphersApi: Send + Sync {
     ) -> Result<(), Error>;
 
     /// GET /ciphers/attachment/download
-    async fn download_attachment<'a>(
-        &self,
-        token: Option<&'a str>,
-    ) -> Result<std::path::PathBuf, Error>;
+    async fn download_attachment<'a>(&self, token: Option<&'a str>) -> Result<(), Error>;
 
     /// GET /ciphers/{id}
     async fn get<'a>(&self, id: uuid::Uuid) -> Result<models::CipherResponseModel, Error>;
@@ -151,9 +148,7 @@ pub trait CiphersApi: Send + Sync {
         &self,
         id: &'a str,
         attachment_id: &'a str,
-        data: std::path::PathBuf,
         organization_id: Option<uuid::Uuid>,
-        key: Option<&'a str>,
     ) -> Result<(), Error>;
 
     /// POST /ciphers/bulk-shared-folders
@@ -175,7 +170,6 @@ pub trait CiphersApi: Send + Sync {
         &self,
         id: uuid::Uuid,
         attachment_id: &'a str,
-        data: std::path::PathBuf,
     ) -> Result<(), Error>;
 
     /// POST /ciphers/purge
@@ -454,10 +448,7 @@ impl CiphersApi for CiphersApiClient {
         bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
     }
 
-    async fn download_attachment<'a>(
-        &self,
-        token: Option<&'a str>,
-    ) -> Result<std::path::PathBuf, Error> {
+    async fn download_attachment<'a>(&self, token: Option<&'a str>) -> Result<(), Error> {
         let local_var_configuration = &self.configuration;
 
         let local_var_client = &local_var_configuration.client;
@@ -475,7 +466,7 @@ impl CiphersApi for CiphersApiClient {
         }
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
 
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
     }
 
     async fn get<'a>(&self, id: uuid::Uuid) -> Result<models::CipherResponseModel, Error> {
@@ -774,9 +765,7 @@ impl CiphersApi for CiphersApiClient {
         &self,
         id: &'a str,
         attachment_id: &'a str,
-        data: std::path::PathBuf,
         organization_id: Option<uuid::Uuid>,
-        key: Option<&'a str>,
     ) -> Result<(), Error> {
         let local_var_configuration = &self.configuration;
 
@@ -796,12 +785,6 @@ impl CiphersApi for CiphersApiClient {
                 local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
         }
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        let mut local_var_form = reqwest::multipart::Form::new();
-        if let Some(local_var_param_value) = key {
-            local_var_form = local_var_form.text("key", local_var_param_value.to_string());
-        }
-        // TODO: support file upload for 'data' parameter
-        local_var_req_builder = local_var_req_builder.multipart(local_var_form);
 
         bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
     }
@@ -852,7 +835,6 @@ impl CiphersApi for CiphersApiClient {
         &self,
         id: uuid::Uuid,
         attachment_id: &'a str,
-        data: std::path::PathBuf,
     ) -> Result<(), Error> {
         let local_var_configuration = &self.configuration;
 
@@ -868,9 +850,6 @@ impl CiphersApi for CiphersApiClient {
             local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
 
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        let mut local_var_form = reqwest::multipart::Form::new();
-        // TODO: support file upload for 'data' parameter
-        local_var_req_builder = local_var_req_builder.multipart(local_var_form);
 
         bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
     }

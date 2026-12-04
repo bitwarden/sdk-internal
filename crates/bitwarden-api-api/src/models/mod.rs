@@ -960,8 +960,6 @@ pub mod restart_subscription_request;
 pub use self::restart_subscription_request::RestartSubscriptionRequest;
 pub mod restore_secret_version_request_model;
 pub use self::restore_secret_version_request_model::RestoreSecretVersionRequestModel;
-pub mod reverse_premium_trial_group;
-pub use self::reverse_premium_trial_group::ReversePremiumTrialGroup;
 pub mod revocation_reason;
 pub use self::revocation_reason::RevocationReason;
 pub mod revoke_access_tokens_request;

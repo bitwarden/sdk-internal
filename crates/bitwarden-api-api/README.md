@@ -1095,7 +1095,6 @@ All URIs are relative to *https://api.bitwarden.com*
 - [ResidentKeyRequirement](docs/ResidentKeyRequirement.md)
 - [RestartSubscriptionRequest](docs/RestartSubscriptionRequest.md)
 - [RestoreSecretVersionRequestModel](docs/RestoreSecretVersionRequestModel.md)
-- [ReversePremiumTrialGroup](docs/ReversePremiumTrialGroup.md)
 - [RevocationReason](docs/RevocationReason.md)
 - [RevokeAccessTokensRequest](docs/RevokeAccessTokensRequest.md)
 - [RotateUserAccountKeysAndDataRequestModel](docs/RotateUserAccountKeysAndDataRequestModel.md)
