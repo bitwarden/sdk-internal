@@ -71,6 +71,10 @@ only needs credentials for its own targets.
 ## Requirements
 
 - Linux (x86-64 or ARM64), macOS (ARM64) or Windows (x86-64).
+- On Linux, glibc 2.34 or later on x86-64, such as RHEL 9, Debian 12, Ubuntu 22.04 or Amazon Linux
+  2023, and glibc 2.39 or later on ARM64, such as RHEL 10, Debian 13 or Ubuntu 24.04.
+  `ldd --version` shows the version. On x86-64 with a glibc older than 2.39, each start prints
+  ``weak version `GLIBC_2.39' not found``, which is harmless.
 - No root access for the connector itself. Your scripts may need their own privileges.
 - No inbound network access.
 - A registered access connector that hasn't been revoked, in an organization with an active license
@@ -141,8 +145,7 @@ INFO access connector starting api_url=… identity_url=… poll_interval_secs=1
 INFO session authenticated
 ```
 
-This is fine for a first test, but a shell can't load variables whose names start with a digit,
-which most target credentials have. For a real deployment, use the [systemd unit](#systemd).
+This is fine for a first test. For a real deployment, use the [systemd unit](#systemd).
 
 ## Configuration
 
@@ -157,14 +160,15 @@ Everything else is set in the config file or the environment.
 
 ### Environment variables
 
-| Variable               | Purpose                                                           |
-| ---------------------- | ----------------------------------------------------------------- |
-| `BWAC_TOKEN`           | Required. The access connector token                              |
-| `BWAC_CONFIG`          | Path to the config file                                           |
-| `BWAC_API_URL`         | Bitwarden API URL. Overrides the config file                      |
-| `BWAC_IDENTITY_URL`    | Bitwarden identity URL. Overrides the config file                 |
-| `RUST_LOG`             | Log filter. Defaults to `info`                                    |
-| `<TARGET_ID>_<SUFFIX>` | Target credentials. See [Target credentials](#target-credentials) |
+| Variable                    | Purpose                                                           |
+| --------------------------- | ----------------------------------------------------------------- |
+| `BWAC_TOKEN`                | Required. The access connector token                              |
+| `BWAC_CONFIG`               | Path to the config file                                           |
+| `BWAC_BASE_URL`             | Bitwarden server URL. Overrides `base` in the config file         |
+| `BWAC_API_URL`              | Bitwarden API URL. Overrides the config file                      |
+| `BWAC_IDENTITY_URL`         | Bitwarden identity URL. Overrides the config file                 |
+| `RUST_LOG`                  | Log filter. Defaults to `info`                                    |
+| `BWAC_<TARGET_ID>_<SUFFIX>` | Target credentials. See [Target credentials](#target-credentials) |
 
 The token can only be set with `BWAC_TOKEN`. A `token` key in the config file fails at startup.
 
@@ -213,10 +217,10 @@ The API and identity URLs are each taken from the first of these that is set:
 
 1. `BWAC_API_URL` and `BWAC_IDENTITY_URL`
 2. `api` and `identity` in `[environment]`
-3. `base` in `[environment]`
+3. `BWAC_BASE_URL`, or else `base` in `[environment]`
 
-A `base` of `https://bitwarden.com` or `https://vault.bitwarden.com` means the US cloud, and
-`https://bitwarden.eu` or `https://vault.bitwarden.eu` means the EU cloud. Any other `base` is
+A base URL of `https://bitwarden.com` or `https://vault.bitwarden.com` means the US cloud, and
+`https://bitwarden.eu` or `https://vault.bitwarden.eu` means the EU cloud. Any other base URL is
 treated as a self-hosted server, with the URLs `{base}/api` and `{base}/identity`.
 
 If none of these is set, the connector uses the US cloud. If only some are set and one URL is still
@@ -233,12 +237,13 @@ Other target kinds, such as Microsoft SQL Server, aren't available in this build
 
 ### Environment variables
 
-Take the UUID, make it uppercase, replace the hyphens with underscores, and add `_` and a suffix:
+Take the UUID, make it uppercase, replace the hyphens with underscores, put `BWAC_` in front, and
+add `_` and a suffix:
 
 ```
-85808642_BABA_4B8E_8C34_B48000D60A0A_SCRIPT=/opt/bwac/scripts/rotate.sh
-85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
-85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_SCRIPT=/opt/bwac/scripts/rotate.sh
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
 ```
 
 | Target kind      | Suffix           | Required | `[targets]` key  |
@@ -285,24 +290,16 @@ needs, has to come from the environment. If a key is set in both places, the `[t
 `script_type` is only needed for scripts whose file extension doesn't say how to run them. See
 [PowerShell scripts](#powershell-scripts).
 
-### UUIDs that start with a digit
-
-A POSIX shell can't `export` a variable whose name starts with a digit, and most target UUIDs do.
-The `[targets]` section avoids this for the keys it accepts. For everything else, load the variables
-without going through a shell: systemd's `Environment=` and `EnvironmentFile=` both work, as does
-Docker's `--env-file`.
-
 ## Microsoft Entra ID
 
 The connector resets Entra passwords through Microsoft Graph, signing in as a service principal.
 
 Create an app registration and grant it these application permissions, with admin consent:
 
-| Permission                           | Used for                                                               |
-| ------------------------------------ | ---------------------------------------------------------------------- |
-| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password                                          |
-| `User.Read.All`                      | Reading `lastPasswordChangeDateTime` before the reset and to verify it |
-| `User.RevokeSessions.All`            | Ending the user's sessions                                             |
+| Permission                           | Used for                                                                                     |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password, and reading `lastPasswordChangeDateTime` to verify the change |
+| `User.RevokeSessions.All`            | Ending the user's sessions                                                                   |
 
 Entra won't let the service principal reset a user who holds a higher-privileged directory role. To
 limit which accounts it can reach, see
@@ -388,7 +385,7 @@ base_dn        = "OU=Managed Accounts,DC=corp,DC=example"
 ca_certificate = "/etc/bwac/ad-ca.pem"
 ```
 
-Or set `<TARGET_ID>_CA_CERTIFICATE` in the environment.
+Or set `BWAC_<TARGET_ID>_CA_CERTIFICATE` in the environment.
 
 The file's anchors are trusted in addition to the platform's, for that target's connections only.
 The chain and host name are checked as they are for a public certificate, so `ldap_host` must match
@@ -484,10 +481,10 @@ lifetime).
 Example (target id `abc-1234-…`):
 
 ```
-ABC_1234_…_LDAP_HOST=dc01.corp.example
-ABC_1234_…_BIND_DN=CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example
-ABC_1234_…_BASE_DN=OU=Managed Accounts,DC=corp,DC=example
-ABC_1234_…_BIND_PASSWORD=<secret>
+BWAC_ABC_1234_…_LDAP_HOST=dc01.corp.example
+BWAC_ABC_1234_…_BIND_DN=CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example
+BWAC_ABC_1234_…_BASE_DN=OU=Managed Accounts,DC=corp,DC=example
+BWAC_ABC_1234_…_BIND_PASSWORD=<secret>
 ```
 
 ### Error classification
@@ -833,7 +830,6 @@ WantedBy=multi-user.target
 ```
 
 `/etc/bwac/env` holds `BWAC_TOKEN` and the target credentials, owned by root with mode `0400`.
-systemd reads it directly, so variable names starting with a digit work.
 
 `ProtectSystem=strict` makes the whole file system read-only for the connector and its scripts. If a
 script writes to a file, such as an `htpasswd` file or a local config, add that path to
@@ -923,6 +919,8 @@ Logs never contain passwords, tokens or other credential values.
 | `config file … is invalid TOML: unknown field`                                    | A typo, or `client_secret` in a `[targets]` block                     |
 | `poll_interval must be >= 15 seconds`                                             | `poll_interval` is below 15                                           |
 | `Another bwac process is already running with this access connector token`        | A second `bwac` uses the same token, often one started from a console |
+| `no trusted CA certificates could be loaded`                                      | No CA bundle, or `SSL_CERT_FILE` or `SSL_CERT_DIR` is wrong           |
+| ``version `GLIBC_…' not found``                                                   | glibc is too old for this build. See [Requirements](#requirements)    |
 
 ### Nothing gets rotated
 
@@ -1034,3 +1032,42 @@ platform.
 
 See also the [SDK architecture](https://contributing.bitwarden.com/architecture/sdk/) and
 [security definitions](https://contributing.bitwarden.com/architecture/security/definitions).
+
+### Docker image
+
+The image runs `bwac` on Wolfi as an unprivileged user with UID `10001`. `tini` runs as process 1
+and reaps the processes a killed script leaves behind. Scripts get `bash`, plus BusyBox for `sh` and
+the usual command-line tools.
+
+The Dockerfile packages a Linux `bwac` built elsewhere, such as the `bwac-x86_64-unknown-linux-gnu`
+or `bwac-aarch64-unknown-linux-gnu` artifact of the build workflow. Put it at
+`dist/linux/amd64/bwac` or `dist/linux/arm64/bwac`, to match the platform Docker builds for, then
+run:
+
+```sh
+docker build -f bitwarden_license/bitwarden-access-connector/Dockerfile -t bwac dist
+```
+
+Start it with the environment file, and with the config file and scripts mounted read-only:
+
+```sh
+docker run -d --name bwac --restart unless-stopped \
+  --env-file /etc/bwac/env \
+  -e BWAC_CONFIG=/etc/bwac/config.toml \
+  -v /etc/bwac/config.toml:/etc/bwac/config.toml:ro \
+  -v /opt/bwac/scripts:/opt/bwac/scripts:ro \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  bwac
+```
+
+The container uses these paths:
+
+| Path                | Holds                                            | Mount                                            |
+| ------------------- | ------------------------------------------------ | ------------------------------------------------ |
+| `/etc/bwac`         | `config.toml` and any files it names             | Read-only. UID `10001` must be able to read them |
+| `/opt/bwac/scripts` | Rotation scripts. Set `script_root` to this path | Read-only. UID `10001` must be able to run them  |
+| `/tmp`              | Scratch files for scripts                        | `--tmpfs /tmp`                                   |
+
+`docker run` reads the environment file on the host, which is why it isn't mounted. The connector
+writes nothing to disk, so the root filesystem can be read-only, and scripts can write only to
+`/tmp`. `docker logs bwac` shows the log.

@@ -511,16 +511,20 @@ bind_password = "should-not-be-accepted"
         match err {
             ResolveError::Missing(names) => {
                 assert!(
-                    names.contains(&"EC2C1D46_6A4B_4751_A310_AF9601317F2D_TENANT_ID".to_string()),
+                    names.contains(
+                        &"BWAC_EC2C1D46_6A4B_4751_A310_AF9601317F2D_TENANT_ID".to_string()
+                    ),
                     "must list TENANT_ID: {names:?}"
                 );
                 assert!(
-                    names.contains(&"EC2C1D46_6A4B_4751_A310_AF9601317F2D_CLIENT_ID".to_string()),
+                    names.contains(
+                        &"BWAC_EC2C1D46_6A4B_4751_A310_AF9601317F2D_CLIENT_ID".to_string()
+                    ),
                     "must list CLIENT_ID: {names:?}"
                 );
                 assert!(
                     names.contains(
-                        &"EC2C1D46_6A4B_4751_A310_AF9601317F2D_CLIENT_SECRET".to_string()
+                        &"BWAC_EC2C1D46_6A4B_4751_A310_AF9601317F2D_CLIENT_SECRET".to_string()
                     ),
                     "must list CLIENT_SECRET: {names:?}"
                 );
