@@ -21,6 +21,9 @@ pub enum KeyAlgorithm {
     /// `ssh-mldsa44-ed25519`, the ML-DSA-44 + Ed25519 composite of
     /// [draft-ietf-sshm-composite-sigs](https://www.ietf.org/archive/id/draft-ietf-sshm-composite-sigs-01.html).
     MlDsa44Ed25519,
+    /// `ssh-mldsa87-p384`, the ML-DSA-87 + ECDSA P-384 composite of
+    /// [draft-ietf-sshm-composite-sigs](https://www.ietf.org/archive/id/draft-ietf-sshm-composite-sigs-01.html).
+    MlDsa87P384,
 }
 
 /**
@@ -66,6 +69,8 @@ fn generate_sshkey_internal<R: CryptoRng + ?Sized>(
         )
         .map_err(KeyGenerationError::KeyGeneration),
         KeyAlgorithm::MlDsa44Ed25519 => ssh_key::PrivateKey::random(rng, Algorithm::MlDsa44Ed25519)
+            .map_err(KeyGenerationError::KeyGeneration),
+        KeyAlgorithm::MlDsa87P384 => ssh_key::PrivateKey::random(rng, Algorithm::MlDsa87P384)
             .map_err(KeyGenerationError::KeyGeneration),
     }?;
 
@@ -179,6 +184,51 @@ mod tests {
         let private_key = ssh_key::PrivateKey::from_openssh(&imported.private_key)
             .expect("re-imported key should parse");
         assert_eq!(private_key.algorithm(), Algorithm::MlDsa44Ed25519);
+
+        // Trait-qualified: the inherent `sign`/`verify` on these types are the `sshsig` ones.
+        let signature: ssh_key::Signature =
+            Signer::try_sign(&private_key, MESSAGE).expect("signing should succeed");
+        Verifier::verify(private_key.public_key(), MESSAGE, &signature)
+            .expect("own signature should verify");
+
+        let mut tampered = MESSAGE.to_vec();
+        tampered[0] ^= 1;
+        assert!(Verifier::verify(private_key.public_key(), &tampered, &signature).is_err());
+    }
+
+    #[test]
+    fn generate_ssh_key_mldsa87_p384() {
+        let mut rng = rand_chacha::ChaCha12Rng::from_seed([0u8; 32]);
+        let key_algorithm = KeyAlgorithm::MlDsa87P384;
+        let result = generate_sshkey_internal(key_algorithm, &mut rng);
+        let target = include_str!("../resources/generator/mldsa87_p384_key").replace("\r\n", "\n");
+        assert_eq!(result.unwrap().private_key, target);
+    }
+
+    /// A generated composite key must survive a round trip through the OpenSSH private key format
+    /// and still produce signatures its own public key accepts.
+    #[test]
+    fn mldsa87_p384_round_trip() {
+        use signature::{Signer, Verifier};
+        use ssh_key::Algorithm;
+
+        use crate::import::import_key;
+
+        const MESSAGE: &[u8] = b"bitwarden ssh agent";
+
+        let mut rng = rand_chacha::ChaCha12Rng::from_seed([1u8; 32]);
+        let generated = generate_sshkey_internal(KeyAlgorithm::MlDsa87P384, &mut rng)
+            .expect("generation should succeed");
+        assert!(generated.public_key.starts_with("ssh-mldsa87-p384 "));
+
+        let imported =
+            import_key(generated.private_key.clone(), None).expect("import should succeed");
+        assert_eq!(imported.public_key, generated.public_key);
+        assert_eq!(imported.fingerprint, generated.fingerprint);
+
+        let private_key = ssh_key::PrivateKey::from_openssh(&imported.private_key)
+            .expect("re-imported key should parse");
+        assert_eq!(private_key.algorithm(), Algorithm::MlDsa87P384);
 
         // Trait-qualified: the inherent `sign`/`verify` on these types are the `sshsig` ones.
         let signature: ssh_key::Signature =

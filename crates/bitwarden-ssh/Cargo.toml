@@ -46,6 +46,7 @@ ssh-key = { version = "0.7.0-rc.13", features = [
     "p521",
     "rsa",
     "mldsa44-ed25519",
+    "mldsa87-p384",
 ], default-features = false }
 thiserror = { workspace = true }
 tsify = { workspace = true, optional = true }
