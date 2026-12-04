@@ -45,23 +45,59 @@ const MAX_ENCRYPTED_NOTES_LENGTH: usize = 10_000;
 /// [`MAX_ENCRYPTED_NOTES_LENGTH`].
 const NOTES_LENGTH_FAST_PATH_BYTES: usize = 4_000;
 
-/// Rejects notes that would exceed the encrypted-notes length limit.
-fn validate_notes_length(
+/// Maximum encrypted length of an item's name. Enforced by the server on the name `EncString` of
+/// legacy ciphers; enforced here for blob ciphers for the same reason as the notes limit.
+const MAX_ENCRYPTED_NAME_LENGTH: usize = 1_000;
+
+/// Minimum plaintext length at which to check if the encrypted name size exceeds
+/// [`MAX_ENCRYPTED_NAME_LENGTH`].
+const NAME_LENGTH_FAST_PATH_BYTES: usize = 400;
+
+/// Returns `too_long` if `value` would exceed `max_encrypted_len` once encrypted as a legacy
+/// field-level `EncString` under `cipher_key`. Values of `fast_path_bytes` or fewer cannot exceed
+/// the limit, so they skip the measuring encryption (whose ciphertext is discarded).
+fn validate_encrypted_length(
+    value: Option<&str>,
+    fast_path_bytes: usize,
+    max_encrypted_len: usize,
+    too_long: CryptoError,
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+    cipher_key: SymmetricKeySlotId,
+) -> Result<(), CryptoError> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if value.len() <= fast_path_bytes {
+        return Ok(());
+    }
+    if value.encrypt(ctx, cipher_key)?.to_string().len() > max_encrypted_len {
+        return Err(too_long);
+    }
+    Ok(())
+}
+
+/// Rejects a name or notes that would exceed the legacy encrypted-length limits.
+fn validate_field_lengths(
     view: &CipherView,
     ctx: &mut KeyStoreContext<KeySlotIds>,
     cipher_key: SymmetricKeySlotId,
 ) -> Result<(), CryptoError> {
-    let Some(notes) = view.notes.as_deref() else {
-        return Ok(());
-    };
-    if notes.len() <= NOTES_LENGTH_FAST_PATH_BYTES {
-        return Ok(());
-    }
-    let encrypted = notes.encrypt(ctx, cipher_key)?;
-    if encrypted.to_string().len() > MAX_ENCRYPTED_NOTES_LENGTH {
-        return Err(CryptoError::NotesTooLong);
-    }
-    Ok(())
+    validate_encrypted_length(
+        Some(&view.name),
+        NAME_LENGTH_FAST_PATH_BYTES,
+        MAX_ENCRYPTED_NAME_LENGTH,
+        CryptoError::NameTooLong,
+        ctx,
+        cipher_key,
+    )?;
+    validate_encrypted_length(
+        view.notes.as_deref(),
+        NOTES_LENGTH_FAST_PATH_BYTES,
+        MAX_ENCRYPTED_NOTES_LENGTH,
+        CryptoError::NotesTooLong,
+        ctx,
+        cipher_key,
+    )
 }
 
 /// Seals a `CipherView` into an opaque blob string under the given `cipher_key` slot.
@@ -130,7 +166,7 @@ pub(crate) fn encrypt_blob_cipher_with_wrapping_key(
 
     let cipher_key = view.load_cipher_key_slot(ctx)?;
 
-    validate_notes_length(view, ctx, cipher_key)?;
+    validate_field_lengths(view, ctx, cipher_key)?;
 
     let sealed_string = seal_cipher(view, ctx, cipher_key)?;
 
@@ -509,6 +545,65 @@ mod tests {
         assert!(is_notes_too_long(blob_encrypt_with_notes(
             "😀".repeat(4_000)
         )));
+    }
+
+    fn blob_encrypt_with_name(name: String) -> Result<Cipher, BlobEncryptionError> {
+        let (key_store, _) = create_test_key_store();
+        let mut ctx = key_store.context_mut();
+        let mut view = create_shell_cipher_view(CipherType::SecureNote);
+        view.secure_note = Some(SecureNoteView {
+            r#type: SecureNoteType::Generic,
+        });
+        view.name = name;
+        encrypt_blob_cipher(&mut view, &mut ctx)
+    }
+
+    fn is_name_too_long(result: Result<Cipher, BlobEncryptionError>) -> bool {
+        matches!(
+            result,
+            Err(BlobEncryptionError::Crypto(CryptoError::NameTooLong))
+        )
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_accepts_name_within_limit() {
+        assert!(blob_encrypt_with_name("a".repeat(400)).is_ok());
+        assert!(blob_encrypt_with_name("a".repeat(500)).is_ok());
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_rejects_oversized_name() {
+        assert!(is_name_too_long(blob_encrypt_with_name("a".repeat(1_000))));
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_name_limit_matches_legacy_encstring_length() {
+        let (key_store, _) = create_test_key_store();
+        let mut ctx = key_store.context_mut();
+        let key = bitwarden_core::key_management::SymmetricKeySlotId::User;
+        let mut legacy_len = |n: usize| {
+            "a".repeat(n)
+                .encrypt(&mut ctx, key)
+                .unwrap()
+                .to_string()
+                .len()
+        };
+        let max_fit = (NAME_LENGTH_FAST_PATH_BYTES + 1..1_000)
+            .take_while(|n| legacy_len(*n) <= MAX_ENCRYPTED_NAME_LENGTH)
+            .last()
+            .unwrap();
+        drop(ctx);
+
+        assert!(blob_encrypt_with_name("a".repeat(max_fit)).is_ok());
+        assert!(is_name_too_long(blob_encrypt_with_name(
+            "a".repeat(max_fit + 1)
+        )));
+    }
+
+    #[test]
+    fn test_encrypt_blob_cipher_name_limit_counts_bytes_not_chars() {
+        // 300 four-byte characters = 1,200 bytes, but only 300 chars.
+        assert!(is_name_too_long(blob_encrypt_with_name("😀".repeat(300))));
     }
 
     #[test]
