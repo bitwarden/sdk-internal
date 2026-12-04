@@ -1,6 +1,6 @@
 use bitwarden_crypto_primitives::p256 as p256_primitives;
 use coset::{CoseKey, iana};
-use p256::{FieldBytes, SecretKey, elliptic_curve::zeroize::Zeroizing};
+use p256::{SecretKey, elliptic_curve::zeroize::Zeroizing};
 use passkey::authenticator::{CoseKeyPair, private_key_from_cose_key};
 use thiserror::Error;
 
@@ -47,11 +47,10 @@ pub fn pkcs8_to_cose_key(secret_key: &[u8]) -> Result<CoseKey, PrivateKeyFromSec
 
     // passkey expects a p256 0.13 key; cross from primitives via the raw scalar.
     let scalar = secret_key.to_bytes();
-    let secret_key =
-        SecretKey::from_bytes(FieldBytes::from_slice(scalar.as_slice())).map_err(|error| {
-            tracing::error!(%error, "Failed to convert P256 scalar to secret key.");
-            PrivateKeyFromSecretKeyError
-        })?;
+    let secret_key = SecretKey::from_slice(scalar.as_slice()).map_err(|error| {
+        tracing::error!(%error, "Failed to convert P256 scalar to secret key.");
+        PrivateKeyFromSecretKeyError
+    })?;
 
     let cose_key_pair = CoseKeyPair::from_secret_key(&secret_key, iana::Algorithm::ES256);
     Ok(cose_key_pair.private)

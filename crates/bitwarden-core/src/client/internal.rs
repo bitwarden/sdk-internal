@@ -31,7 +31,7 @@ use crate::{
     error::NotAuthenticatedError,
     key_management::{
         CryptoSettings, MasterPasswordUnlockData, PrivateKeySlotId, SecurityState,
-        SigningKeySlotId, SymmetricKeySlotId, V2UpgradeToken,
+        SigningKeySlotId, SymmetricKeySlotId, UnlockHandlers, V2UpgradeToken,
         account_cryptographic_state::WrappedAccountCryptographicState, state_bridge::StateBridge,
     },
 };
@@ -135,6 +135,9 @@ pub struct InternalClient {
     /// Key-management settings the host sets after building the client.
     #[cfg(feature = "internal")]
     pub(crate) crypto_settings: CryptoSettings,
+
+    #[cfg(feature = "internal")]
+    pub(crate) unlock_handlers: UnlockHandlers,
 
     /// Administrator-forced settings acquired from the operating system's device-management
     /// channel. The host application owns this cell and pushes profiles into it. The SDK only
@@ -245,6 +248,13 @@ impl InternalClient {
             .expect("RwLock is not poisoned")
             .as_ref()
             .map_or(1, |state| state.version())
+    }
+
+    /// Whether this client runs the migrations that must run once per application, see
+    /// [`CryptoClient::disable_local_unlock_migrations`](crate::key_management::CryptoClient::disable_local_unlock_migrations).
+    #[cfg(feature = "internal")]
+    pub fn perform_local_unlock_migrations(&self) -> bool {
+        self.crypto_settings.perform_local_unlock_migrations()
     }
 
     #[allow(missing_docs)]

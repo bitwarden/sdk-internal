@@ -2,16 +2,20 @@ use std::sync::Arc;
 
 use bitwarden_api_api::models::OrganizationUserBulkRequestModel;
 use bitwarden_core::{
-    ApiError, Client, FromClient, MissingFieldError, OrganizationId, client::ApiConfigurations,
-    key_management::KeySlotIds,
+    ApiError, Client, FromClient, MissingFieldError, NotAuthenticatedError, OrganizationId,
+    client::{ApiConfigurations, FromClientPart},
+    key_management::{KeySlotIds, MasterPasswordError},
 };
 use bitwarden_crypto::KeyStore;
 use bitwarden_error::bitwarden_error;
+use bitwarden_organization_crypto::account_recovery::{
+    AccountRecoveryMakeError, AccountRecoveryMakeUntrustedError,
+};
 use bitwarden_organizations::OrganizationUserId;
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::OrganizationUserBulkResponse;
+use crate::{DirectOrganizationInvite, OrganizationUserBulkResponse};
 
 /// Errors returned from [`OrganizationUsersManagementClient`] operations.
 #[bitwarden_error(flat)]
@@ -23,12 +27,37 @@ pub enum OrganizationUsersManagementError {
     /// A required field was missing from the server response.
     #[error(transparent)]
     MissingField(#[from] MissingFieldError),
+    /// No user is signed in, so the member enrolling cannot be identified.
+    #[error(transparent)]
+    NotAuthenticated(#[from] NotAuthenticatedError),
+    /// The organization's public key is not valid base64, or not a valid public key.
+    #[error("The organization's public key is malformed")]
+    InvalidOrganizationPublicKey,
+    /// The member's master password unlock data is not available, so the master password hash
+    /// cannot be derived.
+    #[error("The master password unlock data is unavailable")]
+    MissingMasterPasswordUnlockData,
+    /// Deriving the master password hash failed.
+    #[error(transparent)]
+    MasterPassword(#[from] MasterPasswordError),
+    /// The member's user key could not be encapsulated to the organization's public key, which the
+    /// member trusted by confirming its fingerprint phrase. A phrase that does not match the key
+    /// the server returned fails here.
+    #[error(transparent)]
+    AccountRecoveryMake(#[from] AccountRecoveryMakeError),
+    /// The member's user key could not be encapsulated to the organization's public key, which was
+    /// used without being verified.
+    #[error(transparent)]
+    AccountRecoveryMakeUntrusted(#[from] AccountRecoveryMakeUntrustedError),
+    /// A cryptographic operation failed.
+    #[error(transparent)]
+    Crypto(#[from] bitwarden_crypto::CryptoError),
 }
 
 /// Client for administering the members of an organization.
 #[bitwarden_ffi::wasm_object]
-#[derive(FromClient)]
 pub struct OrganizationUsersManagementClient {
+    pub(crate) client: Client,
     pub(crate) key_store: KeyStore<KeySlotIds>,
     pub(crate) api_configurations: Arc<ApiConfigurations>,
 }
@@ -147,6 +176,21 @@ impl OrganizationUsersManagementClient {
             .collect()
     }
 
+    /// Accepts a direct invitation to join an organization.
+    pub async fn accept_direct_invite(
+        &self,
+        invite: DirectOrganizationInvite,
+    ) -> Result<(), OrganizationUsersManagementError> {
+        match invite {
+            DirectOrganizationInvite::ExistingOrganization { .. } => {
+                self.accept_existing_organization(invite).await
+            }
+            DirectOrganizationInvite::PendingOrganization { .. } => {
+                self.accept_pending_organization(invite).await
+            }
+        }
+    }
+
     /// Re-sends the invitation email to a single invited member.
     pub async fn reinvite(
         &self,
@@ -163,6 +207,24 @@ impl OrganizationUsersManagementClient {
     }
 }
 
+impl OrganizationUsersManagementClient {
+    /// Accepts an invite to an organization that has already been initialized.
+    async fn accept_existing_organization(
+        &self,
+        _invite: DirectOrganizationInvite,
+    ) -> Result<(), OrganizationUsersManagementError> {
+        todo!("implemented in a follow-on ticket")
+    }
+
+    /// Accepts an invite to an organization that has not yet been initialized.
+    async fn accept_pending_organization(
+        &self,
+        _invite: DirectOrganizationInvite,
+    ) -> Result<(), OrganizationUsersManagementError> {
+        todo!("implemented in a follow-on ticket")
+    }
+}
+
 /// Builds the request body shared by the bulk member endpoints.
 fn bulk_request(
     organization_user_ids: Vec<OrganizationUserId>,
@@ -176,6 +238,18 @@ fn bulk_request(
 pub trait OrganizationUsersManagementClientExt {
     /// Organization member administration operations.
     fn organization_users_management(&self) -> OrganizationUsersManagementClient;
+}
+
+// Implemented by hand rather than derived, because `Client` is not a `FromClientPart` and the
+// enrollment operations need it for the signed-in user's id and the state bridge.
+impl FromClient for OrganizationUsersManagementClient {
+    fn from_client(client: &Client) -> Self {
+        Self {
+            client: client.clone(),
+            key_store: FromClientPart::get_part(client),
+            api_configurations: FromClientPart::get_part(client),
+        }
+    }
 }
 
 impl OrganizationUsersManagementClientExt for Client {
