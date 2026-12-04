@@ -184,17 +184,17 @@ describe("encrypted migrator", () => {
     TIMEOUT,
   );
 
-  /** The host replaces the client of a user, for example after a reload. */
+  /** Several `PasswordManagerClient` instances of one user do not start duplicate runs. */
   it(
-    "runs once for two unlocked clients of one user",
+    "runs once for two unlocked SDK clients of one user",
     async () => {
       const client = await login();
 
-      // 1. Unlock, then unlock a new client of the same user before the trigger delay ends
+      // 1. Unlock twice before the trigger delay ends. Each unlock creates a new `PasswordManagerClient`.
       await client.unlock(VECTOR.account.password);
       await client.unlock(VECTOR.account.password);
 
-      // 2. Verify the clients share one run
+      // 2. Verify the two SDK clients share one run
       await waitPastTriggerDelay();
       expect(migration.runs).toBe(1);
     },
