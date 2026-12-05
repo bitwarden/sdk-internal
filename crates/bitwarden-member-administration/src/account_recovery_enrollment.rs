@@ -125,7 +125,7 @@ impl OrganizationUsersManagementClient {
 
         // The key store context is not `Send`, so it is confined to this synchronous scope and
         // yields the owned request payload posted after the `await` below.
-        let reset_password_key = {
+        let (reset_password_key, reset_password_key_contained_key_id) = {
             let ctx = self.key_store.context();
 
             let account_recovery = match trust {
@@ -147,7 +147,10 @@ impl OrganizationUsersManagementClient {
                 )?,
             };
 
-            String::from(&account_recovery)
+            (
+                String::from(&account_recovery),
+                ctx.get_symmetric_key_id(SymmetricKeySlotId::User),
+            )
         };
 
         self.api_configurations
@@ -158,6 +161,8 @@ impl OrganizationUsersManagementClient {
                 user_id.into(),
                 Some(OrganizationUserResetPasswordEnrollmentRequestModel {
                     reset_password_key: Some(reset_password_key),
+                    reset_password_key_contained_key_id: reset_password_key_contained_key_id
+                        .map(|key_id| key_id.to_string()),
                     master_password_hash: Some(master_password_hash),
                 }),
             )
@@ -196,7 +201,10 @@ impl OrganizationUsersManagementClient {
 
 #[cfg(test)]
 mod tests {
-    use std::{str::FromStr, sync::Arc};
+    use std::{
+        str::FromStr,
+        sync::{Arc, Mutex},
+    };
 
     use bitwarden_api_api::apis::{ApiClient, ApiClientMock};
     use bitwarden_core::{
@@ -349,6 +357,49 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_enroll_posts_the_key_id_of_the_user_key() {
+        let organization_id = OrganizationId::new_v4();
+        let (public_key_b64, _) = organization_key_pair();
+        let posted_key_id = Arc::new(Mutex::new(None::<String>));
+        let captured_key_id = posted_key_id.clone();
+
+        let client = test_client(Some(public_key_b64), move |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .once()
+                .withf(move |_, _, body| {
+                    *captured_key_id.lock().unwrap() = body
+                        .as_ref()
+                        .unwrap()
+                        .reset_password_key_contained_key_id
+                        .clone();
+                    true
+                })
+                .returning(|_, _, _| Ok(()));
+        })
+        .await;
+
+        client
+            .enroll_in_account_recovery(
+                organization_id,
+                AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
+                AccountRecoveryEnrollmentTrust::Untrusted,
+            )
+            .await
+            .unwrap();
+
+        let user_key_id = client
+            .key_store
+            .context()
+            .get_symmetric_key_id(SymmetricKeySlotId::User)
+            .unwrap();
+        assert_eq!(
+            posted_key_id.lock().unwrap().as_deref(),
+            Some(user_key_id.to_string().as_str())
+        );
     }
 
     #[tokio::test]
