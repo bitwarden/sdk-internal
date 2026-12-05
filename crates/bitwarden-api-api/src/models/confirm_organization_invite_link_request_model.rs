@@ -29,6 +29,15 @@ pub struct ConfirmOrganizationInviteLinkRequestModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub reset_password_key: Option<String>,
+    /// The key id of the user key that
+    /// Bit.Api.AdminConsole.Models.Request.Organizations.
+    /// ConfirmOrganizationInviteLinkRequestModel.ResetPasswordKey wraps.
+    #[serde(
+        rename = "resetPasswordKeyContainedKeyId",
+        alias = "ResetPasswordKeyContainedKeyId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reset_password_key_contained_key_id: Option<String>,
     /// The encrypted name of the default collection created when Organization Data Ownership
     /// applies.
     #[serde(
@@ -50,6 +59,7 @@ impl ConfirmOrganizationInviteLinkRequestModel {
             code,
             org_user_key,
             reset_password_key: None,
+            reset_password_key_contained_key_id: None,
             default_user_collection_name,
         }
     }
