@@ -914,6 +914,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.11.1",
+ "sha3",
  "subtle",
  "thiserror",
  "xaes-256-gcm",
