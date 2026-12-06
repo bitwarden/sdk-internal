@@ -15,6 +15,8 @@ pub use error::Error;
 #[macro_use]
 mod hash_module;
 #[macro_use]
+mod ml_kem_module;
+#[macro_use]
 mod nist_curve_module;
 
 pub mod aes_cbc;
@@ -24,6 +26,8 @@ pub mod ed25519;
 pub mod hkdf;
 pub mod hmac;
 pub mod ml_dsa_44;
+pub mod ml_kem_1024;
+pub mod ml_kem_768;
 pub mod p256;
 pub mod p384;
 pub mod p521;
