@@ -3,9 +3,9 @@
 use bitwarden_core::Client;
 
 use crate::{
-    Credentials, ImportError, ImportOptions, ImportSummary, OnePasswordImportSummary,
-    OnePasswordSignInMethods, OnePasswordSsoCredentials, OnePasswordSsoUi, OnePasswordTwoFactorUi,
-    SignInAddress,
+    Credentials, ImportError, ImportOptions, ImportSummary, OnePasswordAccount,
+    OnePasswordImportSummary, OnePasswordSignInMethods, OnePasswordSsoCredentials,
+    OnePasswordSsoUi, OnePasswordTwoFactorUi, SignInAddress,
     importers::{
         self,
         onepassword::{access, convert},
@@ -32,8 +32,7 @@ pub(crate) async fn import_onepassword(
     two_factor: &dyn OnePasswordTwoFactorUi,
     options: ImportOptions,
 ) -> Result<OnePasswordImportSummary, ImportError> {
-    let onepassword = access_client(client);
-    let account = onepassword.open_account(credentials, two_factor).await?;
+    let account = open_onepassword_account(client, credentials, two_factor).await?;
     submit_onepassword(client, account, options).await
 }
 
@@ -44,9 +43,42 @@ pub(crate) async fn import_onepassword_sso(
     ui: &dyn OnePasswordSsoUi,
     options: ImportOptions,
 ) -> Result<OnePasswordImportSummary, ImportError> {
-    let onepassword = access_client(client);
-    let account = onepassword.open_account_sso(credentials, ui).await?;
+    let account = open_onepassword_account_sso(client, credentials, ui).await?;
     submit_onepassword(client, account, options).await
+}
+
+/// See [crate::ImporterClient::open_onepassword_account] for more documentation.
+pub(crate) async fn open_onepassword_account(
+    client: &Client,
+    credentials: Credentials,
+    two_factor: &dyn OnePasswordTwoFactorUi,
+) -> Result<OnePasswordAccount, ImportError> {
+    let account = access_client(client)
+        .open_account(credentials, two_factor)
+        .await?;
+    Ok(converted(account))
+}
+
+/// See [crate::ImporterClient::open_onepassword_account_sso] for more documentation.
+pub(crate) async fn open_onepassword_account_sso(
+    client: &Client,
+    credentials: OnePasswordSsoCredentials,
+    ui: &dyn OnePasswordSsoUi,
+) -> Result<OnePasswordAccount, ImportError> {
+    let account = access_client(client)
+        .open_account_sso(credentials, ui)
+        .await?;
+    Ok(converted(account))
+}
+
+/// See [crate::ImporterClient::submit_onepassword_account] for more documentation.
+pub(crate) async fn submit_onepassword_account(
+    client: &Client,
+    account: OnePasswordAccount,
+    options: ImportOptions,
+) -> Result<ImportSummary, ImportError> {
+    let (parsed, _, _) = account.into_parts();
+    pipeline::submit_import(client, parsed, options).await
 }
 
 /// See [crate::ImporterClient::onepassword_sign_in_methods] for more documentation.
@@ -66,23 +98,30 @@ fn access_client(client: &Client) -> access::Client {
     access::Client::new(client.internal.get_http_client().clone())
 }
 
-/// Converts a downloaded account and submits it, collecting what could not be imported.
-async fn submit_onepassword(
-    client: &Client,
-    mut account: access::model::DownloadedAccount,
-    options: ImportOptions,
-) -> Result<OnePasswordImportSummary, ImportError> {
-    let skipped_items = account
-        .vaults
+/// Converts a downloaded account, keeping what could not be imported alongside it.
+pub(crate) fn converted(mut account: access::model::DownloadedAccount) -> OnePasswordAccount {
+    // The account is overwritten when dropped, so its parts are taken out rather than moved out.
+    let mut vaults = std::mem::take(&mut account.vaults);
+    let skipped_vaults = std::mem::take(&mut account.skipped_vaults);
+    let skipped_items = vaults
         .iter_mut()
         .flat_map(|vault| std::mem::take(&mut vault.skipped_items))
         .collect();
-    let imported =
-        pipeline::submit_import(client, convert::convert(account.vaults), options).await?;
+    OnePasswordAccount::new(convert::convert(vaults), skipped_vaults, skipped_items)
+}
+
+/// Submits an opened account, collecting what could not be imported.
+async fn submit_onepassword(
+    client: &Client,
+    account: OnePasswordAccount,
+    options: ImportOptions,
+) -> Result<OnePasswordImportSummary, ImportError> {
+    let (parsed, skipped_vaults, skipped_items) = account.into_parts();
+    let imported = pipeline::submit_import(client, parsed, options).await?;
 
     Ok(OnePasswordImportSummary {
         imported,
-        skipped_vaults: account.skipped_vaults,
+        skipped_vaults,
         skipped_items,
     })
 }

@@ -74,7 +74,7 @@ async fn mock_encrypted(server: &MockServer, path: String, body: &str) {
 }
 
 /// Downloads the captured account the same way an import does, minus the login exchange.
-pub(in crate::importers::onepassword) async fn download_captured_account() -> DownloadedAccount {
+pub(crate) async fn download_captured_account() -> DownloadedAccount {
     download_account_fixture(include_str!("fixtures/account/account-response.json")).await
 }
 

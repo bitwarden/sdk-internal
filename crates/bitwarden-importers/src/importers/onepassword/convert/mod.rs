@@ -65,12 +65,13 @@ pub fn convert(vaults: Vec<Vault>) -> ParsedImport {
         folder_relationships: Vec::new(),
     };
 
-    for (folder_index, vault) in vaults.into_iter().enumerate() {
+    for (folder_index, mut vault) in vaults.into_iter().enumerate() {
         parsed
             .folders
             .push(non_blank(&vault.name).unwrap_or(UNNAMED_VAULT).to_string());
 
-        for item in vault.items {
+        // A vault is overwritten when dropped, so its items are taken out rather than moved out.
+        for item in std::mem::take(&mut vault.items) {
             let cipher_index = parsed.ciphers.len();
             parsed.ciphers.push(convert_item(item));
             parsed

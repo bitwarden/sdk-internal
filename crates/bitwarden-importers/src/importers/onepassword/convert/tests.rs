@@ -27,7 +27,8 @@ use crate::{
 /// Converts the captured account. The vaults come out of the production download path, driven
 /// over the recorded server responses, so these tests see exactly what an import would.
 async fn converted() -> ParsedImport {
-    convert(download_captured_account().await.vaults)
+    let mut account = download_captured_account().await;
+    convert(std::mem::take(&mut account.vaults))
 }
 
 fn cipher<'a>(parsed: &'a ParsedImport, name: &str) -> &'a ImportingCipher {

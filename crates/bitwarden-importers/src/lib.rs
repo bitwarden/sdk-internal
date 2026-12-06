@@ -15,6 +15,8 @@ mod import;
 mod importer_client;
 pub use importer_client::{ImporterClient, ImporterClientExt};
 mod importers;
+mod onepassword_account;
+pub use onepassword_account::OnePasswordAccount;
 pub(crate) use importers::keeper;
 pub use importers::onepassword::access::{
     Credentials, EnrollmentStatus as OnePasswordSsoEnrollmentStatus, SignInAddress, SignInDomain,
