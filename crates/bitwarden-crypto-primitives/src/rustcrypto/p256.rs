@@ -1,7 +1,8 @@
 use p256::{
     elliptic_curve::{Generate, sec1::ToSec1Point},
-    pkcs8::{DecodePrivateKey, EncodePrivateKey},
+    pkcs8::{AssociatedOid, DecodePrivateKey, EncodePrivateKey},
 };
+use sec1::{EcParameters, EcPrivateKey, der::Encode};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -44,6 +45,28 @@ impl SecretKey {
     pub(crate) fn to_pkcs8_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         let doc = self.0.to_pkcs8_der().map_err(|_| Error::InvalidKey)?;
         Ok(Zeroizing::new(doc.as_bytes().to_vec()))
+    }
+
+    pub(crate) fn from_sec1_der(der: &[u8]) -> Result<Self, Error> {
+        p256::SecretKey::from_sec1_der(der)
+            .map(Self)
+            .map_err(|_| Error::InvalidKey)
+    }
+
+    pub(crate) fn to_sec1_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let scalar = Zeroizing::new(self.0.to_bytes());
+
+        let der = EcPrivateKey {
+            private_key: scalar.as_slice(),
+            parameters: Some(EcParameters::NamedCurve(
+                <p256::NistP256 as AssociatedOid>::OID,
+            )),
+            public_key: None,
+        }
+        .to_der()
+        .map_err(|_| Error::InvalidKey)?;
+
+        Ok(Zeroizing::new(der))
     }
 
     pub(crate) fn public_key(&self) -> PublicKey {

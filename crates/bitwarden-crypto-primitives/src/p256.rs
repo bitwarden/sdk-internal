@@ -41,6 +41,17 @@ impl SecretKey {
         self.0.to_pkcs8_der()
     }
 
+    /// Parses a SEC1 `ECPrivateKey`, with or without the optional public key field.
+    pub fn from_sec1_der(der: &[u8]) -> Result<Self, Error> {
+        backend::p256::SecretKey::from_sec1_der(der).map(Self)
+    }
+
+    /// Serializes as a SEC1 `ECPrivateKey` carrying the named curve and omitting the optional
+    /// public key field.
+    pub fn to_sec1_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.0.to_sec1_der()
+    }
+
     /// Returns the matching public key.
     pub fn public_key(&self) -> PublicKey {
         PublicKey(self.0.public_key())

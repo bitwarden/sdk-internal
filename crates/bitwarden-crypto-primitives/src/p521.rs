@@ -1,0 +1,13 @@
+//! NIST P-521 keys and ECDH.
+
+nist_curve_module!(
+    p521,
+    66,
+    "0000000000000000000000000000000000000000000000000000000000000000\
+    0000000000000000000000000000000000000000000000000000000000000000\
+    0000",
+    // P-521 group order `n` (SEC 2 §2.4.2).
+    "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\
+    fffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e9138\
+    6409"
+);

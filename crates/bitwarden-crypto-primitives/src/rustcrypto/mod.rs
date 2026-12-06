@@ -8,7 +8,11 @@ pub(crate) mod ed25519;
 pub(crate) mod hkdf;
 pub(crate) mod hmac;
 pub(crate) mod ml_dsa_44;
+#[macro_use]
+pub(crate) mod nist_curve;
 pub(crate) mod p256;
+pub(crate) mod p384;
+pub(crate) mod p521;
 pub(crate) mod pbkdf2;
 pub(crate) mod random;
 pub(crate) mod ristretto255;
