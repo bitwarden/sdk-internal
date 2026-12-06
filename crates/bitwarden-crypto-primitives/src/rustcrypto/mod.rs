@@ -17,5 +17,6 @@ pub(crate) mod pbkdf2;
 pub(crate) mod random;
 pub(crate) mod ristretto255;
 pub(crate) mod rsa;
+pub(crate) mod x25519;
 pub(crate) mod xaes_256_gcm;
 pub(crate) mod xchacha20_poly1305;
