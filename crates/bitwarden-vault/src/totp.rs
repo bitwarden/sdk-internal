@@ -152,7 +152,7 @@ impl Totp {
         if let TotpAlgorithm::Steam = self.algorithm {
             derive_steam_otp(binary, self.digits)
         } else {
-            let otp = binary % 10_u32.pow(self.digits);
+            let otp = u64::from(binary) % 10_u64.pow(self.digits);
             format!("{1:00$}", self.digits as usize, otp)
         }
     }
@@ -749,5 +749,22 @@ mod tests {
         let response = generate_totp_cipher_view(view, Some(time)).unwrap();
         assert_eq!(response.code, "559388".to_string());
         assert_eq!(response.period, 30);
+    }
+
+    #[test]
+    fn test_totp_10_digits_rfc6238_vectors() {
+        let key = "otpauth://totp/Test:test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Test&algorithm=SHA1&digits=10&period=30";
+
+        let t1 = DateTime::from_timestamp(59, 0).unwrap();
+        let res1 = generate_totp(key.to_string(), Some(t1)).unwrap();
+        assert_eq!(res1.code, "1094287082");
+        assert_eq!(res1.period, 30);
+
+        // Truncated 31-bit value is 2,069,279,037 (> 10^10 mod 2^32 = 1,410,065,408),
+        // which previously overflowed 10_u32.pow(10).
+        let t2 = DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+        let res2 = generate_totp(key.to_string(), Some(t2)).unwrap();
+        assert_eq!(res2.code, "2069279037");
+        assert_eq!(res2.period, 30);
     }
 }
