@@ -53,6 +53,8 @@ getrandom4 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 [dev-dependencies]
 bitwarden-encoding = { workspace = true }
 hex = { version = ">=0.4.0, <0.5" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
