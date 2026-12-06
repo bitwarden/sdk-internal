@@ -189,11 +189,12 @@ impl PureCrypto {
     /// used. The specific use-case for this function is to enable rotateable key sets, where
     /// the "public key" is not public, with the intent of preventing the server from being able
     /// to overwrite the user key unlocked by the rotateable keyset.
-    pub fn wrap_encapsulation_key(
+    pub fn wrap_public_key_encryption_public_key(
         encapsulation_key: Vec<u8>,
         wrapping_key: Vec<u8>,
     ) -> Result<String, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::wrap_encapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::wrap_public_key_encryption_public_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -206,11 +207,12 @@ impl PureCrypto {
 
     /// Unwraps (decrypts) a wrapped SPKI DER encoded encapsulation (public) key using a symmetric
     /// wrapping key.
-    pub fn unwrap_encapsulation_key(
+    pub fn unwrap_public_key_encryption_public_key(
         wrapped_key: String,
         wrapping_key: Vec<u8>,
     ) -> Result<Vec<u8>, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::unwrap_encapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::unwrap_public_key_encryption_public_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -221,11 +223,12 @@ impl PureCrypto {
 
     /// Wraps (encrypts) a PKCS8 DER encoded decapsulation (private) key using a symmetric wrapping
     /// key,
-    pub fn wrap_decapsulation_key(
+    pub fn wrap_public_key_encryption_private_key(
         decapsulation_key: Vec<u8>,
         wrapping_key: Vec<u8>,
     ) -> Result<String, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::wrap_decapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::wrap_public_key_encryption_private_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -238,11 +241,12 @@ impl PureCrypto {
 
     /// Unwraps (decrypts) a wrapped PKCS8 DER encoded decapsulation (private) key using a symmetric
     /// wrapping key.
-    pub fn unwrap_decapsulation_key(
+    pub fn unwrap_public_key_encryption_private_key(
         wrapped_key: String,
         wrapping_key: Vec<u8>,
     ) -> Result<Vec<u8>, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::unwrap_decapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::unwrap_public_key_encryption_private_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -560,7 +564,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
     }
 
     #[test]
-    fn test_wrap_encapsulation_key() {
+    fn test_wrap_public_key_encryption_public_key() {
         let decapsulation_key = PrivateKey::from_pem(PEM_KEY).unwrap();
         let encapsulation_key = decapsulation_key
             .to_public_key()
@@ -569,25 +573,28 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
             .as_ref()
             .to_vec();
         let wrapping_key = PureCrypto::make_user_key_aes256_cbc_hmac();
-        let wrapped_key =
-            PureCrypto::wrap_encapsulation_key(encapsulation_key.clone(), wrapping_key.clone())
-                .unwrap();
+        let wrapped_key = PureCrypto::wrap_public_key_encryption_public_key(
+            encapsulation_key.clone(),
+            wrapping_key.clone(),
+        )
+        .unwrap();
         let unwrapped_key =
-            PureCrypto::unwrap_encapsulation_key(wrapped_key, wrapping_key).unwrap();
+            PureCrypto::unwrap_public_key_encryption_public_key(wrapped_key, wrapping_key).unwrap();
         assert_eq!(encapsulation_key, unwrapped_key);
     }
 
     #[test]
-    fn test_wrap_decapsulation_key() {
+    fn test_wrap_public_key_encryption_private_key() {
         let decapsulation_key = PrivateKey::from_pem(PEM_KEY).unwrap();
         let wrapping_key = PureCrypto::make_user_key_aes256_cbc_hmac();
-        let wrapped_key = PureCrypto::wrap_decapsulation_key(
+        let wrapped_key = PureCrypto::wrap_public_key_encryption_private_key(
             decapsulation_key.to_der().unwrap().to_vec(),
             wrapping_key.clone(),
         )
         .unwrap();
         let unwrapped_key =
-            PureCrypto::unwrap_decapsulation_key(wrapped_key, wrapping_key).unwrap();
+            PureCrypto::unwrap_public_key_encryption_private_key(wrapped_key, wrapping_key)
+                .unwrap();
         assert_eq!(decapsulation_key.to_der().unwrap().to_vec(), unwrapped_key);
     }
 

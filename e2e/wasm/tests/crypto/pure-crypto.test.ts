@@ -53,8 +53,11 @@ describe("PureCrypto key pair wrapping", () => {
       PublicKeyEncryptionAlgorithm.RsaOaepSha1,
     );
 
-    const wrapped = PureCrypto.wrap_decapsulation_key(decapsulationKey, wrappingKey);
-    const unwrapped = PureCrypto.unwrap_decapsulation_key(wrapped, wrappingKey);
+    const wrapped = PureCrypto.wrap_public_key_encryption_private_key(
+      decapsulationKey,
+      wrappingKey,
+    );
+    const unwrapped = PureCrypto.unwrap_public_key_encryption_private_key(wrapped, wrappingKey);
 
     expect(unwrapped).toEqual(decapsulationKey);
   });
@@ -65,8 +68,8 @@ describe("PureCrypto key pair wrapping", () => {
       PureCrypto.make_public_key_encryption_private_key(PublicKeyEncryptionAlgorithm.RsaOaepSha1),
     );
 
-    const wrapped = PureCrypto.wrap_encapsulation_key(encapsulationKey, wrappingKey);
-    const unwrapped = PureCrypto.unwrap_encapsulation_key(wrapped, wrappingKey);
+    const wrapped = PureCrypto.wrap_public_key_encryption_public_key(encapsulationKey, wrappingKey);
+    const unwrapped = PureCrypto.unwrap_public_key_encryption_public_key(wrapped, wrappingKey);
 
     expect(unwrapped).toEqual(encapsulationKey);
   });
@@ -78,9 +81,12 @@ describe("PureCrypto key pair wrapping", () => {
     const wrappingKey = PureCrypto.make_user_key_aes256_cbc_hmac();
     const otherKey = PureCrypto.make_user_key_aes256_cbc_hmac();
 
-    const wrapped = PureCrypto.wrap_decapsulation_key(decapsulationKey, wrappingKey);
+    const wrapped = PureCrypto.wrap_public_key_encryption_private_key(
+      decapsulationKey,
+      wrappingKey,
+    );
 
-    expect(() => PureCrypto.unwrap_decapsulation_key(wrapped, otherKey)).toThrow();
+    expect(() => PureCrypto.unwrap_public_key_encryption_private_key(wrapped, otherKey)).toThrow();
   });
 
   it("fails to unwrap an encapsulation key under a different wrapping key", () => {
@@ -90,8 +96,8 @@ describe("PureCrypto key pair wrapping", () => {
     const wrappingKey = PureCrypto.make_user_key_aes256_cbc_hmac();
     const otherKey = PureCrypto.make_user_key_aes256_cbc_hmac();
 
-    const wrapped = PureCrypto.wrap_encapsulation_key(encapsulationKey, wrappingKey);
+    const wrapped = PureCrypto.wrap_public_key_encryption_public_key(encapsulationKey, wrappingKey);
 
-    expect(() => PureCrypto.unwrap_encapsulation_key(wrapped, otherKey)).toThrow();
+    expect(() => PureCrypto.unwrap_public_key_encryption_public_key(wrapped, otherKey)).toThrow();
   });
 });
