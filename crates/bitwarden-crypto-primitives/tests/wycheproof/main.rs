@@ -16,6 +16,7 @@
 //!
 //! [test vector schema]: https://github.com/C2SP/wycheproof/tree/main/schemas
 
+mod dh;
 mod digital_signatures;
 mod hash;
 mod kdf;
