@@ -24,8 +24,7 @@ struct MacCase {
     tag: Hex,
 }
 
-/// Runs one HMAC file. Groups with a truncated tag are checked against the matching prefix, which
-/// is how a truncated HMAC is defined.
+/// Runs one HMAC file. Groups with a truncated tag are checked against the matching prefix.
 fn run_hmac(name: &str, alg: hmac::HashAlg) {
     let file = load::<MacGroup>(name);
     let mut runner = Runner::new(name);
