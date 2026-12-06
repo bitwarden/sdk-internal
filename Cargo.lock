@@ -906,6 +906,8 @@ dependencies = [
  "pbkdf2",
  "rand 0.10.3",
  "rsa",
+ "serde",
+ "serde_json",
  "sha1",
  "sha2 0.11.1",
  "subtle",
