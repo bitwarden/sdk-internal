@@ -1,19 +1,14 @@
 use std::pin::Pin;
 
-use ciborium::{Value, value::Integer};
+use bitwarden_crypto_primitives::ml_dsa_44;
+use ciborium::Value;
 use coset::{
     CborSerializable, CoseKey, MlDsaVariant, RegisteredLabel, RegisteredLabelWithPrivate,
-    iana::{
-        AkpKeyParameter, Algorithm, EllipticCurve, EnumI64, KeyOperation, KeyType, OkpKeyParameter,
-    },
+    iana::{AkpKeyParameter, Algorithm, EnumI64, KeyOperation, KeyType},
 };
-use ed25519_dalek::Signer;
-use hybrid_array::Array;
-use ml_dsa::{B32, MlDsa44};
-use rand::Rng;
 
 use super::{
-    SignatureAlgorithm, ed25519_signing_key, key_id, mldsa_seed,
+    SignatureAlgorithm, key_id, mldsa_seed,
     verifying_key::{RawVerifyingKey, VerifyingKey},
 };
 use crate::{
@@ -31,11 +26,10 @@ pub(crate) const ML_DSA_SEED_SIZE: usize = 32;
 /// scheme.
 #[derive(Clone)]
 enum RawSigningKey {
-    Ed25519(Pin<Box<ed25519_dalek::SigningKey>>),
     MlDsa44 {
-        seed: Pin<Box<B32>>,
-        signing_key: Pin<Box<ml_dsa::ExpandedSigningKey<MlDsa44>>>,
-        verifying_key: Box<ml_dsa::VerifyingKey<MlDsa44>>,
+        // Holds the seed, which is the serialized form.
+        signing_key: Pin<Box<ml_dsa_44::SigningKey>>,
+        verifying_key: Box<ml_dsa_44::VerifyingKey>,
     },
 }
 
@@ -52,8 +46,7 @@ pub struct SigningKey {
 // For any new keys, this needs to be checked
 const _: fn() = || {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-    assert_zeroize_on_drop::<ed25519_dalek::SigningKey>();
-    assert_zeroize_on_drop::<ml_dsa::ExpandedSigningKey<MlDsa44>>();
+    assert_zeroize_on_drop::<ml_dsa_44::SigningKey>();
 };
 impl zeroize::ZeroizeOnDrop for SigningKey {}
 impl CryptoKey for SigningKey {}
@@ -61,16 +54,14 @@ impl CryptoKey for SigningKey {}
 impl std::fmt::Debug for SigningKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let key_suffix = match &self.inner {
-            RawSigningKey::Ed25519(_) => "Ed25519",
             RawSigningKey::MlDsa44 { .. } => "MlDsa44",
         };
         let mut debug_struct = f.debug_struct(format!("SigningKey::{}", key_suffix).as_str());
         debug_struct.field("id", &self.id);
         #[cfg(feature = "dangerous-crypto-debug")]
         match &self.inner {
-            RawSigningKey::Ed25519(key) => debug_struct.field("key", &hex::encode(key.to_bytes())),
-            RawSigningKey::MlDsa44 { seed, .. } => {
-                debug_struct.field("seed", &hex::encode(seed.to_vec()))
+            RawSigningKey::MlDsa44 { signing_key, .. } => {
+                debug_struct.field("seed", &hex::encode(*signing_key.seed()))
             }
         };
         debug_struct.finish()
@@ -81,24 +72,14 @@ impl SigningKey {
     /// Makes a new signing key for the given signature scheme.
     pub fn make(algorithm: SignatureAlgorithm) -> Self {
         match algorithm {
-            SignatureAlgorithm::Ed25519 => SigningKey {
-                id: KeyId::make(),
-                inner: RawSigningKey::Ed25519(Box::pin(ed25519_dalek::SigningKey::generate(
-                    &mut bitwarden_random::rng(),
-                ))),
-            },
             SignatureAlgorithm::MlDsa44 => {
-                // This is heap allocated from the start, so will be zeroized on drop
-                let mut seed = Box::pin(Array::from([0u8; 32]));
-                bitwarden_random::rng().fill_bytes(&mut seed);
-
-                let kp = measure(SlowCryptoOp::MlDsaKeyGeneration, || {
-                    ml_dsa::ExpandedSigningKey::<MlDsa44>::from_seed(&seed)
-                });
+                let kp = measure(
+                    SlowCryptoOp::MlDsaKeyGeneration,
+                    ml_dsa_44::SigningKey::generate,
+                );
                 SigningKey {
                     id: KeyId::make(),
                     inner: RawSigningKey::MlDsa44 {
-                        seed,
                         verifying_key: Box::new(kp.verifying_key()),
                         signing_key: Box::pin(kp),
                     },
@@ -109,7 +90,6 @@ impl SigningKey {
 
     pub(super) fn cose_algorithm(&self) -> Algorithm {
         match &self.inner {
-            RawSigningKey::Ed25519(_) => Algorithm::EdDSA,
             RawSigningKey::MlDsa44 { .. } => Algorithm::ML_DSA_44,
         }
     }
@@ -118,10 +98,6 @@ impl SigningKey {
     /// verifying key, since they are a pair.
     pub fn to_verifying_key(&self) -> VerifyingKey {
         match &self.inner {
-            RawSigningKey::Ed25519(key) => VerifyingKey {
-                id: self.id.clone(),
-                inner: RawVerifyingKey::Ed25519(key.verifying_key()),
-            },
             RawSigningKey::MlDsa44 { verifying_key, .. } => VerifyingKey {
                 id: self.id.clone(),
                 inner: RawVerifyingKey::MlDsa44(Box::new(*verifying_key.clone())),
@@ -134,15 +110,9 @@ impl SigningKey {
     /// signed objects.
     pub(super) fn sign_raw(&self, data: &[u8]) -> Vec<u8> {
         match &self.inner {
-            RawSigningKey::Ed25519(key) => key.sign(data).to_bytes().to_vec(),
             RawSigningKey::MlDsa44 { signing_key, .. } => {
                 let _span = SlowCryptoSpan::start(SlowCryptoOp::MlDsaSign);
-                signing_key
-                    .sign_randomized(data, &[], &mut bitwarden_random::rng())
-                    .expect("Empty ML-DSA context must be accepted")
-                    .encode()
-                    .as_slice()
-                    .to_vec()
+                signing_key.sign(data)
             }
         }
     }
@@ -152,34 +122,18 @@ impl CoseSerializable<CoseKeyContentFormat> for SigningKey {
     /// Serializes the signing key to a COSE-formatted byte array.
     fn to_cose(&self) -> CoseKeyBytes {
         match &self.inner {
-            RawSigningKey::Ed25519(key) => {
-                coset::CoseKeyBuilder::new_okp_key()
-                    .key_id((&self.id).into())
-                    .algorithm(Algorithm::EdDSA)
-                    .param(
-                        OkpKeyParameter::D.to_i64(), // Signing key
-                        Value::Bytes(key.to_bytes().into()),
-                    )
-                    .param(
-                        OkpKeyParameter::Crv.to_i64(), // Elliptic curve identifier
-                        Value::Integer(Integer::from(EllipticCurve::Ed25519.to_i64())),
-                    )
-                    .add_key_op(KeyOperation::Sign)
-                    .build()
-                    .to_vec()
-                    .expect("Signing key is always serializable")
-                    .into()
-            }
             RawSigningKey::MlDsa44 {
-                seed,
+                signing_key,
                 verifying_key,
-                ..
             } => coset::CoseKeyBuilder::new_mldsa_pub_key(
                 MlDsaVariant::MlDsa44,
-                verifying_key.encode().to_vec(),
+                verifying_key.to_bytes(),
             )
             .key_id((&self.id).into())
-            .param(AkpKeyParameter::Priv.to_i64(), Value::Bytes(seed.to_vec()))
+            .param(
+                AkpKeyParameter::Priv.to_i64(),
+                Value::Bytes(signing_key.seed().to_vec()),
+            )
             .add_key_op(KeyOperation::Sign)
             .build()
             .to_vec()
@@ -194,24 +148,16 @@ impl CoseSerializable<CoseKeyContentFormat> for SigningKey {
             CoseKey::from_slice(bytes.as_ref()).map_err(|_| EncodingError::InvalidCoseEncoding)?;
         match (&cose_key.alg, &cose_key.kty) {
             (
-                Some(RegisteredLabelWithPrivate::Assigned(Algorithm::EdDSA)),
-                RegisteredLabel::Assigned(KeyType::OKP),
-            ) => Ok(SigningKey {
-                id: key_id(&cose_key)?,
-                inner: RawSigningKey::Ed25519(Box::pin(ed25519_signing_key(&cose_key)?)),
-            }),
-            (
                 Some(RegisteredLabelWithPrivate::Assigned(Algorithm::ML_DSA_44)),
                 RegisteredLabel::Assigned(KeyType::AKP),
             ) => {
                 let seed = mldsa_seed(&cose_key)?;
                 let kp = measure(SlowCryptoOp::MlDsaExpandSeed, || {
-                    ml_dsa::ExpandedSigningKey::<MlDsa44>::from_seed(&seed)
+                    ml_dsa_44::SigningKey::from_seed(&seed)
                 });
                 Ok(SigningKey {
                     id: key_id(&cose_key)?,
                     inner: RawSigningKey::MlDsa44 {
-                        seed: Box::pin(seed),
                         verifying_key: Box::new(kp.verifying_key()),
                         signing_key: Box::pin(kp),
                     },
@@ -241,36 +187,10 @@ mod tests {
     #[test]
     #[ignore = "Manual test to verify debug format"]
     fn test_key_debug() {
-        let key = SigningKey::make(SignatureAlgorithm::Ed25519);
-        println!("{:?}", key);
-        let verifying_key = key.to_verifying_key();
-        println!("{:?}", verifying_key);
-
         let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
         println!("{:?}", key);
         let verifying_key = key.to_verifying_key();
         println!("{:?}", verifying_key);
-    }
-
-    #[test]
-    fn test_cose_roundtrip_encode_signing() {
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
-        let cose = signing_key.to_cose();
-        let parsed_key = SigningKey::from_cose(&cose).unwrap();
-
-        assert_eq!(signing_key.to_cose(), parsed_key.to_cose());
-    }
-
-    #[test]
-    fn test_sign_rountrip() {
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
-        let signature = signing_key.sign_raw("Test message".as_bytes());
-        let verifying_key = signing_key.to_verifying_key();
-        assert!(
-            verifying_key
-                .verify_raw(&signature, "Test message".as_bytes())
-                .is_ok()
-        );
     }
 
     #[test]
@@ -331,15 +251,6 @@ mod tests {
             verifying_key
                 .verify_raw(&signature, b"Test message")
                 .is_ok()
-        );
-    }
-
-    #[test]
-    fn test_thumbprint_matches_verifying_key_ed25519() {
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
-        assert_eq!(
-            signing_key.thumbprint().unwrap(),
-            signing_key.to_verifying_key().thumbprint().unwrap()
         );
     }
 

@@ -11,8 +11,8 @@ use bitwarden_pam_sealed::SealedTargetSystemKind;
 use bitwarden_sensitive_value::Sensitive;
 use uuid::Uuid;
 
-/// Resolved credentials keyed by suffix, the env var name after the `<TARGET_ID>_` prefix (e.g.
-/// `CLIENT_SECRET`).
+/// Resolved credentials keyed by suffix, the env var name after the `BWAC_<TARGET_ID>_` prefix
+/// (e.g. `CLIENT_SECRET`).
 #[derive(Debug)]
 pub(crate) struct ResolvedCredentials {
     inner: HashMap<String, Sensitive<String>>,

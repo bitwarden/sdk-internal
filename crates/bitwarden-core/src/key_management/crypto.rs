@@ -97,7 +97,7 @@ pub struct InitUserCryptoRequest {
 }
 
 /// The crypto method used to initialize the user cryptographic state.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[bitwarden_ffi::wasm_record]
@@ -173,7 +173,7 @@ pub enum InitUserCryptoMethod {
 }
 
 /// Auth requests supports multiple initialization methods.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[bitwarden_ffi::wasm_record]
@@ -225,7 +225,8 @@ pub(super) async fn initialize_user_crypto(
             | InitUserCryptoMethod::ClientManagedState { .. }
     );
 
-    match req.method {
+    // Cloned, so the unlock handlers receive the method after the unlock.
+    match req.method.clone() {
         InitUserCryptoMethod::MasterPasswordUnlock {
             password,
             master_password_unlock,
@@ -393,7 +394,7 @@ pub(super) async fn initialize_user_crypto(
             .map_err(|_| EncryptionSettingsError::UserKeyStateUpdateFailed)?;
     }
 
-    on_unlock_handler(client).await?;
+    on_unlock_handler(client, Some(&req.method)).await?;
 
     client
         .internal
@@ -918,7 +919,13 @@ async fn initialize_user_local_data_key(client: &Client) -> Result<(), Encryptio
 /// Both code paths leave the SDK in an unlocked state with the active user key in the key store,
 /// and both need to ensure derived per-user state is consistent with that user key before clients
 /// can use the session.
-async fn on_unlock_handler(client: &Client) -> Result<(), EncryptionSettingsError> {
+///
+/// `method` is the method that `initialize_user_crypto` unlocked with, and `None` for
+/// `reinit_user_crypto`.
+async fn on_unlock_handler(
+    client: &Client,
+    method: Option<&InitUserCryptoMethod>,
+) -> Result<(), EncryptionSettingsError> {
     initialize_user_local_data_key(client).await?;
 
     // A browser extension's background unlocks along with each open popup. Concurrent PIN
@@ -931,6 +938,12 @@ async fn on_unlock_handler(client: &Client) -> Result<(), EncryptionSettingsErro
     {
         PinLockSystem::on_unlock(&PinLockSystem::with_client(client)).await;
     }
+
+    client
+        .internal
+        .unlock_handlers
+        .run_handlers(client, method)
+        .await;
 
     Ok(())
 }
@@ -1033,7 +1046,13 @@ pub(crate) fn make_user_password_registration(
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
+    use std::{
+        num::NonZeroU32,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
     use bitwarden_crypto::{
         Decryptable, KeyStore, Pkcs8PrivateKeyBytes, PrivateKey, PublicKeyEncryptionAlgorithm,
@@ -1045,7 +1064,7 @@ mod tests {
         Client,
         client::test_accounts::{test_bitwarden_com_account, test_bitwarden_com_account_v2},
         key_management::{
-            KeySlotIds, PrivateKeySlotId, V2UpgradeToken,
+            KeySlotIds, PrivateKeySlotId, UnlockHandler, V2UpgradeToken,
             state_bridge::test_support::InMemoryStateBridge,
         },
     };
@@ -1055,12 +1074,11 @@ mod tests {
     #[allow(unused)]
     const TEST_VECTOR_PUBLIC_KEY_V2: &str = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz/+1jPJ1HqcaCdKrTPms8XJcvnmd9alI42U2XF/4GMNTM5KF1gI6snhR/23ZLatZRFMHoK8ZCMSpGNkjLadArz52ldceTvBOhQUiWylkZQ4NfNa3xIYJubXOmkeDyfNuyLxVZvcZOko9PdT+Qx2QxDrFi2XNo2I7aVFd19/COIEkex4mJ0eA3MHFpKCdxYbcTAsGID8+kVR9L84S1JptZoG8x+iB/D3/Q4y02UsQYpFTu0vbPY84YmW03ngJdxWzS8X4/UJI/jaEn5rO4xlU5QcL0l4IybP5LRpE9XEeUHATKVOG7eNfpe9zDfKV2qQoofQMH9VvkWO4psaWDjBSdwIDAQAB";
     #[allow(unused)]
-    const TEST_VECTOR_SIGNED_PUBLIC_KEY_V2: &str = "hFgepAEnAxg8BFAmkP0QgfdMVbIujX55W/yNOgABOH8BoFkBTqNpYWxnb3JpdGhtAG1jb250ZW50Rm9ybWF0AGlwdWJsaWNLZXlZASYwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDP/7WM8nUepxoJ0qtM+azxcly+eZ31qUjjZTZcX/gYw1MzkoXWAjqyeFH/bdktq1lEUwegrxkIxKkY2SMtp0CvPnaV1x5O8E6FBSJbKWRlDg181rfEhgm5tc6aR4PJ827IvFVm9xk6Sj091P5DHZDEOsWLZc2jYjtpUV3X38I4gSR7HiYnR4DcwcWkoJ3FhtxMCwYgPz6RVH0vzhLUmm1mgbzH6IH8Pf9DjLTZSxBikVO7S9s9jzhiZbTeeAl3FbNLxfj9Qkj+NoSfms7jGVTlBwvSXgjJs/ktGkT1cR5QcBMpU4bt41+l73MN8pXapCih9Awf1W+RY7imxpYOMFJ3AgMBAAFYQMq/hT4wod2w8xyoM7D86ctuLNX4ZRo+jRHf2sZfaO7QsvonG/ZYuNKF5fq8wpxMRjfoMvnY2TTShbgzLrW8BA4=";
-    const TEST_VECTOR_SIGNING_KEY_V2: &str = "7.g1gcowE6AAEReQMYZQRQsWZChQ6ae9D+Zlj5jo398aEFWBj8Gg/gn4tQKWO3nq5e/2p9gkzIrKD829RYT3aEUIDOetEtnFqRuQ3Cz13693WqDnKHM5Buzi6LcTsxo1jphYR7vlE5nYLjCpOCAftPN1oLfs5SCNkwwMENhujpVftfDzciE99aLEJDS9A=";
+    const TEST_VECTOR_SIGNED_PUBLIC_KEY_V2: &str = "hFgfpAE4LwMYPARQ4U+qZoCNBWUiIlNiFn5JQToAATh/AaBZAU6jaWFsZ29yaXRobQBtY29udGVudEZvcm1hdABpcHVibGljS2V5WQEmMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz/+1jPJ1HqcaCdKrTPms8XJcvnmd9alI42U2XF/4GMNTM5KF1gI6snhR/23ZLatZRFMHoK8ZCMSpGNkjLadArz52ldceTvBOhQUiWylkZQ4NfNa3xIYJubXOmkeDyfNuyLxVZvcZOko9PdT+Qx2QxDrFi2XNo2I7aVFd19/COIEkex4mJ0eA3MHFpKCdxYbcTAsGID8+kVR9L84S1JptZoG8x+iB/D3/Q4y02UsQYpFTu0vbPY84YmW03ngJdxWzS8X4/UJI/jaEn5rO4xlU5QcL0l4IybP5LRpE9XEeUHATKVOG7eNfpe9zDfKV2qQoofQMH9VvkWO4psaWDjBSdwIDAQABWQl0p+JQruBlLr8qazg4vkf2qFNyGxlLh0Yp/rYUt8pi2xgTnCpuOm2UqcjJrYrQILHuCWXvtI2DDDg3fBu9hnl/i79D0hFewDdSDf6EqPuF++aIXnTbBS5vFRFGObRfqqFiwwGkQqoB6DW/+HfM4vyzXqeUJK4a5Jsm9MTflbPTkKDHaKPtjt/C20oTiP/dnnN2zFf0HYxikbXqQzeIz8iWhWRxT8gh3sZrzyUMFtwHNG9XL36+JnfRumz6Gh99UPHWE/pTGqmKlg5Y8t4lsUCQLB38n/MH/UunWvnvjYqWLVA5O68UpvjFhVR4KZUfOpRXaKL6YhnLZBBq+7+b5VeGu3XicYWnRE4WOF0ATwVb/CKK0l51rbveOW9eD3o6OpYzH945SgwVdLmmaTjJq7oOXlWShuiSfD1fkm9tbN8Ml1nFxNIiSlAc3YSZscrrbvPxsgEZxd1TN88JwsvCVBzhgrsZJLgSDuAslqASZyM+0UkhkBiy6S2yTLS7pYf2E8YeEkGMEU6a0SKRuYwlD/AnEcdFnJ9LYUqY9nCUJRypFOtflUZtW2GLdsmaJeJ+gsn6NXLcpNeXxt0gmT/wNFb5SRKDXdSb3jW8oxUGOmyNMSr4JRTICThqk6yHYYxW9qCzVjJMH2sPIRnbWtzuSE4gh/y7DCq6C1CuzHNtOQuBx/o8GgQqoTwgFi2HpDJNfD6GKK8LUc8GISlmde2LS4bh2hM5XfkHUnjw5Oi/XBI4hpZ4CdihoLSmJX6B6Q42VeyIbX1vmN/9PhKO8egO3gE9W5oLY2t5geyngbitvCDdxjuQFPGcp4M09QTFcdeukXGZKd6lppx6iVeBhYIfXXcnFO/FVTmo318ablGF9vOJsSONIDBOSOGBKEO06A4pn998kAjEYUQOEP8R6QPhaTnytAv+naPAzEq6cAD9QKyUtQOxeR/QUXyFupjaLQZI9jIHbsHHodf8iLt2GXth067ItPGGp8JvRDn0rOQa2p7zbIm/FOmWiS/I9pUFwZ5VW0a6swV23EGzhPjtpllC+Bw6yCFzapbV5SIqiESIQq0hG7XtTT4Aozro4vX8qkwRP0AY1UYIH0A5S6MIm9ENZZXiZUeiiEzZbQBFi8saPAmZqXESNl9Qmikp1jqXKQmJLxhjaPZZauGrGynBKc31Dwu0othnC++M/gcacgkpgL+L5PhIRFzzdFekI4bSO9uFgLhK699vKyT/5f5cJVNtxHNrIDpE19x8f+rj5k2sKHlR0CtUw8obtTDG4xIVP8qTo+5jSSHHN9HibEQ6SHGjjE000HD2ecutcwHmydf4w2ny/CVKSlTCy3gVB9WK/Td4pG7YzAU8VfUCFzEZntpZL3SsUY2uo+q7ysg24Ym9or6+tWgCm48Fi4vzCnFVktf0zBuSdFsfOyRGYE88w15XQWf0EXq0iUqDaLVENJMpKCW7eBOWzucSVzbi+nuNN89GpUeGkmfLJ4FvIr1id0ktpSCctfBCALFUyevUp8kg63QqrThAUpNF0NvzHmgNdSA2FSKPh0fjeJaliZkssMTyUSP3YBvtssOcuA0Jd46hn0FCmY2vE2zQK0QBGeX+epOlVgI/tej5THVKj36X7kNPFCGSFAQNMiD2X1kKpG5pvxzs6w0nsnC0OKJavWhL82ZOFlealjmKV49zhU8MDYM0DxLhvGtoQBFoYQTG/MDlorO92wto9bcCl72igiA12JfjmS5Ijurnh94c9zRANnfNi6426U3/O26sVFho8vtjNnGQVSNrjyfkk0MvmUy1Yk9YjX0fut00j1MDSxt345PETbR/5BTdFG+BQf0cRHgqSzxQ86P/qpyWy4GyAiQ+gJiaBC+CSNHzIdql5kXC1DKAK4LQK0468lqBlQfDZM4mp5Y74LR8LBcXPvBBve+8ro2scygeGUz6l/aMAHG21lFyQ+yFKWHnU7332IKjtg6i1x1W+rwJm4eYYzuHMzpUf8ZS4RMSTJxUSwOJgeXdoRcFCR+unucaf2Uju6vHMomfi/N5gRVwWytA107/mQKRhiNFeJ3IEYpqwR2WoOAQZBmD5WUNuTAyIA0zvPgvcZP93u6w0/Gbfp2UVdJZKd2dJWNe9wqdFxeJO/rCQs4ysMtizBT0qHIjEVBTrgr22E21hgHDjazT10f4BoiZu3VuGsW13nSdsSrrU7kJe+nOtbeXzjEp0svsgRUT+3xxZQYiQ52oxVIpd11/zNt6d1mOTGyjM99sLjiAw0p60MqyyNBZ1E6aDaHSBZCIRtvQ4nzxPSC3oqs1Vluq1WpmJwzXT8sOxFaHD3M9m8ZMMDb8AfgAs+xLMZVzjbKrEdwxZL+qQlmZOC88dNjZdxZHF0h80K5Joly4Es8vKgli1mJtpulg4y2qdeOWkKywxVe1xhD2MfOJwQrwK00XsCEqTKkopsjxC9SIzCAu7oSIV1ME8MMFhIAim8e1gG0HhNFmB1kzqSf7V7sn4KkN12k6jZD/bfBWXLFwn1M/IejJsGWB3ofxt9V1NxzU8U4zAl7QnQLMQwLU2IRYoLobLTUcAcy7Qa0SWJZExwM7hGEWlwKHW/ZtH8qmrmhIkmg0Ni8k2UG7SrOk5KxTTtqTLmRWjsbsUA/adlFhOkaSYmOD3ZcQ0ae+hI5DdXEjxv+TWLc6LbCeEvkbOWHJgHCfdzrcbiF7ue2EqDbtiCdKKfBlUiFVwyFhqx6vJ22DpBFzSCP6cmadZKiXERbGdhwbTzEwegtLZKZXXoU5PYGLYUJ5F2KM7EQtjLdtahEhALZIouxKbSKF9A3YRCn3MrwAjE7fRBvum09ePdOL1/4YOTrw4gKuhUFlPalZaj1E/53C3Qu4vsqZE3QZmB1CzGFpPwiMFMjx43pQipCrOD8zzc6BVXZKofGxXEFPIfav7AmNHG2E5pXnBJOOlyUyQNNh1h4YhcIF9p+iXCMw77nrcO50XoGMZ3tajNVAAKaN8EDB2tBrTsXHaV8qTaYvkqMVqNff/U0iHHZphYp9xrt4gPZC0Tfkeseokk7zI8CLO081cKyYC8b5bVM+UXZcCgcfTJPJOIWy04J4WvhOjJXfjBDIncqABL44xhHzszpCCqQ8iHqZpedeRiu7V1oCByo9T3h/tcXuPD1ITldYYWeOtusEDxcYJCYuR1F0d5OYnr2/3uDhD01VXGFmb4eLo6aztMjQ0dTjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAoVKDo=";
+    const TEST_VECTOR_SIGNING_KEY_V2: &str = "7.g1gcowE6AAEReQMYZQRQsWZChQ6ae9D+Zlj5jo398aEFWBhuyrTAdu+3y8YJWlKBfdotEItt7r6hGOJZBXJck5n99qNAKrGsn/anHAgVFNV8qbyMrh3X+hyF7F4yVDo2GLUckq91RK5oUCIjrjkZRPhuE4oKYcR0sAr6SM7JLXj/E+VyTNk5vyN3oluI8gMsuKqErWFqJC9pAhAXM8V8ju/x4f64IkA68NkWe3p0av6reJBaSrKjgMmP/fGtSegx2EMDnAu7BMf3p0VL3NJrFWOqyRhReJoVvxjXHqZryGuf81h3G7aPWoAUJNTLy1kYuqM6uEOgHo2Te8BKviM5I5sK8QDbc+8TgL9JNqckcDDnlYNhZLNpMlCr2OSgAMzKib4QP+Jf92jl4rtkpZ5MbQ7ZV8r5ojCZbbbRIKWGbILpHlgiyR3QlgoBYStlQ6PSDY8muSrYAWhT5ACecs2N7tsMAF+ri2I085YEbzYy7mioR39hKAcTAvQKumlYxBalam8Ic4JA2cma5V6SISknYP9XKjtzqJQrS9umLsK3kjr+aHvhhB3nCQhtKcwq+lQnTGHTYLlZx57ReJil3aGQeEA7SJR3QhGWRhM8TTxI9npIbOZ92/EMlWcVzuxBAK9/g5iYc2Eq/4HeodiQmJDXf6+wmzW8h5XfJsCkGOvHIr8BQpZEaC9NNAeMhDrJGYntV6NtsPLbM2x++dZR3drf8FtKO7jUd83b5O/FB8jwHto9WqEVNiIVZYeGJcRgbrzkngv9PGZWkqaAwrID7ZkA1etsjo3hnMKDAYKawujAOcz6QiPMg0GcSJIKWHtSU9pE0xnbevHxFbCgcuQVZ1EpeMx4p7UwYtstAgJkUs2vcLE1qWi2vaCDltDXmnGRWbDbl4atY1wjk1lrOQ9WNqNw8+dvOpay8V++EO3NovbflWvLb+OCM/iVDzkBYJ9GJ1mJ3QT2gPMrEmUWGCJZdGdemSoqzHDp6WSBelvuqCFxr7XRk+LjqVxNe5aZayucYkm7xYEmI6ygL9rticjYjot0imeMbEVZNz7QYtuOh385Y9ajArkK7KpwPy0Zfmqd8o2xh8Ov9pcw2PlZYwfCw808Namdi33SZRJgVt8lErk87hd0qNxdAY5vk9KPUmdNTLsMJ2+nWuNqgH6hPHijxOwi5TlaRERMZdepoq7LjLvW9QPpHtSDh28YSPSdWo4Dpc0kQlXttUu6KSmzMlelPNRPNafXK3tnAlyxTBGo1PEQymJWJAqLTWgEF4ai13QDjZnkcXR60XXRMu55fK2hoicND+rI9ienV0Q5ICM7RPNuEdiOTtd89cKO1CtD3wDiR+L3fy+PV+rSgz5uMYIXAetEmmHKV4NrIOxNJmzryoFcoCg9jjFYZqjUM3Mo//fC4Kx1r3lFhO6Md0pjcOzW91e3p4Qq7FKgxBisViKBJiqySVaLCCm711mLU0Pjz4RGyErUWamKr1CXaha8d90tbQsQyHkHf6aLtYYCsnUR+W/zjUFwIaPxjL03G8j/Csm+BqtD8YIoxdVSkMj8DMeVKrZ+LwM2FKi3+XMNYos1n8E+VY7HQKhqrWCMDzyVQdwal3iLKw4ropoGofgJ/jL8evbOCRRZ83GJOHqRgAK9jvhq16IeEYdGLx10W7CF2HDz/QmkcoDtpWtkvRCgPMV/Ze2r2+dujl8PHfY8kM6sWKPxPNww2vYBy1VnIn5x6FRBNNfh6e5I/jXkD1gCs906pCdXBP07288FnFq7NOKpasyVxpEACo7NAo/XwQQaME8ipVvnH0T5TDnhhkCLKrx5Z8N2gUKmfAfeTgOPs0EgQ0+mrK7tUJ7KsU1TBPLhS+DzqHA75IV/zOMbzaM1DhO++2E73bOwIZZ7JKWAJUFSJBudfedH1xMBvKFRAm8n1HOAASKipROmfTYglMDRHwgdtdxpqw==";
     #[allow(unused)]
-    const TEST_VECTOR_VERIFYING_KEY_V2: &str =
-        "pgEBAlAmkP0QgfdMVbIujX55W/yNAycEgQIgBiFYIEM6JxBmjWQTruAm3s6BTaJy1q6BzQetMBacNeRJ0kxR";
-    const TEST_VECTOR_SECURITY_STATE_V2: &str = "hFgepAEnAxg8BFAmkP0QgfdMVbIujX55W/yNOgABOH8CoFgkomhlbnRpdHlJZFBHOOw2BI9OQoNq+Vl1xZZKZ3ZlcnNpb24CWEAlchbJR0vmRfShG8On7Q2gknjkw4Dd6MYBLiH4u+/CmfQdmjNZdf6kozgW/6NXyKVNu8dAsKsin+xxXkDyVZoG";
+    const TEST_VECTOR_VERIFYING_KEY_V2: &str = "pQEHAlDhT6pmgI0FZSIiU2IWfklBAzgvBIECIFkFIBbbApFIVFL9EgnpDaEsWYfRqom3TLwR56Whg46wGMX+kAJmztiWJVNi+VwhviAmNQw2R+QGOr05LI6B/DkJ+24zlz8OiHRPz0iV4pi5fgeDrFlMws8dxQYogZvToAphh3Zwkq8VwNiNT9n0gw29DH9rhiA1S3d2uA3KprV3wL/+trhpUsf/gkFm2g96CL02BK9F4ydeU8/TQMBBNd5Z729dO73MS3qQOTGf86Qk2C1EtmpyEUzqDncvkLpkYrIlXlQbyAIr/7G4XccC2xLnkWm5nPeivBOHc0jwR2nyit7UfVLDc1uzF/O73M677Z332CPQd8LeH6NHudy1TS2Orv1ecWPmfFrY2iwpiIYv/H3CGwJeXeyEWDrFKpi1S/gN5/7t1OVgZKzpdiUrKhDS5e45gtg9jyufSDFVL6++6ZH1kiTXf33sPOQCu/wAUIysE6nUV8vrwZmkAJgOPKMkksifBX+txq/twJPY+Ms42atoONCljSTui9+c/W88h4GzNt6iifr1BlMyWqvE47/eOrU5Nnj4fxwXbjJXQMA1mAImP7qLUy2je9Qr/fbqNGmCjNlI8WqK62FzGTIWLu28+Z5CMk2fMFquojnB+cefiUie7VDE7ebQ3O+Gwwo4QFKlMr+QhCnwuDM0udrJphBjO3BPWmoSzVJN6ndGmaJ9q7eWY1+XG+Tdb9sH2MeFKIrBVGgz82vn+vN3dBa5fsaBBq+VFD1TwEm+nieekEh8K94Y2RxSaAIazvZrYc+1yrYMe8Ng7BXZOKJ6LnW/i94qGsAzO9LybLRa22DPn7oKkr1Ak784yon33Gnm+FTBRPOUyC7ptCndFPIHrVaQ5A+uwaptIhIb+xf8EPovCK0zT1M1qWphu2qfCjT93zjWet0wKGjikIaVcehmIxhbCVn1UZJ28ml/vpnGUyub9rFkK1lGIVEs/Zj25+aN42fNsVzxtZJwIrQDveQ1leqZtdYECxjVMQDJRv13LRztojcJiWPlsfvGXIbH2JIgoZACI/XNfRH3ifr2+j5Qmr/zSgCYJnpMZPa1S0hNEZSK9y+7cbJPUupvYr/S5H+rS/bD1KhJWzOpP7oVUMPkKd7X17X00Ho/WLxSmwkzyqORa/ON6K7/tPFmO/x+n/PKJnCCAVw8jHUDwnPDbQ97Ft924WIXVIEq8jV8lBAcBd5Clx33E+YzcA8B2h7JMsgCjQP6WKIDC8o1K4XqtM5/d6XjyHWIlLdmfjXTP22J+k9TfT1g7t/muP7Es+MnlgIJFVPwg840Bz8lGSVNzXdhIh12xzbnF6IqxqqmPy+FPOaaW9h3fr9UE2O10OfzxG7Fz4yFf2oQuoRgTJqdwNES7IrCy/Xe9gtDgR4Q3VgfV6OhpU1Sh08+Kp6PsiiFGWd1HMLN+ioJpM+n6v7WsLkBZHPZgM6TaBRSsLomBoJC9sfIeB1gu6f2+pAIYF3BTwU9xK6wl++43jC6mOXtypWkeCtDbB3luFNc27QouR08pgAipUGUCXdGpg7/sgpxnxD0CwaN6j7/yZb18R27Ltej5y8QVvEOjimmIH+sijbkh8LPkX23pFTB5bUz8lvEXe92hUnfgRx2XpDza6yBNudQyUUtsZ6KbyIBP2q4IqrzM4s02bXthatBhW/Ar2uyFqanPmK8HTe+cz1i0H7cSNuHgPMIji41LR5UpJwdcAPcv/4slluyKimUvzXV0733IHCKuUwONw7TzXw+fQ4PkYNAuv4horzt2D0=";
+    const TEST_VECTOR_SECURITY_STATE_V2: &str = "hFgfpAE4LwMYPARQ4U+qZoCNBWUiIlNiFn5JQToAATh/AqBKoWd2ZXJzaW9uAlkJdDsOl100vYeeW7/w7HI6pIrT8fve/1CjwFDPfxIpsEeTTVSVaIcrDCb2sdS6DL6yaT8jAQfdNvFDcP9j+W3Yint5AU9G/VueXhoMzCyE0OZKKN5N+yupYYzvvQp2Kvl7liBo3FKz/e6T7oV3RJ31tD5j8qqKeS66jKauQqpFsHHGnIxmdwEOZVNDqruiKafXW6grKMFi1FAOsHGNtTIq+/jPNHxNrewfKAI76/Tlmt28qPk8jna9G3XqD0v5h2UPc9UqMgB1qPwQSQuONXU3N2HpBJ/Y82E4YI3F+bpzSg3niGpfbVUxPXrKyEwit5ORf5LE8t6Mi1jQvzJTehd7I8ZH3k6uanFoaxTe4unX1bBwWVL7U/ybAQVipSBBRCiaxgxCWTN/yAxVpRBGZYWLkaLF7ueW+8mA6D9+Z2/nF07neLP0fbm1iykuOw9N8W1PqwIzcBGfpZA86fP4CUeNpW1CYR7ESoHJwemvv1T4lhdq8CsTMjeAB6sJs6SWj3cYTvn6DyQdRUcU0tP+ttN+9NOgofROuuUPbAmk1tE+oGcXHYl/OV/7cATm4FC/+mOlUessBl3F82nFw8iNXXVA9afwW1UIJTJH3UVCjYJOiIlrrydJRxzOZeJfuGbaqR1nHfvJ+cfuLKXcWGlg+d7Pgd0Ag+zgpNCDGRx1/+zn4YUZZTgd7tPQH+qWCyNzAVGLUIgvDiVIM4vuLsi9eYFeYODwWMOc2rDGdflVTpvY1x+Bjlag6rfNikpclECIOHM755We4DdDBzvzG+Trv5Zj3WdJRQvpHmlr/FuRMYzUsFLRiVuzVHsd2cMHg4ePvOa1wsDU7SGrUJiONXLH0B0ZBXTEm6auNoCu8Hr8pjkSy8De9RjgyTlHK6M50qpTRPtQhRnyDCSTH1P6l7qHAKsF6X8E7VyByrPSmVu3oX7hqArPMu5ow3Rk6LF4iLqGS4V8KHE43YwVylhwE4VhWwLoeyif0JAIkxqaxc3OldbjPD6YYL0DzOY0HgSiHShnuNKBdrSbDamSN76DbBUIdiqWoeSarhMLdEzzb6824gsD/ukIVMvd5Q9RvbGasokLQA3x2fnrbzRSoYr1koZ5kXDyKhbwPFJ1gcN6XySjHRCePU09Dm7dbYRKhsZ5JG2Q4KoMMp44I83sbN2Wx6XvOIg4WkLUKDcJs27gyWheuRlvZR/VjKmfiMOrImq+5rluLcJsVbYl3gK06PFEjvew5qWW/lxCBDGysb4Ti9jgtFf+/AqpUWFoAfcbeYF8k3pZuDNQBt/OabTQLYFWqYLXI3iAhjO6Vyar9d2548FDD9vK8i1q9XlrkcfLNohypu+iWNOdZsE/0/P3RQdvbvwASTqlE8zoTMr/gzBjRA3TQjHvXgKQrHaC/A+b1US8oPov6Kg763oSwa/EAooqwwEwAOM7cr2tI/uaDcG9cMiwvOSKa7a8FDzaAAAyocTsYCNknIziKE1KPcCMlArZsveh1XL1Kka+8qMHO/ktYaxLch8IHYO7i+vkYAjBWkVo4GrYvSyD9Oo1w1O9b5jJ8Z7xL8xDP9x4roOarRSruSEm5JzHQcwtTgPcFalBlmW9T2NbeST20TK26rNhJstWZ3QpLbSpI1jmnK1teZXSA0apE57VKmPGX0yfpdhoySJDJ6ChYUrf0yingrdR4IrW/u4+Tu5iur28kRSLl7Y4l1HDhcKbj+rPR/6EPL8ZyxuveED5u4D59yZ/3lTuyx0I7oecpXtbKWxGNtMXafRItE18xPpC0Ubczf4EWzr29zrS0ll4Pk9Rr8P9PHFADGxbjzwq3jIKbihMUmbEpkAAlg6RR28mzip1kJ44zFiQ7Iu53pIjUZc/fsbZmThBs1y08xFMf9IV/XHCNznbGpxo2EG41eajIU60vTJBbv61f+K8MdTMWt+ID+DF4l7Ml4OmnjnmSd+nLG6R6Nump6dftSlA+lqHBC46c4gANJW5zJg9M04KHxUuNThnuwqpzMyCOCrWV/pmlAVoIczh0ipxVmPU6dWYfEnhEhar/UVP6IRN3ob5E1WsQUCK93SFKpPdBs2PxI3TN5vO2IDFKddoFVTcSaDhwRx5BmgyBb1svRUAXe9EQFdENHnv8tyGELuWhE5+tT3R+WavR9riE08OYKwxWlXPMTy773H8011h8IPCQrRnisHHR11ZaRokmETGugk4H4P/OUJXNh0Z+WAFMfvGLJyUAJP9cD1XovKETSypqM+4ybgWpEZAuJnljVdTu7ZvmtBkywBgQL5yUvD449dwKQwdescLPudWzxCZjoSOODBChhFiDUTbEsqt7Aes+eceo4TPlouzi7zkgYpy87hbCFlEsVNKMn+lxI2bWyxKOxuTORupLHu4MHJjum8IB0+SDyHLhzda6C8ogdeDPzjiLyWsCF1PWN3wKMURY2VfQs0w9Qb+RxUaxFHi81CMvEjSRWDEY3S8GoZb5vCy3x1NCcsa3V560fm7u2j7D8wKd6UaLl+Z24WYHCAgTPuYc+wY1pIPKlxIQ8ekbRQtfUXfcuHEbskmOuOWguX1V0+jWAYxr4M7busv/kXv7a8Mc9OWlEDbLsDjWGAgIOm6yPwV2BCluTTmiCuk8XQAWm9zhPcBnhc/5F6lOD9HrfRTZ0JkrrAbqftf5CQ1s30ZeUfOmOkUH8T/8tDFdJ4mgFDcSh4mEQkBo+ZGv5vBEeecNKqY4mzdmEfMtLTwgUfnHdBh3osmj9bymu/jCUgpN3j2rxDdlHrln+748EnUXbj6IJeFKBQhNG/qLXxpNNuWzQ1/DbYD1kNYAUpPEc19kmbqOJw4CowEPx7DFLrYQCowE6Zsf7zmf6ac2L8yozfY7WQpXryr+2Crjzi4X4B2NgtmDq8Xo6NQ6FSA62qKR7Bg167agu+JQf1WY+2iukEbRVNZ2UOdSESTpAdq25UDhGZ84KgLmODBXl/L8PM/Qdevhlg8h096yDX32Ad8IfWkvtOM8ap1As5nqbskdaMQ/OXIHt04iAfJadHKIp1af0H+WzsJMVL8iRGMaajCfqmZCUt0L/qhsP4JnpbKO+ZvBMUoicEfAJgGqUt/rKMaW99Tjb/MQbO7H2T9FkzXFgrX6AuEv3A++ktVCRASGiQoao+uw+Ht+glxdpWjxsnZ7QAMTFlqd4KHjpumys3S4+ryB0WKlcnU2O/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANFicw";
 
     const TEST_USER_EMAIL: &str = "test@bitwarden.com";
     const TEST_USER_PASSWORD: &str = "asdfasdfasdf";
@@ -1102,6 +1120,31 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    fn master_password_unlock_request(password: &str) -> InitUserCryptoRequest {
+        InitUserCryptoRequest {
+            user_id: Some(UserId::new_v4()),
+            kdf_params: Kdf::PBKDF2 {
+                iterations: 600_000.try_into().unwrap(),
+            },
+            email: TEST_USER_EMAIL.to_string(),
+            account_cryptographic_state: WrappedAccountCryptographicState::V1 {
+                private_key: TEST_ACCOUNT_PRIVATE_KEY.parse().unwrap(),
+            },
+            method: InitUserCryptoMethod::MasterPasswordUnlock {
+                password: password.to_string(),
+                master_password_unlock: MasterPasswordUnlockData {
+                    kdf: Kdf::PBKDF2 {
+                        iterations: 600_000.try_into().unwrap(),
+                    },
+                    master_key_wrapped_user_key: TEST_ACCOUNT_USER_KEY.parse().unwrap(),
+                    salt: TEST_USER_EMAIL.to_string(),
+                    contained_key_id: None,
+                },
+            },
+            upgrade_token: None,
+        }
     }
 
     #[tokio::test]
@@ -1578,7 +1621,7 @@ mod tests {
     async fn test_on_unlock_handler_reseals_pin_envelope() {
         let client = client_with_dropped_pin_envelope().await;
 
-        on_unlock_handler(&client).await.unwrap();
+        on_unlock_handler(&client, None).await.unwrap();
 
         assert!(
             client
@@ -1594,7 +1637,7 @@ mod tests {
         let client = client_with_dropped_pin_envelope().await;
         client.crypto().disable_local_unlock_migrations();
 
-        on_unlock_handler(&client).await.unwrap();
+        on_unlock_handler(&client, None).await.unwrap();
 
         assert!(
             client
@@ -1708,33 +1751,9 @@ mod tests {
     async fn test_initialize_user_crypto_master_password_unlock() {
         let client = Client::new_test(None);
 
-        initialize_user_crypto(
-            &client,
-            InitUserCryptoRequest {
-                user_id: Some(UserId::new_v4()),
-                kdf_params: Kdf::PBKDF2 {
-                    iterations: 600_000.try_into().unwrap(),
-                },
-                email: TEST_USER_EMAIL.to_string(),
-                account_cryptographic_state: WrappedAccountCryptographicState::V1 {
-                    private_key: TEST_ACCOUNT_PRIVATE_KEY.parse().unwrap(),
-                },
-                method: InitUserCryptoMethod::MasterPasswordUnlock {
-                    password: TEST_USER_PASSWORD.to_string(),
-                    master_password_unlock: MasterPasswordUnlockData {
-                        kdf: Kdf::PBKDF2 {
-                            iterations: 600_000.try_into().unwrap(),
-                        },
-                        master_key_wrapped_user_key: TEST_ACCOUNT_USER_KEY.parse().unwrap(),
-                        salt: TEST_USER_EMAIL.to_string(),
-                        contained_key_id: None,
-                    },
-                },
-                upgrade_token: None,
-            },
-        )
-        .await
-        .unwrap();
+        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
+            .await
+            .unwrap();
 
         let key_store = client.internal.get_key_store();
         {
@@ -1761,6 +1780,92 @@ mod tests {
         } else {
             panic!("Expected username login method");
         }
+    }
+
+    #[derive(Default)]
+    struct CountingUnlockHandler {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl UnlockHandler for CountingUnlockHandler {
+        async fn on_unlock(&self, _client: &Client, _method: Option<&InitUserCryptoMethod>) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_calls_unlock_handlers_once() {
+        let client = Client::new_test(None);
+        let handler = Arc::new(CountingUnlockHandler::default());
+        client.register_unlock_handler(handler.clone());
+
+        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
+            .await
+            .unwrap();
+
+        assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[derive(Default)]
+    struct MasterPasswordUnlockHandler {
+        master_password_unlocks: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl UnlockHandler for MasterPasswordUnlockHandler {
+        async fn on_unlock(&self, _client: &Client, method: Option<&InitUserCryptoMethod>) {
+            if matches!(
+                method,
+                Some(InitUserCryptoMethod::MasterPasswordUnlock { .. })
+            ) {
+                self.master_password_unlocks.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_passes_the_unlock_method_to_unlock_handlers() {
+        let client = Client::new_test(None);
+        let handler = Arc::new(MasterPasswordUnlockHandler::default());
+        client.register_unlock_handler(handler.clone());
+
+        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
+            .await
+            .unwrap();
+
+        assert_eq!(handler.master_password_unlocks.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_with_wrong_password_does_not_call_unlock_handlers() {
+        let client = Client::new_test(None);
+        let handler = Arc::new(CountingUnlockHandler::default());
+        client.register_unlock_handler(handler.clone());
+
+        let result =
+            initialize_user_crypto(&client, master_password_unlock_request("wrong password")).await;
+
+        assert!(matches!(
+            result,
+            Err(EncryptionSettingsError::Crypto(CryptoError::Decrypt))
+        ));
+        assert_eq!(handler.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_without_local_unlock_migrations_calls_unlock_handlers_once()
+     {
+        let client = Client::new_test(None);
+        client.crypto().disable_local_unlock_migrations();
+        let handler = Arc::new(CountingUnlockHandler::default());
+        client.register_unlock_handler(handler.clone());
+
+        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
+            .await
+            .unwrap();
+
+        assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -1976,27 +2081,8 @@ mod tests {
         let result = initialize_user_crypto(
             &client,
             InitUserCryptoRequest {
-                user_id: Some(UserId::new_v4()),
-                kdf_params: Kdf::PBKDF2 {
-                    iterations: 600_000.try_into().unwrap(),
-                },
-                email: "test@bitwarden.com".into(),
-                account_cryptographic_state: WrappedAccountCryptographicState::V1 {
-                    // The private key is never decrypted because the token fails first.
-                    private_key: TEST_ACCOUNT_PRIVATE_KEY.parse().unwrap(),
-                },
-                method: InitUserCryptoMethod::MasterPasswordUnlock {
-                    password: "asdfasdfasdf".into(),
-                    master_password_unlock: MasterPasswordUnlockData {
-                        kdf: Kdf::PBKDF2 {
-                            iterations: 600_000.try_into().unwrap(),
-                        },
-                        master_key_wrapped_user_key: TEST_ACCOUNT_USER_KEY.parse().unwrap(),
-                        salt: "test@bitwarden.com".to_string(),
-                        contained_key_id: None,
-                    },
-                },
                 upgrade_token: Some(mismatched_token),
+                ..master_password_unlock_request(TEST_USER_PASSWORD)
             },
         )
         .await;
@@ -2063,24 +2149,8 @@ mod tests {
         initialize_user_crypto(
             &client,
             InitUserCryptoRequest {
-                user_id: Some(UserId::new_v4()),
-                kdf_params: Kdf::PBKDF2 {
-                    iterations: 600_000.try_into().unwrap(),
-                },
-                email: TEST_USER_EMAIL.into(),
                 account_cryptographic_state: account_crypto_state.clone(),
-                method: InitUserCryptoMethod::MasterPasswordUnlock {
-                    password: TEST_USER_PASSWORD.into(),
-                    master_password_unlock: MasterPasswordUnlockData {
-                        kdf: Kdf::PBKDF2 {
-                            iterations: 600_000.try_into().unwrap(),
-                        },
-                        master_key_wrapped_user_key: TEST_ACCOUNT_USER_KEY.parse().unwrap(),
-                        salt: TEST_USER_EMAIL.to_string(),
-                        contained_key_id: None,
-                    },
-                },
-                upgrade_token: None,
+                ..master_password_unlock_request(TEST_USER_PASSWORD)
             },
         )
         .await

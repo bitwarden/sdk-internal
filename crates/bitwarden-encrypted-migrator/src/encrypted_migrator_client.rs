@@ -1,30 +1,59 @@
-use bitwarden_core::{Client, FromClient};
+use std::sync::Arc;
 
-use crate::migration::{Migration, run_migrations};
+use bitwarden_core::{
+    Client, FromClient,
+    key_management::{UnlockHandler, crypto::InitUserCryptoMethod},
+};
 
-/// Runs the encrypted migrations of the account.
-#[bitwarden_ffi::wasm_object]
+use crate::scheduler;
+
+/// Schedules the background encrypted migrations of the account.
 pub struct EncryptedMigratorClient {
-    migrations: Vec<Migration>,
+    // The whole client, because each run creates the migrations again from the client.
+    client: Client,
 }
 
 impl FromClient for EncryptedMigratorClient {
     fn from_client(client: &Client) -> Self {
         Self {
-            migrations: Migration::all(client),
+            client: client.clone(),
         }
     }
 }
 
-#[bitwarden_ffi::wasm_export]
 impl EncryptedMigratorClient {
-    /// Runs each migration once, in registration order. A failed migration does not stop the
-    /// others.
+    /// Schedules the background migrations of the client's user after a short delay, replacing a
+    /// scheduled run that has not started.
     ///
-    /// Two runs at the same time can send the same changes to the server, so the caller must not
-    /// start a run before the previous run ends.
-    pub async fn run_migrations(&self) {
-        run_migrations(&self.migrations).await;
+    /// A trigger during a run, for example a sync that the server pushes before the run ends,
+    /// schedules one more run after the run ends.
+    pub fn trigger_background_migrations(&self) {
+        scheduler::trigger(&self.client);
+    }
+}
+
+/// Sets up the encrypted migrator of the client, which runs the migrations of the client's user
+/// after each unlock and sync of the client.
+///
+/// The first call builds the process-wide scheduler, which keeps the runs of a user from
+/// overlapping when the host has more than one client for the user.
+pub fn setup_encrypted_migrator(client: &Client) {
+    scheduler::set_up_default();
+    client.register_unlock_handler(Arc::new(EncryptedMigratorUnlockHandler));
+}
+
+/// Schedules the background migrations after an unlock.
+///
+/// A client that the host disabled local unlock migrations on, for example the popup client next
+/// to the background client, and `reinit_user_crypto` do not schedule a run.
+struct EncryptedMigratorUnlockHandler;
+
+#[async_trait::async_trait]
+impl UnlockHandler for EncryptedMigratorUnlockHandler {
+    async fn on_unlock(&self, client: &Client, method: Option<&InitUserCryptoMethod>) {
+        if method.is_some() && client.internal.perform_local_unlock_migrations() {
+            client.encrypted_migrator().trigger_background_migrations();
+        }
     }
 }
 
@@ -42,23 +71,56 @@ impl EncryptedMigratorClientExt for Client {
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_organizations::OrganizationUserType;
-
     use super::*;
-    use crate::migrations::account_recovery_v2_upgrade::tests::{
-        client, expect_no_pending, organization,
-    };
+    use crate::scheduler::tests::{is_scheduled, lock_process_wide_scheduler, unlocked_client};
 
-    /// The mock checks that the migration sent its request once.
-    #[tokio::test]
-    async fn test_run_migrations_runs_each_migration() {
-        let owner = organization(OrganizationUserType::Owner);
-        let owner_id = owner.details.id;
-        let client = client(&[owner], &[owner_id], |mock| {
-            expect_no_pending(mock, owner_id);
-        })
-        .await;
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_on_unlock_with_an_unlock_method_schedules_a_run() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, user_id) = unlocked_client().await;
+        setup_encrypted_migrator(&client);
 
-        client.encrypted_migrator().run_migrations().await;
+        EncryptedMigratorUnlockHandler
+            .on_unlock(
+                &client,
+                Some(&InitUserCryptoMethod::DecryptedKey {
+                    decrypted_user_key: String::new(),
+                }),
+            )
+            .await;
+
+        assert!(is_scheduled(user_id));
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_on_unlock_from_reinit_user_crypto_schedules_nothing() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, user_id) = unlocked_client().await;
+        setup_encrypted_migrator(&client);
+
+        EncryptedMigratorUnlockHandler
+            .on_unlock(&client, None)
+            .await;
+
+        assert!(!is_scheduled(user_id));
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_on_unlock_with_local_unlock_migrations_disabled_schedules_nothing() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, user_id) = unlocked_client().await;
+        setup_encrypted_migrator(&client);
+        client.crypto().disable_local_unlock_migrations();
+
+        EncryptedMigratorUnlockHandler
+            .on_unlock(
+                &client,
+                Some(&InitUserCryptoMethod::DecryptedKey {
+                    decrypted_user_key: String::new(),
+                }),
+            )
+            .await;
+
+        assert!(!is_scheduled(user_id));
     }
 }

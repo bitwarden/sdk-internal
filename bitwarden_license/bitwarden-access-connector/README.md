@@ -71,6 +71,10 @@ only needs credentials for its own targets.
 ## Requirements
 
 - Linux (x86-64 or ARM64), macOS (ARM64) or Windows (x86-64).
+- On Linux, glibc 2.34 or later on x86-64, such as RHEL 9, Debian 12, Ubuntu 22.04 or Amazon Linux
+  2023, and glibc 2.39 or later on ARM64, such as RHEL 10, Debian 13 or Ubuntu 24.04.
+  `ldd --version` shows the version. On x86-64 with a glibc older than 2.39, each start prints
+  ``weak version `GLIBC_2.39' not found``, which is harmless.
 - No root access for the connector itself. Your scripts may need their own privileges.
 - No inbound network access.
 - A registered access connector that hasn't been revoked, in an organization with an active license
@@ -141,8 +145,7 @@ INFO access connector starting api_url=… identity_url=… poll_interval_secs=1
 INFO session authenticated
 ```
 
-This is fine for a first test, but a shell can't load variables whose names start with a digit,
-which most target credentials have. For a real deployment, use the [systemd unit](#systemd).
+This is fine for a first test. For a real deployment, use the [systemd unit](#systemd).
 
 ## Configuration
 
@@ -157,14 +160,15 @@ Everything else is set in the config file or the environment.
 
 ### Environment variables
 
-| Variable               | Purpose                                                           |
-| ---------------------- | ----------------------------------------------------------------- |
-| `BWAC_TOKEN`           | Required. The access connector token                              |
-| `BWAC_CONFIG`          | Path to the config file                                           |
-| `BWAC_API_URL`         | Bitwarden API URL. Overrides the config file                      |
-| `BWAC_IDENTITY_URL`    | Bitwarden identity URL. Overrides the config file                 |
-| `RUST_LOG`             | Log filter. Defaults to `info`                                    |
-| `<TARGET_ID>_<SUFFIX>` | Target credentials. See [Target credentials](#target-credentials) |
+| Variable                    | Purpose                                                           |
+| --------------------------- | ----------------------------------------------------------------- |
+| `BWAC_TOKEN`                | Required. The access connector token                              |
+| `BWAC_CONFIG`               | Path to the config file                                           |
+| `BWAC_BASE_URL`             | Bitwarden server URL. Overrides `base` in the config file         |
+| `BWAC_API_URL`              | Bitwarden API URL. Overrides the config file                      |
+| `BWAC_IDENTITY_URL`         | Bitwarden identity URL. Overrides the config file                 |
+| `RUST_LOG`                  | Log filter. Defaults to `info`                                    |
+| `BWAC_<TARGET_ID>_<SUFFIX>` | Target credentials. See [Target credentials](#target-credentials) |
 
 The token can only be set with `BWAC_TOKEN`. A `token` key in the config file fails at startup.
 
@@ -213,10 +217,10 @@ The API and identity URLs are each taken from the first of these that is set:
 
 1. `BWAC_API_URL` and `BWAC_IDENTITY_URL`
 2. `api` and `identity` in `[environment]`
-3. `base` in `[environment]`
+3. `BWAC_BASE_URL`, or else `base` in `[environment]`
 
-A `base` of `https://bitwarden.com` or `https://vault.bitwarden.com` means the US cloud, and
-`https://bitwarden.eu` or `https://vault.bitwarden.eu` means the EU cloud. Any other `base` is
+A base URL of `https://bitwarden.com` or `https://vault.bitwarden.com` means the US cloud, and
+`https://bitwarden.eu` or `https://vault.bitwarden.eu` means the EU cloud. Any other base URL is
 treated as a self-hosted server, with the URLs `{base}/api` and `{base}/identity`.
 
 If none of these is set, the connector uses the US cloud. If only some are set and one URL is still
@@ -233,12 +237,13 @@ Other target kinds, such as Microsoft SQL Server, aren't available in this build
 
 ### Environment variables
 
-Take the UUID, make it uppercase, replace the hyphens with underscores, and add `_` and a suffix:
+Take the UUID, make it uppercase, replace the hyphens with underscores, put `BWAC_` in front, and
+add `_` and a suffix:
 
 ```
-85808642_BABA_4B8E_8C34_B48000D60A0A_SCRIPT=/opt/bwac/scripts/rotate.sh
-85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
-85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_SCRIPT=/opt/bwac/scripts/rotate.sh
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
 ```
 
 | Target kind      | Suffix           | Required | `[targets]` key  |
@@ -285,24 +290,16 @@ needs, has to come from the environment. If a key is set in both places, the `[t
 `script_type` is only needed for scripts whose file extension doesn't say how to run them. See
 [PowerShell scripts](#powershell-scripts).
 
-### UUIDs that start with a digit
-
-A POSIX shell can't `export` a variable whose name starts with a digit, and most target UUIDs do.
-The `[targets]` section avoids this for the keys it accepts. For everything else, load the variables
-without going through a shell: systemd's `Environment=` and `EnvironmentFile=` both work, as does
-Docker's `--env-file`.
-
 ## Microsoft Entra ID
 
 The connector resets Entra passwords through Microsoft Graph, signing in as a service principal.
 
 Create an app registration and grant it these application permissions, with admin consent:
 
-| Permission                           | Used for                                       |
-| ------------------------------------ | ---------------------------------------------- |
-| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password                  |
-| `User.Read.All`                      | Reading `lastPasswordChangeDateTime` to verify |
-| `User.RevokeSessions.All`            | Ending the user's sessions                     |
+| Permission                           | Used for                                                                                     |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `User-PasswordProfile.ReadWrite.All` | Resetting the user's password, and reading `lastPasswordChangeDateTime` to verify the change |
+| `User.RevokeSessions.All`            | Ending the user's sessions                                                                   |
 
 Entra won't let the service principal reset a user who holds a higher-privileged directory role. To
 limit which accounts it can reach, see
@@ -316,15 +313,34 @@ isn't asked to change the password at next sign-in.
 
 ### Verification
 
-The connector reads the user's `lastPasswordChangeDateTime` from Graph and checks that it's no older
-than the start of the rotation, allowing five minutes for clock differences. It checks every 5
-seconds for up to 60 seconds, to allow for replication delay, and fails with `verification_failed`
-if the timestamp doesn't update.
+Before the reset, the connector reads the user's `lastPasswordChangeDateTime` from Graph. After the
+reset, it checks that the value is later than the one it read before. It compares two Entra
+timestamps, so clock differences don't matter. It checks every 5 seconds for up to 60 seconds, to
+allow for replication delay, and fails with `verification_failed` if the timestamp doesn't change.
+
+Reading the value before the reset is best effort and never fails the rotation. If the read fails or
+Entra has no previous value, the connector instead checks that the timestamp is no older than the
+start of the rotation, allowing five minutes for clock differences.
 
 With `entra_verify_probe = true`, the connector first tries to sign in as the user with the new
-password. A successful sign-in or an MFA prompt counts as verified, and a wrong-password response
-fails verification. Any other response falls back to the timestamp check. The probe is off by
-default because MFA or Conditional Access blocks this kind of sign-in in most tenants.
+password. It does this through the app registration, using the client secret, so the app can be a
+confidential client and doesn't need "Allow public client flows". The result is one of:
+
+- A successful sign-in or an MFA prompt counts as verified.
+- A wrong-password response is retried every minute for up to 5 minutes, because Entra can reject a
+  password for a few minutes after a reset. If it still fails, verification fails.
+- Any other response falls back to the timestamp check. The connector logs the outcome of every
+  probe, including the Entra error code when there is one.
+
+Each probe is a real sign-in as the user, so it shows in the tenant's sign-in logs. It appears as a
+failure whenever it doesn't succeed, including the retries and the MFA prompt. Sign-in risk
+policies, alerts or smart lockout may react to it.
+
+Entra's delay also affects people. Someone who uses the vault item right after a rotation can see
+the same delay of a few minutes before the new password works.
+
+The probe is off by default because MFA or Conditional Access blocks this kind of sign-in in most
+tenants.
 
 ## Active Directory
 
@@ -369,7 +385,7 @@ base_dn        = "OU=Managed Accounts,DC=corp,DC=example"
 ca_certificate = "/etc/bwac/ad-ca.pem"
 ```
 
-Or set `<TARGET_ID>_CA_CERTIFICATE` in the environment.
+Or set `BWAC_<TARGET_ID>_CA_CERTIFICATE` in the environment.
 
 The file's anchors are trusted in addition to the platform's, for that target's connections only.
 The chain and host name are checked as they are for a public certificate, so `ldap_host` must match
@@ -465,10 +481,10 @@ lifetime).
 Example (target id `abc-1234-…`):
 
 ```
-ABC_1234_…_LDAP_HOST=dc01.corp.example
-ABC_1234_…_BIND_DN=CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example
-ABC_1234_…_BASE_DN=OU=Managed Accounts,DC=corp,DC=example
-ABC_1234_…_BIND_PASSWORD=<secret>
+BWAC_ABC_1234_…_LDAP_HOST=dc01.corp.example
+BWAC_ABC_1234_…_BIND_DN=CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example
+BWAC_ABC_1234_…_BASE_DN=OU=Managed Accounts,DC=corp,DC=example
+BWAC_ABC_1234_…_BIND_PASSWORD=<secret>
 ```
 
 ### Error classification
@@ -547,8 +563,11 @@ shebang line, or a `.ps1` file.
 - The account's current password is never included. The script has to reset the password as an admin
   rather than change it. See
   [Rotation is an administrative reset](SECURITY.md#rotation-is-an-administrative-reset).
-- `accountIdentity` is untrusted input. Don't put it unescaped into a shell command, SQL query or
-  API path.
+- `accountIdentity` is untrusted input. Check that it names an account the script should manage, and
+  don't put it unescaped into a shell command, SQL query or API path.
+- Read stdin to the end for every operation, even if the script doesn't need the input. If the
+  script exits before the connector has written all of it, the run fails with `internal` and
+  `ScriptStdinWriteFailed`, and a `rotate` is reported as `indeterminate`.
 
 ### Exit codes
 
@@ -556,18 +575,19 @@ The exit code tells the connector whether to retry and whether the target's pass
 reports the wrong state, the vault and the target can end up with different passwords and nothing
 will flag it.
 
-| Code   | Retried | Target password                      | Use when                                            |
-| ------ | ------- | ------------------------------------ | --------------------------------------------------- |
-| `0`    |         |                                      | The operation succeeded                             |
-| `1`    | No      | Unchanged                            | It was rejected before anything changed             |
-| `2`    | No      | Changed                              | The password was set, then a later step failed      |
-| `3`    | No      | Unknown                              | You can't tell whether it was set                   |
-| `4`    | Yes     | Unchanged                            | A retry might work: network error, rate limit, 5xx  |
-| other  | No      | Unknown for `rotate`, else unchanged | Anything unexpected                                 |
-| signal | No      | Unknown for `rotate`, else unchanged | The script was killed. The failure names the signal |
+| Code   | Retried | Target password | Use when                                            |
+| ------ | ------- | --------------- | --------------------------------------------------- |
+| `0`    |         |                 | The operation succeeded                             |
+| `1`    | No      | Unchanged       | It was rejected before anything changed             |
+| `2`    | No      | Changed         | The password was set, then a later step failed      |
+| `3`    | No      | Unknown         | You can't tell whether it was set                   |
+| `4`    | Yes     | Unchanged       | A retry might work: network error, rate limit, 5xx  |
+| other  | No      | Unknown         | Anything unexpected                                 |
+| signal | No      | Unknown         | The script was killed. The failure names the signal |
 
-If the script times out, the connector assumes the password state is unknown for `rotate`, changed
-for `verify`, and unchanged for `terminate`.
+The target password column is for `rotate`, and a `rotate` that times out counts as unknown. Once
+`rotate` has succeeded, the password has already changed: if `verify` then fails for any reason, the
+rotation fails with `target_updated`. If `terminate` fails, the rotation still succeeds.
 
 ### Example
 
@@ -641,6 +661,7 @@ esac
 ### Checklist
 
 - [ ] `PATH` is set, or every tool is called by its full path.
+- [ ] The script reads stdin to the end, even for operations that don't need the input.
 - [ ] `rotate` resets the password without needing the current one.
 - [ ] Running `rotate` twice with the same password succeeds. Retries reuse the password.
 - [ ] `verify` really checks. If you can't sign in as the account, check a last-changed timestamp or
@@ -649,7 +670,28 @@ esac
 - [ ] Nothing logs `newPassword`, and there's no `set -x`.
 - [ ] The script finishes well within `script_timeout`.
 
-There are minimal shell and PowerShell examples in `bundle/examples/`.
+There are minimal shell and PowerShell examples in `bundle/examples/`. `always-succeeds` and
+`succeeds-half-the-time` don't rotate anything, so you can use them to test the connector's setup
+before writing a real script.
+
+### Testing a script
+
+Run the script the way the connector does: as the connector's user, with an empty environment and
+the input on stdin. `verify` changes nothing, so it's a safe first test:
+
+```sh
+jq -nc '{operation: "verify",
+         targetSystemId: "85808642-baba-4b8e-8c34-b48000d60a0a",
+         accountIdentity: "svc-backup@corp.example.com",
+         newPassword: "not-the-real-password",
+         credentials: {API_URL: "https://appliance.internal/api", ADMIN_TOKEN: "…"}}' |
+  sudo -u bwac env -i /opt/bwac/scripts/rotate-appliance.sh verify
+echo "exit $?"
+```
+
+With a wrong password, this should print `exit 1`. Unlike the connector, it also shows the script's
+output. On macOS the connector's user is `_bwac`. When the script works, rotate a non-production
+account by hand before setting a schedule.
 
 ## PowerShell scripts
 
@@ -788,7 +830,10 @@ WantedBy=multi-user.target
 ```
 
 `/etc/bwac/env` holds `BWAC_TOKEN` and the target credentials, owned by root with mode `0400`.
-systemd reads it directly, so variable names starting with a digit work.
+
+`ProtectSystem=strict` makes the whole file system read-only for the connector and its scripts. If a
+script writes to a file, such as an `htpasswd` file or a local config, add that path to
+`ReadWritePaths=`, then run `systemctl daemon-reload` and restart the service.
 
 `Restart=always` is fine to use. If the token is refused or the connector isn't eligible, it keeps
 restarting and logging the reason until someone fixes it.
@@ -874,6 +919,8 @@ Logs never contain passwords, tokens or other credential values.
 | `config file … is invalid TOML: unknown field`                                    | A typo, or `client_secret` in a `[targets]` block                     |
 | `poll_interval must be >= 15 seconds`                                             | `poll_interval` is below 15                                           |
 | `Another bwac process is already running with this access connector token`        | A second `bwac` uses the same token, often one started from a console |
+| `no trusted CA certificates could be loaded`                                      | No CA bundle, or `SSL_CERT_FILE` or `SSL_CERT_DIR` is wrong           |
+| ``version `GLIBC_…' not found``                                                   | glibc is too old for this build. See [Requirements](#requirements)    |
 
 ### Nothing gets rotated
 
@@ -911,6 +958,22 @@ recorded in Bitwarden.
 
 ### Debugging scripts
 
+These failures happen before the script runs, so the target is unchanged:
+
+| `failure_code`           | `detail`                             | Cause                                                                                               |
+| ------------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `credentials_unresolved` | The missing variable's name          | `SCRIPT` isn't set for the target                                                                   |
+| `credentials_unresolved` | `error kind: ScriptNotFound`         | The `SCRIPT` path doesn't exist                                                                     |
+| `credentials_unresolved` | `error kind: ScriptOutsideRoot`      | The script isn't inside `script_root`, after following symlinks                                     |
+| `credentials_unresolved` | `error kind: ScriptRootInvalid`      | `script_root` can't be resolved, for example because it doesn't exist                               |
+| `credentials_unresolved` | `error kind: UnknownScriptType`      | `script_type` isn't `direct` or `powershell`                                                        |
+| `credentials_unresolved` | `error kind: PowerShellHostNotFound` | `powershell_path` isn't set and there's no PowerShell host on `PATH`                                |
+| `internal`               | `error kind: ScriptSpawnError`       | The script isn't executable, its shebang names a missing interpreter, or `powershell_path` is wrong |
+
+While the script runs, `internal` with `ScriptStdinWriteFailed` usually means the script exited
+without reading all of stdin, and `ScriptWaitFailed` means waiting for the process failed. During
+`rotate`, both are reported as `indeterminate`.
+
 Script output is thrown away, so have the script write to its own log file instead, without logging
 `newPassword`. You can also point a test target at `tests/fixtures/copy_stdin.sh` (or
 `copy_stdin.ps1`), which saves the payload it receives to a file.
@@ -937,9 +1000,74 @@ BWAC_TOKEN="…" cargo run -p bitwarden-access-connector -- run \
   --config bitwarden_license/bitwarden-access-connector/dev-config.toml
 ```
 
+### End-to-end tests
+
+The `e2e` tests run the connector against a live server, seeding state through the Seeder API.
+`cargo test` skips them. To run them:
+
+1. Start the server stack and the SeederApi, with the `pm-42354-rotation-daemon` feature flag on.
+2. Point the tests at it:
+
+   ```sh
+   export BITWARDEN_API_URL=https://localhost:8080/api
+   export BITWARDEN_IDENTITY_URL=https://localhost:8080/identity
+   export BITWARDEN_SEEDER_URL=http://localhost:5047
+   export BITWARDEN_SEEDER_USERNAME=<the SeederApi's seederSettings account username>
+   export BITWARDEN_SEEDER_PASSWORD=<the SeederApi's seederSettings account password>
+   ```
+
+3. Run `cargo test -p bitwarden-access-connector --test e2e`.
+
+The server needs IP rate limiting off for localhost: set `globalSettings:selfHosted` to true, or set
+`IpRateLimitOptions:IpWhitelist` to contain `127.0.0.1` and `::1` on both the Api and Identity. The
+tests run in parallel from one IP, and each starts its own connector, which requests its own token.
+That exceeds the cloud's per-IP limits of 10 token requests and 200 API GETs a minute.
+
+The failure tests assume the default `globalSettings:pam:rotation` retry options (`MaxAttempts` 5,
+`RetryBaseDelay` 1 s). Don't override them on the server under test.
+
 Test scripts used by the integration tests are in `tests/fixtures/`. The build workflow in
 `.github/workflows/build-access-connector.yml` produces release binaries for each supported
 platform.
 
 See also the [SDK architecture](https://contributing.bitwarden.com/architecture/sdk/) and
 [security definitions](https://contributing.bitwarden.com/architecture/security/definitions).
+
+### Docker image
+
+The image runs `bwac` on Wolfi as an unprivileged user with UID `10001`. `tini` runs as process 1
+and reaps the processes a killed script leaves behind. Scripts get `bash`, plus BusyBox for `sh` and
+the usual command-line tools.
+
+The Dockerfile packages a Linux `bwac` built elsewhere, such as the `bwac-x86_64-unknown-linux-gnu`
+or `bwac-aarch64-unknown-linux-gnu` artifact of the build workflow. Put it at
+`dist/linux/amd64/bwac` or `dist/linux/arm64/bwac`, to match the platform Docker builds for, then
+run:
+
+```sh
+docker build -f bitwarden_license/bitwarden-access-connector/Dockerfile -t bwac dist
+```
+
+Start it with the environment file, and with the config file and scripts mounted read-only:
+
+```sh
+docker run -d --name bwac --restart unless-stopped \
+  --env-file /etc/bwac/env \
+  -e BWAC_CONFIG=/etc/bwac/config.toml \
+  -v /etc/bwac/config.toml:/etc/bwac/config.toml:ro \
+  -v /opt/bwac/scripts:/opt/bwac/scripts:ro \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  bwac
+```
+
+The container uses these paths:
+
+| Path                | Holds                                            | Mount                                            |
+| ------------------- | ------------------------------------------------ | ------------------------------------------------ |
+| `/etc/bwac`         | `config.toml` and any files it names             | Read-only. UID `10001` must be able to read them |
+| `/opt/bwac/scripts` | Rotation scripts. Set `script_root` to this path | Read-only. UID `10001` must be able to run them  |
+| `/tmp`              | Scratch files for scripts                        | `--tmpfs /tmp`                                   |
+
+`docker run` reads the environment file on the host, which is why it isn't mounted. The connector
+writes nothing to disk, so the root filesystem can be read-only, and scripts can write only to
+`/tmp`. `docker logs bwac` shows the log.

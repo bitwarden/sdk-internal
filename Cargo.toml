@@ -41,6 +41,7 @@ bitwarden-core = { path = "crates/bitwarden-core", version = "=4.0.0" }
 bitwarden-core-macro = { path = "crates/bitwarden-core-macro", version = "=4.0.0" }
 bitwarden-crypto = { path = "crates/bitwarden-crypto", version = "=4.0.0" }
 bitwarden-crypto-cipher-suite = { path = "crates/bitwarden-crypto-cipher-suite", version = "=4.0.0" }
+bitwarden-crypto-primitives = { path = "crates/bitwarden-crypto-primitives", version = "=4.0.0" }
 bitwarden-crypto-sync-handler = { path = "crates/bitwarden-crypto-sync-handler", version = "=4.0.0" }
 bitwarden-emergency-access = { path = "crates/bitwarden-emergency-access", version = "=4.0.0" }
 bitwarden-encoding = { path = "crates/bitwarden-encoding", version = "=4.0.0" }
@@ -98,7 +99,7 @@ clap = { version = ">=4.5.4, <5", features = ["derive"] }
 crypto-bigint = { version = "0.7.5", features = ["alloc"], default-features = false }
 curve25519-dalek = { version = "5.0.0", features = ["zeroize"], default-features = false }
 data-encoding = ">=2.0, <3"
-ed25519-dalek = { version = "3.0.0-pre.7" }
+ed25519-dalek = { version = "3.0.0" }
 futures = ">=0.3.31, <0.4"
 hkdf = "0.13.0"
 hmac = "0.13.0"
@@ -114,7 +115,7 @@ ldap3 = { version = "=0.12.1", default-features = false, features = [
 ] }
 mockall = { version = ">=0.13.1, <0.16" }
 password-rules-parser = ">=1.1.0, <2"
-pbkdf2 = { version = "0.13.0-rc.10", default-features = false }
+pbkdf2 = { version = "0.13.0", default-features = false }
 proc-macro2 = ">=1.0.89, <2"
 prost = "0.14.4"
 quote = ">=1.0.37, <2"
@@ -133,7 +134,7 @@ reqwest-middleware = { version = "0.5.1", features = [
     "form",
     "query",
 ] }
-rsa = "0.10.0-rc.17"
+rsa = "0.10.0"
 rustls = { version = "0.23.27", default-features = false, features = [
     "std",
     "tls12",
@@ -141,6 +142,7 @@ rustls = { version = "0.23.27", default-features = false, features = [
     "ring",
 ] }
 rustls-platform-verifier = "0.7.0"
+rustls-webpki = { version = "0.103.16", default-features = false }
 schemars = { version = ">=1.0.0, <2.0", features = ["uuid1", "chrono04"] }
 serde = { version = ">=1.0, <2.0", features = ["derive"] }
 serde-wasm-bindgen = ">=0.6.0, <0.7"
@@ -204,18 +206,19 @@ libraries = [{ path = "support/lints" }]
 # Install the runner once with `cargo install cargo-run-bin --locked`, then
 # invoke any tool via `cargo bin <tool> <args>`. See README for details.
 [workspace.metadata.bin]
-cargo-deny = { version = "0.20.0", locked = true }
+cargo-deny = { version = "0.22.0", locked = true }
 cargo-sort = { version = "2.0.2", locked = true }
 cargo-udeps = { version = "0.1.57", locked = true }
 cargo-hack = { version = "0.6.33", locked = true }
 cargo-llvm-cov = { version = "0.9.0", locked = true }
 cargo-release = { version = "0.25.20", locked = true }
 cargo-edit = { version = "0.13.6", locked = true, bins = ["cargo-set-version"] }
-cargo-dylint = { version = "6.0.0", locked = true }
-dylint-link = { version = "6.0.0", locked = true }
+cargo-dylint = { version = "6.4.0", locked = true }
+dylint-link = { version = "6.4.0", locked = true }
 cross = { version = "0.2.5", git = "https://github.com/cross-rs/cross.git", rev = "185398b1b885820515a212de720a306b08e2c8c9", locked = true }
 clippy-sarif = { version = "0.4.2", git = "https://github.com/psastras/sarif-rs.git", rev = "11c33a53f6ffeaed736856b86fb6b7b09fabdfd8", locked = true }
 sarif-fmt = { version = "0.4.2", git = "https://github.com/psastras/sarif-rs.git", rev = "11c33a53f6ffeaed736856b86fb6b7b09fabdfd8", locked = true }
+verifpal = { version = "1.6.7", git = "https://github.com/symbolicsoft/verifpal", rev = "b02e677bff5a0e4f61c5c6939015cef05faa69a0", locked = true }
 
 # Turn on a small amount of optimisation in development mode. This might interfere when trying to use a debugger
 # if the compiler decides to optimize some code away, if that's the case, it can be set to 0 or commented out
@@ -238,6 +241,11 @@ opt-level = "z"
 # but it will more aggressively inline functions. This will help us avoid extra stack copies of keys and
 # other sensitive values being left behind without cleanup.
 [profile.release.package.bitwarden-crypto]
+opt-level = 3
+
+# Same for the primitives crate: the generic RustCrypto code (cipher modes, HMAC, PBKDF2, AEADs) is
+# instantiated here, so it must be optimized here too, not only in the RustCrypto crates.
+[profile.release.package.bitwarden-crypto-primitives]
 opt-level = 3
 
 # Heavy crypto operations are optimized for speed instead of size. Each crate costs a few KB but

@@ -6,15 +6,11 @@ use bitwarden_crypto::dangerous_derive_kdf_material;
 use bitwarden_crypto::{
     BitwardenLegacyKeyBytes, CryptoError, Decryptable, EncString, Kdf, KeyDecryptable,
     KeyEncryptable, KeyStore, MasterKey, OctetStreamBytes, Pkcs8PrivateKeyBytes,
-    PrimitiveEncryptable, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, SpkiPublicKeyBytes,
-    SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
+    PrimitiveEncryptable, PrivateKey, PublicKey, SpkiPublicKeyBytes, SymmetricCryptoKey,
+    SymmetricKeyAlgorithm, UnsignedSharedKey,
 };
+use bitwarden_crypto_primitives::rsa::{self as rsa_primitives, OaepHash};
 use rand::RngExt;
-use rsa::{
-    Oaep, RsaPrivateKey, RsaPublicKey,
-    pkcs8::{DecodePrivateKey, DecodePublicKey},
-};
-use sha1::Sha1;
 
 /// This module represents a stopgap solution to provide access to primitive crypto functions for JS
 /// clients. It is not intended to be used outside of the JS clients and this pattern should not be
@@ -193,11 +189,12 @@ impl PureCrypto {
     /// used. The specific use-case for this function is to enable rotateable key sets, where
     /// the "public key" is not public, with the intent of preventing the server from being able
     /// to overwrite the user key unlocked by the rotateable keyset.
-    pub fn wrap_encapsulation_key(
+    pub fn wrap_public_key_encryption_public_key(
         encapsulation_key: Vec<u8>,
         wrapping_key: Vec<u8>,
     ) -> Result<String, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::wrap_encapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::wrap_public_key_encryption_public_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -210,11 +207,12 @@ impl PureCrypto {
 
     /// Unwraps (decrypts) a wrapped SPKI DER encoded encapsulation (public) key using a symmetric
     /// wrapping key.
-    pub fn unwrap_encapsulation_key(
+    pub fn unwrap_public_key_encryption_public_key(
         wrapped_key: String,
         wrapping_key: Vec<u8>,
     ) -> Result<Vec<u8>, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::unwrap_encapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::unwrap_public_key_encryption_public_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -225,11 +223,12 @@ impl PureCrypto {
 
     /// Wraps (encrypts) a PKCS8 DER encoded decapsulation (private) key using a symmetric wrapping
     /// key,
-    pub fn wrap_decapsulation_key(
+    pub fn wrap_public_key_encryption_private_key(
         decapsulation_key: Vec<u8>,
         wrapping_key: Vec<u8>,
     ) -> Result<String, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::wrap_decapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::wrap_public_key_encryption_private_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -242,11 +241,12 @@ impl PureCrypto {
 
     /// Unwraps (decrypts) a wrapped PKCS8 DER encoded decapsulation (private) key using a symmetric
     /// wrapping key.
-    pub fn unwrap_decapsulation_key(
+    pub fn unwrap_public_key_encryption_private_key(
         wrapped_key: String,
         wrapping_key: Vec<u8>,
     ) -> Result<Vec<u8>, CryptoError> {
-        let _span = tracing::info_span!("PureCrypto::unwrap_decapsulation_key").entered();
+        let _span =
+            tracing::info_span!("PureCrypto::unwrap_public_key_encryption_private_key").entered();
         let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut context = tmp_store.context();
         let wrapping_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
@@ -300,29 +300,30 @@ impl PureCrypto {
         dangerous_derive_kdf_material(password, salt, &kdf)
     }
 
-    /// Given a decrypted private RSA key PKCS8 DER this
-    /// returns the corresponding public RSA key in DER format.
+    /// Generates a key pair for `algorithm` and returns its private key in PKCS8 DER format.
+    /// Pair it with [`PureCrypto::derive_public_key_encryption_public_key`] to get the matching
+    /// public key.
     /// HAZMAT WARNING: Do not use outside of implementing cryptofunctionservice
-    pub fn rsa_extract_public_key(private_key: Vec<u8>) -> Result<Vec<u8>, RsaError> {
-        let _span = tracing::info_span!("PureCrypto::rsa_extract_public_key").entered();
-        let private_key = PrivateKey::from_der(&Pkcs8PrivateKeyBytes::from(private_key))
-            .map_err(|_| RsaError::KeyParse)?;
-        let public_key = private_key.to_public_key();
-        Ok(public_key
-            .to_der()
-            .map_err(|_| RsaError::KeySerialize)?
-            .to_vec())
+    pub fn make_public_key_encryption_private_key(
+        algorithm: PublicKeyEncryptionAlgorithm,
+    ) -> Result<Vec<u8>, CryptoError> {
+        let _span =
+            tracing::info_span!("PureCrypto::make_public_key_encryption_private_key").entered();
+        let decapsulation_key = PrivateKey::make(algorithm.into());
+        Ok(decapsulation_key.to_der()?.to_vec())
     }
 
-    /// Generates a new RSA key pair and returns the private key
+    /// Given a decapsulation (private) key in PKCS8 DER format, returns the matching
+    /// encapsulation (public) key in SPKI DER format.
     /// HAZMAT WARNING: Do not use outside of implementing cryptofunctionservice
-    pub fn rsa_generate_keypair() -> Result<Vec<u8>, RsaError> {
-        let _span = tracing::info_span!("PureCrypto::rsa_generate_keypair").entered();
-        let private_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-        Ok(private_key
-            .to_der()
-            .map_err(|_| RsaError::KeySerialize)?
-            .to_vec())
+    pub fn derive_public_key_encryption_public_key(
+        decapsulation_key: Vec<u8>,
+    ) -> Result<Vec<u8>, CryptoError> {
+        let _span =
+            tracing::info_span!("PureCrypto::derive_public_key_encryption_public_key").entered();
+        let decapsulation_key =
+            PrivateKey::from_der(&Pkcs8PrivateKeyBytes::from(decapsulation_key))?;
+        Ok(decapsulation_key.to_public_key().to_der()?.to_vec())
     }
 
     /// Decrypts data using RSAES-OAEP with SHA-1
@@ -332,11 +333,11 @@ impl PureCrypto {
         private_key: Vec<u8>,
     ) -> Result<Vec<u8>, RsaError> {
         let _span = tracing::info_span!("PureCrypto::rsa_decrypt_data").entered();
-        let private_key = RsaPrivateKey::from_pkcs8_der(private_key.as_slice())
+        let private_key = rsa_primitives::PrivateKey::from_pkcs8_der(private_key.as_slice())
             .map_err(|_| RsaError::KeyParse)?;
-        let padding = Oaep::<Sha1>::new();
         private_key
-            .decrypt(padding, &encrypted_data)
+            .decrypt_oaep(OaepHash::Sha1, &encrypted_data)
+            .map(|plain| plain.to_vec())
             .map_err(|_| RsaError::Decryption)
     }
 
@@ -344,12 +345,10 @@ impl PureCrypto {
     /// HAZMAT WARNING: Do not use outside of implementing cryptofunctionservice
     pub fn rsa_encrypt_data(plain_data: Vec<u8>, public_key: Vec<u8>) -> Result<Vec<u8>, RsaError> {
         let _span = tracing::info_span!("PureCrypto::rsa_encrypt_data").entered();
-        let public_key = RsaPublicKey::from_public_key_der(public_key.as_slice())
+        let public_key = rsa_primitives::PublicKey::from_spki_der(public_key.as_slice())
             .map_err(|_| RsaError::KeyParse)?;
-        let padding = Oaep::<Sha1>::new();
-        let mut rng = bitwarden_random::rng();
         public_key
-            .encrypt(&mut rng, padding, &plain_data)
+            .encrypt_oaep(OaepHash::Sha1, &plain_data)
             .map_err(|_| RsaError::Encryption)
     }
 
@@ -373,6 +372,22 @@ impl PureCrypto {
     pub fn new_guid() -> String {
         let _span = tracing::info_span!("PureCrypto::new_guid").entered();
         uuid::Uuid::new_v4().to_string()
+    }
+}
+
+/// Public key encryption scheme a key pair is generated for.
+#[bitwarden_ffi::wasm_object]
+#[derive(Debug)]
+pub enum PublicKeyEncryptionAlgorithm {
+    /// RSA-2048 with OAEP padding and SHA-1 hashing.
+    RsaOaepSha1,
+}
+
+impl From<PublicKeyEncryptionAlgorithm> for bitwarden_crypto::PublicKeyEncryptionAlgorithm {
+    fn from(algorithm: PublicKeyEncryptionAlgorithm) -> Self {
+        match algorithm {
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1 => Self::RsaOaepSha1,
+        }
     }
 }
 
@@ -549,7 +564,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
     }
 
     #[test]
-    fn test_wrap_encapsulation_key() {
+    fn test_wrap_public_key_encryption_public_key() {
         let decapsulation_key = PrivateKey::from_pem(PEM_KEY).unwrap();
         let encapsulation_key = decapsulation_key
             .to_public_key()
@@ -558,25 +573,28 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
             .as_ref()
             .to_vec();
         let wrapping_key = PureCrypto::make_user_key_aes256_cbc_hmac();
-        let wrapped_key =
-            PureCrypto::wrap_encapsulation_key(encapsulation_key.clone(), wrapping_key.clone())
-                .unwrap();
+        let wrapped_key = PureCrypto::wrap_public_key_encryption_public_key(
+            encapsulation_key.clone(),
+            wrapping_key.clone(),
+        )
+        .unwrap();
         let unwrapped_key =
-            PureCrypto::unwrap_encapsulation_key(wrapped_key, wrapping_key).unwrap();
+            PureCrypto::unwrap_public_key_encryption_public_key(wrapped_key, wrapping_key).unwrap();
         assert_eq!(encapsulation_key, unwrapped_key);
     }
 
     #[test]
-    fn test_wrap_decapsulation_key() {
+    fn test_wrap_public_key_encryption_private_key() {
         let decapsulation_key = PrivateKey::from_pem(PEM_KEY).unwrap();
         let wrapping_key = PureCrypto::make_user_key_aes256_cbc_hmac();
-        let wrapped_key = PureCrypto::wrap_decapsulation_key(
+        let wrapped_key = PureCrypto::wrap_public_key_encryption_private_key(
             decapsulation_key.to_der().unwrap().to_vec(),
             wrapping_key.clone(),
         )
         .unwrap();
         let unwrapped_key =
-            PureCrypto::unwrap_decapsulation_key(wrapped_key, wrapping_key).unwrap();
+            PureCrypto::unwrap_public_key_encryption_private_key(wrapped_key, wrapping_key)
+                .unwrap();
         assert_eq!(decapsulation_key.to_der().unwrap().to_vec(), unwrapped_key);
     }
 
@@ -624,8 +642,12 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_rsa_round_trip() {
-        let private_key = PureCrypto::rsa_generate_keypair().unwrap();
-        let public_key = PureCrypto::rsa_extract_public_key(private_key.clone()).unwrap();
+        let private_key = PureCrypto::make_public_key_encryption_private_key(
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+        )
+        .unwrap();
+        let public_key =
+            PureCrypto::derive_public_key_encryption_public_key(private_key.clone()).unwrap();
         let plain_data = b"Test RSA encryption data".to_vec();
         let encrypted_data = PureCrypto::rsa_encrypt_data(plain_data.clone(), public_key).unwrap();
         let decrypted_data = PureCrypto::rsa_decrypt_data(encrypted_data, private_key).unwrap();

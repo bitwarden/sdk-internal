@@ -1,7 +1,7 @@
 // An in-memory model of the Bitwarden's api server
 
 import type { Cipher, Folder } from "@bitwarden/sdk-internal";
-import { OrganizationUserType } from "@bitwarden/sdk-internal";
+import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
 import type { MockReply, Routes } from "./http-mock";
 
@@ -28,16 +28,30 @@ const KEY_ID_PATTERN = /^[0-9a-f]{32}$/;
 import { Database } from "./database";
 import { KdfType } from "./dto/kdf";
 import {
+  type AccountDataRequest,
   KeyRegenerationRequest,
   KeyRotationDataResponse,
+  MasterPasswordUnlockAndAuthenticationDataModel,
+  RotateUserAccountKeysAndDataRequest,
   RotateUserKeysRequest,
   UnlockMethod,
   UserKeyIdRequest,
   type ChangeKdfRequest,
+  type OrganizationAccountRecoveryRequest,
 } from "./dto/key-rotation";
 import { MasterPasswordUnlockDataModel } from "./dto/master-password";
-import type { OrganizationKeyIdRequest } from "./dto/organization-keys";
-import { KeysResponse, ProfileOrganizationResponse, SyncResponse } from "./dto/sync";
+import { ListResponse } from "./dto/common";
+import type {
+  OrganizationKeyIdRequest,
+  OrganizationUserPendingV2UpgradeResponse,
+  OrganizationUserV2UpgradesRequest,
+} from "./dto/organization-keys";
+import {
+  KeysResponse,
+  ProfileOrganizationResponse,
+  SyncResponse,
+  type V2UpgradeTokenResponse,
+} from "./dto/sync";
 import {
   type CipherCreateRequest,
   CipherRequest,
@@ -45,8 +59,21 @@ import {
   FolderRequest,
   FolderResponse,
 } from "./dto/vault";
-import type { CipherEntity, FolderEntity, UserEntity } from "./entities";
+import type {
+  CipherEntity,
+  ConfirmedMember,
+  FolderEntity,
+  OrganizationEntity,
+  OrganizationMember,
+  UserEntity,
+} from "./entities";
 import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND } from "./replies";
+
+/** The items a rotation re-encrypts, each paired with what is stored for it. */
+interface ResolvedAccountData {
+  ciphers: { posted: CipherRequest & { id: string }; stored: CipherEntity }[];
+  folders: { posted: { id: string; name: string }; stored: FolderEntity }[];
+}
 
 export class ApiServer {
   constructor(readonly db: Database) {}
@@ -73,8 +100,8 @@ export class ApiServer {
         (user, request) => this.regenerateKeys(user, request.json<KeyRegenerationRequest>()),
       ),
 
-      "GET /accounts/key-management/key-rotation-data": authenticatedRoute(this.db, () => ({
-        json: KeyRotationDataResponse.empty(),
+      "GET /accounts/key-management/key-rotation-data": authenticatedRoute(this.db, (user) => ({
+        json: KeyRotationDataResponse.forOrganizations(this.enrolledOrganizations(user)),
       })),
 
       "POST /accounts/key-management/rotate-user-keys": authenticatedRoute(
@@ -89,6 +116,29 @@ export class ApiServer {
             user,
             request.params.orgId,
             request.json<OrganizationKeyIdRequest>(),
+          ),
+      ),
+
+      "GET /organizations/:orgId/users/keys/pending-v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) => this.pendingV2Upgrades(user, request.params.orgId),
+      ),
+      "POST /organizations/:orgId/users/keys/v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.applyV2Upgrades(
+            user,
+            request.params.orgId,
+            request.json<OrganizationUserV2UpgradesRequest>(),
+          ),
+      ),
+
+      "POST /accounts/key-management/rotate-user-account-keys": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.passwordChangeAndRotateUserKeys(
+            user,
+            request.json<RotateUserAccountKeysAndDataRequest>(),
           ),
       ),
 
@@ -148,7 +198,8 @@ export class ApiServer {
   }
 
   /**
-   * The organizations `user` is a member of, each with the organization key sealed to them.
+   * The organizations `user` is a confirmed member of, each with the organization key sealed to
+   * them. An accepted member holds no key yet, so it is left out.
    *
    * Two seeding styles reach the same place: a vector may record the sealed keys on the account
    * itself, or {@link ServerEmulator.seedOrganization} may record a membership row. A membership
@@ -163,7 +214,12 @@ export class ApiServer {
     );
 
     for (const organization of this.db.organizations.all()) {
-      const member = organization.members.find((candidate) => candidate.userId === user.userId);
+      const member = organization.members.find(
+        (candidate): candidate is ConfirmedMember =>
+          candidate.userId === user.userId &&
+          candidate.status === OrganizationUserStatusType.Confirmed &&
+          candidate.organizationKeySealedToMember !== null,
+      );
       if (member === undefined) {
         continue;
       }
@@ -186,7 +242,7 @@ export class ApiServer {
     const organization =
       entity.organizationId === null ? undefined : this.db.organizations.get(entity.organizationId);
 
-    return organization?.members.some((member) => member.userId === user.userId) === true;
+    return organization !== undefined && this.isMember(user, organization.organizationId);
   }
 
   /** A cipher `user` can reach, or `undefined` — which a handler answers 404 for. */
@@ -267,26 +323,9 @@ export class ApiServer {
 
     // Every referenced item is resolved before a single write lands: a rejected rotation must not
     // leave the account rotated on top of a half re-encrypted vault.
-    const ciphers: { posted: CipherRequest & { id: string }; stored: CipherEntity }[] = [];
-    for (const cipher of posted.accountData.ciphers ?? []) {
-      const stored = this.reachableCipher(user, cipher.id);
-      // A rotation re-encrypts under the new user key, so only the user's own ciphers belong
-      // here — an organization cipher stays under the organization key.
-      if (stored === undefined || stored.userId !== user.userId) {
-        return error(HTTP_NOT_FOUND, `no cipher ${cipher.id} to re-encrypt`);
-      }
-
-      ciphers.push({ posted: cipher, stored });
-    }
-
-    const folders: { posted: { id: string; name: string }; stored: FolderEntity }[] = [];
-    for (const folder of posted.accountData.folders ?? []) {
-      const stored = this.db.folders.get(folder.id);
-      if (stored === undefined || stored.userId !== user.userId) {
-        return error(HTTP_NOT_FOUND, `no folder ${folder.id} to re-encrypt`);
-      }
-
-      folders.push({ posted: folder, stored });
+    const accountData = this.resolveAccountData(user, posted.accountData);
+    if ("reply" in accountData) {
+      return accountData.reply;
     }
 
     user.accountCryptographicState = {
@@ -317,6 +356,258 @@ export class ApiServer {
       };
     }
 
+    this.storeAccountRecoveryKeys(
+      user,
+      posted.unlockData.organizationAccountRecoveryUnlockData ?? [],
+      token,
+    );
+
+    this.writeAccountData(accountData);
+
+    return {};
+  }
+
+  /**
+   * Stores the account recovery keys that a rotation sends for the memberships of `user`.
+   *
+   * A key replaces the stored one. An entry without a key, from a V1 to V2 rotation, keeps the stored
+   * key, which wraps the old user key, and stores `token` on the membership. An admin then upgrades
+   * the key.
+   */
+  private storeAccountRecoveryKeys(
+    user: UserEntity,
+    posted: OrganizationAccountRecoveryRequest[],
+    token: V2UpgradeTokenResponse | undefined,
+  ): void {
+    for (const entry of posted) {
+      const member = this.db.organizations
+        .get(entry.organizationId)
+        ?.members.find((candidate) => candidate.userId === user.userId);
+      if (member === undefined) {
+        continue;
+      }
+
+      if (entry.resetPasswordKey !== null && entry.resetPasswordKey !== undefined) {
+        member.accountRecoveryKey = entry.resetPasswordKey;
+        delete member.v2UpgradeToken;
+      } else if (token !== undefined && member.accountRecoveryKey !== undefined) {
+        member.v2UpgradeToken = {
+          wrapped_user_key_1: asEncString(token.wrappedUserKey1),
+          wrapped_user_key_2: asEncString(token.wrappedUserKey2),
+        };
+      }
+    }
+  }
+
+  /** The organizations in which `user` is enrolled in account recovery. */
+  private enrolledOrganizations(user: UserEntity): OrganizationEntity[] {
+    return this.db.organizations.filter((organization) =>
+      organization.members.some(
+        (member) => member.userId === user.userId && member.accountRecoveryKey !== undefined,
+      ),
+    );
+  }
+
+  /** The confirmed Owner or Admin membership of `user` in `organization`, which may upgrade keys. */
+  private accountRecoveryAdministrator(
+    user: UserEntity,
+    organization: OrganizationEntity,
+  ): OrganizationMember | undefined {
+    const member = organization.members.find((candidate) => candidate.userId === user.userId);
+    if (
+      member?.status !== OrganizationUserStatusType.Confirmed ||
+      (member.type !== OrganizationUserType.Owner && member.type !== OrganizationUserType.Admin)
+    ) {
+      return undefined;
+    }
+
+    return member;
+  }
+
+  /** The memberships whose account recovery key still wraps the member's V1 user key. */
+  private pendingV2Upgrades(user: UserEntity, organizationId: string): MockReply {
+    const organization = this.db.organizations.get(organizationId);
+    if (
+      organization === undefined ||
+      this.accountRecoveryAdministrator(user, organization) === undefined
+    ) {
+      return error(HTTP_FORBIDDEN, `not an owner or admin of organization ${organizationId}`);
+    }
+
+    const pending: OrganizationUserPendingV2UpgradeResponse[] = [];
+    for (const member of organization.members) {
+      const userKeyId = this.db.users.get(member.userId)?.userKeyId;
+      if (
+        member.v2UpgradeToken === undefined ||
+        member.accountRecoveryKey === undefined ||
+        userKeyId === undefined
+      ) {
+        continue;
+      }
+
+      pending.push({
+        object: "organizationUserPendingV2Upgrade",
+        organizationUserId: member.organizationUserId,
+        userKeyId,
+        accountRecoveryKey: member.accountRecoveryKey,
+        v2UpgradeToken: {
+          wrappedUserKey1: String(member.v2UpgradeToken.wrapped_user_key_1),
+          wrappedUserKey2: String(member.v2UpgradeToken.wrapped_user_key_2),
+        },
+      });
+    }
+
+    return { json: ListResponse.of(pending) };
+  }
+
+  /**
+   * Stores the upgraded account recovery keys, and removes the upgrade tokens.
+   *
+   * An upgrade applies only while `userKeyId` names the member's current user key, so a member who
+   * rotated again stays pending. An upgrade without a key unenrolls the member.
+   */
+  private applyV2Upgrades(
+    user: UserEntity,
+    organizationId: string,
+    posted: OrganizationUserV2UpgradesRequest,
+  ): MockReply {
+    const organization = this.db.organizations.get(organizationId);
+    if (
+      organization === undefined ||
+      this.accountRecoveryAdministrator(user, organization) === undefined
+    ) {
+      return error(HTTP_FORBIDDEN, `not an owner or admin of organization ${organizationId}`);
+    }
+
+    for (const upgrade of posted.upgrades) {
+      const member = organization.members.find(
+        (candidate) => candidate.organizationUserId === upgrade.organizationUserId,
+      );
+      if (
+        member?.v2UpgradeToken === undefined ||
+        this.db.users.get(member.userId)?.userKeyId !== upgrade.userKeyId
+      ) {
+        continue;
+      }
+
+      if (upgrade.accountRecoveryKey === null || upgrade.accountRecoveryKey === undefined) {
+        delete member.accountRecoveryKey;
+      } else {
+        member.accountRecoveryKey = upgrade.accountRecoveryKey;
+      }
+      delete member.v2UpgradeToken;
+    }
+    this.db.revisions.next();
+
+    return {};
+  }
+
+  /**
+   * Rotates the user key together with a password change.
+   *
+   * Unlike {@link rotateUserKeys}, this takes a V1 account state too: a V1 account that is not
+   * upgraded keeps a V1 user key. No upgrade token is issued, so any pending one is cleared.
+   */
+  private passwordChangeAndRotateUserKeys(
+    user: UserEntity,
+    posted: RotateUserAccountKeysAndDataRequest,
+  ): MockReply {
+    // Proof of possession of the old password. Accounts seeded without a hash skip the check.
+    if (
+      user.masterPasswordAuthenticationHash !== null &&
+      posted.oldMasterKeyAuthenticationHash !== user.masterPasswordAuthenticationHash
+    ) {
+      return error(HTTP_BAD_REQUEST, "invalid master password hash");
+    }
+
+    const newUserKeyId = posted.newUserKeyId ?? undefined;
+    if (newUserKeyId !== undefined && !KEY_ID_PATTERN.test(newUserKeyId)) {
+      return error(HTTP_BAD_REQUEST, `malformed new key id ${newUserKeyId}`);
+    }
+
+    const {
+      publicKeyEncryptionKeyPair: pair,
+      signatureKeyPair,
+      securityState,
+    } = posted.accountKeys;
+    const isV2 = signatureKeyPair != null && securityState != null;
+    if (isV2 && pair.signedPublicKey === undefined) {
+      return error(HTTP_BAD_REQUEST, "signed public key required");
+    }
+
+    const accountData = this.resolveAccountData(user, posted.accountData);
+    if ("reply" in accountData) {
+      return accountData.reply;
+    }
+
+    if (isV2) {
+      user.accountCryptographicState = {
+        V2: {
+          private_key: asEncString(pair.wrappedPrivateKey),
+          signing_key: asEncString(signatureKeyPair.wrappedSigningKey),
+          security_state: asSignedSecurityState(securityState.securityState),
+          signed_public_key: asSignedPublicKey(pair.signedPublicKey!),
+        },
+      };
+      user.verifyingKey = signatureKeyPair.verifyingKey;
+      user.securityVersion = securityState.securityVersion;
+    } else {
+      user.accountCryptographicState = { V1: { private_key: asEncString(pair.wrappedPrivateKey) } };
+    }
+    user.publicKey = pair.publicKey;
+    user.userKeyId = newUserKeyId === undefined ? undefined : asKeyId(newUserKeyId);
+    delete user.upgradeToken;
+
+    const password = posted.accountUnlockData.masterPasswordUnlockData;
+    user.masterPasswordUnlock = MasterPasswordUnlockDataModel.toStored({
+      kdf: MasterPasswordUnlockAndAuthenticationDataModel.kdfOf(password),
+      masterKeyWrappedUserKey: password.masterKeyEncryptedUserKey,
+      salt: password.masterPasswordSalt,
+      containedKeyId: password.containedKeyId ?? undefined,
+    });
+    user.kdf = user.masterPasswordUnlock.kdf;
+    user.masterPasswordAuthenticationHash = password.masterKeyAuthenticationHash;
+
+    this.writeAccountData(accountData);
+
+    return {};
+  }
+
+  /**
+   * Resolves every item a rotation re-encrypts against what the user owns, or the reply that
+   * rejects the rotation.
+   */
+  private resolveAccountData(
+    user: UserEntity,
+    posted: AccountDataRequest,
+  ): ResolvedAccountData | { reply: MockReply } {
+    const ciphers: ResolvedAccountData["ciphers"] = [];
+    for (const cipher of posted.ciphers ?? []) {
+      const stored = this.reachableCipher(user, cipher.id);
+      // A rotation re-encrypts under the new user key, so only the user's own ciphers belong
+      // here — an organization cipher stays under the organization key.
+      if (stored === undefined || stored.userId !== user.userId) {
+        return { reply: error(HTTP_NOT_FOUND, `no cipher ${cipher.id} to re-encrypt`) };
+      }
+
+      ciphers.push({ posted: cipher, stored });
+    }
+
+    const folders: ResolvedAccountData["folders"] = [];
+    for (const folder of posted.folders ?? []) {
+      const stored = this.db.folders.get(folder.id);
+      if (stored === undefined || stored.userId !== user.userId) {
+        return { reply: error(HTTP_NOT_FOUND, `no folder ${folder.id} to re-encrypt`) };
+      }
+
+      folders.push({ posted: folder, stored });
+    }
+
+    return { ciphers, folders };
+  }
+
+  /** Stores the re-encrypted items of a rotation under one new revision. */
+  private writeAccountData({ ciphers, folders }: ResolvedAccountData): void {
     const now = this.db.revisions.next();
     for (const { posted: cipher, stored } of ciphers) {
       this.db.ciphers.update(cipher.id, {
@@ -338,8 +629,6 @@ export class ApiServer {
         folder: FolderRequest.toFolder(folder, folder.id, now),
       });
     }
-
-    return {};
   }
 
   /**
@@ -527,10 +816,18 @@ export class ApiServer {
     return { json: FolderResponse.fromFolder(folder) };
   }
 
-  /** Whether `user` is a member of `organizationId`. */
+  /**
+   * Whether `user` is a confirmed member of `organizationId`. An accepted member holds no
+   * organization key yet, so the server does not hand it organization data.
+   */
   private isMember(user: UserEntity, organizationId: string): boolean {
     const organization = this.db.organizations.get(organizationId);
 
-    return organization?.members.some((member) => member.userId === user.userId) === true;
+    return (
+      organization?.members.some(
+        (member) =>
+          member.userId === user.userId && member.status === OrganizationUserStatusType.Confirmed,
+      ) === true
+    );
   }
 }
