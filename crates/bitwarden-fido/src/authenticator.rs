@@ -651,6 +651,9 @@ fn map_ui_hint(hint: UiHint<'_, CipherViewContainer>) -> UiHint<'_, CipherView> 
 }
 
 #[cfg(test)]
+mod flow_tests;
+
+#[cfg(test)]
 mod tests {
     use async_trait::async_trait;
     use bitwarden_core::{Client, key_management::SymmetricKeySlotId};

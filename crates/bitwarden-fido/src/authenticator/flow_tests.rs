@@ -1,0 +1,730 @@
+//! End-to-end tests of the authenticator against an in-memory credential store.
+
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use bitwarden_core::{Client, UserId, key_management::SymmetricKeySlotId};
+use bitwarden_crypto::{SymmetricCryptoKey, SymmetricKeyAlgorithm};
+use bitwarden_encoding::B64Url;
+use bitwarden_vault::{
+    CipherListView, CipherRepromptType, CipherType, CipherView, EncryptionContext,
+    Fido2CredentialNewView, Fido2CredentialView, LoginUriView, LoginView, VaultClientExt,
+};
+use passkey::authenticator::UiHint;
+
+use super::Fido2Authenticator;
+use crate::{
+    CheckUserOptions, CheckUserResult, Fido2CallbackError, Fido2CredentialAutofillView,
+    Fido2CredentialStore, Fido2UserInterface, GetAssertionRequest, GetAssertionResult,
+    MakeCredentialRequest, MakeCredentialResult, Options, PublicKeyCredentialRpEntity,
+    PublicKeyCredentialUserEntity, guid_bytes_to_string, string_to_guid_bytes,
+    types::{PublicKeyCredentialDescriptor, PublicKeyCredentialParameters, UV},
+};
+
+const RP_ID: &str = "example.com";
+
+// P-256 private key in PKCS#8 DER, for passkeys that already exist in the vault.
+const P256_KEY: &[u8] = &[
+    0x30, 0x81, 0x87, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
+    0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x6d, 0x30, 0x6b, 0x02,
+    0x01, 0x01, 0x04, 0x20, 0x06, 0x76, 0x5e, 0x85, 0xe0, 0x7f, 0xef, 0x43, 0xaa, 0x17, 0xe0, 0x7a,
+    0xd7, 0x85, 0x63, 0x01, 0x80, 0x70, 0x8c, 0x6c, 0x61, 0x43, 0x7d, 0xc3, 0xb1, 0xe6, 0xf9, 0x09,
+    0x24, 0xeb, 0x1f, 0xf5, 0xa1, 0x44, 0x03, 0x42, 0x00, 0x04, 0x35, 0x9a, 0x52, 0xf3, 0x82, 0x44,
+    0x66, 0x5f, 0x3f, 0xe2, 0xc4, 0x0b, 0x1c, 0x16, 0x34, 0xc5, 0x60, 0x07, 0x3a, 0x25, 0xfe, 0x7e,
+    0x7f, 0x7f, 0xda, 0xd4, 0x1c, 0x36, 0x90, 0x00, 0xee, 0xb1, 0x8e, 0x92, 0xb3, 0xac, 0x91, 0x7f,
+    0xb1, 0x8c, 0xa4, 0x85, 0xe7, 0x03, 0x07, 0xd1, 0xf5, 0x5b, 0xd3, 0x7b, 0xc3, 0x56, 0x11, 0xdf,
+    0xbc, 0x7a, 0x97, 0x70, 0x32, 0x4b, 0x3c, 0x84, 0x05, 0x71,
+];
+
+async fn test_client() -> Client {
+    let client = Client::new(None);
+    client
+        .internal
+        .init_user_id(UserId::new_v4())
+        .await
+        .expect("user id is not set yet");
+    #[allow(deprecated)]
+    client
+        .internal
+        .get_key_store()
+        .context_mut()
+        .set_symmetric_key(
+            SymmetricKeySlotId::User,
+            SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
+        )
+        .expect("user key can be set");
+    client
+}
+
+/// An in-memory vault that records authenticator items as ciphers.
+struct MemoryStore<'a> {
+    client: &'a Client,
+    ciphers: Mutex<Vec<CipherView>>,
+    /// Keeps a record of what the SDK find_credentials() method is called with
+    find_calls: Mutex<Vec<Option<Vec<Vec<u8>>>>>,
+    next_id: Mutex<u32>,
+}
+
+impl<'a> MemoryStore<'a> {
+    fn new(client: &'a Client, ciphers: Vec<CipherView>) -> Self {
+        Self {
+            client,
+            ciphers: Mutex::new(ciphers),
+            find_calls: Mutex::new(vec![]),
+            next_id: Mutex::new(100),
+        }
+    }
+
+    fn ciphers(&self) -> Vec<CipherView> {
+        self.ciphers.lock().unwrap().clone()
+    }
+
+    fn by_name(&self, name: &str) -> CipherView {
+        self.ciphers()
+            .into_iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("no item named {name}"))
+    }
+}
+
+fn has_credential(cipher: &CipherView, rp_id: &str, ids: Option<&[Vec<u8>]>) -> bool {
+    cipher.get_fido2_credentials().iter().any(|cred| {
+        cred.rp_id == rp_id
+            && ids.is_none_or(|ids| {
+                string_to_guid_bytes(&cred.credential_id).is_ok_and(|id| ids.contains(&id))
+            })
+    })
+}
+
+#[async_trait]
+impl Fido2CredentialStore for MemoryStore<'_> {
+    async fn find_credentials(
+        &self,
+        ids: Option<Vec<Vec<u8>>>,
+        rp_id: String,
+        _user_handle: Option<Vec<u8>>,
+    ) -> Result<Vec<CipherView>, Fido2CallbackError> {
+        self.find_calls.lock().unwrap().push(ids.clone());
+        let ids = ids.filter(|ids| !ids.is_empty());
+        Ok(self
+            .ciphers()
+            .into_iter()
+            .filter(|c| has_credential(c, &rp_id, ids.as_deref()))
+            .collect())
+    }
+
+    async fn all_credentials(&self) -> Result<Vec<CipherListView>, Fido2CallbackError> {
+        let ciphers = self.client.vault().ciphers();
+        let mut encrypted = vec![];
+        for view in self.ciphers() {
+            encrypted.push(ciphers.encrypt(view).await.unwrap().cipher);
+        }
+        Ok(ciphers.decrypt_list(encrypted.into()).await.unwrap())
+    }
+
+    async fn save_credential(&self, cred: EncryptionContext) -> Result<(), Fido2CallbackError> {
+        let mut view = self
+            .client
+            .vault()
+            .ciphers()
+            .decrypt(cred.cipher)
+            .await
+            .unwrap();
+        let mut ciphers = self.ciphers.lock().unwrap();
+        match view.id {
+            Some(id) => {
+                let existing = ciphers.iter_mut().find(|c| c.id == Some(id));
+                *existing.expect("updated item exists") = view;
+            }
+            None => {
+                let mut next_id = self.next_id.lock().unwrap();
+                *next_id += 1;
+                view.id = Some(
+                    format!("00000000-0000-0000-0000-{:012}", *next_id)
+                        .parse()
+                        .unwrap(),
+                );
+                ciphers.push(view);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the authenticator asked the user interface to do.
+#[derive(Clone, Debug, PartialEq)]
+enum UiEvent {
+    ExcludedCredentialFound(String),
+    NoCredentialsFound,
+    NewCredential { user_name: Option<String> },
+    ExistingCredential(String),
+    PickedFrom(Vec<String>),
+}
+
+struct RecordingUi {
+    /// The item that receives a new passkey, or `None` to create a new item.
+    save_to: Option<CipherView>,
+    /// Name of the item to pick at sign-in, or `None` to pick the first one offered.
+    pick: Option<String>,
+    /// Whether the user creates a passkey anyway when told that one already exists. Clients must
+    /// not offer this yet; see the exclude-list tests.
+    override_excluded: bool,
+    events: Mutex<Vec<UiEvent>>,
+}
+
+impl RecordingUi {
+    fn new() -> Self {
+        Self {
+            save_to: None,
+            pick: None,
+            override_excluded: false,
+            events: Mutex::new(vec![]),
+        }
+    }
+
+    fn events(&self) -> Vec<UiEvent> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl Fido2UserInterface for RecordingUi {
+    async fn check_user<'a>(
+        &self,
+        _options: CheckUserOptions,
+        hint: UiHint<'a, CipherView>,
+    ) -> Result<CheckUserResult, Fido2CallbackError> {
+        let event = match hint {
+            UiHint::InformExcludedCredentialFound(c) => {
+                UiEvent::ExcludedCredentialFound(c.name.clone())
+            }
+            UiHint::InformNoCredentialsFound => UiEvent::NoCredentialsFound,
+            UiHint::RequestExistingCredential(c) => UiEvent::ExistingCredential(c.name.clone()),
+            UiHint::RequestNewCredential(user, _) => UiEvent::NewCredential {
+                user_name: user.name.clone(),
+            },
+        };
+        let excluded = matches!(event, UiEvent::ExcludedCredentialFound(_));
+        self.events.lock().unwrap().push(event);
+        if excluded && !self.override_excluded {
+            return Err(Fido2CallbackError::OperationCancelled);
+        }
+        Ok(CheckUserResult {
+            user_present: true,
+            user_verified: true,
+        })
+    }
+
+    async fn pick_credential_for_authentication(
+        &self,
+        available_credentials: Vec<CipherView>,
+    ) -> Result<CipherView, Fido2CallbackError> {
+        self.events.lock().unwrap().push(UiEvent::PickedFrom(
+            available_credentials
+                .iter()
+                .map(|c| c.name.clone())
+                .collect(),
+        ));
+        available_credentials
+            .into_iter()
+            .find(|c| self.pick.as_ref().is_none_or(|name| &c.name == name))
+            .ok_or(Fido2CallbackError::Unknown("nothing to pick".to_string()))
+    }
+
+    async fn check_user_and_pick_credential_for_creation(
+        &self,
+        _options: CheckUserOptions,
+        new_credential: Fido2CredentialNewView,
+    ) -> Result<(CipherView, CheckUserResult), Fido2CallbackError> {
+        self.events.lock().unwrap().push(UiEvent::NewCredential {
+            user_name: new_credential.user_name.clone(),
+        });
+        let cipher = self
+            .save_to
+            .clone()
+            .unwrap_or_else(|| login("New item", None, vec![]));
+        Ok((
+            cipher,
+            CheckUserResult {
+                user_present: true,
+                user_verified: true,
+            },
+        ))
+    }
+
+    fn is_verification_enabled(&self) -> bool {
+        true
+    }
+}
+
+fn login(name: &str, username: Option<&str>, passkeys: Vec<Fido2CredentialView>) -> CipherView {
+    CipherView {
+        partial: false,
+        id: None,
+        organization_id: None,
+        folder_id: None,
+        collection_ids: vec![],
+        key: None,
+        name: name.to_string(),
+        notes: None,
+        r#type: CipherType::Login,
+        login: Some(LoginView {
+            username: username.map(str::to_string),
+            password: Some("hunter2".to_string()),
+            password_revision_date: None,
+            uris: Some(vec![LoginUriView {
+                uri: Some(format!("https://{RP_ID}/")),
+                r#match: None,
+                uri_checksum: None,
+            }]),
+            totp: None,
+            autofill_on_page_load: None,
+            http_authentication_enabled: None,
+            fido2_credentials: (!passkeys.is_empty()).then_some(passkeys),
+        }),
+        identity: None,
+        card: None,
+        secure_note: None,
+        ssh_key: None,
+        bank_account: None,
+        passport: None,
+        drivers_license: None,
+        favorite: false,
+        reprompt: CipherRepromptType::None,
+        organization_use_totp: false,
+        edit: true,
+        permissions: None,
+        view_password: true,
+        local_data: None,
+        attachments: None,
+        attachment_decryption_failures: None,
+        fields: None,
+        password_history: None,
+        creation_date: "2024-01-30T17:55:36.150Z".parse().unwrap(),
+        deleted_date: None,
+        revision_date: "2024-01-30T17:55:36.150Z".parse().unwrap(),
+        archived_date: None,
+    }
+}
+
+/// A saved item with one passkey, as if created earlier.
+fn saved_login(id: u32, name: &str, user_name: &str, counter: u32) -> CipherView {
+    let mut cipher = login(
+        name,
+        None,
+        vec![Fido2CredentialView {
+            credential_id: format!("a36f3d35-5dae-4d07-8b24-{id:012}"),
+            key_type: "public-key".to_string(),
+            key_algorithm: "ECDSA".to_string(),
+            key_curve: "P-256".to_string(),
+            key_value: B64Url::from(P256_KEY).to_string(),
+            rp_id: RP_ID.to_string(),
+            user_handle: Some(B64Url::from(user_name.as_bytes()).to_string()),
+            user_name: Some(user_name.to_string()),
+            counter: counter.to_string(),
+            rp_name: None,
+            user_display_name: None,
+            discoverable: "true".to_string(),
+            creation_date: "2024-06-07T14:12:36.150Z".parse().unwrap(),
+        }],
+    );
+    cipher.id = Some(format!("c2c7e624-dcfd-4f23-af41-{id:012}").parse().unwrap());
+    cipher
+}
+
+fn credential_id(cipher: &CipherView) -> Vec<u8> {
+    string_to_guid_bytes(&cipher.get_fido2_credentials()[0].credential_id).unwrap()
+}
+
+fn descriptor(id: Vec<u8>) -> PublicKeyCredentialDescriptor {
+    PublicKeyCredentialDescriptor {
+        ty: "public-key".to_string(),
+        id,
+        transports: None,
+    }
+}
+
+fn make_credential_request(
+    user_name: &str,
+    exclude: Option<Vec<Vec<u8>>>,
+) -> MakeCredentialRequest {
+    MakeCredentialRequest {
+        client_data_hash: vec![0u8; 32],
+        rp: PublicKeyCredentialRpEntity {
+            id: RP_ID.to_string(),
+            name: Some("Example".to_string()),
+        },
+        user: PublicKeyCredentialUserEntity {
+            id: user_name.as_bytes().to_vec(),
+            display_name: format!("{user_name} display"),
+            name: user_name.to_string(),
+        },
+        pub_key_cred_params: vec![PublicKeyCredentialParameters {
+            ty: "public-key".to_string(),
+            alg: -7,
+        }],
+        exclude_list: exclude.map(|ids| ids.into_iter().map(descriptor).collect()),
+        options: Options {
+            rk: true,
+            uv: UV::Preferred,
+        },
+        extensions: None,
+    }
+}
+
+fn get_assertion_request(allow: Option<Vec<Vec<u8>>>) -> GetAssertionRequest {
+    GetAssertionRequest {
+        rp_id: RP_ID.to_string(),
+        client_data_hash: vec![0u8; 32],
+        allow_list: allow.map(|ids| ids.into_iter().map(descriptor).collect()),
+        options: Options {
+            rk: false,
+            uv: UV::Preferred,
+        },
+        extensions: None,
+    }
+}
+
+async fn make_credential(
+    client: &Client,
+    ui: &RecordingUi,
+    store: &MemoryStore<'_>,
+    request: MakeCredentialRequest,
+) -> Result<MakeCredentialResult, crate::MakeCredentialError> {
+    Fido2Authenticator::new(client, ui, store)
+        .make_credential(request)
+        .await
+}
+
+async fn get_assertion(
+    client: &Client,
+    ui: &RecordingUi,
+    store: &MemoryStore<'_>,
+    request: GetAssertionRequest,
+) -> Result<GetAssertionResult, crate::GetAssertionError> {
+    Fido2Authenticator::new(client, ui, store)
+        .get_assertion(request)
+        .await
+}
+
+/// Signature counter from authenticator data: rpIdHash (32 bytes), flags (1), counter (4, BE).
+fn sign_count(authenticator_data: &[u8]) -> u32 {
+    u32::from_be_bytes(authenticator_data[33..37].try_into().unwrap())
+}
+
+#[tokio::test]
+async fn test_new_passkey_is_saved_to_a_new_item_and_signs_in() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let created = make_credential(&client, &ui, &store, make_credential_request("alice", None))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ui.events(),
+        vec![UiEvent::NewCredential {
+            user_name: Some("alice".to_string())
+        }]
+    );
+    let item = store.by_name("New item");
+    let passkeys = item.get_fido2_credentials();
+    assert_eq!(passkeys.len(), 1);
+    let passkey = &passkeys[0];
+    assert_eq!(
+        guid_bytes_to_string(&created.credential_id).unwrap(),
+        passkey.credential_id
+    );
+    assert_eq!(passkey.rp_id, RP_ID);
+    assert_eq!(passkey.rp_name.as_deref(), Some("Example"));
+    assert_eq!(passkey.user_name.as_deref(), Some("alice"));
+    assert_eq!(passkey.user_display_name.as_deref(), Some("alice display"));
+    assert_eq!(
+        passkey.user_handle.as_deref(),
+        Some(B64Url::from(b"alice".as_slice()).to_string().as_str())
+    );
+    assert_eq!(passkey.counter, "0");
+    assert_eq!(passkey.discoverable, "true");
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![created.credential_id.clone()])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(assertion.credential_id, created.credential_id);
+    assert_eq!(assertion.user_handle, b"alice");
+    assert_eq!(sign_count(&assertion.authenticator_data), 0);
+    assert_eq!(assertion.selected_credential.cipher.name, "New item");
+}
+
+#[tokio::test]
+async fn test_new_passkey_saved_to_existing_login_keeps_its_fields() {
+    let client = test_client().await;
+    let mut existing = login("Existing login", Some("login-user"), vec![]);
+    existing.id = Some("c2c7e624-dcfd-4f23-af41-000000000001".parse().unwrap());
+    let ui = RecordingUi {
+        save_to: Some(existing.clone()),
+        ..RecordingUi::new()
+    };
+    let store = MemoryStore::new(&client, vec![existing.clone()]);
+
+    let created = make_credential(&client, &ui, &store, make_credential_request("bob", None))
+        .await
+        .unwrap();
+
+    let ciphers = store.ciphers();
+    assert_eq!(ciphers.len(), 1, "no new item is created");
+    let item = &ciphers[0];
+    assert_eq!(item.id, existing.id);
+    let login = item.login.as_ref().unwrap();
+    let existing_login = existing.login.as_ref().unwrap();
+    assert_eq!(login.username, existing_login.username);
+    assert_eq!(login.password, existing_login.password);
+    // Encryption adds a checksum, so compare the fields the user sees.
+    let uris = |l: &LoginView| {
+        l.uris
+            .iter()
+            .flatten()
+            .map(|u| (u.uri.clone(), u.r#match))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(uris(login), uris(existing_login));
+    assert_eq!(credential_id(item), created.credential_id);
+}
+
+/// Current expected behavior: when the exclude list matches a passkey in the vault, clients tell
+/// the user and return an error from `check_user` for `UiHint::InformExcludedCredentialFound`, so
+/// no passkey is created. Android doesn't do this yet (PM-48431).
+#[tokio::test]
+async fn test_exclude_list_match_aborts_when_user_interface_returns_error() {
+    let client = test_client().await;
+    let existing = saved_login(1, "Has passkey", "carol", 0);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![existing.clone()]);
+
+    let result = make_credential(
+        &client,
+        &ui,
+        &store,
+        make_credential_request("carol", Some(vec![credential_id(&existing)])),
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert_eq!(
+        ui.events(),
+        vec![UiEvent::ExcludedCredentialFound("Has passkey".to_string())]
+    );
+    assert_eq!(store.ciphers().len(), 1, "nothing is saved");
+}
+
+/// The SDK leaves the decision to the client: if `check_user` returns success for
+/// `UiHint::InformExcludedCredentialFound`, a second passkey is created. This is kept on purpose
+/// for a planned option that lets the user override the exclude list. Until that option exists,
+/// clients must return an error instead (see the test above).
+#[tokio::test]
+async fn test_exclude_list_match_creates_passkey_when_user_overrides() {
+    let client = test_client().await;
+    let existing = saved_login(1, "Has passkey", "carol", 0);
+    let ui = RecordingUi {
+        override_excluded: true,
+        ..RecordingUi::new()
+    };
+    let store = MemoryStore::new(&client, vec![existing.clone()]);
+
+    let result = make_credential(
+        &client,
+        &ui,
+        &store,
+        make_credential_request("carol", Some(vec![credential_id(&existing)])),
+    )
+    .await;
+
+    assert_eq!(
+        ui.events(),
+        vec![
+            UiEvent::ExcludedCredentialFound("Has passkey".to_string()),
+            UiEvent::NewCredential {
+                user_name: Some("carol".to_string())
+            },
+        ]
+    );
+    assert!(result.is_ok());
+    assert_eq!(store.ciphers().len(), 2);
+}
+
+#[tokio::test]
+async fn test_exclude_list_without_match_does_not_warn() {
+    let client = test_client().await;
+    let existing = saved_login(1, "Has passkey", "carol", 0);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![existing]);
+
+    make_credential(
+        &client,
+        &ui,
+        &store,
+        make_credential_request("dave", Some(vec![vec![7u8; 16]])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        ui.events(),
+        vec![UiEvent::NewCredential {
+            user_name: Some("dave".to_string())
+        }]
+    );
+}
+
+#[tokio::test]
+async fn test_sign_in_increments_and_saves_the_counter() {
+    let client = test_client().await;
+    let existing = saved_login(1, "Counter", "erin", 5);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![existing.clone()]);
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![credential_id(&existing)])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sign_count(&assertion.authenticator_data), 6);
+    assert_eq!(
+        store.by_name("Counter").get_fido2_credentials()[0].counter,
+        "6"
+    );
+
+    get_assertion(&client, &ui, &store, get_assertion_request(None))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.by_name("Counter").get_fido2_credentials()[0].counter,
+        "7"
+    );
+}
+
+#[tokio::test]
+async fn test_discoverable_sign_in_offers_every_match_and_uses_the_pick() {
+    let client = test_client().await;
+    let first = saved_login(1, "First", "frank", 0);
+    let second = saved_login(2, "Second", "grace", 0);
+    let ui = RecordingUi {
+        pick: Some("Second".to_string()),
+        ..RecordingUi::new()
+    };
+    let store = MemoryStore::new(&client, vec![first, second.clone()]);
+
+    let assertion = get_assertion(&client, &ui, &store, get_assertion_request(None))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ui.events(),
+        vec![
+            UiEvent::PickedFrom(vec!["First".to_string(), "Second".to_string()]),
+            UiEvent::ExistingCredential("Second".to_string()),
+        ]
+    );
+    assert_eq!(assertion.credential_id, credential_id(&second));
+    assert_eq!(assertion.user_handle, b"grace");
+    assert_eq!(assertion.selected_credential.cipher.name, "Second");
+}
+
+#[tokio::test]
+async fn test_allow_list_is_passed_to_the_store() {
+    let client = test_client().await;
+    let first = saved_login(1, "First", "frank", 0);
+    let second = saved_login(2, "Second", "grace", 0);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![first, second.clone()]);
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![credential_id(&second)])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        *store.find_calls.lock().unwrap(),
+        vec![Some(vec![credential_id(&second)])]
+    );
+    assert_eq!(
+        ui.events(),
+        vec![
+            UiEvent::PickedFrom(vec!["Second".to_string()]),
+            UiEvent::ExistingCredential("Second".to_string()),
+        ]
+    );
+    assert_eq!(assertion.credential_id, credential_id(&second));
+}
+
+#[tokio::test]
+async fn test_sign_in_without_matching_passkey_fails_and_saves_nothing() {
+    let client = test_client().await;
+    let existing = saved_login(1, "Other", "heidi", 3);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![existing]);
+
+    let result = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![vec![9u8; 16]])),
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert_eq!(
+        store.by_name("Other").get_fido2_credentials()[0].counter,
+        "3"
+    );
+}
+
+/// The Android passkey sheet uses `silently_discover_credentials` (decrypted items) and the iOS
+/// identity store uses `credentials_for_autofill` (list items). Both must describe the vault the
+/// same way.
+#[tokio::test]
+async fn test_autofill_views_agree_between_discovery_and_identity_store() {
+    let client = test_client().await;
+    let mut no_user_name = saved_login(2, "No user name", "x", 0);
+    {
+        let login = no_user_name.login.as_mut().unwrap();
+        login.username = Some("login-user".to_string());
+        let passkey = &mut login.fido2_credentials.as_mut().unwrap()[0];
+        passkey.user_name = None;
+        passkey.user_display_name = Some("Display".to_string());
+    }
+    let store = MemoryStore::new(
+        &client,
+        vec![saved_login(1, "Plain", "ivan", 4), no_user_name],
+    );
+    let ui = RecordingUi::new();
+
+    let mut authenticator = Fido2Authenticator::new(&client, &ui, &store);
+    let discovered = authenticator
+        .silently_discover_credentials(RP_ID.to_string(), None)
+        .await
+        .unwrap();
+    let for_autofill = authenticator.credentials_for_autofill().await.unwrap();
+
+    let as_json = |views: &[Fido2CredentialAutofillView]| serde_json::to_value(views).unwrap();
+    assert_eq!(as_json(&discovered), as_json(&for_autofill));
+    let names: Vec<_> = discovered
+        .iter()
+        .map(|v| v.user_name_for_ui.as_deref())
+        .collect();
+    assert_eq!(names, vec![Some("ivan"), Some("Display")]);
+}
