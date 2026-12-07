@@ -728,3 +728,203 @@ async fn test_autofill_views_agree_between_discovery_and_identity_store() {
         .collect();
     assert_eq!(names, vec![Some("ivan"), Some("Display")]);
 }
+
+/// Clients don't store more than one passkey per item yet. When they do, signing in must only
+/// update the passkey that was used.
+#[tokio::test]
+async fn test_sign_in_keeps_other_passkeys_on_the_item() {
+    let client = test_client().await;
+    let mut item = saved_login(1, "Two passkeys", "judy", 5);
+    let mut other = item.get_fido2_credentials()[0].clone();
+    other.credential_id = "0b1e1b9d-0c9a-4b8e-9f64-1d6c4b1f2a3e".to_string();
+    other.counter = "9".to_string();
+    item.login
+        .as_mut()
+        .unwrap()
+        .fido2_credentials
+        .as_mut()
+        .unwrap()
+        .push(other.clone());
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![item.clone()]);
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![credential_id(&item)])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(assertion.credential_id, credential_id(&item));
+    assert_eq!(sign_count(&assertion.authenticator_data), 6);
+    let passkeys = store.by_name("Two passkeys").get_fido2_credentials();
+    assert_eq!(passkeys.len(), 2, "the other passkey is kept");
+    assert_eq!(passkeys[0].counter, "6");
+    assert_eq!(passkeys[1].credential_id, other.credential_id);
+    assert_eq!(passkeys[1].counter, "9");
+}
+
+/// A malformed passkey that isn't the one used must neither break sign-in nor be lost when the
+/// item is saved with the new counter.
+#[tokio::test]
+async fn test_malformed_other_passkey_does_not_break_sign_in() {
+    let client = test_client().await;
+    let mut item = saved_login(1, "Has malformed", "kim", 5);
+    let mut malformed = item.get_fido2_credentials()[0].clone();
+    malformed.credential_id = "not-a-guid".to_string();
+    malformed.key_value = "not base64url!".to_string();
+    item.login
+        .as_mut()
+        .unwrap()
+        .fido2_credentials
+        .as_mut()
+        .unwrap()
+        .push(malformed);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![item.clone()]);
+
+    let assertion = get_assertion(&client, &ui, &store, get_assertion_request(None))
+        .await
+        .unwrap();
+
+    assert_eq!(assertion.credential_id, credential_id(&item));
+    let passkeys = store.by_name("Has malformed").get_fido2_credentials();
+    assert_eq!(passkeys.len(), 2, "the malformed passkey is kept");
+    assert_eq!(passkeys[0].counter, "6");
+    assert_eq!(passkeys[1].credential_id, "not-a-guid");
+    assert_eq!(passkeys[1].key_value, "not base64url!");
+}
+
+/// An item whose passkey can't be read is skipped when checking the exclude list, so the user can
+/// register a working passkey to replace it. This is deliberate: such a passkey can't be used to
+/// sign in, but it used to count as excluded and block every new registration for the account.
+#[tokio::test]
+async fn test_unreadable_passkey_in_exclude_list_is_skipped() {
+    let client = test_client().await;
+    let mut unreadable = saved_login(1, "Unreadable", "liam", 0);
+    unreadable
+        .login
+        .as_mut()
+        .unwrap()
+        .fido2_credentials
+        .as_mut()
+        .unwrap()[0]
+        .key_value = "not base64url!".to_string();
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![unreadable.clone()]);
+
+    make_credential(
+        &client,
+        &ui,
+        &store,
+        make_credential_request("liam", Some(vec![credential_id(&unreadable)])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        ui.events(),
+        vec![UiEvent::NewCredential {
+            user_name: Some("liam".to_string())
+        }]
+    );
+    assert_eq!(store.ciphers().len(), 2);
+}
+
+/// Passkeys are stored as P-256 keys, so only ES256 is offered.
+#[tokio::test]
+async fn test_unsupported_algorithm_creates_nothing() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+    let mut request = make_credential_request("mia", None);
+    request.pub_key_cred_params = vec![PublicKeyCredentialParameters {
+        ty: "public-key".to_string(),
+        // EdDSA
+        alg: -8,
+    }];
+
+    let result = make_credential(&client, &ui, &store, request).await;
+
+    assert!(result.is_err());
+    assert_eq!(ui.events(), vec![]);
+    assert!(store.ciphers().is_empty());
+}
+
+/// The client returns the item and passkey that the authenticator actually used, looked up by the
+/// credential ID in the WebAuthn response.
+#[tokio::test]
+async fn test_client_returns_the_credential_it_used() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![saved_login(1, "Other", "olga", 0)]);
+    let origin = || crate::Origin::Web(format!("https://{RP_ID}"));
+    let client_data = || crate::ClientData::DefaultWithCustomHash {
+        hash: vec![0u8; 32],
+    };
+    let mut fido2_client = crate::Fido2Client {
+        authenticator: Fido2Authenticator::new(&client, &ui, &store),
+    };
+
+    let registered = fido2_client
+        .register(
+            origin(),
+            serde_json::json!({
+                "publicKey": {
+                    "rp": { "id": RP_ID, "name": "Example" },
+                    "user": {
+                        "id": B64Url::from(b"nina".as_slice()).to_string(),
+                        "name": "nina",
+                        "displayName": "Nina",
+                    },
+                    "challenge": B64Url::from([1u8; 32].as_slice()).to_string(),
+                    "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+                    "authenticatorSelection": {
+                        "residentKey": "required",
+                        "userVerification": "preferred",
+                    },
+                }
+            })
+            .to_string(),
+            client_data(),
+        )
+        .await
+        .unwrap();
+
+    let selected = &registered.selected_credential;
+    assert_eq!(selected.cipher.name, "New item");
+    assert_eq!(
+        string_to_guid_bytes(&selected.credential.credential_id).unwrap(),
+        registered.raw_id
+    );
+
+    let authenticated = fido2_client
+        .authenticate(
+            origin(),
+            serde_json::json!({
+                "publicKey": {
+                    "rpId": RP_ID,
+                    "challenge": B64Url::from([2u8; 32].as_slice()).to_string(),
+                    "allowCredentials": [{
+                        "type": "public-key",
+                        "id": B64Url::from(registered.raw_id.clone()).to_string(),
+                    }],
+                    "userVerification": "preferred",
+                }
+            })
+            .to_string(),
+            client_data(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(authenticated.raw_id, registered.raw_id);
+    let selected = &authenticated.selected_credential;
+    assert_eq!(selected.cipher.name, "New item");
+    assert_eq!(
+        string_to_guid_bytes(&selected.credential.credential_id).unwrap(),
+        registered.raw_id
+    );
+}
