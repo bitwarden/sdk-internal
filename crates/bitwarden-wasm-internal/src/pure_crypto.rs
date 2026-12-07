@@ -9,8 +9,12 @@ use bitwarden_crypto::{
     PrimitiveEncryptable, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, SpkiPublicKeyBytes,
     SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
 };
-use bitwarden_crypto_primitives::rsa::{self as rsa_primitives, OaepHash};
+use bitwarden_crypto_primitives::{
+    ml_dsa_44, ml_dsa_65,
+    rsa::{self as rsa_primitives, OaepHash},
+};
 use rand::RngExt;
+use zeroize::Zeroizing;
 
 /// This module represents a stopgap solution to provide access to primitive crypto functions for JS
 /// clients. It is not intended to be used outside of the JS clients and this pattern should not be
@@ -347,6 +351,57 @@ impl PureCrypto {
             .map_err(|_| RsaError::Encryption)
     }
 
+    /// Generates an ML-DSA key pair.
+    /// TEMPORARY: ML-DSA passkeys until the SDK owns FIDO2 on web.
+    /// HAZMAT WARNING: Do not use outside of the FIDO2 authenticator.
+    pub fn ml_dsa_generate(parameter_set: MlDsaParameterSet) -> Result<MlDsaKeyPair, MlDsaError> {
+        let _span = tracing::info_span!("PureCrypto::ml_dsa_generate").entered();
+        let (private_key, public_key_spki, public_key) = match parameter_set {
+            MlDsaParameterSet::MlDsa44 => {
+                let key = ml_dsa_44::SigningKey::generate();
+                let public_key = key.verifying_key();
+                (
+                    key.to_pkcs8_der(),
+                    public_key.to_spki_der(),
+                    public_key.to_bytes(),
+                )
+            }
+            MlDsaParameterSet::MlDsa65 => {
+                let key = ml_dsa_65::SigningKey::generate();
+                let public_key = key.verifying_key();
+                (
+                    key.to_pkcs8_der(),
+                    public_key.to_spki_der(),
+                    public_key.to_bytes(),
+                )
+            }
+        };
+
+        Ok(MlDsaKeyPair {
+            private_key: private_key.map_err(|_| MlDsaError::KeySerialize)?,
+            public_key_spki: public_key_spki.map_err(|_| MlDsaError::KeySerialize)?,
+            public_key,
+        })
+    }
+
+    /// Signs `message` with an ML-DSA-44 or ML-DSA-65 PKCS#8 private key and an empty context.
+    /// Returns the raw signature.
+    /// TEMPORARY: ML-DSA passkeys until the SDK owns FIDO2 on web.
+    /// HAZMAT WARNING: Do not use outside of the FIDO2 authenticator.
+    pub fn ml_dsa_sign(private_key: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, MlDsaError> {
+        let _span = tracing::info_span!("PureCrypto::ml_dsa_sign").entered();
+        let private_key = Zeroizing::new(private_key);
+
+        // Each parser checks the key's algorithm identifier, so at most one accepts it.
+        if let Ok(key) = ml_dsa_44::SigningKey::from_pkcs8_der(&private_key) {
+            return Ok(key.sign(&message));
+        }
+        if let Ok(key) = ml_dsa_65::SigningKey::from_pkcs8_der(&private_key) {
+            return Ok(key.sign(&message));
+        }
+        Err(MlDsaError::KeyParse)
+    }
+
     /// Generates a cryptographically secure random number between the given min and max
     /// (inclusive).
     #[deprecated(
@@ -375,6 +430,47 @@ impl PureCrypto {
 pub enum RsaError {
     Decryption,
     Encryption,
+    KeyParse,
+    KeySerialize,
+}
+
+/// ML-DSA parameter set. <https://csrc.nist.gov/pubs/fips/204/final>
+#[bitwarden_ffi::wasm_object]
+#[derive(Clone, Copy, Debug)]
+pub enum MlDsaParameterSet {
+    MlDsa44,
+    MlDsa65,
+}
+
+/// ML-DSA key pair made by [`PureCrypto::ml_dsa_generate`].
+#[bitwarden_ffi::wasm_object]
+pub struct MlDsaKeyPair {
+    private_key: Zeroizing<Vec<u8>>,
+    public_key: Vec<u8>,
+    public_key_spki: Vec<u8>,
+}
+
+#[bitwarden_ffi::wasm_export]
+impl MlDsaKeyPair {
+    /// Returns the private key as PKCS#8 DER, seed-only form.
+    pub fn private_key(&self) -> Vec<u8> {
+        self.private_key.to_vec()
+    }
+
+    /// Returns the raw 1312-byte public key.
+    pub fn public_key(&self) -> Vec<u8> {
+        self.public_key.clone()
+    }
+
+    /// Returns the public key as `SubjectPublicKeyInfo` DER.
+    pub fn public_key_spki(&self) -> Vec<u8> {
+        self.public_key_spki.clone()
+    }
+}
+
+#[bitwarden_ffi::wasm_object]
+#[derive(Debug)]
+pub enum MlDsaError {
     KeyParse,
     KeySerialize,
 }
@@ -638,5 +734,57 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         let parsed = uuid::Uuid::parse_str(&first).expect("new_guid output must parse as a UUID");
         assert_eq!(parsed.get_version_num(), 4);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn test_ml_dsa_sign_verifies_with_public_key() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44).unwrap();
+        let message = b"authData || clientDataHash".to_vec();
+
+        let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
+
+        ml_dsa_44::VerifyingKey::from_bytes(&key_pair.public_key())
+            .unwrap()
+            .verify(&message, &signature)
+            .unwrap();
+    }
+
+    #[test]
+    fn test_ml_dsa_generate_encodes_der() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44).unwrap();
+
+        let private_key = ml_dsa_44::SigningKey::from_pkcs8_der(&key_pair.private_key()).unwrap();
+        let public_key = private_key.verifying_key();
+        assert_eq!(public_key.to_bytes(), key_pair.public_key());
+        assert_eq!(
+            public_key.to_spki_der().unwrap(),
+            key_pair.public_key_spki()
+        );
+    }
+
+    #[test]
+    fn test_ml_dsa_65_sign_verifies_with_public_key() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa65).unwrap();
+        let message = b"authData || clientDataHash".to_vec();
+
+        let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
+
+        ml_dsa_65::VerifyingKey::from_bytes(&key_pair.public_key())
+            .unwrap()
+            .verify(&message, &signature)
+            .unwrap();
+    }
+
+    #[test]
+    fn test_ml_dsa_sign_rejects_malformed_key() {
+        let private_key = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44)
+            .unwrap()
+            .private_key();
+
+        let truncated = private_key[..private_key.len() - 1].to_vec();
+        assert!(matches!(
+            PureCrypto::ml_dsa_sign(truncated, vec![]),
+            Err(MlDsaError::KeyParse)
+        ));
     }
 }
