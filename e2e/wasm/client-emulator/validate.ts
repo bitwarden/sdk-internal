@@ -12,6 +12,7 @@ import type {
 import { asCipherId } from "../tests/type-assertion-helpers";
 
 import type { ClientEmulator } from "./client-emulator";
+import { ATTACHMENTS_URL } from "../server-emulator/urls";
 
 export const IGNORED_FIELDS = ["revisionDate", "creationDate"] as const;
 
@@ -145,9 +146,22 @@ function recordedFile(
   return file;
 }
 
+function validateUrl(url: string): string {
+  const isUrl = URL.canParse(url);
+  if (!isUrl) {
+    throw new Error("URL cannot be parsed.");
+  }
+
+  const isAttachmentUrl = url.startsWith(ATTACHMENTS_URL);
+  const isRelative = url.includes("/../") || /\/%2e%2e\//i.test(url);
+  if (isAttachmentUrl && !isRelative) return url;
+
+  throw new Error(`URL is invalid. ${[isUrl, isAttachmentUrl, isRelative]}`);
+}
+
 /** Fetches an attachment file from the URL the SDK handed back, as a client does. */
 async function download(url: string): Promise<Uint8Array> {
-  const response = await fetch(url);
+  const response = await fetch(validateUrl(url));
   if (!response.ok) {
     throw new Error(`downloading ${url} answered ${response.status}`);
   }
