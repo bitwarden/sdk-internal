@@ -1,9 +1,9 @@
 //! This file contains helper functions to aid in COSE deserialization
 
-use bitwarden_crypto_primitives::{ed25519, ml_dsa_44};
+use bitwarden_crypto_primitives::ml_dsa_44;
 use coset::{
     CoseKey, Label, ProtectedHeader, RegisteredLabel,
-    iana::{AkpKeyParameter, EllipticCurve, EnumI64, OkpKeyParameter},
+    iana::{AkpKeyParameter, EnumI64},
 };
 use zeroize::Zeroizing;
 
@@ -67,41 +67,6 @@ pub(super) fn key_id(cose_key: &CoseKey) -> Result<KeyId, EncodingError> {
     Ok(key_id)
 }
 
-/// Helper function to parse a ed25519 signing key from a `CoseKey`.
-pub(super) fn ed25519_signing_key(
-    cose_key: &CoseKey,
-) -> Result<ed25519::SigningKey, EncodingError> {
-    // https://www.rfc-editor.org/rfc/rfc9053.html#name-octet-key-pair
-    let d = okp_d(cose_key)?;
-    let crv = okp_curve(cose_key)?;
-    if crv == EllipticCurve::Ed25519.to_i64().into() {
-        Ok(ed25519::SigningKey::from_seed(
-            d.try_into()
-                .map_err(|_| EncodingError::InvalidCoseEncoding)?,
-        ))
-    } else {
-        Err(EncodingError::UnsupportedValue("OKP curve"))
-    }
-}
-
-/// Helper function to parse a ed25519 verifying key from a `CoseKey`.
-pub(super) fn ed25519_verifying_key(
-    cose_key: &CoseKey,
-) -> Result<ed25519::VerifyingKey, EncodingError> {
-    // https://www.rfc-editor.org/rfc/rfc9053.html#name-octet-key-pair
-    let x = okp_x(cose_key)?;
-    let crv = okp_curve(cose_key)?;
-    if crv == EllipticCurve::Ed25519.to_i64().into() {
-        ed25519::VerifyingKey::from_bytes(
-            x.try_into()
-                .map_err(|_| EncodingError::InvalidValue("ed25519 OKP verifying key"))?,
-        )
-        .map_err(|_| EncodingError::InvalidValue("ed25519 OKP verifying key"))
-    } else {
-        Err(EncodingError::UnsupportedValue("OKP curve"))
-    }
-}
-
 /// Helper function to look up a parameter in a `CoseKey` by its registered label.
 fn cose_param(
     cose_key: &CoseKey,
@@ -111,30 +76,6 @@ fn cose_param(
         Label::Int(i) if EnumI64::from_i64(*i) == Some(param) => Some(value),
         _ => None,
     })
-}
-
-/// Helper function to parse the private key `d` from a `CoseKey`.
-fn okp_d(cose_key: &CoseKey) -> Result<&[u8], EncodingError> {
-    // https://www.rfc-editor.org/rfc/rfc9053.html#name-octet-key-pair
-    cose_param(cose_key, OkpKeyParameter::D)
-        .and_then(|v| v.as_bytes().map(Vec::as_slice))
-        .ok_or(EncodingError::MissingValue("OKP private key"))
-}
-
-/// Helper function to parse the public key `x` from a `CoseKey`.
-fn okp_x(cose_key: &CoseKey) -> Result<&[u8], EncodingError> {
-    // https://www.rfc-editor.org/rfc/rfc9053.html#name-octet-key-pair
-    cose_param(cose_key, OkpKeyParameter::X)
-        .and_then(|v| v.as_bytes().map(Vec::as_slice))
-        .ok_or(EncodingError::MissingValue("OKP public key"))
-}
-
-/// Helper function to parse the OKP curve from a `CoseKey`.
-fn okp_curve(cose_key: &CoseKey) -> Result<i128, EncodingError> {
-    // https://www.rfc-editor.org/rfc/rfc9053.html#name-octet-key-pair
-    cose_param(cose_key, OkpKeyParameter::Crv)
-        .and_then(|v| v.as_integer().map(i128::from))
-        .ok_or(EncodingError::MissingValue("OKP curve"))
 }
 
 /// Helper function to parse the private key from an AKP `CoseKey`.

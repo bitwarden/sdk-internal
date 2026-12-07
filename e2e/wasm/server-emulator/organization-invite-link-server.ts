@@ -590,6 +590,7 @@ export class OrganizationInviteLinkServer {
   ): void {
     const existing = this.memberOf(org, user);
     const member: OrganizationMember = {
+      organizationUserId: existing?.organizationUserId ?? this.db.organizationUserIds.next(),
       userId: user.userId,
       type: existing?.type ?? OrganizationUserType.User,
       ...membership,
