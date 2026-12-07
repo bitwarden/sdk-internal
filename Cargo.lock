@@ -1040,6 +1040,7 @@ dependencies = [
  "credential-exchange-format",
  "csv",
  "num-traits",
+ "pkcs8 0.11.0",
  "serde",
  "serde_json",
  "thiserror",

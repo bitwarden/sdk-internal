@@ -12,6 +12,7 @@ use credential_exchange_format::{
     GeneratedPasswordCredential, NotB64UrlEncoded, OTPHashAlgorithm, PasskeyCredential,
     TotpCredential,
 };
+use pkcs8::{ObjectIdentifier, PrivateKeyInfoRef};
 use thiserror::Error;
 
 use crate::{Fido2Credential, Field, Login, LoginUri};
@@ -22,6 +23,13 @@ const ANDROID_APP_SCHEME: &str = "androidapp://";
 /// Name of the hidden custom field used to preserve a [GeneratedPasswordCredential] that conflicts
 /// with the [BasicAuthCredential] password.
 const GENERATED_PASSWORD_FIELD_NAME: &str = "Generated Password";
+
+/// `id-ecPublicKey` (RFC 5480), the PKCS#8 algorithm for every elliptic curve key.
+const ID_EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+/// `secp256r1` named curve (RFC 5480), stored as `P-256`.
+const SECP256R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+/// `secp384r1` named curve (RFC 5480), stored as `P-384`.
+const SECP384R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 
 /// Convert CXF OTPHashAlgorithm to Bitwarden's TotpAlgorithm
 /// Handles standard algorithms and special cases like Steam
@@ -106,26 +114,78 @@ pub(super) fn to_login(
         password,
         login_uris,
         totp: totp.map(|t| totp_credential_to_totp(t).to_string()),
-        fido2_credentials: passkey.map(|p| {
-            vec![Fido2Credential {
-                credential_id: format!("b64.{}", p.credential_id),
-                key_type: "public-key".to_string(),
-                key_algorithm: "ECDSA".to_string(),
-                key_curve: "P-256".to_string(),
-                key_value: p.key.to_string(),
-                rp_id: p.rp_id.clone(),
-                user_handle: Some(p.user_handle.to_string()),
-                user_name: Some(p.username.clone()),
-                counter: 0,
-                rp_name: Some(p.rp_id.clone()),
-                user_display_name: Some(p.user_display_name.clone()),
-                discoverable: "true".to_string(),
-                creation_date,
-            }]
-        }),
+        // A passkey must be stored with its real curve, so a passkey whose key isn't a P-256 or
+        // P-384 EC key is left out, the same way an SSH key that can't be imported is. The rest
+        // of the login (username, URIs, password, TOTP) is still imported.
+        fido2_credentials: passkey
+            .and_then(|p| to_fido2_credential(p, creation_date).ok())
+            .map(|credential| vec![credential]),
     };
 
     (login, fields)
+}
+
+/// Convert a CXF [PasskeyCredential] to a Bitwarden [Fido2Credential].
+///
+/// The PKCS#8 key is stored unchanged, labelled with the curve read from the key.
+fn to_fido2_credential(
+    passkey: &PasskeyCredential,
+    creation_date: DateTime<Utc>,
+) -> Result<Fido2Credential, PasskeyKeyError> {
+    let key_bytes: &[u8] = passkey.key.as_ref();
+    let key_curve = passkey_key_curve(key_bytes)?;
+
+    Ok(Fido2Credential {
+        credential_id: format!("b64.{}", passkey.credential_id),
+        key_type: "public-key".to_string(),
+        key_algorithm: "ECDSA".to_string(),
+        key_curve: key_curve.to_string(),
+        key_value: passkey.key.to_string(),
+        rp_id: passkey.rp_id.clone(),
+        user_handle: Some(passkey.user_handle.to_string()),
+        user_name: Some(passkey.username.clone()),
+        counter: 0,
+        rp_name: Some(passkey.rp_id.clone()),
+        user_display_name: Some(passkey.user_display_name.clone()),
+        discoverable: "true".to_string(),
+        creation_date,
+    })
+}
+
+/// Read the curve name to store for a passkey's PKCS#8 private key.
+///
+/// CXF requires passkey keys to be PKCS#8, which names the curve in the EC parameters of the
+/// `AlgorithmIdentifier`. Only that identifier is read; the private key itself is not validated.
+fn passkey_key_curve(pkcs8_der: &[u8]) -> Result<&'static str, PasskeyKeyError> {
+    let private_key_info =
+        PrivateKeyInfoRef::try_from(pkcs8_der).map_err(PasskeyKeyError::InvalidPkcs8)?;
+    let algorithm = &private_key_info.algorithm;
+
+    if algorithm.oid != ID_EC_PUBLIC_KEY {
+        return Err(PasskeyKeyError::UnsupportedAlgorithm(algorithm.oid));
+    }
+
+    let curve = algorithm
+        .parameters_oid()
+        .map_err(PasskeyKeyError::MissingNamedCurve)?;
+    match curve {
+        SECP256R1 => Ok("P-256"),
+        SECP384R1 => Ok("P-384"),
+        other => Err(PasskeyKeyError::UnsupportedCurve(other)),
+    }
+}
+
+/// A CXF passkey key that can't be stored as a Bitwarden passkey.
+#[derive(Error, Debug)]
+enum PasskeyKeyError {
+    #[error("Passkey key is not a valid PKCS#8 private key")]
+    InvalidPkcs8(#[source] pkcs8::Error),
+    #[error("Passkey key algorithm {0} is not supported, expected id-ecPublicKey")]
+    UnsupportedAlgorithm(ObjectIdentifier),
+    #[error("Passkey key has no named curve in its EC parameters")]
+    MissingNamedCurve(#[source] pkcs8::spki::Error),
+    #[error("Passkey key curve {0} is not supported, expected P-256 or P-384")]
+    UnsupportedCurve(ObjectIdentifier),
 }
 
 /// Creates a LoginUri from a URL string
@@ -331,6 +391,113 @@ mod tests {
         assert_eq!(String::from(passkey.user_handle.clone()), "AAECAwQFBg");
         assert_eq!(String::from(passkey.key.clone()), "AAECAwQFBg");
         assert!(passkey.fido2_extensions.is_none());
+    }
+
+    /// P-256 PKCS#8 private key.
+    const P256_PKCS8: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgPzvtWYWmIsvqqr3LsZB0K-cbjuhJSGTGziL1LksHAPShRANCAAT-vqHTyEDS9QBNNi2BNLyu6TunubJT_L3G3i7KLpEDhMD15hi24IjGBH0QylJIrvlT4JN2tdRGF436XGc-VoAl";
+    /// Fixed P-384 PKCS#8 private key used as a test vector.
+    const P384_PKCS8: &str = "MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDB6fJVm4K7wcdxud29GqALJQuYrALw7eMAH1C7Qp0Tw2i0TOIaOioaYQJjIfbXAUYChZANiAAQeLfvlrzPDBEAfzUBQgn_rpL4_hZX2ntS7-hspGrGYn_2lwQ1_VdSLj7z4EaTvCrgkK9kBsUlbBzTm946A5xkxh7n_gXWF4aE2at5b9o0wp1uMhGPeTIkV_WISGP4GkPc";
+    /// P-521 PKCS#8 private key.
+    const P521_PKCS8: &str = "MIHuAgEAMBAGByqGSM49AgEGBSuBBAAjBIHWMIHTAgEBBEIBiLlxezD4hl-5wtsdwXmqXgR5m-B3CElgUngvpOYfGiezR-N86kj2S6Z1k6w0rtXRpuheHfqakpQnXDOa7XxO1hGhgYkDgYYABAAZBOk15WL-cOZjmGXx4AnSizE7X0o6nAodGfwIjannvX2FGLjTAoS1gnpbjmksnc3jXIjeY83g8YxPEIe0RkOFvQASUFm9hE7bjsAHsCSAnUVdbZWBTqKqOE3r_FdnZbgq04_7rQjjBKl9WDy2u8gIR7hmeDzRwxlzg_omrMC9_QdKIw";
+    /// Ed25519 PKCS#8 private key.
+    const ED25519_PKCS8: &str = "MC4CAQAwBQYDK2VwBCIEINKJlKoab7Lk3ZbcXfdFhiVLhFbuJGVzWuzWoZsXZO_F";
+
+    fn passkey_with_key(key: &str) -> PasskeyCredential {
+        PasskeyCredential {
+            credential_id: B64Url::try_from("6NiHiekW4ZY8vYHa-ucbvA").unwrap(),
+            rp_id: "example.com".to_string(),
+            username: "pj-fry".to_string(),
+            user_display_name: "Philip J. Fry".to_string(),
+            user_handle: B64Url::try_from("YWxleCBtdWxsZXI").unwrap(),
+            key: B64Url::try_from(key).unwrap(),
+            fido2_extensions: None,
+        }
+    }
+
+    fn import_passkey_login(passkey: &PasskeyCredential) -> Login {
+        let creation_date = "2024-11-21T09:39:46Z".parse().unwrap();
+        let (login, _) = to_login(creation_date, None, Some(passkey), None, None, None);
+        login
+    }
+
+    #[test]
+    fn test_to_login_p256_passkey() {
+        let login = import_passkey_login(&passkey_with_key(P256_PKCS8));
+
+        let credentials = login.fido2_credentials.unwrap();
+        assert_eq!(credentials.len(), 1);
+        assert_eq!(credentials[0].key_algorithm, "ECDSA");
+        assert_eq!(credentials[0].key_curve, "P-256");
+        assert_eq!(credentials[0].key_value, P256_PKCS8);
+    }
+
+    #[test]
+    fn test_to_login_p384_passkey() {
+        let login = import_passkey_login(&passkey_with_key(P384_PKCS8));
+
+        let credentials = login.fido2_credentials.unwrap();
+        assert_eq!(credentials.len(), 1);
+        assert_eq!(credentials[0].key_algorithm, "ECDSA");
+        assert_eq!(credentials[0].key_curve, "P-384");
+        assert_eq!(credentials[0].key_value, P384_PKCS8);
+    }
+
+    #[test]
+    fn test_to_login_skips_passkey_with_unsupported_key() {
+        // "AAECAwQFBg" is valid base64url but not DER.
+        for key in [P521_PKCS8, ED25519_PKCS8, "AAECAwQFBg"] {
+            let login = import_passkey_login(&passkey_with_key(key));
+
+            assert!(login.fido2_credentials.is_none(), "key: {key}");
+            // The login itself is still imported from the passkey's metadata.
+            assert_eq!(login.username, Some("pj-fry".to_string()));
+            assert_eq!(
+                login.login_uris[0].uri,
+                Some("https://example.com".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn test_passkey_key_curve_errors() {
+        let decode = |key: &str| Vec::<u8>::from(B64Url::try_from(key).unwrap());
+
+        assert!(matches!(
+            passkey_key_curve(&decode(P521_PKCS8)),
+            Err(PasskeyKeyError::UnsupportedCurve(oid)) if oid.to_string() == "1.3.132.0.35"
+        ));
+        assert!(matches!(
+            passkey_key_curve(&decode(ED25519_PKCS8)),
+            Err(PasskeyKeyError::UnsupportedAlgorithm(oid)) if oid.to_string() == "1.3.101.112"
+        ));
+        assert!(matches!(
+            passkey_key_curve(&decode("AAECAwQFBg")),
+            Err(PasskeyKeyError::InvalidPkcs8(_))
+        ));
+    }
+
+    #[test]
+    fn test_passkey_key_curve_requires_named_curve() {
+        // PrivateKeyInfo { version 0, AlgorithmIdentifier { id-ecPublicKey }, OCTET STRING }
+        // with the EC parameters absent.
+        let absent_parameters: &[u8] = &[
+            0x30, 0x12, 0x02, 0x01, 0x00, 0x30, 0x09, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+            0x02, 0x01, 0x04, 0x02, 0x30, 0x00,
+        ];
+        // The same key with NULL EC parameters (`implicitCurve`).
+        let null_parameters: &[u8] = &[
+            0x30, 0x14, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+            0x02, 0x01, 0x05, 0x00, 0x04, 0x02, 0x30, 0x00,
+        ];
+
+        assert!(matches!(
+            passkey_key_curve(absent_parameters),
+            Err(PasskeyKeyError::MissingNamedCurve(_))
+        ));
+        assert!(matches!(
+            passkey_key_curve(null_parameters),
+            Err(PasskeyKeyError::MissingNamedCurve(_))
+        ));
     }
 
     #[test]
