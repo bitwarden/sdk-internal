@@ -109,6 +109,7 @@
         "aes",
         "anyhow",
         "async-trait",
+        "cargo-deny",
         "cargo-dylint",
         "cargo-sort",
         "cargo-udeps",
