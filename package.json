@@ -26,7 +26,7 @@
     "prepare": "husky"
   },
   "devDependencies": {
-    "@openapitools/openapi-generator-cli": "2.42.0",
+    "@openapitools/openapi-generator-cli": "2.44.0",
     "@types/node": "26.6.6",
     "husky": "9.1.7",
     "json5": "2.2.3",
