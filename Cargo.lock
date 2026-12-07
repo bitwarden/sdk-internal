@@ -903,6 +903,7 @@ dependencies = [
  "hmac 0.13.0",
  "ml-dsa",
  "p256 0.14.0",
+ "p384",
  "pbkdf2",
  "rand 0.10.3",
  "rsa",

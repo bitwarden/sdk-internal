@@ -23,6 +23,7 @@ pub mod hkdf;
 pub mod hmac;
 pub mod ml_dsa_44;
 pub mod p256;
+pub mod p384;
 pub mod pbkdf2;
 pub mod random;
 pub mod ristretto255;
