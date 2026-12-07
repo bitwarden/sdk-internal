@@ -77,7 +77,6 @@ mod tests {
                 ApiClient::new_mocked(|_| {}),
             )),
             repository: None,
-            http_client: reqwest::Client::new(),
         }
     }
 
