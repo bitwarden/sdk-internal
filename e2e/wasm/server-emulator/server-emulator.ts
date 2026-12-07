@@ -288,6 +288,7 @@ export class ServerEmulator {
     for (const member of vector.members) {
       const user = this.getUser(member.userEmail);
       members.push({
+        organizationUserId: this.db.organizationUserIds.next(),
         userId: user.userId,
         type: member.type ?? OrganizationUserType.User,
         status: OrganizationUserStatusType.Confirmed,

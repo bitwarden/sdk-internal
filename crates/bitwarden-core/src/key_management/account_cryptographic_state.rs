@@ -695,7 +695,7 @@ mod tests {
 
         // Make keys
         let private_key_id = temp_ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-        let signing_key_id = temp_ctx.make_signing_key(SignatureAlgorithm::Ed25519);
+        let signing_key_id = temp_ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
         let signed_public_key = temp_ctx
             .make_signed_public_key(private_key_id, signing_key_id)
             .unwrap();
