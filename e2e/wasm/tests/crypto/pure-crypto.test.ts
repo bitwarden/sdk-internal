@@ -1,6 +1,6 @@
 import { createPrivateKey, createPublicKey, verify } from "node:crypto";
 
-import { PureCrypto } from "@bitwarden/sdk-internal";
+import { MlDsaParameterSet, PureCrypto } from "@bitwarden/sdk-internal";
 
 // `SymmetricKey` is exposed across the FFI as a base64-encoded `Tagged<string>`.
 const decode = (key: unknown): Buffer => Buffer.from(key as unknown as string, "base64");
@@ -23,18 +23,15 @@ describe("PureCrypto.make_aes256_cbc_hmac_key", () => {
 });
 
 // `PureCrypto` is exported to WASM only, so `e2e/kotlin` and `e2e/swift` have no counterpart.
-// Node's crypto (OpenSSL) is the independent ML-DSA-44 implementation these tests check against.
-describe("PureCrypto ML-DSA-44", () => {
-  const MESSAGE = Buffer.from("authenticatorData || clientDataHash");
-  const PUBLIC_KEY_LEN = 1312;
+// Node's crypto (OpenSSL) is the independent ML-DSA implementation these tests check against.
 
-  // RFC 9881 example key (seed `00 01 … 1f`): the seed-only private key (Appendix C.1.1.1) and its
-  // public key (Appendix C.2). https://www.rfc-editor.org/rfc/rfc9881#appendix-C
-  const RFC9881_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+// RFC 9881 example keys (seed `00 01 … 1f`): seed-only private keys (Appendix C.1.1.1, C.1.2.1)
+// and their public keys (Appendix C.2). https://www.rfc-editor.org/rfc/rfc9881#appendix-C
+const RFC9881_ML_DSA_44_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
 MDQCAQAwCwYJYIZIAWUDBAMRBCKAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZ
 GhscHR4f
 -----END PRIVATE KEY-----`;
-  const RFC9881_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+const RFC9881_ML_DSA_44_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MIIFMjALBglghkgBZQMEAxEDggUhANeytHJUquDbReeTDUqY0sl9jxOX0Xidr6Fw
 JLMW6b7JT8mUbULxm3mnQTu6oz5xSctC7VEVaTrAQfrLmIretf4OHYYxGEmVtZLD
 l9IpTi4U+QqkFLo4JomaxD9MzKy8JumoMrlRGNXLQzy++WYLABOOCBf2HnYsonTD
@@ -64,12 +61,79 @@ cusOTuX9quZtn4Vz/Jf8QrSVn0v4th14Qz6GsDNdbpGRxNi/SHs5BcEIz9asJLDO
 t9y3z1H4TQ7Wh7lerrHFM8BvDZcCPZKnCCWDe1m6bLfU5WsKh8IDhiro8xW6WSXo
 7e+meTaaIgJ2YVHxapZfn4Hs52zAcLVYaeTbl4TPBcgwsyQsgxI=
 -----END PUBLIC KEY-----`;
+const RFC9881_ML_DSA_65_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MDQCAQAwCwYJYIZIAWUDBAMSBCKAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZ
+GhscHR4f
+-----END PRIVATE KEY-----`;
+const RFC9881_ML_DSA_65_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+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
+HgLy6ERP
+-----END PUBLIC KEY-----`;
 
-  const pemToDer = (pem: string): Buffer =>
-    Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ""), "base64");
+const pemToDer = (pem: string): Buffer =>
+  Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ""), "base64");
+
+// Encoded public key lengths, FIPS 204 Table 2.
+describe.each([
+  {
+    name: "ML-DSA-44",
+    parameterSet: MlDsaParameterSet.MlDsa44,
+    publicKeyLength: 1312,
+    rfcPrivateKey: RFC9881_ML_DSA_44_PRIVATE_KEY,
+    rfcPublicKey: RFC9881_ML_DSA_44_PUBLIC_KEY,
+  },
+  {
+    name: "ML-DSA-65",
+    parameterSet: MlDsaParameterSet.MlDsa65,
+    publicKeyLength: 1952,
+    rfcPrivateKey: RFC9881_ML_DSA_65_PRIVATE_KEY,
+    rfcPublicKey: RFC9881_ML_DSA_65_PUBLIC_KEY,
+  },
+])("PureCrypto $name", ({ parameterSet, publicKeyLength, rfcPrivateKey, rfcPublicKey }) => {
+  const MESSAGE = Buffer.from("authenticatorData || clientDataHash");
 
   it("signs messages that Node's crypto verifies", () => {
-    const keyPair = PureCrypto.ml_dsa_generate();
+    const keyPair = PureCrypto.ml_dsa_generate(parameterSet);
 
     const signature = PureCrypto.ml_dsa_sign(keyPair.private_key(), MESSAGE);
 
@@ -83,7 +147,7 @@ t9y3z1H4TQ7Wh7lerrHFM8BvDZcCPZKnCCWDe1m6bLfU5WsKh8IDhiro8xW6WSXo
   });
 
   it("encodes keys that Node's crypto parses as one key pair", () => {
-    const keyPair = PureCrypto.ml_dsa_generate();
+    const keyPair = PureCrypto.ml_dsa_generate(parameterSet);
 
     const privateKey = createPrivateKey({
       key: Buffer.from(keyPair.private_key()),
@@ -93,18 +157,18 @@ t9y3z1H4TQ7Wh7lerrHFM8BvDZcCPZKnCCWDe1m6bLfU5WsKh8IDhiro8xW6WSXo
     const spki = createPublicKey(privateKey).export({ format: "der", type: "spki" });
 
     expect(Buffer.from(keyPair.public_key_spki()).equals(spki)).toBe(true);
-    expect(Buffer.from(keyPair.public_key()).equals(spki.subarray(-PUBLIC_KEY_LEN))).toBe(true);
+    expect(Buffer.from(keyPair.public_key()).equals(spki.subarray(-publicKeyLength))).toBe(true);
     keyPair.free();
   });
 
   it("signs with the RFC 9881 example key", () => {
-    const signature = PureCrypto.ml_dsa_sign(pemToDer(RFC9881_PRIVATE_KEY), MESSAGE);
+    const signature = PureCrypto.ml_dsa_sign(pemToDer(rfcPrivateKey), MESSAGE);
 
-    expect(verify(null, MESSAGE, createPublicKey(RFC9881_PUBLIC_KEY), signature)).toBe(true);
+    expect(verify(null, MESSAGE, createPublicKey(rfcPublicKey), signature)).toBe(true);
   });
 
   it("rejects a malformed private key", () => {
-    const keyPair = PureCrypto.ml_dsa_generate();
+    const keyPair = PureCrypto.ml_dsa_generate(parameterSet);
     const truncated = keyPair.private_key().slice(0, -1);
     keyPair.free();
 

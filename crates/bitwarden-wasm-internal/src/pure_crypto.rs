@@ -10,7 +10,7 @@ use bitwarden_crypto::{
     SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
 };
 use bitwarden_crypto_primitives::{
-    ml_dsa_44,
+    ml_dsa_44, ml_dsa_65,
     rsa::{self as rsa_primitives, OaepHash},
 };
 use rand::RngExt;
@@ -351,32 +351,55 @@ impl PureCrypto {
             .map_err(|_| RsaError::Encryption)
     }
 
-    /// Generates an ML-DSA-44 key pair.
+    /// Generates an ML-DSA key pair.
     /// TEMPORARY: ML-DSA passkeys until the SDK owns FIDO2 on web.
     /// HAZMAT WARNING: Do not use outside of the FIDO2 authenticator.
-    pub fn ml_dsa_generate() -> Result<MlDsaKeyPair, MlDsaError> {
+    pub fn ml_dsa_generate(parameter_set: MlDsaParameterSet) -> Result<MlDsaKeyPair, MlDsaError> {
         let _span = tracing::info_span!("PureCrypto::ml_dsa_generate").entered();
-        let key = ml_dsa_44::SigningKey::generate();
-        let public_key = key.verifying_key();
+        let (private_key, public_key_spki, public_key) = match parameter_set {
+            MlDsaParameterSet::MlDsa44 => {
+                let key = ml_dsa_44::SigningKey::generate();
+                let public_key = key.verifying_key();
+                (
+                    key.to_pkcs8_der(),
+                    public_key.to_spki_der(),
+                    public_key.to_bytes(),
+                )
+            }
+            MlDsaParameterSet::MlDsa65 => {
+                let key = ml_dsa_65::SigningKey::generate();
+                let public_key = key.verifying_key();
+                (
+                    key.to_pkcs8_der(),
+                    public_key.to_spki_der(),
+                    public_key.to_bytes(),
+                )
+            }
+        };
+
         Ok(MlDsaKeyPair {
-            private_key: key.to_pkcs8_der().map_err(|_| MlDsaError::KeySerialize)?,
-            public_key_spki: public_key
-                .to_spki_der()
-                .map_err(|_| MlDsaError::KeySerialize)?,
-            public_key: public_key.to_bytes(),
+            private_key: private_key.map_err(|_| MlDsaError::KeySerialize)?,
+            public_key_spki: public_key_spki.map_err(|_| MlDsaError::KeySerialize)?,
+            public_key,
         })
     }
 
-    /// Signs `message` with an ML-DSA-44 PKCS#8 private key and an empty context. Returns the
-    /// raw signature.
+    /// Signs `message` with an ML-DSA-44 or ML-DSA-65 PKCS#8 private key and an empty context.
+    /// Returns the raw signature.
     /// TEMPORARY: ML-DSA passkeys until the SDK owns FIDO2 on web.
     /// HAZMAT WARNING: Do not use outside of the FIDO2 authenticator.
     pub fn ml_dsa_sign(private_key: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, MlDsaError> {
         let _span = tracing::info_span!("PureCrypto::ml_dsa_sign").entered();
         let private_key = Zeroizing::new(private_key);
-        let key = ml_dsa_44::SigningKey::from_pkcs8_der(&private_key)
-            .map_err(|_| MlDsaError::KeyParse)?;
-        Ok(key.sign(&message))
+
+        // Each parser checks the key's algorithm identifier, so at most one accepts it.
+        if let Ok(key) = ml_dsa_44::SigningKey::from_pkcs8_der(&private_key) {
+            return Ok(key.sign(&message));
+        }
+        if let Ok(key) = ml_dsa_65::SigningKey::from_pkcs8_der(&private_key) {
+            return Ok(key.sign(&message));
+        }
+        Err(MlDsaError::KeyParse)
     }
 
     /// Generates a cryptographically secure random number between the given min and max
@@ -411,7 +434,15 @@ pub enum RsaError {
     KeySerialize,
 }
 
-/// ML-DSA-44 key pair made by [`PureCrypto::ml_dsa_generate`].
+/// ML-DSA parameter set. <https://csrc.nist.gov/pubs/fips/204/final>
+#[bitwarden_ffi::wasm_object]
+#[derive(Clone, Copy, Debug)]
+pub enum MlDsaParameterSet {
+    MlDsa44,
+    MlDsa65,
+}
+
+/// ML-DSA key pair made by [`PureCrypto::ml_dsa_generate`].
 #[bitwarden_ffi::wasm_object]
 pub struct MlDsaKeyPair {
     private_key: Zeroizing<Vec<u8>>,
@@ -707,7 +738,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_ml_dsa_sign_verifies_with_public_key() {
-        let key_pair = PureCrypto::ml_dsa_generate().unwrap();
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44).unwrap();
         let message = b"authData || clientDataHash".to_vec();
 
         let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
@@ -720,7 +751,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_ml_dsa_generate_encodes_der() {
-        let key_pair = PureCrypto::ml_dsa_generate().unwrap();
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44).unwrap();
 
         let private_key = ml_dsa_44::SigningKey::from_pkcs8_der(&key_pair.private_key()).unwrap();
         let public_key = private_key.verifying_key();
@@ -732,8 +763,23 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
     }
 
     #[test]
+    fn test_ml_dsa_65_sign_verifies_with_public_key() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa65).unwrap();
+        let message = b"authData || clientDataHash".to_vec();
+
+        let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
+
+        ml_dsa_65::VerifyingKey::from_bytes(&key_pair.public_key())
+            .unwrap()
+            .verify(&message, &signature)
+            .unwrap();
+    }
+
+    #[test]
     fn test_ml_dsa_sign_rejects_malformed_key() {
-        let private_key = PureCrypto::ml_dsa_generate().unwrap().private_key();
+        let private_key = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44)
+            .unwrap()
+            .private_key();
 
         let truncated = private_key[..private_key.len() - 1].to_vec();
         assert!(matches!(
