@@ -104,10 +104,6 @@ export class ApiServer {
           ),
       ),
 
-      "GET /organizations/:orgId/public-key": authenticatedRoute(this.db, (_user, request) =>
-        this.organizationPublicKey(request.params.orgId),
-      ),
-
       "PUT /organizations/:orgId/users/:userId/reset-password-enrollment": authenticatedRoute(
         this.db,
         (user, request) =>
@@ -537,22 +533,6 @@ export class ApiServer {
     this.db.revisions.next();
 
     return {};
-  }
-
-  /**
-   * The organization's public key, which a member encapsulates its user key to when enrolling in
-   * account recovery.
-   *
-   * The real server serves this to any authenticated caller: the key is public, and a member has
-   * to be able to read it before it has any relationship to the organization's data.
-   */
-  private organizationPublicKey(organizationId: string): MockReply {
-    const organization = this.db.organizations.get(organizationId);
-    if (organization === undefined) {
-      return error(HTTP_NOT_FOUND, `no organization ${organizationId}`);
-    }
-
-    return { json: { object: "organizationPublicKey", publicKey: organization.publicKey } };
   }
 
   /**
