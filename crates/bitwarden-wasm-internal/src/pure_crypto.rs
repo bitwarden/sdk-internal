@@ -354,13 +354,17 @@ impl PureCrypto {
     /// Generates an ML-DSA-44 key pair.
     /// TEMPORARY: ML-DSA passkeys until the SDK owns FIDO2 on web.
     /// HAZMAT WARNING: Do not use outside of the FIDO2 authenticator.
-    pub fn ml_dsa_generate() -> MlDsaKeyPair {
+    pub fn ml_dsa_generate() -> Result<MlDsaKeyPair, MlDsaError> {
         let _span = tracing::info_span!("PureCrypto::ml_dsa_generate").entered();
         let key = ml_dsa_44::SigningKey::generate();
-        MlDsaKeyPair {
-            seed: key.seed(),
-            public_key: key.verifying_key().to_bytes(),
-        }
+        let public_key = key.verifying_key();
+        Ok(MlDsaKeyPair {
+            private_key: key.to_pkcs8_der().map_err(|_| MlDsaError::KeySerialize)?,
+            public_key_spki: public_key
+                .to_spki_der()
+                .map_err(|_| MlDsaError::KeySerialize)?,
+            public_key: public_key.to_bytes(),
+        })
     }
 
     /// Signs `message` with an ML-DSA-44 PKCS#8 private key and an empty context. Returns the
@@ -370,11 +374,9 @@ impl PureCrypto {
     pub fn ml_dsa_sign(private_key: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, MlDsaError> {
         let _span = tracing::info_span!("PureCrypto::ml_dsa_sign").entered();
         let private_key = Zeroizing::new(private_key);
-        let seed: &[u8; ml_dsa_44::SEED_LEN] = private_key
-            .strip_prefix(ML_DSA_44_PKCS8_PREFIX)
-            .and_then(|seed| seed.try_into().ok())
-            .ok_or(MlDsaError::KeyParse)?;
-        Ok(ml_dsa_44::SigningKey::from_seed(seed).sign(&message))
+        let key = ml_dsa_44::SigningKey::from_pkcs8_der(&private_key)
+            .map_err(|_| MlDsaError::KeyParse)?;
+        Ok(key.sign(&message))
     }
 
     /// Generates a cryptographically secure random number between the given min and max
@@ -409,32 +411,19 @@ pub enum RsaError {
     KeySerialize,
 }
 
-/// ML-DSA-44 `PrivateKeyInfo` DER in seed-only form, up to the 32-byte seed.
-/// <https://www.rfc-editor.org/rfc/rfc9881#section-6>
-const ML_DSA_44_PKCS8_PREFIX: &[u8] = &[
-    0x30, 0x34, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04,
-    0x03, 0x11, 0x04, 0x22, 0x80, 0x20,
-];
-
-/// ML-DSA-44 `SubjectPublicKeyInfo` DER, up to the 1312-byte public key.
-/// <https://www.rfc-editor.org/rfc/rfc9881#section-4>
-const ML_DSA_44_SPKI_PREFIX: &[u8] = &[
-    0x30, 0x82, 0x05, 0x32, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03,
-    0x11, 0x03, 0x82, 0x05, 0x21, 0x00,
-];
-
 /// ML-DSA-44 key pair made by [`PureCrypto::ml_dsa_generate`].
 #[bitwarden_ffi::wasm_object]
 pub struct MlDsaKeyPair {
-    seed: Zeroizing<[u8; ml_dsa_44::SEED_LEN]>,
+    private_key: Zeroizing<Vec<u8>>,
     public_key: Vec<u8>,
+    public_key_spki: Vec<u8>,
 }
 
 #[bitwarden_ffi::wasm_export]
 impl MlDsaKeyPair {
     /// Returns the private key as PKCS#8 DER, seed-only form.
     pub fn private_key(&self) -> Vec<u8> {
-        [ML_DSA_44_PKCS8_PREFIX, self.seed.as_slice()].concat()
+        self.private_key.to_vec()
     }
 
     /// Returns the raw 1312-byte public key.
@@ -444,7 +433,7 @@ impl MlDsaKeyPair {
 
     /// Returns the public key as `SubjectPublicKeyInfo` DER.
     pub fn public_key_spki(&self) -> Vec<u8> {
-        [ML_DSA_44_SPKI_PREFIX, self.public_key.as_slice()].concat()
+        self.public_key_spki.clone()
     }
 }
 
@@ -452,6 +441,7 @@ impl MlDsaKeyPair {
 #[derive(Debug)]
 pub enum MlDsaError {
     KeyParse,
+    KeySerialize,
 }
 
 #[cfg(test)]
@@ -717,7 +707,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_ml_dsa_sign_verifies_with_public_key() {
-        let key_pair = PureCrypto::ml_dsa_generate();
+        let key_pair = PureCrypto::ml_dsa_generate().unwrap();
         let message = b"authData || clientDataHash".to_vec();
 
         let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
@@ -730,21 +720,20 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_ml_dsa_generate_encodes_der() {
-        let key_pair = PureCrypto::ml_dsa_generate();
+        let key_pair = PureCrypto::ml_dsa_generate().unwrap();
 
-        let private_key = key_pair.private_key();
-        assert!(private_key.starts_with(ML_DSA_44_PKCS8_PREFIX));
-        assert_eq!(private_key.len(), 54);
-
-        let spki = key_pair.public_key_spki();
-        assert!(spki.starts_with(ML_DSA_44_SPKI_PREFIX));
-        assert_eq!(&spki[ML_DSA_44_SPKI_PREFIX.len()..], key_pair.public_key());
-        assert_eq!(spki.len(), 1334);
+        let private_key = ml_dsa_44::SigningKey::from_pkcs8_der(&key_pair.private_key()).unwrap();
+        let public_key = private_key.verifying_key();
+        assert_eq!(public_key.to_bytes(), key_pair.public_key());
+        assert_eq!(
+            public_key.to_spki_der().unwrap(),
+            key_pair.public_key_spki()
+        );
     }
 
     #[test]
     fn test_ml_dsa_sign_rejects_malformed_key() {
-        let private_key = PureCrypto::ml_dsa_generate().private_key();
+        let private_key = PureCrypto::ml_dsa_generate().unwrap().private_key();
 
         let truncated = private_key[..private_key.len() - 1].to_vec();
         assert!(matches!(
