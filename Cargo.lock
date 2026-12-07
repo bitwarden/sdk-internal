@@ -4966,7 +4966,7 @@ dependencies = [
 [[package]]
 name = "passkey"
 version = "0.6.0"
-source = "git+https://github.com/bitwarden/passkey-rs?rev=cd8921f05e8947600953fee7ca5f8d35a13775b2#cd8921f05e8947600953fee7ca5f8d35a13775b2"
+source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 dependencies = [
  "passkey-authenticator",
  "passkey-client",
@@ -4977,8 +4977,8 @@ dependencies = [
 
 [[package]]
 name = "passkey-authenticator"
-version = "0.6.0"
-source = "git+https://github.com/bitwarden/passkey-rs?rev=cd8921f05e8947600953fee7ca5f8d35a13775b2#cd8921f05e8947600953fee7ca5f8d35a13775b2"
+version = "0.6.1"
+source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 dependencies = [
  "async-trait",
  "ciborium",
@@ -4989,8 +4989,8 @@ dependencies = [
 
 [[package]]
 name = "passkey-client"
-version = "0.6.0"
-source = "git+https://github.com/bitwarden/passkey-rs?rev=cd8921f05e8947600953fee7ca5f8d35a13775b2#cd8921f05e8947600953fee7ca5f8d35a13775b2"
+version = "0.6.1"
+source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 dependencies = [
  "ciborium",
  "idna",
@@ -5006,8 +5006,8 @@ dependencies = [
 
 [[package]]
 name = "passkey-crypto"
-version = "0.1.1"
-source = "git+https://github.com/bitwarden/passkey-rs?rev=cd8921f05e8947600953fee7ca5f8d35a13775b2#cd8921f05e8947600953fee7ca5f8d35a13775b2"
+version = "0.1.2"
+source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 dependencies = [
  "coset",
  "ed25519-dalek",
@@ -5016,6 +5016,8 @@ dependencies = [
  "log",
  "ml-dsa",
  "p256 0.14.0",
+ "p384",
+ "p521",
  "rand 0.10.3",
  "sha2 0.11.1",
  "signature 3.0.0",
@@ -5025,12 +5027,12 @@ dependencies = [
 [[package]]
 name = "passkey-transports"
 version = "0.2.0"
-source = "git+https://github.com/bitwarden/passkey-rs?rev=cd8921f05e8947600953fee7ca5f8d35a13775b2#cd8921f05e8947600953fee7ca5f8d35a13775b2"
+source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 
 [[package]]
 name = "passkey-types"
-version = "0.6.0"
-source = "git+https://github.com/bitwarden/passkey-rs?rev=cd8921f05e8947600953fee7ca5f8d35a13775b2#cd8921f05e8947600953fee7ca5f8d35a13775b2"
+version = "0.6.1"
+source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 dependencies = [
  "bitflags 2.13.2",
  "ciborium",
@@ -5448,8 +5450,8 @@ dependencies = [
 
 [[package]]
 name = "public-suffix"
-version = "0.1.3"
-source = "git+https://github.com/bitwarden/passkey-rs?rev=cd8921f05e8947600953fee7ca5f8d35a13775b2#cd8921f05e8947600953fee7ca5f8d35a13775b2"
+version = "0.2.0"
+source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 
 [[package]]
 name = "quick-error"
