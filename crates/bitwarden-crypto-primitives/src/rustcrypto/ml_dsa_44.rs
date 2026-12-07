@@ -1,5 +1,7 @@
 use ml_dsa::{
-    B32, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, Signature, signature::Verifier,
+    B32, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, Signature,
+    pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey},
+    signature::Verifier,
 };
 use zeroize::Zeroizing;
 
@@ -35,6 +37,29 @@ impl SigningKey {
             seed: Zeroizing::new(*seed),
             key: Box::new(ExpandedSigningKey::<MlDsa44>::from_seed(&b32)),
         }
+    }
+
+    /// Parses a seed-only `PrivateKeyInfo`. <https://www.rfc-editor.org/rfc/rfc9881#section-6>
+    pub(crate) fn from_pkcs8_der(der: &[u8]) -> Result<Self, Error> {
+        let parsed =
+            ml_dsa::SigningKey::<MlDsa44>::from_pkcs8_der(der).map_err(|_| Error::InvalidKey)?;
+        let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+        seed.copy_from_slice(parsed.as_seed());
+        Ok(Self {
+            seed,
+            key: Box::new(parsed.expanded_key().clone()),
+        })
+    }
+
+    /// Serializes as a seed-only `PrivateKeyInfo`. Expands the seed again, since the encoder
+    /// lives on `ml_dsa::SigningKey`.
+    pub(crate) fn to_pkcs8_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let mut b32 = Zeroizing::new(B32::default());
+        b32.copy_from_slice(self.seed.as_slice());
+        let doc = ml_dsa::SigningKey::<MlDsa44>::from_seed(&b32)
+            .to_pkcs8_der()
+            .map_err(|_| Error::InvalidKey)?;
+        Ok(Zeroizing::new(doc.as_bytes().to_vec()))
     }
 
     pub(crate) fn seed(&self) -> Zeroizing<[u8; SEED_LEN]> {
@@ -78,6 +103,11 @@ impl VerifyingKey {
 
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         self.0.encode().to_vec()
+    }
+
+    pub(crate) fn to_spki_der(&self) -> Result<Vec<u8>, Error> {
+        let doc = self.0.to_public_key_der().map_err(|_| Error::InvalidKey)?;
+        Ok(doc.into_vec())
     }
 
     pub(crate) fn verify(&self, msg: &[u8], sig: &[u8]) -> Result<(), Error> {

@@ -27,6 +27,17 @@ impl SigningKey {
         Self(backend::ml_dsa_44::SigningKey::from_seed(seed))
     }
 
+    /// Parses a seed-only PKCS#8 `PrivateKeyInfo`.
+    /// <https://www.rfc-editor.org/rfc/rfc9881#section-6>
+    pub fn from_pkcs8_der(der: &[u8]) -> Result<Self, Error> {
+        backend::ml_dsa_44::SigningKey::from_pkcs8_der(der).map(Self)
+    }
+
+    /// Serializes as a seed-only PKCS#8 `PrivateKeyInfo`.
+    pub fn to_pkcs8_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.0.to_pkcs8_der()
+    }
+
     /// Returns the 32-byte seed.
     pub fn seed(&self) -> Zeroizing<[u8; SEED_LEN]> {
         self.0.seed()
@@ -56,6 +67,11 @@ impl VerifyingKey {
     /// Returns the encoded verifying key.
     pub fn to_bytes(&self) -> Vec<u8> {
         self.0.to_bytes()
+    }
+
+    /// Serializes as `SubjectPublicKeyInfo`. <https://www.rfc-editor.org/rfc/rfc9881#section-4>
+    pub fn to_spki_der(&self) -> Result<Vec<u8>, Error> {
+        self.0.to_spki_der()
     }
 
     /// Verifies `sig` over `msg` with an empty context.
@@ -219,6 +235,67 @@ mod tests {
         assert_eq!(
             public.verify(FOX.as_bytes(), &sig),
             Err(Error::InvalidSignature)
+        );
+    }
+
+    const SEED: &str = "0303030303030303030303030303030303030303030303030303030303030303";
+
+    /// RFC 9881 seed-only `PrivateKeyInfo` DER for ML-DSA-44, up to the seed.
+    /// <https://www.rfc-editor.org/rfc/rfc9881#section-6>
+    const PKCS8_SEED_PREFIX: &str = "3034020100300b060960864801650304031104228020";
+    /// RFC 9881 `SubjectPublicKeyInfo` DER for ML-DSA-44, up to the public key.
+    /// <https://www.rfc-editor.org/rfc/rfc9881#section-4>
+    const SPKI_PREFIX: &str = "30820532300b06096086480165030403110382052100";
+
+    #[test]
+    fn pkcs8_der_is_seed_only_form() {
+        let seed = array(SEED);
+        let der = SigningKey::from_seed(&seed)
+            .to_pkcs8_der()
+            .expect("encodes");
+
+        assert_eq!(
+            der.as_slice(),
+            [bytes(PKCS8_SEED_PREFIX), seed.to_vec()].concat()
+        );
+    }
+
+    #[test]
+    fn pkcs8_der_roundtrip() {
+        let key = SigningKey::generate();
+        let der = key.to_pkcs8_der().expect("encodes");
+
+        let parsed = SigningKey::from_pkcs8_der(&der).expect("parses");
+        assert_eq!(*parsed.seed(), *key.seed());
+        assert!(parsed.verifying_key() == key.verifying_key());
+    }
+
+    #[test]
+    fn pkcs8_der_rejects_malformed() {
+        let der = SigningKey::generate().to_pkcs8_der().expect("encodes");
+
+        // Truncated seed.
+        assert!(matches!(
+            SigningKey::from_pkcs8_der(&der[..der.len() - 1]),
+            Err(Error::InvalidKey)
+        ));
+
+        // ML-DSA-65 OID (2.16.840.1.101.3.4.3.18).
+        let mut other_oid = der.to_vec();
+        other_oid[17] = 0x12;
+        assert!(matches!(
+            SigningKey::from_pkcs8_der(&other_oid),
+            Err(Error::InvalidKey)
+        ));
+    }
+
+    #[test]
+    fn spki_der_wraps_public_key() {
+        let public = SigningKey::from_seed(&array(SEED)).verifying_key();
+
+        assert_eq!(
+            public.to_spki_der().expect("encodes"),
+            [bytes(SPKI_PREFIX), public.to_bytes()].concat()
         );
     }
 }
