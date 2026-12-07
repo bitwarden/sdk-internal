@@ -79,6 +79,9 @@ mod native {
     /// The process-wide rustls provider, shared with certificate validation so that it verifies
     /// signatures with the same algorithms the handshake uses.
     pub(crate) fn crypto_provider() -> &'static Arc<CryptoProvider> {
+        // rustls 0.23.48 deprecates the ring provider because it lacks post-quantum key exchange.
+        // Moving to another provider is a separate decision, so ring stays for now.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         CryptoProvider::get_default().expect("a default crypto provider should be installed")
     }

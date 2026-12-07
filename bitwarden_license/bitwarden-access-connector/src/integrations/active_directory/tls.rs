@@ -21,6 +21,9 @@ pub(super) fn tls_config(
     ca_certificate: Option<&str>,
     phase: Phase,
 ) -> Result<Arc<ClientConfig>, IntegrationError> {
+    // rustls 0.23.48 deprecates the ring provider for lacking post-quantum key exchange; keep it
+    // until the SDK moves providers.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = match ca_certificate {
         Some(path) => Verifier::new_with_extra_roots(read_anchors(path, phase)?, provider.clone()),

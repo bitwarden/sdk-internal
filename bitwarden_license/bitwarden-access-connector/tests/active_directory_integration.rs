@@ -240,6 +240,8 @@ fn tls_config(ca_path: &str) -> Arc<ClientConfig> {
             .add(anchor.expect("the CA file holds PEM certificates"))
             .expect("the CA file holds valid trust anchors");
     }
+    // rustls 0.23.48 deprecates the ring provider; it matches the connector's provider.
+    #[allow(deprecated)]
     let config =
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()

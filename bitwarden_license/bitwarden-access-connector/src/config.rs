@@ -191,6 +191,9 @@ fn missing_url(name: &str) -> AccessConnectorError {
 /// The SDK's HTTP client panics when the platform verifier finds no trust anchors, so check first.
 /// On Linux that means no CA bundle, or `SSL_CERT_FILE` or `SSL_CERT_DIR` naming nothing usable.
 fn check_trust_store() -> Result<(), AccessConnectorError> {
+    // rustls 0.23.48 deprecates the ring provider for lacking post-quantum key exchange; keep it
+    // until the SDK moves providers.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     rustls_platform_verifier::Verifier::new(provider).map_err(|e| {
         AccessConnectorError::InvalidConfig(format!(
