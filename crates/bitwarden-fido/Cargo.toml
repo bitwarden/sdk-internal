@@ -29,10 +29,10 @@ bitwarden-vault = { workspace = true }
 chrono = { workspace = true }
 coset = ">=0.3.7, <0.5"
 itertools = ">=0.13.0, <0.16"
-passkey = { git = "https://github.com/bitwarden/passkey-rs", rev = "cd8921f05e8947600953fee7ca5f8d35a13775b2", features = [
+passkey = { git = "https://github.com/bitwarden/passkey-rs", rev = "4f28cf8b07882e426d7b501d394261be3fa2afc0", features = [
     "rust-crypto",
 ] }
-passkey-client = { git = "https://github.com/bitwarden/passkey-rs", rev = "cd8921f05e8947600953fee7ca5f8d35a13775b2", features = [
+passkey-client = { git = "https://github.com/bitwarden/passkey-rs", rev = "4f28cf8b07882e426d7b501d394261be3fa2afc0", features = [
     "android-asset-validation",
 ] }
 rand = { workspace = true }
