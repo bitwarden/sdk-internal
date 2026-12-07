@@ -11,7 +11,8 @@ use bitwarden_core::{
     require,
 };
 use bitwarden_crypto::{
-    CryptoError, Decryptable, EncString, IdentifyKey, KeyStore, KeyStoreContext, safe::DataEnvelope,
+    CryptoError, Decryptable, IdentifyKey, KeyStore, KeyStoreContext,
+    compat::LegacyCompatSymmetricKeyEnvelope, safe::DataEnvelope,
 };
 use bitwarden_pam_sealed::{
     RotationConfigSealedV1, Sealed, seal_rotation_config, unseal_rotation_config,
@@ -123,7 +124,7 @@ impl RotationConfig {
         let wrapped_key = self.wrapped_key.as_deref().ok_or("missing wrapped key")?;
         let envelope: DataEnvelope = sealed_data.parse().map_err(|_| "malformed sealed data")?;
         // Unknown formats parse as `Unparseable` and fail to unseal.
-        let wrapped_key = EncString::from(wrapped_key);
+        let wrapped_key = LegacyCompatSymmetricKeyEnvelope::from(wrapped_key);
 
         let unsealed = unseal_rotation_config::<KeySlotIds>(&envelope, &wrapped_key, &key, ctx)
             .map_err(|_| "unseal failed")?;
@@ -673,7 +674,7 @@ mod tests {
     };
     use bitwarden_core::key_management::create_test_crypto_with_user_and_org_key;
     use bitwarden_crypto::{
-        EncString, SymmetricCryptoKey, SymmetricKeyAlgorithm, safe::DataEnvelope,
+        SymmetricCryptoKey, SymmetricKeyAlgorithm, safe::DataEnvelope,
     };
     use bitwarden_pam_sealed::{
         RotationConfigSealedV1, SealedPasswordPolicy, SealedTargetSystemKind,
@@ -1556,9 +1557,7 @@ mod tests {
                                 .sealed_data
                                 .parse::<DataEnvelope>()
                                 .expect("sealedData is well-formed"),
-                            &request
-                                .wrapped_key
-                                .parse::<EncString>()
+                            &LegacyCompatSymmetricKeyEnvelope::parse_strict(&request.wrapped_key)
                                 .expect("wrappedKey is well-formed"),
                             &SymmetricKeySlotId::Organization(organization_id()),
                             &mut ctx,
@@ -1827,9 +1826,7 @@ mod tests {
                                 .sealed_data
                                 .parse::<DataEnvelope>()
                                 .expect("sealedData is well-formed"),
-                            &request
-                                .wrapped_key
-                                .parse::<EncString>()
+                            &LegacyCompatSymmetricKeyEnvelope::parse_strict(&request.wrapped_key)
                                 .expect("wrappedKey is well-formed"),
                             &SymmetricKeySlotId::Organization(organization_id()),
                             &mut ctx,

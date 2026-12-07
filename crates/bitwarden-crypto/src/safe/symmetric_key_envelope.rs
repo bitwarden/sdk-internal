@@ -258,6 +258,21 @@ pub enum SymmetricKeyEnvelopeNamespace {
     /// Organization member invites. Used to seal the invite-data content-encryption key and the
     /// organization key with the invite key.
     OrganizationInvite = 2,
+    /// A vault item (cipher) key, sealed with the user key or an organization key.
+    CipherKey = 3,
+    /// An attachment key, sealed with the cipher key, or with the user key or an organization key
+    /// for ciphers without a cipher key.
+    AttachmentKey = 4,
+    /// The content-encryption key of a sealed vault item blob, sealed with the cipher key.
+    VaultItemDataCek = 5,
+    /// The content-encryption key of a sealed Send item blob, sealed with the derived Send key.
+    SendItemDataCek = 6,
+    /// The content-encryption key of PAM sealed data, sealed with an organization key.
+    PamSealedDataCek = 7,
+    /// The local user data key, sealed with the user key.
+    LocalUserDataKey = 8,
+    /// A user key in the V2 upgrade token, sealed with the other user key.
+    V2UpgradeToken = 9,
     #[cfg(test)]
     /// Example namespace for testing purposes.
     ExampleNamespace = -3,
@@ -280,6 +295,13 @@ impl TryFrom<i128> for SymmetricKeyEnvelopeNamespace {
         match value {
             1 => Ok(SymmetricKeyEnvelopeNamespace::SessionKey),
             2 => Ok(SymmetricKeyEnvelopeNamespace::OrganizationInvite),
+            3 => Ok(SymmetricKeyEnvelopeNamespace::CipherKey),
+            4 => Ok(SymmetricKeyEnvelopeNamespace::AttachmentKey),
+            5 => Ok(SymmetricKeyEnvelopeNamespace::VaultItemDataCek),
+            6 => Ok(SymmetricKeyEnvelopeNamespace::SendItemDataCek),
+            7 => Ok(SymmetricKeyEnvelopeNamespace::PamSealedDataCek),
+            8 => Ok(SymmetricKeyEnvelopeNamespace::LocalUserDataKey),
+            9 => Ok(SymmetricKeyEnvelopeNamespace::V2UpgradeToken),
             #[cfg(test)]
             -3 => Ok(SymmetricKeyEnvelopeNamespace::ExampleNamespace),
             #[cfg(test)]
@@ -592,6 +614,62 @@ mod tests {
                 ),
                 Err(SymmetricKeyEnvelopeError::WrongKeyType)
             ));
+        }
+    }
+
+    const PRODUCTION_NAMESPACES: [SymmetricKeyEnvelopeNamespace; 9] = [
+        SymmetricKeyEnvelopeNamespace::SessionKey,
+        SymmetricKeyEnvelopeNamespace::OrganizationInvite,
+        SymmetricKeyEnvelopeNamespace::CipherKey,
+        SymmetricKeyEnvelopeNamespace::AttachmentKey,
+        SymmetricKeyEnvelopeNamespace::VaultItemDataCek,
+        SymmetricKeyEnvelopeNamespace::SendItemDataCek,
+        SymmetricKeyEnvelopeNamespace::PamSealedDataCek,
+        SymmetricKeyEnvelopeNamespace::LocalUserDataKey,
+        SymmetricKeyEnvelopeNamespace::V2UpgradeToken,
+    ];
+
+    #[test]
+    fn test_namespace_values_are_stable() {
+        // The values are part of the wire format. Do not change them.
+        let values: Vec<i64> = PRODUCTION_NAMESPACES.iter().map(|ns| ns.as_i64()).collect();
+        assert_eq!(values, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn test_namespace_round_trip() {
+        for namespace in PRODUCTION_NAMESPACES {
+            assert_eq!(
+                SymmetricKeyEnvelopeNamespace::try_from(namespace.as_i64()).unwrap(),
+                namespace
+            );
+            assert_eq!(
+                SymmetricKeyEnvelopeNamespace::try_from(i128::from(namespace)).unwrap(),
+                namespace
+            );
+        }
+    }
+
+    #[test]
+    fn test_seal_unseal_each_namespace() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
+
+        for namespace in PRODUCTION_NAMESPACES {
+            let envelope =
+                SymmetricKeyEnvelope::seal(key_to_seal, wrapping_key, namespace, &ctx).unwrap();
+            let unsealed = envelope.unseal(wrapping_key, namespace, &mut ctx).unwrap();
+            ctx.assert_symmetric_keys_equal(unsealed, key_to_seal);
+
+            for other in PRODUCTION_NAMESPACES.into_iter().filter(|ns| *ns != namespace) {
+                assert!(matches!(
+                    envelope.unseal(wrapping_key, other, &mut ctx),
+                    Err(SymmetricKeyEnvelopeError::InvalidNamespace)
+                ));
+            }
         }
     }
 

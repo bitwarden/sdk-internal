@@ -1,4 +1,4 @@
-use bitwarden_crypto::EncString;
+use bitwarden_crypto::{KeyId, compat::LegacyCompatSymmetricKeyEnvelope};
 use tracing::info;
 
 use crate::{
@@ -73,14 +73,6 @@ pub(crate) async fn migrate_local_user_data_key_for_user_key_upgrade(
     else {
         return Ok(());
     };
-    if !matches!(
-        state.wrapped_key,
-        EncString::Aes256Cbc_HmacSha256_B64 { .. }
-    ) {
-        info!("WrappedLocalUserDataKey is not a V1 wrapped key, skipping migration");
-        return Ok(());
-    }
-
     let rewrapped = {
         let mut ctx = client.internal.get_key_store().context_mut();
         let Ok(v1_user_key_id) = token.unwrap_v1(SymmetricKeySlotId::User, &mut ctx) else {
@@ -89,6 +81,14 @@ pub(crate) async fn migrate_local_user_data_key_for_user_key_upgrade(
             );
             return Ok(());
         };
+
+        if !is_sealed_by(
+            &state.wrapped_key,
+            ctx.get_symmetric_key_id(v1_user_key_id).as_ref(),
+        ) {
+            info!("WrappedLocalUserDataKey is not a V1 wrapped key, skipping migration");
+            return Ok(());
+        }
 
         let wrapped = WrappedLocalUserDataKey(state.wrapped_key);
         wrapped
@@ -100,6 +100,19 @@ pub(crate) async fn migrate_local_user_data_key_for_user_key_upgrade(
     repo.set(user_id, rewrapped.into())
         .await
         .map_err(|_| MigrateLocalUserDataKeyForUserKeyUpgradeError)
+}
+
+/// Returns `true` if `wrapped_key` is sealed by the V1 user key with key ID `v1_key_id`.
+///
+/// A legacy AES-256-CBC-HMAC [`EncString`](bitwarden_crypto::EncString) has no key ID. The V1
+/// user key is the only AES-256-CBC-HMAC user key, so a wrapped key without a key ID is V1 wrapped.
+/// An unparseable value is not: the migration cannot unseal it and skips it.
+fn is_sealed_by(wrapped_key: &LegacyCompatSymmetricKeyEnvelope, v1_key_id: Option<&KeyId>) -> bool {
+    match wrapped_key.encrypted_by_key_id() {
+        Ok(None) => true,
+        Ok(Some(key_id)) => v1_key_id == Some(&key_id),
+        Err(_) => false,
+    }
 }
 
 pub(crate) struct UnableToGetError;
@@ -127,7 +140,10 @@ pub(crate) async fn get_local_user_data_key_from_state(
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_crypto::{KeyStoreContext, SymmetricCryptoKey};
+    use bitwarden_crypto::{
+        EncString, KeyStore, KeyStoreContext, SymmetricCryptoKey,
+        safe::SymmetricKeyEnvelopeNamespace,
+    };
     use bitwarden_encoding::B64;
     use uuid::uuid;
 
@@ -226,12 +242,12 @@ mod tests {
         assert_local_user_data_key_is_correct(&client, (&before).into());
         assert!(matches!(
             before.wrapped_key,
-            EncString::Aes256Cbc_HmacSha256_B64 { .. }
+            LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Aes256Cbc_HmacSha256_B64 { .. })
         ));
         assert_local_user_data_key_is_correct(&client, (&after).into());
         assert!(matches!(
             after.wrapped_key,
-            EncString::Cose_Encrypt0_B64 { .. }
+            LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Cose_Encrypt0_B64 { .. })
         ));
     }
 
@@ -370,7 +386,10 @@ mod tests {
         let before = read_present_local_user_data_key(client).await;
         run_migration(client).await;
         let after = read_present_local_user_data_key(client).await;
-        assert_eq!(after.map(|k| k.wrapped_key), before.map(|k| k.wrapped_key));
+        assert_eq!(
+            after.map(|k| k.wrapped_key.to_string()),
+            before.map(|k| k.wrapped_key.to_string())
+        );
     }
 
     /// Asserts that the provided wrapped local user data key can be decrypted, and is the v1 test
@@ -380,20 +399,54 @@ mod tests {
         let v1_user_key = load_v1_user_key(&mut ctx);
         let v2_user_key = load_v2_user_key(&mut ctx);
 
-        match wrapped_key.0 {
-            EncString::Aes256Cbc_HmacSha256_B64 { .. } => {
-                let local_user_data_key = ctx
-                    .unwrap_symmetric_key(v1_user_key, &wrapped_key.0)
-                    .expect("unwrapping with V1 user key should succeed");
-                ctx.assert_symmetric_keys_equal(local_user_data_key, v1_user_key)
-            }
-            EncString::Cose_Encrypt0_B64 { .. } => {
-                let local_user_data_key = ctx
-                    .unwrap_symmetric_key(v2_user_key, &wrapped_key.0)
-                    .expect("unwrapping with V2 user key should succeed");
-                ctx.assert_symmetric_keys_equal(local_user_data_key, v1_user_key)
+        let wrapping_key = match &wrapped_key.0 {
+            LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Aes256Cbc_HmacSha256_B64 {
+                ..
+            }) => v1_user_key,
+            LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Cose_Encrypt0_B64 { .. }) => {
+                v2_user_key
             }
             _ => panic!("unexpected encoding variant"),
-        }
+        };
+        let local_user_data_key = wrapped_key
+            .0
+            .unseal(
+                wrapping_key,
+                SymmetricKeyEnvelopeNamespace::LocalUserDataKey,
+                &mut ctx,
+            )
+            .expect("unsealing with the wrapping user key should succeed");
+        ctx.assert_symmetric_keys_equal(local_user_data_key, v1_user_key)
+    }
+
+    #[test]
+    fn test_is_sealed_by() {
+        let key_store = KeyStore::<KeySlotIds>::default();
+        let mut ctx = key_store.context_mut();
+        let v1_user_key = load_v1_user_key(&mut ctx);
+        let v2_user_key = load_v2_user_key(&mut ctx);
+        let v1_key_id = ctx.get_symmetric_key_id(v1_user_key);
+        let v1_key_id = v1_key_id.as_ref();
+        let namespace = SymmetricKeyEnvelopeNamespace::LocalUserDataKey;
+
+        let legacy_v1 =
+            LegacyCompatSymmetricKeyEnvelope::seal_legacy(v1_user_key, v1_user_key, namespace, &ctx)
+                .unwrap();
+        let legacy_v2 =
+            LegacyCompatSymmetricKeyEnvelope::seal_legacy(v1_user_key, v2_user_key, namespace, &ctx)
+                .unwrap();
+        let envelope_v1 =
+            LegacyCompatSymmetricKeyEnvelope::seal(v1_user_key, v1_user_key, namespace, &ctx)
+                .unwrap();
+        let envelope_v2 =
+            LegacyCompatSymmetricKeyEnvelope::seal(v1_user_key, v2_user_key, namespace, &ctx)
+                .unwrap();
+        let unparseable = LegacyCompatSymmetricKeyEnvelope::from("not a wrapped key");
+
+        assert!(is_sealed_by(&legacy_v1, v1_key_id));
+        assert!(!is_sealed_by(&legacy_v2, v1_key_id));
+        assert!(is_sealed_by(&envelope_v1, v1_key_id));
+        assert!(!is_sealed_by(&envelope_v2, v1_key_id));
+        assert!(!is_sealed_by(&unparseable, v1_key_id));
     }
 }

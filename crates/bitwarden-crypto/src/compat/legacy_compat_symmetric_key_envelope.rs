@@ -8,12 +8,18 @@
 //! In order to migrate, add support via `seal_legacy`, then three full releases later, switch to
 //! `seal`. This is a breaking change: older clients cannot read the envelope.
 //!
+//! Parsing never fails. Input that matches no known format becomes
+//! [`LegacyCompatSymmetricKeyEnvelope::Unparseable`]: it keeps the raw string, re-serializes
+//! unchanged, and fails on [`unseal`](LegacyCompatSymmetricKeyEnvelope::unseal). This way, one bad
+//! wrapped key fails one item, not the whole object or list that contains it.
+//!
 //! ```text
-//!   stored field ──deserialize──► EncString ──────────────┐
-//!                               └► SymmetricKeyEnvelope ──┴─unseal─► key ─seal─► SymmetricKeyEnvelope
+//!   stored field ──parse──► EncString ──────────────┐
+//!                         ├► SymmetricKeyEnvelope ──┴─unseal─► key ─seal─► SymmetricKeyEnvelope
+//!                         └► Unparseable ─────────────unseal─► error
 //! ```
 
-use std::str::FromStr;
+use std::{convert::Infallible, str::FromStr};
 
 use bitwarden_encoding::{B64, FromStrVisitor};
 use serde::{Deserialize, Serialize};
@@ -35,12 +41,27 @@ const ENC_STRING_TYPE_SEPARATOR: char = '.';
 ///
 /// See the [migration example](https://github.com/bitwarden/sdk-internal/blob/main/crates/bitwarden-crypto/examples/migrate_wrapped_symmetric_key_from_encstring.rs).
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum LegacyCompatSymmetricKeyEnvelope {
     /// Legacy format. Has no namespace, so the namespace is not validated on unseal.
+    ///
+    /// Parsing never puts [`EncString::Unparseable`] in this variant; malformed input becomes
+    /// [`Unparseable`](Self::Unparseable).
     EncString(EncString),
     /// Current format.
     SymmetricKeyEnvelope(SymmetricKeyEnvelope),
+    /// Input that matches no known format. Keeps the raw string so that it round-trips unchanged.
+    /// Fails on [`unseal`](Self::unseal).
+    Unparseable {
+        /// The input, unchanged.
+        raw: String,
+    },
+}
+
+/// The error for operations on [`LegacyCompatSymmetricKeyEnvelope::Unparseable`]. It does not
+/// contain the raw value.
+fn unparseable_error() -> SymmetricKeyEnvelopeError {
+    SymmetricKeyEnvelopeError::Parsing("Unparseable wrapped symmetric key".to_string())
 }
 
 impl LegacyCompatSymmetricKeyEnvelope {
@@ -87,6 +108,7 @@ impl LegacyCompatSymmetricKeyEnvelope {
             Self::EncString(enc_string) => ctx
                 .unwrap_symmetric_key(wrapping_key, enc_string)
                 .map_err(map_legacy_error),
+            Self::Unparseable { .. } => Err(unparseable_error()),
         }
     }
 
@@ -95,6 +117,7 @@ impl LegacyCompatSymmetricKeyEnvelope {
         match self {
             Self::SymmetricKeyEnvelope(envelope) => envelope.contained_key_id(),
             Self::EncString(_) => Ok(None),
+            Self::Unparseable { .. } => Err(unparseable_error()),
         }
     }
 
@@ -105,6 +128,22 @@ impl LegacyCompatSymmetricKeyEnvelope {
         match self {
             Self::SymmetricKeyEnvelope(envelope) => envelope.encrypted_by_key_id().map(Some),
             Self::EncString(enc_string) => Ok(enc_string.key_id()),
+            Self::Unparseable { .. } => Err(unparseable_error()),
+        }
+    }
+
+    /// Parses a wrapped key and rejects input that matches no known format.
+    ///
+    /// Use this only where the SDK must reject bad input early, for example a request that the SDK
+    /// itself made. For data from a client, the server, or state, use [`From<String>`] or
+    /// [`FromStr`]: they do not fail, and a bad value fails on [`unseal`](Self::unseal).
+    pub fn parse_strict(s: &str) -> Result<Self, SymmetricKeyEnvelopeError> {
+        if s.contains(ENC_STRING_TYPE_SEPARATOR) {
+            EncString::parse_strict(s)
+                .map(Self::EncString)
+                .map_err(|_| SymmetricKeyEnvelopeError::Parsing("Invalid EncString".to_string()))
+        } else {
+            SymmetricKeyEnvelope::from_str(s).map(Self::SymmetricKeyEnvelope)
         }
     }
 }
@@ -113,6 +152,9 @@ impl LegacyCompatSymmetricKeyEnvelope {
 fn map_legacy_error(error: CryptoError) -> SymmetricKeyEnvelopeError {
     match error {
         CryptoError::MissingKeyId(_) => SymmetricKeyEnvelopeError::KeyMissing,
+        // Not reachable through parsing, which never puts `EncString::Unparseable` in the
+        // `EncString` variant. Guards a variant made by hand.
+        CryptoError::UnparseableEncString => unparseable_error(),
         CryptoError::ReadOnlyKeyStore => SymmetricKeyEnvelopeError::KeyStore,
         CryptoError::InvalidKey
         | CryptoError::WrongKeyType
@@ -121,17 +163,49 @@ fn map_legacy_error(error: CryptoError) -> SymmetricKeyEnvelopeError {
     }
 }
 
+/// Infallible: input that matches no known format becomes [`Self::Unparseable`].
+impl From<String> for LegacyCompatSymmetricKeyEnvelope {
+    fn from(s: String) -> Self {
+        Self::parse_strict(&s).unwrap_or(Self::Unparseable { raw: s })
+    }
+}
+
+/// Infallible: input that matches no known format becomes [`Self::Unparseable`].
+impl From<&str> for LegacyCompatSymmetricKeyEnvelope {
+    fn from(s: &str) -> Self {
+        Self::parse_strict(s).unwrap_or_else(|_| Self::Unparseable { raw: s.to_owned() })
+    }
+}
+
+/// Infallible: input that matches no known format becomes [`Self::Unparseable`]. Use
+/// [`parse_strict`](LegacyCompatSymmetricKeyEnvelope::parse_strict) to reject it.
 impl FromStr for LegacyCompatSymmetricKeyEnvelope {
-    type Err = SymmetricKeyEnvelopeError;
+    type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if !s.contains(ENC_STRING_TYPE_SEPARATOR) {
-            return SymmetricKeyEnvelope::from_str(s).map(Self::SymmetricKeyEnvelope);
-        }
+        Ok(Self::from(s))
+    }
+}
 
-        // Lax parsing: malformed EncStrings become `EncString::Unparseable`, preserving the raw
-        // value on re-serialization. They fail on unseal instead.
-        Ok(Self::EncString(EncString::from(s)))
+impl std::fmt::Debug for LegacyCompatSymmetricKeyEnvelope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EncString(enc_string) => f.debug_tuple("EncString").field(enc_string).finish(),
+            Self::SymmetricKeyEnvelope(envelope) => f
+                .debug_tuple("SymmetricKeyEnvelope")
+                .field(envelope)
+                .finish(),
+            Self::Unparseable { raw } => {
+                let mut debug_struct = f.debug_struct("LegacyCompatSymmetricKeyEnvelope::Unparseable");
+                #[cfg(feature = "dangerous-crypto-debug")]
+                debug_struct.field("raw", raw);
+                #[cfg(not(feature = "dangerous-crypto-debug"))]
+                {
+                    _ = raw;
+                }
+                debug_struct.finish()
+            }
+        }
     }
 }
 
@@ -146,6 +220,7 @@ impl ToString for LegacyCompatSymmetricKeyEnvelope {
                 let serialized: Vec<u8> = envelope.into();
                 B64::from(serialized).to_string()
             }
+            Self::Unparseable { raw } => raw.clone(),
         }
     }
 }
@@ -167,6 +242,7 @@ impl Serialize for LegacyCompatSymmetricKeyEnvelope {
         match self {
             Self::EncString(enc_string) => enc_string.serialize(serializer),
             Self::SymmetricKeyEnvelope(envelope) => envelope.serialize(serializer),
+            Self::Unparseable { raw } => serializer.serialize_str(raw),
         }
     }
 }
@@ -177,7 +253,13 @@ const TS_CUSTOM_TYPES: &'static str = r#"
 export type LegacyCompatSymmetricKeyEnvelope = Tagged<string, "LegacyCompatSymmetricKeyEnvelope">;
 "#;
 
-bitwarden_ffi::impl_wire_string!(LegacyCompatSymmetricKeyEnvelope);
+// Parse through `From<String>`: it cannot fail and moves the string into `Unparseable` without a
+// copy.
+bitwarden_ffi::impl_wire_string!(
+    LegacyCompatSymmetricKeyEnvelope,
+    parse = |wire: String| Ok::<_, Infallible>(LegacyCompatSymmetricKeyEnvelope::from(wire)),
+    format = |value: LegacyCompatSymmetricKeyEnvelope| value.to_string(),
+);
 
 #[cfg(test)]
 mod tests {
@@ -210,6 +292,13 @@ mod tests {
 
     const TEST_VECTOR_ENVELOPE_XAES256_GCM_WRAPPING_KEY: &str = "pQEEAlDPARaWmpuJo+0BSEH+0Z8mAzoAARF5BIQDBAUGIFggQ95pSAOYnJtK9FggeIO8QBDtb/vr9LIM4wb+/W3pI8MB";
     const TEST_VECTOR_ENVELOPE_XAES256_GCM_JSON: &str = r#"{"wrappedKey":"g1hgpgE6AAEReQN4ImFwcGxpY2F0aW9uL3guYml0d2FyZGVuLmxlZ2FjeS1rZXkEUM8BFpaam4mj7QFIQf7RnyY6AAEVXFBOFUXyYMu3MZtMG0+1s6weOgABOIEDOgABOIAioQVYGC3aRnWqCU2AKkSnIhnvuw0BL4U239v5iVhQ6RpmuYoqvK660Q17JeCRvywXvfM0fQ6OccdJBBQr/RxE5D4N4rwp2T1tPWLRP0K40wfL/pNb4nKdPVY4GBe4dSlT5RN+UKabC7oe8YbpUVU="}"#;
+
+    const TEST_VECTORS_JSON: [&str; 4] = [
+        TEST_VECTOR_ENCSTRING_AES256_CBC_HMAC_JSON,
+        TEST_VECTOR_ENCSTRING_XAES256_GCM_JSON,
+        TEST_VECTOR_ENVELOPE_AES256_CBC_HMAC_AEAD_JSON,
+        TEST_VECTOR_ENVELOPE_XAES256_GCM_JSON,
+    ];
 
     fn to_b64(ctx: &KeyStoreContext<TestIds>, key: <TestIds as KeySlotIds>::Symmetric) -> String {
         B64::from(ctx.get_symmetric_key(key).unwrap().to_encoded().to_vec()).to_string()
@@ -439,7 +528,7 @@ mod tests {
             let is_enc_string = matches!(wrapped, LegacyCompatSymmetricKeyEnvelope::EncString(_));
 
             let string = wrapped.to_string();
-            let parsed = LegacyCompatSymmetricKeyEnvelope::from_str(&string).unwrap();
+            let parsed = LegacyCompatSymmetricKeyEnvelope::from(string);
 
             assert_eq!(
                 matches!(parsed, LegacyCompatSymmetricKeyEnvelope::EncString(_)),
@@ -470,21 +559,99 @@ mod tests {
         assert_eq!(wrapped.contained_key_id().unwrap(), None);
     }
 
+    const UNPARSEABLE_INPUTS: [&str; 5] = ["", "not base64!", "AAAA", "9.garbage", "2.bad"];
+
     #[test]
     fn test_unparseable_input_errors() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
         let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
 
-        // Malformed EncStrings parse laxly, round-trip unchanged, and fail on unseal.
-        let unparseable = LegacyCompatSymmetricKeyEnvelope::from_str("9.garbage").unwrap();
-        assert_eq!(unparseable.to_string(), "9.garbage");
-        assert!(
-            unparseable
-                .unseal(wrapping_key, NAMESPACE, &mut ctx)
-                .is_err()
-        );
+        for input in UNPARSEABLE_INPUTS {
+            let Ok(parsed) = LegacyCompatSymmetricKeyEnvelope::from_str(input);
+            assert!(
+                matches!(&parsed, LegacyCompatSymmetricKeyEnvelope::Unparseable { raw } if raw == input),
+                "{input:?}"
+            );
+            assert_eq!(parsed.to_string(), input);
+            assert!(matches!(
+                parsed.unseal(wrapping_key, NAMESPACE, &mut ctx),
+                Err(SymmetricKeyEnvelopeError::Parsing(_))
+            ));
+            assert!(parsed.contained_key_id().is_err());
+            assert!(parsed.encrypted_by_key_id().is_err());
 
-        assert!(LegacyCompatSymmetricKeyEnvelope::from_str("not base64!").is_err());
+            assert!(matches!(
+                LegacyCompatSymmetricKeyEnvelope::from(input.to_string()),
+                LegacyCompatSymmetricKeyEnvelope::Unparseable { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn test_parse_strict() {
+        for input in UNPARSEABLE_INPUTS {
+            assert!(
+                matches!(
+                    LegacyCompatSymmetricKeyEnvelope::parse_strict(input),
+                    Err(SymmetricKeyEnvelopeError::Parsing(_))
+                ),
+                "{input:?}"
+            );
+        }
+
+        for json in TEST_VECTORS_JSON {
+            let container: WrappedKeyContainer = serde_json::from_str(json).unwrap();
+            let string = container.wrapped_key.to_string();
+            assert!(LegacyCompatSymmetricKeyEnvelope::parse_strict(&string).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_parse_never_yields_unparseable_enc_string() {
+        for input in UNPARSEABLE_INPUTS.into_iter().chain(["2.a|b|c", "7.AAAA"]) {
+            assert!(!matches!(
+                LegacyCompatSymmetricKeyEnvelope::from(input),
+                LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Unparseable { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn test_serde_round_trips_unparseable() {
+        for input in UNPARSEABLE_INPUTS {
+            let json = serde_json::to_string(&serde_json::json!({ "wrappedKey": input })).unwrap();
+            let container: WrappedKeyContainer = serde_json::from_str(&json).unwrap();
+            assert!(matches!(
+                container.wrapped_key,
+                LegacyCompatSymmetricKeyEnvelope::Unparseable { .. }
+            ));
+            assert_eq!(serde_json::to_string(&container).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn test_unparseable_from_enc_string_variant_errors() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+        let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+
+        // Made by hand; parsing never produces it.
+        let wrapped = LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Unparseable {
+            raw: "9.garbage".to_string(),
+        });
+        assert!(matches!(
+            wrapped.unseal(wrapping_key, NAMESPACE, &mut ctx),
+            Err(SymmetricKeyEnvelopeError::Parsing(_))
+        ));
+    }
+
+    #[test]
+    #[cfg(not(feature = "dangerous-crypto-debug"))]
+    fn test_debug_redacts_unparseable_raw() {
+        let raw = "secret-looking-raw-value";
+        let debug = format!("{:?}", LegacyCompatSymmetricKeyEnvelope::from(raw));
+        assert!(debug.contains("Unparseable"));
+        assert!(!debug.contains(raw));
     }
 }

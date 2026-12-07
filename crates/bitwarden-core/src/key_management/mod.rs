@@ -10,7 +10,9 @@
 //!   [CompositeEncryptable](bitwarden_crypto::CompositeEncryptable), and
 //!   [Decryptable](bitwarden_crypto::Decryptable).
 
-use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey, key_slot_ids};
+use bitwarden_crypto::{
+    KeyStore, SymmetricCryptoKey, compat::LegacyCompatSymmetricKeyEnvelope, key_slot_ids,
+};
 
 #[cfg(feature = "internal")]
 pub mod account_cryptographic_state;
@@ -89,7 +91,7 @@ use crate::{OrganizationId, UserId};
 #[bitwarden_ffi::wasm_record]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct LocalUserDataKeyState {
-    wrapped_key: EncString,
+    wrapped_key: LegacyCompatSymmetricKeyEnvelope,
 }
 
 bitwarden_state::register_repository_item!(UserId => LocalUserDataKeyState, "LocalUserDataKey");

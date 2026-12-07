@@ -11,15 +11,16 @@
 //!                                                |     |               DataEnvelope --------+
 //!                                                |     |                    +-> InviteSecret
 //!                                                |     |                    +-> OrgPubKeyPrint
-//! OrganizationKey -> EncString ------------------+     +-> SymmetricKeyEnvelope -> OrganizationKey
+//! OrganizationKey -> LegacyCompat* -------------+     +-> SymmetricKeyEnvelope -> OrganizationKey
 //! ```
 //!
 //! - `InviteSecret -> SecretProtectedKeyEnvelope -> InviteKey` (`invite_secret_sealed_invite_key`):
 //!   the invite key sealed with the high-entropy invite secret, so an invitee holding only the
 //!   secret from the link recovers the invite key.
-//! - `OrganizationKey -> EncString -> InviteKey` (`organization_key_sealed_invite_key`): the invite
-//!   key sealed with the organization key, so anyone holding the organization key recovers the
-//!   invite key (and thus the invite data).
+//! - `OrganizationKey -> LegacyCompatSymmetricKeyEnvelope -> InviteKey`
+//!   (`organization_key_sealed_invite_key`): the invite key sealed with the organization key, so
+//!   anyone holding the organization key recovers the invite key (and thus the invite data). It is
+//!   a legacy `EncString` or a `SymmetricKeyEnvelope`; new invites still write the `EncString`.
 //! - `InviteKey -> SymmetricKeyEnvelope -> InviteDataCEK -> DataEnvelope -> InviteSecret +
 //!   OrgPubKeyPrint` (`invite_key_sealed_invite_data_cek` + `sealed_invite_data`): the
 //!   `InviteDataV1` is sealed under its own content-encryption key (CEK), and that CEK is sealed
@@ -33,7 +34,7 @@ use std::str::FromStr;
 
 use bitwarden_crypto::{
     CoseKeyThumbprint, CoseKeyThumbprintExt, EncString, KeySlotIds, KeyStoreContext,
-    generate_versioned_sealable,
+    compat::LegacyCompatSymmetricKeyEnvelope, generate_versioned_sealable,
     safe::{
         DataEnvelope, DataEnvelopeNamespace, HighEntropySecret, HighEntropySecretSource,
         KeyEncryptionKey, SealableData, SealableVersionedData, SecretProtectedKeyEnvelope,
@@ -206,7 +207,7 @@ pub struct Invite {
     invite_key_sealed_organization_key: Option<SymmetricKeyEnvelope>,
     /// The invite key sealed with the organization key, letting anyone holding the organization
     /// key recover the invite key (and thus the invite data).
-    organization_key_sealed_invite_key: EncString,
+    organization_key_sealed_invite_key: LegacyCompatSymmetricKeyEnvelope,
 }
 
 /// Wire format for [`Invite`]. This is what's serialized by serde.
@@ -220,7 +221,7 @@ struct SerializedInvite {
     invite_key_sealed_invite_data_cek: SymmetricKeyEnvelope,
     invite_secret_sealed_invite_key: SecretProtectedKeyEnvelope,
     invite_key_sealed_organization_key: Option<SymmetricKeyEnvelope>,
-    organization_key_sealed_invite_key: EncString,
+    organization_key_sealed_invite_key: LegacyCompatSymmetricKeyEnvelope,
 }
 
 impl From<&Invite> for SerializedInvite {
@@ -309,7 +310,12 @@ impl Invite {
         organization_key: Ids::Symmetric,
         ctx: &mut KeyStoreContext<Ids>,
     ) -> Result<Ids::Symmetric, InviteKeyBundleError> {
-        ctx.unwrap_symmetric_key(organization_key, &self.organization_key_sealed_invite_key)
+        self.organization_key_sealed_invite_key
+            .unseal(
+                organization_key,
+                SymmetricKeyEnvelopeNamespace::OrganizationInvite,
+                ctx,
+            )
             .map_err(|_| InviteKeyBundleError::KeyUnsealingFailed)
     }
 
@@ -491,9 +497,13 @@ impl Invite {
         );
 
         // Seal the invite key with the organization key (organization key -> invite key direction).
-        let organization_key_sealed_invite_key = ctx
-            .wrap_symmetric_key(organization_key, invite_key)
-            .map_err(|_| InviteKeyBundleError::KeySealingFailed)?;
+        let organization_key_sealed_invite_key = LegacyCompatSymmetricKeyEnvelope::seal_legacy(
+            invite_key,
+            organization_key,
+            SymmetricKeyEnvelopeNamespace::OrganizationInvite,
+            ctx,
+        )
+        .map_err(|_| InviteKeyBundleError::KeySealingFailed)?;
 
         Ok((
             invite_secret,
