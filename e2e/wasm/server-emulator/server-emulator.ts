@@ -22,6 +22,7 @@ import { asAccountId, asEncString, fromUuid } from "../tests/type-assertion-help
 import {
   toSeedAccount,
   toSeedOrganization,
+  type AccountRecoveryVector,
   type OrganizationVector,
   type EmergencyAccessVector,
   type PrivateKey,
@@ -367,6 +368,25 @@ export class ServerEmulator {
     return organization;
   }
 
+  /**
+   * The membership of the user with this email in the organization. Throws if the user is not a
+   * member.
+   */
+  getOrganizationMember(
+    organizationId: OrganizationId | string,
+    email: string,
+  ): OrganizationMember {
+    const userId = this.getUser(email).userId;
+    const member = this.getOrganization(organizationId).members.find(
+      (candidate) => candidate.userId === userId,
+    );
+    if (member === undefined) {
+      throw new Error(`${email} is not a member of organization ${organizationId}`);
+    }
+
+    return member;
+  }
+
   /** Changes a seeded organization's plan, as an upgrade or a downgrade would on the real server. */
   setOrganizationPlan(
     organizationId: OrganizationId | string,
@@ -404,6 +424,20 @@ export class ServerEmulator {
     });
 
     return { id: vector.id, grantor, grantee };
+  }
+
+  /**
+   * Enrolls an organization member in account recovery with the recorded key of a committed account
+   * recovery vector. Seed the organization vector first; this throws if the user is not a member.
+   */
+  seedAccountRecoveryTestVector(vector: AccountRecoveryVector): void {
+    const organization = testVectors.organizations.get(vector.organizationVectorName);
+    const member = testVectors.users.get(vector.memberVectorName);
+
+    this.getOrganizationMember(
+      organization.organizationId,
+      member.account.email,
+    ).accountRecoveryKey = vector.accountRecoveryKey;
   }
 
   /** The newest invite sent to `email`. Throws if there is none. */
