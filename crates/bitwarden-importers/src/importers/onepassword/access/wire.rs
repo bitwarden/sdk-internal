@@ -541,9 +541,10 @@ mod zeroize_tests {
 
     #[test]
     fn details_are_emptied() {
-        let mut details: VaultItemDetails =
-            serde_json::from_str(r#"{"notesPlain":"note","password":"pw","fields":[{"value":"v"}]}"#)
-                .expect("item details");
+        let mut details: VaultItemDetails = serde_json::from_str(
+            r#"{"notesPlain":"note","password":"pw","fields":[{"value":"v"}]}"#,
+        )
+        .expect("item details");
 
         details.zeroize();
 

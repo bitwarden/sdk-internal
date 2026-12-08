@@ -25,9 +25,9 @@ each one into a Bitwarden folder. 1P doesn't have folders, only tags.
   derivation for both algorithms instead
 - The credentials, the keys, the plaintext buffers of the key unwrap and the item payloads, and the
   downloaded account (vaults and items) are zeroed when dropped. Not zeroed: the session-decrypted
-  response bodies (`rest.rs`), vault attributes (the vault name), the converted ciphers the import hands on
-  (`ImportingCipher`, in `bitwarden-exporters`), the titles of skipped items, the numbers inside a
-  field's JSON value, and the scratch buffer serde uses to decode an escaped string
+  response bodies (`rest.rs`), vault attributes (the vault name), the converted ciphers the import
+  hands on (`ImportingCipher`, in `bitwarden-exporters`), the titles of skipped items, the numbers
+  inside a field's JSON value, and the scratch buffer serde uses to decode an escaped string
 - The replay tests run on an account captured into `fixtures/account`, re-keyed to the fake
   credentials in `replay.rs`. After a recapture, run `node scripts/reencrypt.mjs <keysets|account>`
   from `fixtures` on each response, passing the real account's credentials as `--old-*`
