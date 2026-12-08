@@ -4,6 +4,7 @@ use bitwarden_core::Client;
 use bitwarden_vault::{
     CipherError, CipherView, EncryptError, Fido2CredentialFullView, VaultClientExt,
 };
+use coset::iana;
 use itertools::Itertools;
 use passkey::{
     authenticator::{
@@ -12,6 +13,7 @@ use passkey::{
     types::{
         Passkey,
         ctap2::{self, Ctap2Error, StatusCode, VendorError},
+        webauthn,
     },
 };
 use thiserror::Error;
@@ -23,7 +25,8 @@ use super::{
 };
 use crate::{
     Fido2CallbackError, Fido2Error, FillCredentialError, InvalidGuidError,
-    crypto::BitwardenFidoCrypto, string_to_guid_bytes, try_from_credential_full,
+    crypto::{BitwardenFidoCrypto, key_curve_for_algorithm},
+    string_to_guid_bytes, try_from_credential_full,
 };
 
 #[derive(Debug, Error)]
@@ -100,6 +103,14 @@ pub struct Fido2Authenticator<'a> {
 
     pub(crate) selected_cipher: Mutex<Option<CipherView>>,
     pub(crate) requested_uv: Mutex<Option<UV>>,
+    /// The `keyCurve` of the credential being created, reported in the new credential passed to
+    /// the user interface when picking the item to save it to.
+    ///
+    /// TODO: Replace this, and the `keyCurve` it feeds, with something more generic such as a "key
+    /// algorithm": the signing algorithm and curve for elliptic-curve keys, or the ML-DSA variant
+    /// once ML-DSA passkeys are added. A curve alone cannot describe those. The field is kept as
+    /// is for now.
+    pub(crate) new_credential_key_curve: Mutex<Option<&'static str>>,
 }
 
 impl<'a> Fido2Authenticator<'a> {
@@ -115,6 +126,7 @@ impl<'a> Fido2Authenticator<'a> {
             credential_store,
             selected_cipher: Mutex::new(None),
             requested_uv: Mutex::new(None),
+            new_credential_key_curve: Mutex::new(None),
         }
     }
 
@@ -129,7 +141,14 @@ impl<'a> Fido2Authenticator<'a> {
             .expect("Mutex is not poisoned")
             .replace(request.options.uv);
 
-        let mut authenticator = self.get_authenticator(true);
+        let pub_key_cred_params: Vec<_> = request
+            .pub_key_cred_params
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<_, _>>()?;
+
+        let mut authenticator = self.get_authenticator(true).await;
+        self.set_new_credential_key_curve(&authenticator, &pub_key_cred_params);
 
         let response = authenticator
             .make_credential(ctap2::make_credential::Request {
@@ -143,11 +162,7 @@ impl<'a> Fido2Authenticator<'a> {
                     display_name: request.user.display_name,
                     name: request.user.name,
                 },
-                pub_key_cred_params: request
-                    .pub_key_cred_params
-                    .into_iter()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?,
+                pub_key_cred_params,
                 exclude_list: request
                     .exclude_list
                     .map(|x| x.into_iter().map(TryInto::try_into).collect())
@@ -201,7 +216,7 @@ impl<'a> Fido2Authenticator<'a> {
             .expect("Mutex is not poisoned")
             .replace(request.options.uv);
 
-        let mut authenticator = self.get_authenticator(false);
+        let mut authenticator = self.get_authenticator(false).await;
 
         let response = authenticator
             .get_assertion(ctap2::get_assertion::Request {
@@ -298,12 +313,12 @@ impl<'a> Fido2Authenticator<'a> {
             .collect()
     }
 
-    pub(super) fn get_authenticator(
+    pub(super) async fn get_authenticator(
         &self,
         create_credential: bool,
     ) -> Authenticator<CredentialStoreImpl<'_>, UserValidationMethodImpl<'_>, BitwardenFidoCrypto>
     {
-        Authenticator::new(
+        let mut authenticator = Authenticator::new(
             AAGUID,
             CredentialStoreImpl {
                 authenticator: self,
@@ -313,7 +328,40 @@ impl<'a> Fido2Authenticator<'a> {
                 authenticator: self,
             },
             BitwardenFidoCrypto,
-        )
+        );
+
+        // Creating ES384 passkeys is behind a feature flag. Signing with existing P-384 passkeys
+        // is not.
+        if create_credential && !self.client.flags().get().await.p384_passkeys {
+            authenticator
+                .set_algorithms(&[iana::Algorithm::ES256])
+                .expect("the crypto backend supports ES256");
+        }
+
+        authenticator
+    }
+
+    /// Records the curve of the key the authenticator will create for `params`, so the new
+    /// credential shown to the user carries it.
+    pub(super) fn set_new_credential_key_curve(
+        &self,
+        authenticator: &Authenticator<
+            CredentialStoreImpl<'_>,
+            UserValidationMethodImpl<'_>,
+            BitwardenFidoCrypto,
+        >,
+        params: &[webauthn::PublicKeyCredentialParameters],
+    ) {
+        // Follows the relying party's order of preference, except that passkey-rs internals
+        // deprioritize P-256.
+        let key_curve = authenticator
+            .choose_algorithm(params)
+            .ok()
+            .and_then(key_curve_for_algorithm);
+        *self
+            .new_credential_key_curve
+            .lock()
+            .expect("Mutex is not poisoned") = key_curve;
     }
 
     fn convert_requested_uv(&self, uv: UV) -> bool {
@@ -618,7 +666,13 @@ impl passkey::authenticator::UserValidationMethod for UserValidationMethodImpl<'
 
         let result = match hint {
             UiHint::RequestNewCredential(user, rp) => {
-                let new_credential = try_from_credential_new_view(user, rp)
+                let key_curve = self
+                    .authenticator
+                    .new_credential_key_curve
+                    .lock()
+                    .expect("Mutex is not poisoned")
+                    .ok_or(Ctap2Error::UnsupportedAlgorithm)?;
+                let new_credential = try_from_credential_new_view(user, rp, key_curve)
                     .map_err(|_| Ctap2Error::InvalidCredential)?;
 
                 let (cipher_view, user_check) = self
