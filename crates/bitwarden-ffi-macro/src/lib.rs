@@ -47,27 +47,32 @@ mod wire;
 /// `note = "..."` for that deprecation. The JS name is unaffected: it lives on the shim, which
 /// calls the renamed method.
 ///
-/// # Stream return types
+/// # TypeScript types for streams
 ///
-/// wasm_bindgen types a `BwStream<T>` as `any`. To give JavaScript a real type, a method that
-/// returns a `BwStream<T>`, or a `Result` whose `Ok` is one, gets an `unchecked_return_type` worked
-/// out from the Rust type: `AsyncIterable<T>`, where a `Result<T, E>` item becomes
-/// `BwResult<T, E>`.
+/// wasm_bindgen types some return values as `any`, because it cannot describe their JavaScript
+/// type. `BwStream<T>` is one of them. For these, `#[wasm_export]` writes the TypeScript type for
+/// you, based on the Rust return type:
 ///
-/// The item type is translated like this:
+/// ```ignore
+/// pub fn list_iterable(&self) -> BwStream<Result<CipherListView, Box<Cipher>>>
+/// // TypeScript: list_iterable(): AsyncIterable<BwResult<CipherListView, Cipher>>
+/// ```
 ///
+/// The return type can also be wrapped in a `Result`, which JavaScript receives as a thrown error.
+///
+/// The types inside are translated like this:
+///
+/// - A type such as `CipherListView` keeps its name, without the path.
 /// - `Box<T>` becomes `T`.
-/// - `Vec<T>` becomes `T[]`, or a typed array for numbers.
+/// - `Vec<T>` becomes `T[]`, or a typed array such as `Uint8Array` for numbers.
 /// - `Option<T>` becomes `T | undefined`.
-/// - Primitives map as they do in wasm_bindgen.
-/// - Any other type becomes the last segment of its path, so `crate::vault::CipherListView` becomes
-///   `CipherListView`.
+/// - Primitives become what wasm_bindgen makes of them, such as `string` or `number`.
 ///
-/// The last rule gives the wrong name when the TypeScript name differs from the Rust one: a type
-/// renamed with `js_name` or `#[serde(rename)]`, or one used through a type alias. Write
-/// `unchecked_return_type` yourself in those cases. Tuples, `Self`, references other than `&str`,
-/// and generic types not listed above fail to compile until you write it. An
-/// `unchecked_return_type` you write always replaces the inferred one.
+/// Write `#[wasm_bindgen(unchecked_return_type = "...")]` on the method yourself when the
+/// TypeScript name of a type differs from its Rust name, for example when it is renamed with
+/// `js_name` or `#[serde(rename)]`, or used through a type alias. A type the macro cannot
+/// translate, such as a tuple, fails to compile until you write it. A type you write always
+/// replaces the generated one.
 ///
 /// # Example
 ///

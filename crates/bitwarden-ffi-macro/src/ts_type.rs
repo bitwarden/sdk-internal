@@ -1,35 +1,88 @@
+//! The TypeScript return type `#[wasm_export]` declares for types that wasm_bindgen types as `any`.
+//!
+//! Some types cross to JavaScript as a plain `JsValue`, because wasm_bindgen cannot describe their
+//! JavaScript type. A `BwStream<T>` is an example: JavaScript receives an `AsyncIterable`, but
+//! wasm_bindgen only knows that it is some JavaScript value. Without help, the generated TypeScript
+//! says `any`.
+//!
+//! For each such type, [`DECLARED_TYPES`] says how to write its TypeScript type. When an exported
+//! function returns one, `#[wasm_export]` builds the type from the Rust return type and declares it
+//! with `unchecked_return_type`. The Rust type is the only place the type is written, so the two
+//! cannot get out of sync.
+//!
+//! # Adding a type
+//!
+//! Add an entry to [`DECLARED_TYPES`] with the name of the Rust type and a function that writes its
+//! TypeScript type. The function gets the type arguments and turns each one into TypeScript with
+//! [`ts_type`]. For example, `BwStream<T>` becomes `AsyncIterable<T>`.
+//!
+//! The type is matched by name only, so the entry also covers `bitwarden_ffi::BwStream`. It also
+//! applies inside other types: `BwStream<BwStream<Cipher>>` becomes
+//! `AsyncIterable<AsyncIterable<Cipher>>`.
+//!
+//! A type the mapping cannot name, such as a tuple, fails to compile with a message that asks for
+//! an explicit `unchecked_return_type`. That is better than declaring a wrong type.
+
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::{GenericArgument, PathArguments, ReturnType, Signature, Type};
 
 use crate::attrs;
 
-/// Declares the TypeScript type of a function's `BwStream` return in the `#[wasm_bindgen]`
-/// arguments of its shim, unless they declare one.
+/// A generic type that wasm_bindgen types as `any`, and the TypeScript type to declare for it.
+struct DeclaredType {
+    /// The name of the Rust type, without its path.
+    name: &'static str,
+    /// Writes the TypeScript type from the Rust type and its type arguments. Uses the Rust type
+    /// for the error when the arguments do not fit.
+    declare: fn(ty: &Type, args: &[&Type]) -> syn::Result<String>,
+}
+
+/// The types `#[wasm_export]` declares a TypeScript return type for.
+const DECLARED_TYPES: &[DeclaredType] = &[DeclaredType {
+    name: "BwStream",
+    declare: declare_stream,
+}];
+
+/// `BwStream<T>` is an `AsyncIterable<T>`. A `Result` item is handed out as a `BwResult` object,
+/// as `BwStream::from_results` does, so it is not thrown.
+fn declare_stream(ty: &Type, args: &[&Type]) -> syn::Result<String> {
+    let [item] = args else {
+        return Err(unmappable(ty));
+    };
+    let item = match generic_args(item, "Result").as_deref() {
+        Some([ok, err]) => format!("BwResult<{}, {}>", ts_type(ok)?, ts_type(err)?),
+        _ => ts_type(item)?,
+    };
+    Ok(format!("AsyncIterable<{item}>"))
+}
+
+/// Declares the TypeScript type of a function's return in the `#[wasm_bindgen]` arguments of its
+/// shim, when the return is one of [`DECLARED_TYPES`] and the arguments do not declare one.
 pub(crate) fn declare_return_type(args: &mut attrs::Args, sig: &Signature) -> syn::Result<()> {
     let declared = args
         .iter()
         .any(|meta| meta.path().is_ident("unchecked_return_type"));
-    if !declared && let Some(ts) = stream_return_type(&sig.output)? {
+    if !declared && let Some(ts) = declared_return_type(&sig.output)? {
         args.push(syn::parse_quote!(unchecked_return_type = #ts));
     }
     Ok(())
 }
 
-/// The TypeScript type of a return type that is a `BwStream`, or `None` for any other return type.
+/// The TypeScript type of a return type that is one of [`DECLARED_TYPES`], or `None` for any other
+/// return type.
 ///
-/// wasm_bindgen types a `BwStream` as `any`, because the items it carries are generic. The type
-/// is built from the tokens instead, so it cannot drift from the Rust type. A top-level `Result`
-/// is unwrapped first: wasm_bindgen throws its `Err`, so only the `Ok` type reaches JavaScript.
-/// An `async` function needs no `Promise<..>` here, as wasm_bindgen wraps the type it is given.
+/// A top-level `Result` is unwrapped first: wasm_bindgen throws its `Err`, so only the `Ok` type
+/// reaches JavaScript. An `async` function needs no `Promise<..>` here, as wasm_bindgen wraps the
+/// type it is given.
 ///
-/// Fails on a `BwStream` that is nested anywhere else, or that carries a type with no confident
-/// mapping, so the caller declares the type rather than getting a wrong one.
-fn stream_return_type(output: &ReturnType) -> syn::Result<Option<String>> {
+/// Fails when a declared type appears anywhere other than the returned value, or carries a type
+/// with no confident mapping, so the caller declares the type rather than getting a wrong one.
+fn declared_return_type(output: &ReturnType) -> syn::Result<Option<String>> {
     let ReturnType::Type(_, ty) = output else {
         return Ok(None);
     };
-    if !mentions_stream(ty.to_token_stream()) {
+    if !mentions_declared_type(ty.to_token_stream()) {
         return Ok(None);
     }
 
@@ -37,22 +90,31 @@ fn stream_return_type(output: &ReturnType) -> syn::Result<Option<String>> {
         Some([ok, _]) => ok,
         _ => ty,
     };
-    match generic_args(returned, "BwStream").as_deref() {
-        Some([item]) => Ok(Some(format!("AsyncIterable<{}>", stream_item(item)?))),
-        _ => Err(unmappable(ty)),
+    match declared_type(returned) {
+        Some(declare) => declare.map(Some),
+        None => Err(unmappable(ty)),
     }
 }
 
-/// A stream item, where a `Result` is handed out as a `BwResult` object rather than thrown.
-fn stream_item(ty: &Type) -> syn::Result<String> {
-    match generic_args(ty, "Result").as_deref() {
-        Some([ok, err]) => Ok(format!("BwResult<{}, {}>", ts_type(ok)?, ts_type(err)?)),
-        _ => ts_type(ty),
+/// The TypeScript type of `ty` if it is one of [`DECLARED_TYPES`].
+fn declared_type(ty: &Type) -> Option<syn::Result<String>> {
+    let Type::Path(path) = ty else { return None };
+    let segment = path.path.segments.last()?;
+    if path.qself.is_some() {
+        return None;
     }
+    let declared = DECLARED_TYPES
+        .iter()
+        .find(|declared| segment.ident == declared.name)?;
+    let args = type_args(&segment.arguments).unwrap_or_default();
+    Some((declared.declare)(ty, &args))
 }
 
 /// The TypeScript type of a value converted with `ToWasm`, as wasm_bindgen types its wire form.
 fn ts_type(ty: &Type) -> syn::Result<String> {
+    if let Some(declared) = declared_type(ty) {
+        return declared;
+    }
     match ty {
         Type::Group(group) => ts_type(&group.elem),
         Type::Paren(paren) => ts_type(&paren.elem),
@@ -63,7 +125,6 @@ fn ts_type(ty: &Type) -> syn::Result<String> {
             match (name.as_str(), type_args(&segment.arguments).as_deref()) {
                 ("Box", Some([inner])) => ts_type(inner),
                 ("Option", Some([inner])) => Ok(format!("{} | undefined", ts_type(inner)?)),
-                ("BwStream", Some([item])) => Ok(format!("AsyncIterable<{}>", stream_item(item)?)),
                 ("Vec", Some([inner])) => match typed_array(inner) {
                     Some(array) => Ok(array.to_owned()),
                     None => {
@@ -144,11 +205,11 @@ fn is_ident(ty: &Type, name: &str) -> bool {
     matches!(ty, Type::Path(path) if path.qself.is_none() && path.path.is_ident(name))
 }
 
-/// Whether `BwStream` appears anywhere in the tokens.
-fn mentions_stream(tokens: TokenStream) -> bool {
+/// Whether any of [`DECLARED_TYPES`] appears anywhere in the tokens.
+fn mentions_declared_type(tokens: TokenStream) -> bool {
     tokens.into_iter().any(|token| match token {
-        TokenTree::Ident(ident) => ident == "BwStream",
-        TokenTree::Group(group) => mentions_stream(group.stream()),
+        TokenTree::Ident(ident) => DECLARED_TYPES.iter().any(|declared| ident == declared.name),
+        TokenTree::Group(group) => mentions_declared_type(group.stream()),
         _ => false,
     })
 }
@@ -172,7 +233,7 @@ mod tests {
 
     /// The inferred type of the return type written after `fn f()`.
     fn infer(output: TokenStream) -> syn::Result<Option<String>> {
-        stream_return_type(&syn::parse2(output).expect("a return type"))
+        declared_return_type(&syn::parse2(output).expect("a return type"))
     }
 
     fn infer_ok(output: TokenStream) -> String {
