@@ -4,15 +4,11 @@
 use std::ops::RangeInclusive;
 
 use bitwarden_crypto_primitives::{p256 as p256_primitives, p384 as p384_primitives};
-use coset::{
-    CoseKey, CoseKeyBuilder, Label, RegisteredLabel, RegisteredLabelWithPrivate,
-    cbor::Value,
-    iana::{self, EnumI64},
-};
+use coset::{CoseKey, RegisteredLabelWithPrivate, iana};
 use passkey::crypto::{
-    CoseKeyConversionError, CryptoBackend, Pkcs8, PublicKeyT, SecretKeyT,
+    CryptoBackend, Pkcs8, SecretKeyT,
     rng::RngBackend,
-    rust_crypto::{RustCryptoPublicKey, RustCryptoSecretKey, RustCryptoSha2},
+    rust_crypto::{RustCryptoSecretKey, RustCryptoSha2},
 };
 use rand::{Rng, RngExt};
 use thiserror::Error;
@@ -41,15 +37,16 @@ pub(crate) fn key_curve_for_cose_key(cose_key: &CoseKey) -> Option<&'static str>
 
 /// [CryptoBackend] for the Bitwarden authenticator.
 ///
-/// Keys are generated with [bitwarden_crypto_primitives]. Other randomness comes from
-/// [bitwarden_random], the SDK's single source of randomness. Only ECDSA keys on P-256 (ES256) and
-/// P-384 (ES384) are offered, because the vault stores passkeys as ECDSA keys.
+/// Keys are generated with [bitwarden_crypto_primitives] and handed to passkey-rs' RustCrypto
+/// implementation as PKCS#8. Other randomness comes from [bitwarden_random], the SDK's single
+/// source of randomness. Only ECDSA keys on P-256 (ES256) and P-384 (ES384) are offered, because
+/// the vault stores passkeys as ECDSA keys.
 pub(crate) struct BitwardenFidoCrypto;
 
 impl CryptoBackend for BitwardenFidoCrypto {
     type Rng = BitwardenFidoRng;
     type Sha256 = RustCryptoSha2;
-    type SecretKey = BitwardenFidoSecretKey;
+    type SecretKey = RustCryptoSecretKey;
 
     fn enumerate_algorithms(&self) -> Vec<iana::Algorithm> {
         SUPPORTED_ALGORITHMS.to_vec()
@@ -59,18 +56,14 @@ impl CryptoBackend for BitwardenFidoCrypto {
         &self,
         algorithm: iana::Algorithm,
     ) -> Result<Self::SecretKey, passkey::crypto::Error> {
-        match algorithm {
+        let pkcs8 = match algorithm {
             iana::Algorithm::ES256 | iana::Algorithm::ESP256 => {
-                let pkcs8 = p256_primitives::SecretKey::generate().to_pkcs8_der()?;
-                Ok(BitwardenFidoSecretKey::P256(
-                    RustCryptoSecretKey::from_pkcs8(&pkcs8)?,
-                ))
+                p256_primitives::SecretKey::generate().to_pkcs8_der()?
             }
-            iana::Algorithm::ES384 => Ok(BitwardenFidoSecretKey::P384(
-                p384_primitives::SigningKey::generate(),
-            )),
-            _ => Err(Box::new(UnsupportedAlgorithmError)),
-        }
+            iana::Algorithm::ES384 => p384_primitives::SigningKey::generate().to_pkcs8_der()?,
+            _ => return Err(Box::new(UnsupportedAlgorithmError)),
+        };
+        RustCryptoSecretKey::from_pkcs8(&pkcs8)
     }
 }
 
@@ -99,173 +92,6 @@ impl RngBackend for BitwardenFidoRng {
     }
 }
 
-/// A passkey's ECDSA private key.
-///
-/// P-256 keys use passkey-rs' RustCrypto implementation. passkey-rs has no P-384 support, so P-384
-/// keys are implemented here with [bitwarden_crypto_primitives].
-pub(crate) enum BitwardenFidoSecretKey {
-    P256(RustCryptoSecretKey),
-    P384(p384_primitives::SigningKey),
-}
-
-/// The public key of a [BitwardenFidoSecretKey].
-pub(crate) enum BitwardenFidoPublicKey {
-    P256(RustCryptoPublicKey),
-    P384(p384_primitives::VerifyingKey),
-}
-
-fn cose_algorithm(cose_key: &CoseKey) -> Result<iana::Algorithm, CoseKeyConversionError> {
-    match cose_key.alg {
-        Some(RegisteredLabelWithPrivate::Assigned(alg)) => Ok(alg),
-        _ => Err(CoseKeyConversionError::UnsupportedAlgorithm),
-    }
-}
-
-fn ec2_param(cose_key: &CoseKey, param: iana::Ec2KeyParameter) -> Option<&Value> {
-    cose_key
-        .params
-        .iter()
-        .find(|(label, _)| *label == Label::Int(param.to_i64()))
-        .map(|(_, value)| value)
-}
-
-/// Returns the `param` byte string of a P-384 EC2 key, checking it is a field element.
-fn p384_coordinate(
-    cose_key: &CoseKey,
-    param: iana::Ec2KeyParameter,
-) -> Result<&[u8], CoseKeyConversionError> {
-    match ec2_param(cose_key, param) {
-        Some(Value::Bytes(bytes)) if bytes.len() == p384_primitives::SCALAR_LEN => Ok(bytes),
-        _ => Err(CoseKeyConversionError::InvalidCredential),
-    }
-}
-
-/// Checks that `cose_key` is an EC2 key on P-384 and returns its public point.
-fn p384_public_key(
-    cose_key: &CoseKey,
-) -> Result<p384_primitives::VerifyingKey, CoseKeyConversionError> {
-    let crv = ec2_param(cose_key, iana::Ec2KeyParameter::Crv)
-        .and_then(Value::as_integer)
-        .and_then(|crv| i64::try_from(crv).ok());
-    if cose_key.kty != RegisteredLabel::Assigned(iana::KeyType::EC2)
-        || crv != Some(iana::EllipticCurve::P_384.to_i64())
-    {
-        return Err(CoseKeyConversionError::InvalidCredential);
-    }
-
-    let mut sec1 = Vec::with_capacity(p384_primitives::SEC1_UNCOMPRESSED_LEN);
-    sec1.push(0x04);
-    sec1.extend_from_slice(p384_coordinate(cose_key, iana::Ec2KeyParameter::X)?);
-    sec1.extend_from_slice(p384_coordinate(cose_key, iana::Ec2KeyParameter::Y)?);
-    p384_primitives::VerifyingKey::from_sec1_bytes(&sec1)
-        .map_err(|_| CoseKeyConversionError::InvalidCredential)
-}
-
-fn p384_cose_key_builder(public_key: &p384_primitives::VerifyingKey) -> CoseKeyBuilder {
-    let sec1 = public_key.to_sec1_uncompressed();
-    let (x, y) = sec1[1..].split_at(p384_primitives::SCALAR_LEN);
-    CoseKeyBuilder::new_ec2_pub_key(iana::EllipticCurve::P_384, x.to_vec(), y.to_vec())
-        .algorithm(iana::Algorithm::ES384)
-}
-
-impl SecretKeyT for BitwardenFidoSecretKey {
-    type PublicKey = BitwardenFidoPublicKey;
-
-    fn from_cose_key(cose_key: &CoseKey) -> Result<Self, CoseKeyConversionError> {
-        match cose_algorithm(cose_key)? {
-            iana::Algorithm::ES256 | iana::Algorithm::ESP256 => {
-                RustCryptoSecretKey::from_cose_key(cose_key).map(Self::P256)
-            }
-            iana::Algorithm::ES384 => {
-                let public_key = p384_public_key(cose_key)?;
-                let d: &[u8; p384_primitives::SCALAR_LEN] =
-                    p384_coordinate(cose_key, iana::Ec2KeyParameter::D)?
-                        .try_into()
-                        .map_err(|_| CoseKeyConversionError::InvalidCredential)?;
-                let secret_key = p384_primitives::SigningKey::from_bytes(d)
-                    .map_err(|_| CoseKeyConversionError::InvalidCredential)?;
-                if secret_key.verifying_key() != public_key {
-                    return Err(CoseKeyConversionError::InvalidCredential);
-                }
-                Ok(Self::P384(secret_key))
-            }
-            _ => Err(CoseKeyConversionError::UnsupportedAlgorithm),
-        }
-    }
-
-    fn sign(&mut self, target: &[u8]) -> Vec<u8> {
-        match self {
-            Self::P256(key) => key.sign(target),
-            Self::P384(key) => key.sign_der(target),
-        }
-    }
-
-    fn public_key(&self) -> Self::PublicKey {
-        match self {
-            Self::P256(key) => BitwardenFidoPublicKey::P256(key.public_key()),
-            Self::P384(key) => BitwardenFidoPublicKey::P384(key.verifying_key()),
-        }
-    }
-
-    fn to_cose_key(&self) -> CoseKey {
-        match self {
-            Self::P256(key) => key.to_cose_key(),
-            Self::P384(key) => p384_cose_key_builder(&key.verifying_key())
-                .param(
-                    iana::Ec2KeyParameter::D.to_i64(),
-                    Value::Bytes(key.to_bytes().to_vec()),
-                )
-                .build(),
-        }
-    }
-}
-
-impl Pkcs8 for BitwardenFidoSecretKey {
-    fn from_pkcs8(pkcs8: &[u8]) -> Result<Self, passkey::crypto::Error> {
-        if let Ok(key) = p384_primitives::SigningKey::from_pkcs8_der(pkcs8) {
-            return Ok(Self::P384(key));
-        }
-        // Only hand P-256 keys to passkey-rs, which would also accept other key types.
-        p256_primitives::SecretKey::from_pkcs8_der(pkcs8)?;
-        RustCryptoSecretKey::from_pkcs8(pkcs8).map(Self::P256)
-    }
-
-    fn to_pkcs8(&self) -> Result<Vec<u8>, passkey::crypto::Error> {
-        match self {
-            Self::P256(key) => key.to_pkcs8(),
-            Self::P384(key) => Ok(key.to_pkcs8_der()?.to_vec()),
-        }
-    }
-}
-
-impl PublicKeyT for BitwardenFidoPublicKey {
-    fn verify(&self, target: &[u8], signature: &[u8]) -> Result<(), passkey::crypto::Error> {
-        match self {
-            Self::P256(key) => key.verify(target, signature),
-            Self::P384(key) => Ok(key.verify_der(target, signature)?),
-        }
-    }
-
-    fn der_from_cose_key(cose_key: &CoseKey) -> Result<Vec<u8>, CoseKeyConversionError> {
-        match cose_algorithm(cose_key)? {
-            iana::Algorithm::ES256 | iana::Algorithm::ESP256 => {
-                RustCryptoPublicKey::der_from_cose_key(cose_key)
-            }
-            iana::Algorithm::ES384 => p384_public_key(cose_key)?
-                .to_spki_der()
-                .map_err(|_| CoseKeyConversionError::InvalidCredential),
-            _ => Err(CoseKeyConversionError::UnsupportedAlgorithm),
-        }
-    }
-
-    fn to_cose_key(&self) -> CoseKey {
-        match self {
-            Self::P256(key) => key.to_cose_key(),
-            Self::P384(key) => p384_cose_key_builder(key).build(),
-        }
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum CoseKeyToPkcs8Error {
     #[error("Failed to extract private key from cose_key")]
@@ -274,8 +100,17 @@ pub enum CoseKeyToPkcs8Error {
     FailedToConvertPrivateKeyToPkcs8,
 }
 
+/// Converts a passkey's COSE key to the PKCS#8 form stored in the vault.
+///
+/// passkey-rs accepts more key types than the vault stores, so keys other than P-256 and P-384 are
+/// rejected here.
 pub(crate) fn cose_key_to_pkcs8(cose_key: &CoseKey) -> Result<Vec<u8>, CoseKeyToPkcs8Error> {
-    let secret_key = BitwardenFidoSecretKey::from_cose_key(cose_key).map_err(|error| {
+    if key_curve_for_cose_key(cose_key).is_none() {
+        tracing::error!("Unsupported cose_key algorithm.");
+        return Err(CoseKeyToPkcs8Error::FailedToExtractPrivateKeyFromCoseKey);
+    }
+
+    let secret_key = RustCryptoSecretKey::from_cose_key(cose_key).map_err(|error| {
         tracing::error!(?error, "Failed to extract private key from cose_key.");
         CoseKeyToPkcs8Error::FailedToExtractPrivateKeyFromCoseKey
     })?;
@@ -290,18 +125,42 @@ pub(crate) fn cose_key_to_pkcs8(cose_key: &CoseKey) -> Result<Vec<u8>, CoseKeyTo
 #[error("Failed to extract private key from secret_key")]
 pub struct PrivateKeyFromSecretKeyError;
 
+/// Converts a passkey's stored PKCS#8 key to the COSE key passkey-rs uses.
+///
+/// passkey-rs accepts more key types than the vault stores, so keys other than P-256 and P-384 are
+/// rejected here.
 pub fn pkcs8_to_cose_key(secret_key: &[u8]) -> Result<CoseKey, PrivateKeyFromSecretKeyError> {
-    let secret_key = BitwardenFidoSecretKey::from_pkcs8(secret_key).map_err(|error| {
-        tracing::error!(%error, "Stored passkey is not a P-256 or P-384 key.");
+    let secret_key = RustCryptoSecretKey::from_pkcs8(secret_key).map_err(|error| {
+        tracing::error!(%error, "Failed to extract private key from secret_key.");
         PrivateKeyFromSecretKeyError
     })?;
 
-    Ok(secret_key.to_cose_key())
+    let cose_key = secret_key.to_cose_key();
+    if key_curve_for_cose_key(&cose_key).is_none() {
+        tracing::error!("Stored passkey is not a P-256 or P-384 key.");
+        return Err(PrivateKeyFromSecretKeyError);
+    }
+    Ok(cose_key)
 }
 
 #[cfg(test)]
 mod tests {
+    use coset::{
+        Label,
+        cbor::Value,
+        iana::{self, EnumI64},
+    };
+    use passkey::crypto::{CoseKeyConversionError, PublicKeyT, rust_crypto::RustCryptoPublicKey};
+
     use super::*;
+
+    fn ec2_param(cose_key: &CoseKey, param: iana::Ec2KeyParameter) -> Option<&Value> {
+        cose_key
+            .params
+            .iter()
+            .find(|(label, _)| *label == Label::Int(param.to_i64()))
+            .map(|(_, value)| value)
+    }
 
     fn private_key_for_testing() -> CoseKey {
         // Hardcoded CoseKey for testing purposes
@@ -447,7 +306,7 @@ mod tests {
         }
 
         assert!(matches!(
-            BitwardenFidoSecretKey::from_cose_key(&cose_key),
+            RustCryptoSecretKey::from_cose_key(&cose_key),
             Err(CoseKeyConversionError::InvalidCredential)
         ));
     }
@@ -476,7 +335,7 @@ mod tests {
             );
 
             // The stored form round-trips.
-            let reloaded = BitwardenFidoSecretKey::from_cose_key(&cose_key).unwrap();
+            let reloaded = RustCryptoSecretKey::from_cose_key(&cose_key).unwrap();
             assert_eq!(reloaded.to_cose_key(), cose_key);
 
             let signature = key.sign(b"message");
@@ -485,7 +344,7 @@ mod tests {
             assert!(public_key.verify(b"other", &signature).is_err());
 
             // The public COSE key converts to SPKI DER for the attestation response.
-            let der = BitwardenFidoPublicKey::der_from_cose_key(&public_key.to_cose_key()).unwrap();
+            let der = RustCryptoPublicKey::der_from_cose_key(&public_key.to_cose_key()).unwrap();
             assert!(!der.is_empty());
         }
     }
@@ -495,12 +354,10 @@ mod tests {
         let key = BitwardenFidoCrypto
             .generate_key(iana::Algorithm::ES384)
             .unwrap();
-        let BitwardenFidoSecretKey::P384(signing_key) = &key else {
-            panic!("expected a P-384 key");
-        };
+        let signing_key = p384_primitives::SigningKey::from_pkcs8_der(&key.to_pkcs8().unwrap())
+            .expect("expected a P-384 key");
 
-        let der =
-            BitwardenFidoPublicKey::der_from_cose_key(&key.public_key().to_cose_key()).unwrap();
+        let der = RustCryptoPublicKey::der_from_cose_key(&key.public_key().to_cose_key()).unwrap();
         assert_eq!(der, signing_key.verifying_key().to_spki_der().unwrap());
     }
 
