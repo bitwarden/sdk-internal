@@ -11,8 +11,8 @@ use std::sync::Arc;
 use bitwarden_core::{Client, key_management::KeySlotIds};
 use bitwarden_crypto::{CryptoError, KeyStore};
 use bitwarden_error::bitwarden_error;
-use bitwarden_state::repository::{Repository, RepositoryError};
-use futures::{Stream, TryStreamExt, future::Either, stream};
+use bitwarden_state::repository::{Repository, RepositoryError, RepositoryStream};
+use futures::{Stream, StreamExt, TryStreamExt, stream};
 use thiserror::Error;
 
 use crate::{Cipher, CipherListView, cipher::cipher::StrictDecrypt};
@@ -32,41 +32,48 @@ pub enum DecryptStreamError {
 // chunk small.
 pub type DecryptedChunk = Vec<Result<CipherListView, Box<Cipher>>>;
 
-/// Reads the ciphers from `repository` in chunks of up to `chunk_size` (at least one) and
-/// decrypts each chunk as it arrives, with [`KeyStore::decrypt_stream`].
+/// Reads the ciphers from `repository` in chunks of up to `chunk_size` and decrypts each chunk as
+/// it arrives.
 ///
 /// A cipher that fails to decrypt is its chunk's `Err` item and the stream goes on. With the vault
 /// locked, strict decryption fails every cipher, and lenient decryption blanks the fields of a
 /// cipher without its own cipher key. The repository failing to read ends the stream with one
-/// `Err`. Strict decryption is decided by `client`'s feature flags when the stream is first
-/// polled.
+/// `Err`.
 pub(crate) fn decrypted_list_stream(
     repository: Result<Arc<dyn Repository<Cipher>>, RepositoryError>,
     key_store: KeyStore<KeySlotIds>,
     client: Client,
     chunk_size: usize,
 ) -> impl Stream<Item = Result<DecryptedChunk, DecryptStreamError>> + Send + 'static {
+    // Reading the feature flags is async, so it happens when the stream is first polled.
     stream::once(async move {
-        let chunks = repository?.stream(chunk_size);
-        let decrypted = if client.flags().get().await.strict_cipher_decryption {
-            let chunks =
-                chunks.map_ok(|ciphers| ciphers.into_iter().map(StrictDecrypt).collect::<Vec<_>>());
-            Either::Left(
-                key_store
-                    .decrypt_stream(chunks)
-                    .map_ok(|results| into_chunk(results, |StrictDecrypt(cipher)| cipher)),
-            )
-        } else {
-            Either::Right(
-                key_store
-                    .decrypt_stream(chunks)
-                    .map_ok(|results| into_chunk(results, |cipher| cipher)),
-            )
-        };
-        Ok::<_, RepositoryError>(decrypted)
+        let ciphers = repository?.stream(chunk_size);
+        let strict = client.flags().get().await.strict_cipher_decryption;
+        Ok::<_, RepositoryError>(decrypt_chunks(key_store, ciphers, strict))
     })
     .try_flatten()
     .map_err(DecryptStreamError::from)
+}
+
+/// Decrypts each chunk of `ciphers` with [`KeyStore::decrypt_stream`], with [`StrictDecrypt`] when
+/// `strict` is set.
+fn decrypt_chunks(
+    key_store: KeyStore<KeySlotIds>,
+    ciphers: RepositoryStream<Cipher>,
+    strict: bool,
+) -> impl Stream<Item = Result<DecryptedChunk, RepositoryError>> + Send + 'static {
+    if strict {
+        let ciphers = ciphers.map_ok(|chunk| chunk.into_iter().map(StrictDecrypt).collect());
+        key_store
+            .decrypt_stream(ciphers)
+            .map_ok(|results| into_chunk(results, |StrictDecrypt(cipher)| cipher))
+            .left_stream()
+    } else {
+        key_store
+            .decrypt_stream(ciphers)
+            .map_ok(|results| into_chunk(results, |cipher| cipher))
+            .right_stream()
+    }
 }
 
 /// Turns a chunk of [`KeyStore::decrypt_stream`] results into a [`DecryptedChunk`]: each failure
