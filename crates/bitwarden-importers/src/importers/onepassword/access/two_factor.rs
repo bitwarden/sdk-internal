@@ -63,6 +63,10 @@ pub(super) async fn perform_second_factor_authentication(
         Ok(()) => Ok(MfaOutcome::Verified),
         // 1Password reports a wrong code as a generic auth error; treat it as a retryable bad code.
         Err(OnePasswordError::BadCredentials) => Ok(MfaOutcome::BadOtp),
+        // A code of the wrong length is refused with a bare 400 or 401 and no error body.
+        Err(OnePasswordError::UnexpectedStatus {
+            status: 400 | 401, ..
+        }) => Ok(MfaOutcome::BadOtp),
         Err(error) => Err(error),
     }
 }
@@ -210,6 +214,87 @@ mod tests {
         .expect("a bad code is not a hard failure");
 
         assert!(matches!(outcome, MfaOutcome::BadOtp));
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn a_code_refused_with_a_bare_401_asks_for_a_restart() {
+        let server = MockServer::start().await;
+        server
+            .register(
+                Mock::given(matchers::path("/api/v1/auth/mfa"))
+                    .respond_with(ResponseTemplate::new(401))
+                    .expect(1),
+            )
+            .await;
+
+        let outcome = perform_second_factor_authentication(
+            &mfa(r#"{"totp":{"enabled":true}}"#),
+            &ClientInfo::for_desktop("device-uuid"),
+            &session_key(),
+            0,
+            &ScriptedUi::code("123"),
+            &client(&server),
+        )
+        .await
+        .expect("a bad code is not a hard failure");
+
+        assert!(matches!(outcome, MfaOutcome::BadOtp));
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn a_code_refused_with_a_bare_400_asks_for_a_restart() {
+        let server = MockServer::start().await;
+        server
+            .register(
+                Mock::given(matchers::path("/api/v1/auth/mfa"))
+                    .respond_with(ResponseTemplate::new(400))
+                    .expect(1),
+            )
+            .await;
+
+        let outcome = perform_second_factor_authentication(
+            &mfa(r#"{"totp":{"enabled":true}}"#),
+            &ClientInfo::for_desktop("device-uuid"),
+            &session_key(),
+            0,
+            &ScriptedUi::code("123"),
+            &client(&server),
+        )
+        .await
+        .expect("a bad code is not a hard failure");
+
+        assert!(matches!(outcome, MfaOutcome::BadOtp));
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn other_unexpected_statuses_stay_failures() {
+        let server = MockServer::start().await;
+        server
+            .register(
+                Mock::given(matchers::path("/api/v1/auth/mfa"))
+                    .respond_with(ResponseTemplate::new(500))
+                    .expect(1),
+            )
+            .await;
+
+        let error = perform_second_factor_authentication(
+            &mfa(r#"{"totp":{"enabled":true}}"#),
+            &ClientInfo::for_desktop("device-uuid"),
+            &session_key(),
+            0,
+            &ScriptedUi::code("123456"),
+            &client(&server),
+        )
+        .await
+        .expect_err("a server error is not a wrong code");
+
+        assert!(matches!(
+            error,
+            OnePasswordError::UnexpectedStatus { status: 500, .. }
+        ));
         server.verify().await;
     }
 
