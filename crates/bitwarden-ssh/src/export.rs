@@ -2,7 +2,7 @@ use bitwarden_crypto_primitives::{
     ed25519 as ed25519_primitives, p256 as p256_primitives, rsa as rsa_primitives,
 };
 use pkcs8::EncodePrivateKey;
-use ssh_key::{EcdsaCurve, Mpint, PrivateKey};
+use ssh_key::{EcdsaCurve, PrivateKey};
 
 use crate::error::SshKeyExportError;
 
@@ -51,17 +51,11 @@ fn export_rsa_pkcs8_der(
     keypair: &ssh_key::private::RsaKeypair,
 ) -> Result<Vec<u8>, SshKeyExportError> {
     // Cross from ssh-key into primitives via the big-endian components.
-    fn positive(mpint: &Mpint) -> Result<&[u8], SshKeyExportError> {
-        mpint
-            .as_positive_bytes()
-            .ok_or(SshKeyExportError::KeyConversion)
-    }
-
-    let n = positive(keypair.public().n())?;
-    let e = positive(keypair.public().e())?;
-    let d = positive(keypair.private().d())?;
-    let p = positive(keypair.private().p())?;
-    let q = positive(keypair.private().q())?;
+    let n = keypair.public().n().as_bytes();
+    let e = keypair.public().e().as_bytes();
+    let d = keypair.private().d().as_bytes();
+    let p = keypair.private().p().as_bytes();
+    let q = keypair.private().q().as_bytes();
 
     let private_key = rsa_primitives::PrivateKey::from_components(n, e, d, &[p, q])
         .map_err(|_| SshKeyExportError::KeyConversion)?;
@@ -174,6 +168,22 @@ mod tests {
         let private_key = include_str!("../resources/generator/ecdsa_p521_key");
         let exported_key = export_pkcs8_der_key(private_key).unwrap();
         assert!(!exported_key.is_empty());
+    }
+
+    /// Composite keys have no PKCS#8 representation, so Credential Exchange cannot carry them.
+    #[test]
+    fn export_mldsa44_ed25519_is_unsupported() {
+        let private_key = include_str!("../resources/generator/mldsa44_ed25519_key");
+        let result = export_pkcs8_der_key(private_key);
+        assert_eq!(result.unwrap_err(), SshKeyExportError::KeyConversion);
+    }
+
+    /// Composite keys have no PKCS#8 representation, so Credential Exchange cannot carry them.
+    #[test]
+    fn export_mldsa87_p384_is_unsupported() {
+        let private_key = include_str!("../resources/generator/mldsa87_p384_key");
+        let result = export_pkcs8_der_key(private_key);
+        assert_eq!(result.unwrap_err(), SshKeyExportError::KeyConversion);
     }
 
     #[test]

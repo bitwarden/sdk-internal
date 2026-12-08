@@ -116,6 +116,8 @@ export class Database {
   readonly inviteLinks = new Table<OrganizationInviteLinkEntity>(
     new SequentialUuidGenerator("invite-links"),
   );
+  /** Membership ids. The organization holds its memberships inline, not in a table. */
+  readonly organizationUserIds = new SequentialUuidGenerator("organization-users");
   /** Invite link codes, a sequence of their own so a code never reads as a link id. */
   readonly inviteLinkCodes = new SequentialUuidGenerator("invite-link-codes");
   readonly emergencyAccess = new Table<EmergencyAccessEntity>(

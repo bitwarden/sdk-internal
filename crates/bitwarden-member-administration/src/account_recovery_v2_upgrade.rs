@@ -448,7 +448,7 @@ mod tests {
         },
     };
     use bitwarden_core::{
-        client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
+        Client, client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
     };
     use bitwarden_crypto::{
         PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
@@ -488,6 +488,7 @@ mod tests {
 
             Self {
                 client: OrganizationUsersManagementClient {
+                    client: Client::new_test(None),
                     key_store,
                     api_configurations: Arc::new(ApiConfigurations::from_api_client(
                         ApiClient::new_mocked(|_| {}),
@@ -503,6 +504,7 @@ mod tests {
         fn with_api(self, configure: impl FnOnce(&mut ApiClientMock)) -> Self {
             Self {
                 client: OrganizationUsersManagementClient {
+                    client: self.client.client,
                     key_store: self.client.key_store,
                     api_configurations: Arc::new(ApiConfigurations::from_api_client(
                         ApiClient::new_mocked(configure),

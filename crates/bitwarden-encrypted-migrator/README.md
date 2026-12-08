@@ -35,3 +35,5 @@ runs again after the next unlock or sync.
 
 All SDK clients of a user share one schedule, so that the user's runs do not overlap when the host
 has more than one client for the user, for example after it replaces the client.
+
+`setup_encrypted_migrator` sets up a client, and `bitwarden-pm` calls it for each WASM client.

@@ -37,10 +37,21 @@ import {
   UnlockMethod,
   UserKeyIdRequest,
   type ChangeKdfRequest,
+  type OrganizationAccountRecoveryRequest,
 } from "./dto/key-rotation";
 import { MasterPasswordUnlockDataModel } from "./dto/master-password";
-import type { OrganizationKeyIdRequest } from "./dto/organization-keys";
-import { KeysResponse, ProfileOrganizationResponse, SyncResponse } from "./dto/sync";
+import { ListResponse } from "./dto/common";
+import type {
+  OrganizationKeyIdRequest,
+  OrganizationUserPendingV2UpgradeResponse,
+  OrganizationUserV2UpgradesRequest,
+} from "./dto/organization-keys";
+import {
+  KeysResponse,
+  ProfileOrganizationResponse,
+  SyncResponse,
+  type V2UpgradeTokenResponse,
+} from "./dto/sync";
 import {
   type CipherCreateRequest,
   CipherRequest,
@@ -48,7 +59,14 @@ import {
   FolderRequest,
   FolderResponse,
 } from "./dto/vault";
-import type { CipherEntity, ConfirmedMember, FolderEntity, UserEntity } from "./entities";
+import type {
+  CipherEntity,
+  ConfirmedMember,
+  FolderEntity,
+  OrganizationEntity,
+  OrganizationMember,
+  UserEntity,
+} from "./entities";
 import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND } from "./replies";
 
 /** The items a rotation re-encrypts, each paired with what is stored for it. */
@@ -82,8 +100,8 @@ export class ApiServer {
         (user, request) => this.regenerateKeys(user, request.json<KeyRegenerationRequest>()),
       ),
 
-      "GET /accounts/key-management/key-rotation-data": authenticatedRoute(this.db, () => ({
-        json: KeyRotationDataResponse.empty(),
+      "GET /accounts/key-management/key-rotation-data": authenticatedRoute(this.db, (user) => ({
+        json: KeyRotationDataResponse.forOrganizations(this.enrolledOrganizations(user)),
       })),
 
       "POST /accounts/key-management/rotate-user-keys": authenticatedRoute(
@@ -98,6 +116,20 @@ export class ApiServer {
             user,
             request.params.orgId,
             request.json<OrganizationKeyIdRequest>(),
+          ),
+      ),
+
+      "GET /organizations/:orgId/users/keys/pending-v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) => this.pendingV2Upgrades(user, request.params.orgId),
+      ),
+      "POST /organizations/:orgId/users/keys/v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.applyV2Upgrades(
+            user,
+            request.params.orgId,
+            request.json<OrganizationUserV2UpgradesRequest>(),
           ),
       ),
 
@@ -324,7 +356,148 @@ export class ApiServer {
       };
     }
 
+    this.storeAccountRecoveryKeys(
+      user,
+      posted.unlockData.organizationAccountRecoveryUnlockData ?? [],
+      token,
+    );
+
     this.writeAccountData(accountData);
+
+    return {};
+  }
+
+  /**
+   * Stores the account recovery keys that a rotation sends for the memberships of `user`.
+   *
+   * A key replaces the stored one. An entry without a key, from a V1 to V2 rotation, keeps the stored
+   * key, which wraps the old user key, and stores `token` on the membership. An admin then upgrades
+   * the key.
+   */
+  private storeAccountRecoveryKeys(
+    user: UserEntity,
+    posted: OrganizationAccountRecoveryRequest[],
+    token: V2UpgradeTokenResponse | undefined,
+  ): void {
+    for (const entry of posted) {
+      const member = this.db.organizations
+        .get(entry.organizationId)
+        ?.members.find((candidate) => candidate.userId === user.userId);
+      if (member === undefined) {
+        continue;
+      }
+
+      if (entry.resetPasswordKey !== null && entry.resetPasswordKey !== undefined) {
+        member.accountRecoveryKey = entry.resetPasswordKey;
+        delete member.v2UpgradeToken;
+      } else if (token !== undefined && member.accountRecoveryKey !== undefined) {
+        member.v2UpgradeToken = {
+          wrapped_user_key_1: asEncString(token.wrappedUserKey1),
+          wrapped_user_key_2: asEncString(token.wrappedUserKey2),
+        };
+      }
+    }
+  }
+
+  /** The organizations in which `user` is enrolled in account recovery. */
+  private enrolledOrganizations(user: UserEntity): OrganizationEntity[] {
+    return this.db.organizations.filter((organization) =>
+      organization.members.some(
+        (member) => member.userId === user.userId && member.accountRecoveryKey !== undefined,
+      ),
+    );
+  }
+
+  /** The confirmed Owner or Admin membership of `user` in `organization`, which may upgrade keys. */
+  private accountRecoveryAdministrator(
+    user: UserEntity,
+    organization: OrganizationEntity,
+  ): OrganizationMember | undefined {
+    const member = organization.members.find((candidate) => candidate.userId === user.userId);
+    if (
+      member?.status !== OrganizationUserStatusType.Confirmed ||
+      (member.type !== OrganizationUserType.Owner && member.type !== OrganizationUserType.Admin)
+    ) {
+      return undefined;
+    }
+
+    return member;
+  }
+
+  /** The memberships whose account recovery key still wraps the member's V1 user key. */
+  private pendingV2Upgrades(user: UserEntity, organizationId: string): MockReply {
+    const organization = this.db.organizations.get(organizationId);
+    if (
+      organization === undefined ||
+      this.accountRecoveryAdministrator(user, organization) === undefined
+    ) {
+      return error(HTTP_FORBIDDEN, `not an owner or admin of organization ${organizationId}`);
+    }
+
+    const pending: OrganizationUserPendingV2UpgradeResponse[] = [];
+    for (const member of organization.members) {
+      const userKeyId = this.db.users.get(member.userId)?.userKeyId;
+      if (
+        member.v2UpgradeToken === undefined ||
+        member.accountRecoveryKey === undefined ||
+        userKeyId === undefined
+      ) {
+        continue;
+      }
+
+      pending.push({
+        object: "organizationUserPendingV2Upgrade",
+        organizationUserId: member.organizationUserId,
+        userKeyId,
+        accountRecoveryKey: member.accountRecoveryKey,
+        v2UpgradeToken: {
+          wrappedUserKey1: String(member.v2UpgradeToken.wrapped_user_key_1),
+          wrappedUserKey2: String(member.v2UpgradeToken.wrapped_user_key_2),
+        },
+      });
+    }
+
+    return { json: ListResponse.of(pending) };
+  }
+
+  /**
+   * Stores the upgraded account recovery keys, and removes the upgrade tokens.
+   *
+   * An upgrade applies only while `userKeyId` names the member's current user key, so a member who
+   * rotated again stays pending. An upgrade without a key unenrolls the member.
+   */
+  private applyV2Upgrades(
+    user: UserEntity,
+    organizationId: string,
+    posted: OrganizationUserV2UpgradesRequest,
+  ): MockReply {
+    const organization = this.db.organizations.get(organizationId);
+    if (
+      organization === undefined ||
+      this.accountRecoveryAdministrator(user, organization) === undefined
+    ) {
+      return error(HTTP_FORBIDDEN, `not an owner or admin of organization ${organizationId}`);
+    }
+
+    for (const upgrade of posted.upgrades) {
+      const member = organization.members.find(
+        (candidate) => candidate.organizationUserId === upgrade.organizationUserId,
+      );
+      if (
+        member?.v2UpgradeToken === undefined ||
+        this.db.users.get(member.userId)?.userKeyId !== upgrade.userKeyId
+      ) {
+        continue;
+      }
+
+      if (upgrade.accountRecoveryKey === null || upgrade.accountRecoveryKey === undefined) {
+        delete member.accountRecoveryKey;
+      } else {
+        member.accountRecoveryKey = upgrade.accountRecoveryKey;
+      }
+      delete member.v2UpgradeToken;
+    }
+    this.db.revisions.next();
 
     return {};
   }
