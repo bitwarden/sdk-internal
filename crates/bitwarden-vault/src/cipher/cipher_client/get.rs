@@ -110,17 +110,14 @@ impl CiphersClient {
         .await
     }
 
-    /// Get all ciphers from state and decrypt them to [crate::CipherListView] a chunk at a time,
-    /// as an `AsyncIterable` in the repository's order.
+    /// Lists and decrypts all ciphers from state as an `AsyncIterable`, one chunk at a time.
     ///
-    /// Each cipher arrives as `{ ok: true, value }` with its view, or as `{ ok: false, error }`
-    /// with the encrypted cipher when it fails to decrypt, as [`Self::list`] decrypts it. The
-    /// repository failing to read ends the iteration: the iterator's `next()` rejects once with a
-    /// [`DecryptStreamError`], and later calls return done. Breaking out of a `for await` stops
-    /// reading.
+    /// Each item is `{ ok: true, value }` with the decrypted [crate::CipherListView], or
+    /// `{ ok: false, error }` with the encrypted cipher if it could not be decrypted. If the
+    /// ciphers cannot be read from state, the iteration ends with a [`DecryptStreamError`].
     ///
-    /// With a repository that reads lazily, WASM memory holds one chunk at a time; see
-    /// [`Repository::stream`].
+    /// Uses less WASM memory than [`Self::list`] for large vaults, because only one chunk is
+    /// decrypted at a time.
     #[cfg(feature = "wasm")]
     pub fn list_iterable(&self) -> BwStream<Result<CipherListView, Box<Cipher>>> {
         BwStream::from_results(self.list_stream())
@@ -157,12 +154,12 @@ impl CiphersClient {
 }
 
 impl CiphersClient {
-    /// Get all ciphers from state and decrypt them to [crate::CipherListView] in chunks of up to
-    /// 250, in the repository's order.
+    /// Lists and decrypts all ciphers from state to [crate::CipherListView], in chunks of up to
+    /// 250.
     ///
-    /// A cipher that fails to decrypt is its chunk's `Err` item. The repository failing to read
-    /// ends the stream with one `Err`. With a repository that reads lazily, memory holds one chunk
-    /// at a time; see [`Repository::stream`].
+    /// A cipher that could not be decrypted comes back as an `Err` with the encrypted cipher, and
+    /// the stream continues. If the ciphers cannot be read from state, the stream ends with an
+    /// `Err`.
     pub fn list_stream(
         &self,
     ) -> impl Stream<Item = Result<DecryptedChunk, DecryptStreamError>> + Send + 'static {

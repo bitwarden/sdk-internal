@@ -12,20 +12,19 @@ use serde::de::DeserializeOwned;
 
 use crate::repository::{RepositoryError, RepositoryStream};
 
-/// JavaScript values of a list, kept on the JavaScript thread and converted to `V` a chunk at a
-/// time.
+/// The items of a JavaScript list, converted to `V` one chunk at a time.
 ///
-/// A JavaScript value is a handle into the JavaScript heap, so holding every item as a value costs
-/// four bytes of WASM memory each, and only the chunk being converted is held as `V`. Create it on
-/// the JavaScript thread, for example inside [`ThreadBoundRunner::run_in_thread`]; it can then be
-/// sent anywhere.
+/// Create it on the JavaScript thread, for example inside [`ThreadBoundRunner::run_in_thread`].
+/// After that it can be sent to any thread.
+// A JavaScript value is a handle into the JavaScript heap, so each item costs four bytes of WASM
+// memory until its chunk is converted.
 pub struct JsChunks<V> {
     values: ThreadBoundRunner<RefCell<std::vec::IntoIter<JsValue>>>,
     item: PhantomData<fn() -> V>,
 }
 
 impl<V: DeserializeOwned + Send + Sync + 'static> JsChunks<V> {
-    /// Takes the items of `array`, which has to be a JavaScript array.
+    /// Creates it from a JavaScript array. Fails if `array` is not an array.
     pub fn from_array(array: JsValue) -> Result<Self, RepositoryError> {
         let array: Array = array
             .dyn_into()
@@ -33,7 +32,7 @@ impl<V: DeserializeOwned + Send + Sync + 'static> JsChunks<V> {
         Ok(Self::new(array.to_vec()))
     }
 
-    /// Takes `values`, one per item.
+    /// Creates it from one JavaScript value per item.
     pub fn new(values: Vec<JsValue>) -> Self {
         Self {
             values: ThreadBoundRunner::new(RefCell::new(values.into_iter())),
@@ -41,8 +40,8 @@ impl<V: DeserializeOwned + Send + Sync + 'static> JsChunks<V> {
         }
     }
 
-    /// The items in chunks of up to `chunk_size` (at least one), in order. A value that does not
-    /// convert to `V` yields an `Err` and ends the stream.
+    /// Returns the items in chunks of up to `chunk_size`, in order. A value that cannot be
+    /// converted to `V` ends the stream with an `Err`.
     pub fn into_stream(self, chunk_size: usize) -> RepositoryStream<V> {
         let chunk_size = chunk_size.max(1);
         futures::stream::unfold(Some(self.values), move |values| async move {
@@ -61,8 +60,9 @@ impl<V: DeserializeOwned + Send + Sync + 'static> JsChunks<V> {
         .boxed()
     }
 
-    /// The stream of the `JsChunks` that `start` resolves to, starting it when first polled. An
-    /// `Err` from `start` is the stream's only item.
+    /// Returns the items of the `JsChunks` that `start` creates, in chunks of up to `chunk_size`.
+    /// `start` runs when the stream is first polled. If it fails, the stream holds only its
+    /// error.
     pub fn stream_after(
         start: impl Future<Output = Result<Self, RepositoryError>> + Send + 'static,
         chunk_size: usize,

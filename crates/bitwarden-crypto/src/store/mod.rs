@@ -347,17 +347,14 @@ impl<Ids: KeySlotIds> KeyStore<Ids> {
         results
     }
 
-    /// Decrypt a stream of chunks, each chunk as it arrives, so only one chunk is held in memory.
-    /// The items of a chunk are decrypted together, as [KeyStore::decrypt_list] does.
+    /// Decrypts a stream of chunks, one chunk at a time as it arrives.
     ///
-    /// Each chunk comes back as its items' results in input order: `Ok(output)` when an item
-    /// decrypts, `Err(failure)` with the item and its error when it does not. An input error is
-    /// yielded in place of its chunk and ends the stream: later polls return `None` without
-    /// reading the input again.
+    /// Each chunk comes back with one result per item, in input order. An item that fails to
+    /// decrypt comes back with its error, and the stream continues. An error from the input ends
+    /// the stream.
     ///
-    /// The stream holds a clone of this store and takes contexts only while it decrypts a chunk,
-    /// so it holds no lock while it waits for the input. Each chunk is decrypted with the keys the
-    /// store holds at that time: once the store is cleared, every item of a later chunk fails.
+    /// Each chunk uses the keys in the store at the time it is decrypted, so items fail after the
+    /// store is cleared.
     pub fn decrypt_stream<Key, Data, Output, E, Chunks>(
         &self,
         chunks: Chunks,
@@ -370,6 +367,8 @@ impl<Ids: KeySlotIds> KeyStore<Ids> {
         Output: Send,
         Chunks: Stream<Item = Result<Vec<Data>, E>> + Send,
     {
+        // The stream owns a clone of the store and takes a context only while it decrypts a chunk,
+        // so it holds no lock while it waits for the input.
         let state = Some((Box::pin(chunks), self.clone()));
         stream::unfold(state, |state| async move {
             let (mut chunks, store) = state?;

@@ -17,7 +17,7 @@ use thiserror::Error;
 
 use crate::{Cipher, CipherListView, cipher::cipher::StrictDecrypt};
 
-/// Ends a cipher stream, as opposed to a single cipher that fails to decrypt.
+/// An error that ends a cipher stream.
 #[bitwarden_error(flat)]
 #[derive(Debug, Error)]
 pub enum DecryptStreamError {
@@ -26,9 +26,10 @@ pub enum DecryptStreamError {
     Repository(#[from] RepositoryError),
 }
 
-/// One chunk of decrypted ciphers: each cipher's view, or the cipher itself when it fails to
-/// decrypt, in the repository's order. A [`Cipher`] is over ten times the size of a
-/// [`CipherListView`], so a failed one is boxed to keep the chunk small.
+/// A chunk of listed ciphers: the decrypted view, or the encrypted cipher if it could not be
+/// decrypted.
+// A `Cipher` is over ten times the size of a `CipherListView`, so a failed one is boxed to keep the
+// chunk small.
 pub type DecryptedChunk = Vec<Result<CipherListView, Box<Cipher>>>;
 
 /// Reads the ciphers from `repository` in chunks of up to `chunk_size` (at least one) and

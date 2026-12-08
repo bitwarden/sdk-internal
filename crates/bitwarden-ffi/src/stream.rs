@@ -28,30 +28,20 @@ export type BwResult<T, E> = { ok: true; value: T } | { ok: false; error: E };
 /// Chunks of items already converted to JavaScript values, or the error that ends the stream.
 type Chunks = LocalBoxStream<'static, Result<Vec<JsValue>, JsValue>>;
 
-/// A stream of `T`, produced a chunk at a time, that JavaScript receives as an `AsyncIterable`.
+/// A stream that JavaScript receives as an `AsyncIterable<T>`.
 ///
-/// A `#[wasm_export]` method returns `BwStream<T>`, and the macro declares its TypeScript type as
-/// `AsyncIterable<T>`. A stream of `Result<T, E>` items, built with [`BwStream::from_results`],
-/// yields `BwResult<T, E>` objects: `{ ok: true, value }` or `{ ok: false, error }`, declared as
-/// `AsyncIterable<BwResult<T, E>>`. `T` records what JavaScript receives; the items are converted
-/// when a chunk arrives.
+/// Return it from a `#[wasm_export]` method, which declares its TypeScript type. Build it with
+/// [`BwStream::new`], or with [`BwStream::from_results`] to hand out each item as a `BwResult`.
 ///
-/// Each chunk is converted into JavaScript values when it arrives and handed out one item per
-/// `next()`, so WASM memory holds at most one chunk. A `next()` with a converted item waiting
-/// resolves without polling the stream. Calls that overlap run one after another, in call order.
-///
-/// An error from the stream itself rejects that `next()` and ends the iteration; later calls
-/// return done. `return()`, which `break` in a `for await` calls, drops the stream and the waiting
-/// items. The stream is also dropped once it ends, so only the empty iterator object waits for
-/// garbage collection.
+/// Items are converted to JavaScript one chunk at a time, when JavaScript asks for them. An error
+/// from the stream rejects the pending `next()` and ends the iteration.
 pub struct BwStream<T> {
     chunks: Chunks,
     item: PhantomData<fn() -> T>,
 }
 
 impl<T: ToWasm<Wire: Into<JsValue>> + 'static> BwStream<T> {
-    /// Wraps a stream of chunks, each item converted with [`ToWasm`]. An empty chunk is skipped,
-    /// not the end of the stream. An `Err` ends the stream.
+    /// Creates a stream from chunks of items. An `Err` ends the stream.
     pub fn new<F: Into<JsValue>>(chunks: impl Stream<Item = Result<Vec<T>, F>> + 'static) -> Self {
         Self::from_converted(chunks, to_js)
     }
@@ -62,9 +52,8 @@ where
     T: ToWasm<Wire: Into<JsValue>> + 'static,
     E: ToWasm<Wire: Into<JsValue>> + 'static,
 {
-    /// Wraps a stream of chunks of results, each item converted to a `BwResult` object. An empty
-    /// chunk is skipped, not the end of the stream. An `Err` chunk ends the stream; an `Err` item
-    /// is handed out as `{ ok: false, error }` and the stream goes on.
+    /// Creates a stream from chunks of results. Each item reaches JavaScript as a `BwResult`, so an
+    /// `Err` item does not end the stream. An `Err` chunk does.
     pub fn from_results<F: Into<JsValue>>(
         chunks: impl Stream<Item = Result<Vec<Result<T, E>>, F>> + 'static,
     ) -> Self {
@@ -136,6 +125,12 @@ struct State {
 }
 
 /// Builds `{ next, return, [Symbol.asyncIterator] }` over `chunks`.
+///
+/// Each chunk is converted when it arrives and handed out one item per `next()`, so WASM memory
+/// holds at most one chunk. A `next()` with a converted item waiting resolves without polling the
+/// stream, and overlapping calls run in call order. An empty chunk is skipped. After an error,
+/// later calls return done. `return()`, which `break` in a `for await` calls, drops the stream and
+/// the waiting items, and so does the end of the stream.
 ///
 /// The closures go to the JavaScript garbage collector, which frees their Rust side when the
 /// functions are collected. They capture only [`State`], never the iterator object: a Rust

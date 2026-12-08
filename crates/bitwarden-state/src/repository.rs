@@ -39,8 +39,7 @@ impl<V: RepositoryItem> RepositoryOption<V> for Option<Arc<dyn Repository<V>>> {
     }
 }
 
-/// Chunks of items read from a repository, as [`Repository::stream`] returns them. An `Err` ends
-/// the stream.
+/// Chunks of items, as returned by [`Repository::stream`]. An `Err` ends the stream.
 pub type RepositoryStream<V> = BoxStream<'static, Result<Vec<V>, RepositoryError>>;
 
 /// This trait represents a generic repository interface, capable of storing and retrieving
@@ -52,12 +51,10 @@ pub trait Repository<V: RepositoryItem>: Send + Sync {
     /// Lists all items in the repository.
     async fn list(&self) -> Result<Vec<V>, RepositoryError>;
 
-    /// Lists all items in the repository in chunks of up to `chunk_size` items (at least one), in
-    /// no particular order.
+    /// Lists all items in chunks of up to `chunk_size` items, in no particular order.
     ///
-    /// A repository that can read its items lazily overrides this, so a caller holds one chunk at
-    /// a time. The default reads every item with [`Self::list`] when the stream is first polled
-    /// and hands them out in chunks.
+    /// Repositories that can read lazily load one chunk at a time. The others load every item with
+    /// [`Self::list`] and split them into chunks.
     fn stream(self: Arc<Self>, chunk_size: usize) -> RepositoryStream<V>
     where
         Self: 'static,
