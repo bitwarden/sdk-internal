@@ -83,6 +83,8 @@ export interface FolderEntity {
 
 /** A member of an organization, as the server holds it. */
 export interface OrganizationMember {
+  /** The id an admin addresses the membership by. */
+  organizationUserId: string;
   userId: string;
   /** The member's role, which the server authorizes administrative changes by. */
   type: OrganizationUserType;
@@ -95,6 +97,11 @@ export interface OrganizationMember {
   organizationKeySealedToMember: string | null;
   /** Present only for a member enrolled in account recovery. */
   accountRecoveryKey?: string;
+  /**
+   * Written by a V1 to V2 rotation, which leaves {@link accountRecoveryKey} wrapping the old user
+   * key. The membership is pending an admin upgrade while this is set.
+   */
+  v2UpgradeToken?: V2UpgradeToken;
   /**
    * The name of the member's default collection, encrypted with the organization key. Present only
    * for a member that confirmed itself through an invite link, which names the collection.

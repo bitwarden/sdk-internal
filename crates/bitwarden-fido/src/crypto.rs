@@ -1,11 +1,80 @@
+//! The cryptographic backend used by the passkey-rs authenticator, and conversions between the
+//! COSE keys passkey-rs uses and the PKCS#8 keys stored in the vault.
+
+use std::ops::RangeInclusive;
+
 use bitwarden_crypto_primitives::p256 as p256_primitives;
-use coset::{CoseKey, iana};
-use p256::{SecretKey, elliptic_curve::zeroize::Zeroizing};
-use passkey::authenticator::{CoseKeyPair, private_key_from_cose_key};
+use coset::{CoseKey, RegisteredLabelWithPrivate, iana};
+use passkey::crypto::{
+    CryptoBackend, Pkcs8, SecretKeyT,
+    rng::RngBackend,
+    rust_crypto::{RustCryptoSecretKey, RustCryptoSha2},
+};
+use rand::{Rng, RngExt};
 use thiserror::Error;
 
-/// Length of a big-endian P-256 secret scalar.
-const P256_SCALAR_LEN: usize = 32;
+/// [CryptoBackend] for the Bitwarden authenticator.
+///
+/// Keys are generated with [bitwarden_crypto_primitives] and handed to passkey-rs' RustCrypto
+/// implementation as PKCS#8. Other randomness comes from [bitwarden_random], the SDK's single
+/// source of randomness. Only ES256 is offered, because passkeys are stored in the vault as P-256
+/// keys.
+pub(crate) struct BitwardenFidoCrypto;
+
+impl CryptoBackend for BitwardenFidoCrypto {
+    type Rng = BitwardenFidoRng;
+    type Sha256 = RustCryptoSha2;
+    type SecretKey = RustCryptoSecretKey;
+
+    fn enumerate_algorithms(&self) -> Vec<iana::Algorithm> {
+        vec![iana::Algorithm::ES256]
+    }
+
+    fn generate_key(
+        &self,
+        algorithm: iana::Algorithm,
+    ) -> Result<Self::SecretKey, passkey::crypto::Error> {
+        match algorithm {
+            iana::Algorithm::ES256 | iana::Algorithm::ESP256 => {
+                let pkcs8 = p256_primitives::SecretKey::generate().to_pkcs8_der()?;
+                RustCryptoSecretKey::from_pkcs8(&pkcs8)
+            }
+            _ => Err(Box::new(UnsupportedAlgorithmError)),
+        }
+    }
+}
+
+#[derive(Debug, Error)]
+#[error("Unsupported passkey algorithm")]
+struct UnsupportedAlgorithmError;
+
+/// [RngBackend] backed by [bitwarden_random].
+pub(crate) struct BitwardenFidoRng;
+
+impl RngBackend for BitwardenFidoRng {
+    fn random_vec(len: usize) -> Vec<u8> {
+        let mut bytes = vec![0u8; len];
+        bitwarden_random::rng().fill_bytes(&mut bytes);
+        bytes
+    }
+
+    fn random_array<const N: usize>() -> [u8; N] {
+        let mut bytes = [0u8; N];
+        bitwarden_random::rng().fill_bytes(&mut bytes);
+        bytes
+    }
+
+    fn from_range(range: RangeInclusive<u8>) -> u8 {
+        bitwarden_random::rng().random_range(range)
+    }
+}
+
+fn is_es256(cose_key: &CoseKey) -> bool {
+    matches!(
+        cose_key.alg,
+        Some(RegisteredLabelWithPrivate::Assigned(iana::Algorithm::ES256))
+    )
+}
 
 #[derive(Debug, Error)]
 pub enum CoseKeyToPkcs8Error {
@@ -16,23 +85,20 @@ pub enum CoseKeyToPkcs8Error {
 }
 
 pub(crate) fn cose_key_to_pkcs8(cose_key: &CoseKey) -> Result<Vec<u8>, CoseKeyToPkcs8Error> {
-    // cose_key.
-    let secret_key = private_key_from_cose_key(cose_key).map_err(|error| {
+    if !is_es256(cose_key) {
+        tracing::error!("Unsupported cose_key algorithm.");
+        return Err(CoseKeyToPkcs8Error::FailedToExtractPrivateKeyFromCoseKey);
+    }
+
+    let secret_key = RustCryptoSecretKey::from_cose_key(cose_key).map_err(|error| {
         tracing::error!(?error, "Failed to extract private key from cose_key.");
         CoseKeyToPkcs8Error::FailedToExtractPrivateKeyFromCoseKey
     })?;
 
-    // passkey hands out a p256 0.13 key; cross into primitives via the raw scalar.
-    let scalar: Zeroizing<[u8; P256_SCALAR_LEN]> = Zeroizing::new(secret_key.to_bytes().into());
-    let vec = p256_primitives::SecretKey::from_bytes(&scalar)
-        .and_then(|key| key.to_pkcs8_der())
-        .map_err(|error| {
-            tracing::error!(%error, "Failed to convert P256 private key to PKC8.");
-            CoseKeyToPkcs8Error::FailedToConvertP256PrivateKeyToPkcs8
-        })?
-        .to_vec();
-
-    Ok(vec)
+    secret_key.to_pkcs8().map_err(|error| {
+        tracing::error!(%error, "Failed to convert P256 private key to PKC8.");
+        CoseKeyToPkcs8Error::FailedToConvertP256PrivateKeyToPkcs8
+    })
 }
 
 #[derive(Debug, Error)]
@@ -40,20 +106,17 @@ pub(crate) fn cose_key_to_pkcs8(cose_key: &CoseKey) -> Result<Vec<u8>, CoseKeyTo
 pub struct PrivateKeyFromSecretKeyError;
 
 pub fn pkcs8_to_cose_key(secret_key: &[u8]) -> Result<CoseKey, PrivateKeyFromSecretKeyError> {
-    let secret_key = p256_primitives::SecretKey::from_pkcs8_der(secret_key).map_err(|error| {
+    let secret_key = RustCryptoSecretKey::from_pkcs8(secret_key).map_err(|error| {
         tracing::error!(%error, "Failed to extract private key from secret_key.");
         PrivateKeyFromSecretKeyError
     })?;
 
-    // passkey expects a p256 0.13 key; cross from primitives via the raw scalar.
-    let scalar = secret_key.to_bytes();
-    let secret_key = SecretKey::from_slice(scalar.as_slice()).map_err(|error| {
-        tracing::error!(%error, "Failed to convert P256 scalar to secret key.");
-        PrivateKeyFromSecretKeyError
-    })?;
-
-    let cose_key_pair = CoseKeyPair::from_secret_key(&secret_key, iana::Algorithm::ES256);
-    Ok(cose_key_pair.private)
+    let cose_key = secret_key.to_cose_key();
+    if !is_es256(&cose_key) {
+        tracing::error!("Stored passkey is not a P-256 key.");
+        return Err(PrivateKeyFromSecretKeyError);
+    }
+    Ok(cose_key)
 }
 
 #[cfg(test)]
@@ -97,6 +160,30 @@ mod tests {
             0xb1, 0x8c, 0xa4, 0x85, 0xe7, 0x03, 0x07, 0xd1, 0xf5, 0x5b, 0xd3, 0x7b, 0xc3, 0x56,
             0x11, 0xdf, 0xbc, 0x7a, 0x97, 0x70, 0x32, 0x4b, 0x3c, 0x84, 0x05, 0x71,
         ]
+    }
+
+    #[test]
+    fn test_cose_key_to_pkcs8_rejects_other_algorithms() {
+        let mut cose_key = private_key_for_testing();
+        cose_key.alg = Some(RegisteredLabelWithPrivate::Assigned(iana::Algorithm::ES384));
+
+        assert!(matches!(
+            cose_key_to_pkcs8(&cose_key),
+            Err(CoseKeyToPkcs8Error::FailedToExtractPrivateKeyFromCoseKey)
+        ));
+    }
+
+    #[test]
+    fn test_pkcs8_to_cose_key_rejects_other_curves() {
+        // Ed25519 private key in PKCS#8 DER, from RFC 8410 section 10.3.
+        let ed25519 = [
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20, 0xd4, 0xee, 0x72, 0xdb, 0xf9, 0x13, 0x58, 0x4a, 0xd5, 0xb6, 0xd8, 0xf1,
+            0xf7, 0x69, 0xf8, 0xad, 0x3a, 0xfe, 0x7c, 0x28, 0xcb, 0xf1, 0xd4, 0xfb, 0xe0, 0x97,
+            0xa8, 0x8f, 0x44, 0x75, 0x58, 0x42,
+        ];
+
+        assert!(pkcs8_to_cose_key(&ed25519).is_err());
     }
 
     #[test]

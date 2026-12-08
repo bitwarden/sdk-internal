@@ -940,7 +940,7 @@ mod tests {
 
         // Generate and insert a key
         let key_a0_id = TestSigningKey::A(0);
-        let key_a0 = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let key_a0 = SigningKey::make(SignatureAlgorithm::MlDsa44);
         store
             .context_mut()
             .set_signing_key(key_a0_id, key_a0)
@@ -1054,7 +1054,7 @@ mod tests {
 
         // Generate and insert a key
         let key_a0_id = TestSigningKey::A(0);
-        let key_a0 = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let key_a0 = SigningKey::make(SignatureAlgorithm::MlDsa44);
         let verifying_key = key_a0.to_verifying_key();
         store
             .context_mut()
