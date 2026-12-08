@@ -114,9 +114,9 @@ pub(super) fn to_login(
         password,
         login_uris,
         totp: totp.map(|t| totp_credential_to_totp(t).to_string()),
-        // A passkey must be stored with its real curve, so a passkey whose key isn't a P-256 or
-        // P-384 EC key is left out, the same way an SSH key that can't be imported is. The rest
-        // of the login (username, URIs, password, TOTP) is still imported.
+        // A passkey whose key is known to be neither P-256 nor P-384 is left out, the same way an
+        // SSH key that can't be imported is. The rest of the login (username, URIs, password,
+        // TOTP) is still imported.
         fido2_credentials: passkey
             .and_then(|p| to_fido2_credential(p, creation_date).ok())
             .map(|credential| vec![credential]),
@@ -131,7 +131,7 @@ pub(super) fn to_login(
 fn to_fido2_credential(
     passkey: &PasskeyCredential,
     creation_date: DateTime<Utc>,
-) -> Result<Fido2Credential, PasskeyKeyError> {
+) -> Result<Fido2Credential, UnsupportedPasskeyKeyError> {
     let key_bytes: &[u8] = passkey.key.as_ref();
     let key_curve = passkey_key_curve(key_bytes)?;
 
@@ -156,36 +156,36 @@ fn to_fido2_credential(
 ///
 /// CXF requires passkey keys to be PKCS#8, which names the curve in the EC parameters of the
 /// `AlgorithmIdentifier`. Only that identifier is read; the private key itself is not validated.
-fn passkey_key_curve(pkcs8_der: &[u8]) -> Result<&'static str, PasskeyKeyError> {
-    let private_key_info =
-        PrivateKeyInfoRef::try_from(pkcs8_der).map_err(PasskeyKeyError::InvalidPkcs8)?;
+///
+/// A key is rejected only when the identifier names another algorithm or another curve, because no
+/// Bitwarden authenticator can sign with it. A key whose curve can't be read is stored as `P-256`:
+/// the parser here is strict DER, and WebCrypto accepts some P-256 keys it rejects, such as keys
+/// with explicit curve parameters or a version 0 key that carries a public key. Dropping those
+/// would lose passkeys that work.
+fn passkey_key_curve(pkcs8_der: &[u8]) -> Result<&'static str, UnsupportedPasskeyKeyError> {
+    let Ok(private_key_info) = PrivateKeyInfoRef::try_from(pkcs8_der) else {
+        return Ok("P-256");
+    };
     let algorithm = &private_key_info.algorithm;
 
     if algorithm.oid != ID_EC_PUBLIC_KEY {
-        return Err(PasskeyKeyError::UnsupportedAlgorithm(algorithm.oid));
+        return Err(UnsupportedPasskeyKeyError::Algorithm(algorithm.oid));
     }
 
-    let curve = algorithm
-        .parameters_oid()
-        .map_err(PasskeyKeyError::MissingNamedCurve)?;
-    match curve {
-        SECP256R1 => Ok("P-256"),
-        SECP384R1 => Ok("P-384"),
-        other => Err(PasskeyKeyError::UnsupportedCurve(other)),
+    match algorithm.parameters_oid() {
+        Ok(SECP256R1) | Err(_) => Ok("P-256"),
+        Ok(SECP384R1) => Ok("P-384"),
+        Ok(other) => Err(UnsupportedPasskeyKeyError::Curve(other)),
     }
 }
 
-/// A CXF passkey key that can't be stored as a Bitwarden passkey.
+/// A CXF passkey key that is known not to be a P-256 or P-384 key.
 #[derive(Error, Debug)]
-enum PasskeyKeyError {
-    #[error("Passkey key is not a valid PKCS#8 private key")]
-    InvalidPkcs8(#[source] pkcs8::Error),
+enum UnsupportedPasskeyKeyError {
     #[error("Passkey key algorithm {0} is not supported, expected id-ecPublicKey")]
-    UnsupportedAlgorithm(ObjectIdentifier),
-    #[error("Passkey key has no named curve in its EC parameters")]
-    MissingNamedCurve(#[source] pkcs8::spki::Error),
+    Algorithm(ObjectIdentifier),
     #[error("Passkey key curve {0} is not supported, expected P-256 or P-384")]
-    UnsupportedCurve(ObjectIdentifier),
+    Curve(ObjectIdentifier),
 }
 
 /// Creates a LoginUri from a URL string
@@ -442,10 +442,34 @@ mod tests {
         assert_eq!(credentials[0].key_value, P384_PKCS8);
     }
 
+    /// P-256 PKCS#8 private key with explicit curve parameters instead of the named curve.
+    /// WebCrypto accepts it.
+    const P256_EXPLICIT_PARAMETERS_PKCS8: &str = "MIIBeQIBADCCAQMGByqGSM49AgEwgfcCAQEwLAYHKoZIzj0BAQIhAP____8AAAABAAAAAAAAAAAAAAAA________________MFsEIP____8AAAABAAAAAAAAAAAAAAAA_______________8BCBaxjXYqjqT57PrvVV2mIa8ZR0GsMxTsPY7zjw-J9JgSwMVAMSdNgiG5wSTamZ44ROdJreBn36QBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP____8AAAAA__________-85vqtpxeehPO5ysL8YyVRAgEBBG0wawIBAQQgG1py-223nCcdmZOvnML8KSkZGVKR2pHIxDHYmatjm_ShRANCAAR-mWyz7YS9MP2SyGxe4PnYOExqEWe_pU_e4NQqtin3zgocFShJOSpizhwBEPW2AUXtH9C1cUfUKds51K0YE5yq";
+    /// P-256 PKCS#8 version 0 private key that also carries the `[1] publicKey` field, which only
+    /// version 1 allows. Strict DER parsing rejects it, WebCrypto accepts it.
+    const P256_V0_WITH_PUBLIC_KEY_PKCS8: &str = "MIHLAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHNQQrkFBoqpWCsjuFtiRqLuSxHZdDPPQ0CaCVljo4BKhRANCAARvfqmFNLI8bQwRs7D0XI_yHHwCURRKZCAAGtRvj_8qI9_uxUOH1dyDAnQUApjdSvzuw3txBl-wV3WqBrKhF9NQgUIABG9-qYU0sjxtDBGzsPRcj_IcfAJRFEpkIAAa1G-P_yoj3-7FQ4fV3IMCdBQCmN1K_O7De3EGX7BXdaoGsqEX01A";
+
+    #[test]
+    fn test_to_login_keeps_unreadable_key_as_p256() {
+        // "AAECAwQFBg" is valid base64url but not DER.
+        for key in [
+            P256_EXPLICIT_PARAMETERS_PKCS8,
+            P256_V0_WITH_PUBLIC_KEY_PKCS8,
+            "AAECAwQFBg",
+        ] {
+            let login = import_passkey_login(&passkey_with_key(key));
+
+            let credentials = login.fido2_credentials.unwrap();
+            assert_eq!(credentials.len(), 1, "key: {key}");
+            assert_eq!(credentials[0].key_algorithm, "ECDSA", "key: {key}");
+            assert_eq!(credentials[0].key_curve, "P-256", "key: {key}");
+            assert_eq!(credentials[0].key_value, key);
+        }
+    }
+
     #[test]
     fn test_to_login_skips_passkey_with_unsupported_key() {
-        // "AAECAwQFBg" is valid base64url but not DER.
-        for key in [P521_PKCS8, ED25519_PKCS8, "AAECAwQFBg"] {
+        for key in [P521_PKCS8, ED25519_PKCS8] {
             let login = import_passkey_login(&passkey_with_key(key));
 
             assert!(login.fido2_credentials.is_none(), "key: {key}");
@@ -464,20 +488,16 @@ mod tests {
 
         assert!(matches!(
             passkey_key_curve(&decode(P521_PKCS8)),
-            Err(PasskeyKeyError::UnsupportedCurve(oid)) if oid.to_string() == "1.3.132.0.35"
+            Err(UnsupportedPasskeyKeyError::Curve(oid)) if oid.to_string() == "1.3.132.0.35"
         ));
         assert!(matches!(
             passkey_key_curve(&decode(ED25519_PKCS8)),
-            Err(PasskeyKeyError::UnsupportedAlgorithm(oid)) if oid.to_string() == "1.3.101.112"
-        ));
-        assert!(matches!(
-            passkey_key_curve(&decode("AAECAwQFBg")),
-            Err(PasskeyKeyError::InvalidPkcs8(_))
+            Err(UnsupportedPasskeyKeyError::Algorithm(oid)) if oid.to_string() == "1.3.101.112"
         ));
     }
 
     #[test]
-    fn test_passkey_key_curve_requires_named_curve() {
+    fn test_passkey_key_curve_without_named_curve_is_p256() {
         // PrivateKeyInfo { version 0, AlgorithmIdentifier { id-ecPublicKey }, OCTET STRING }
         // with the EC parameters absent.
         let absent_parameters: &[u8] = &[
@@ -490,14 +510,8 @@ mod tests {
             0x02, 0x01, 0x05, 0x00, 0x04, 0x02, 0x30, 0x00,
         ];
 
-        assert!(matches!(
-            passkey_key_curve(absent_parameters),
-            Err(PasskeyKeyError::MissingNamedCurve(_))
-        ));
-        assert!(matches!(
-            passkey_key_curve(null_parameters),
-            Err(PasskeyKeyError::MissingNamedCurve(_))
-        ));
+        assert!(matches!(passkey_key_curve(absent_parameters), Ok("P-256")));
+        assert!(matches!(passkey_key_curve(null_parameters), Ok("P-256")));
     }
 
     #[test]
