@@ -293,7 +293,11 @@ export class ServerEmulator {
         type: member.type ?? OrganizationUserType.User,
         status: OrganizationUserStatusType.Confirmed,
         organizationKeySealedToMember: member.organizationKeySealedToMember,
-        accountRecoveryKey: member.accountRecoveryKey,
+        // Spread rather than assigned: a member that is not enrolled carries no key at all,
+        // which is what distinguishes it from one whose key was stored and later cleared.
+        ...(member.accountRecoveryKey === undefined
+          ? {}
+          : { accountRecoveryKey: member.accountRecoveryKey }),
       });
     }
 
