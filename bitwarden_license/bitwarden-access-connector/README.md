@@ -566,6 +566,15 @@ character). A user or host that starts or ends with whitespace is refused
 (`InvalidAccountIdentity`): MySQL compares account names with PAD SPACE, so `rotator ` would be the
 admin's own account to the server and a different string to the connector.
 
+### Older connectors and SDKs
+
+Upgrade every connector before creating a `Database` target. A connector built before this kind
+existed cannot read the target's sealed `kind`, so it rejects the claim as `sealed_data_rejected`
+(`target_blob_invalid`, the same as for a tampered blob), reports the job failed with the target
+unchanged, and touches no cipher. It keeps no memory of the job, so whether the job is offered
+again depends on the server. An SDK that cannot read the blob shows the target without its sealed
+fields, and refuses to update it rather than overwrite the blob.
+
 ### Credentials
 
 | Suffix              | Value                                                                                 |

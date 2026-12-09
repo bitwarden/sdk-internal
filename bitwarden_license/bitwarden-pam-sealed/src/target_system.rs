@@ -267,4 +267,38 @@ mod tests {
 
         assert_eq!(unsealed, sample());
     }
+
+    const DATABASE_TEST_VECTOR_ORG_KEY: &str =
+        "VA8cgGTuBI2rlsGLchw1X1qcTgzju2XGFHJpGnzh9Gfu7mxwntB0F31rslim/9EyjvICytqNqO2+FfcKg8Qy6w==";
+    const DATABASE_TEST_VECTOR_SEALED_DATA: &str = "g1hHpQEDA3gjYXBwbGljYXRpb24veC5iaXR3YXJkZW4uY2Jvci1wYWRkZWQEUKGPUqEY/0UzZOqZ3lI+RzY6AAE4gQI6AAE4gAShBUxVXd5+WidYBPWBYLBY9SdAHjtD2kVCQhtNflWxM8BmloskGhjBlY75EDY8i0A7yWq81VPrFnDbh/0+/V0Wbukks3uCjJQ4/g2E891fX+tvrSrdcYaNdnT3pMmgIlp0OUGUSnBxnQnAiZ4vhhSfpKj1r3pcO7MOFHHdE7j3rVzu4DRKOzSNPNltaSPp9gLS4WyAyY4G9nFjNYw477gtXmExa0J29DRzuKLNRkDvfxpw1DAHLU1ZfCnVbk7Aaho8IC5rlsL2vtbUus2ll3RBghlmH2sI18zS8+lBdfT+GaJ+XkWmEaRCxscK2moMGOeRFPndhV10zyO7N8zorg1Cevpz7tii";
+    const DATABASE_TEST_VECTOR_WRAPPED_KEY: &str = "2.iME0ByNA3Th28dUmo41wKw==|0l7uXidhFgtPJ+ifGyWKYYpWxmlnySUcWTbFnKQLQp1Vzd5P/0wd84Vhp06x58oDfSrnz1FLFeJYG7Uqu0rQ4xm/JfBQThnjAEpoxWC195c=|JFa/igef6pOQwOfoOFj9po0yT94mJI6ZnIe2rvmGmcw=";
+
+    /// Locks the `database` wire name of [`SealedTargetSystemKind::Database`]. Regenerate by
+    /// sealing `TargetSystemSealedV1 { kind: Some(Database), ..sample() }` as in
+    /// `generate_test_vectors`.
+    #[test]
+    fn database_target_system_test_vector() {
+        let org_key =
+            SymmetricCryptoKey::try_from(B64::try_from(DATABASE_TEST_VECTOR_ORG_KEY).unwrap())
+                .unwrap();
+
+        let store = KeyStore::<TestIds>::default();
+        let mut ctx = store.context_mut();
+        let org_key_id = ctx.add_local_symmetric_key(org_key);
+
+        let envelope = DataEnvelope::from_str(DATABASE_TEST_VECTOR_SEALED_DATA).unwrap();
+        let wrapped_key = EncString::from_str(DATABASE_TEST_VECTOR_WRAPPED_KEY).unwrap();
+        let unsealed = unseal_target_system(&envelope, &wrapped_key, &org_key_id, &mut ctx).expect(
+            "TargetSystemSealed wire format has changed in a backwards-incompatible way. \
+                 Existing sealed data must remain deserializable.",
+        );
+
+        assert_eq!(
+            unsealed,
+            TargetSystemSealedV1 {
+                kind: Some(SealedTargetSystemKind::Database),
+                ..sample()
+            }
+        );
+    }
 }
