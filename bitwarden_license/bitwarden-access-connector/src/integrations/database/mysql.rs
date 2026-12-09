@@ -6,7 +6,7 @@ use tokio::task::JoinHandle;
 
 use super::{
     Driver, TIMEOUTS, account_error,
-    failure::{Failure, Phase, Role, bounded, io_kind_name},
+    failure::{Failure, Phase, Role, bounded, io_error_name},
     settings::{Target, Tls},
     tls,
 };
@@ -82,6 +82,39 @@ impl MySqlDriver {
         Ok(builder.into())
     }
 
+    /// Whether a login from this host lands on `account`, going by the account's host pattern and
+    /// the host the admin session connects from. A refused login says nothing about the account
+    /// when another one fits better, or none does. Any doubt counts as yes.
+    async fn reaches_account(target: &Target<'_>, account: &Account) -> bool {
+        let Ok(mut conn) =
+            Self::connect(target, target.admin_user, target.admin_password, true).await
+        else {
+            return true;
+        };
+        let reaches = bounded(TIMEOUTS.operation, async {
+            let version: Option<String> = conn
+                .query_first("SELECT VERSION()")
+                .await
+                .map_err(|e| mysql_failure(&e))?;
+            let hosts_sql = match Flavor::from_version(&version.unwrap_or_default()) {
+                Flavor::MariaDb => MARIADB_HOSTS_SQL,
+                _ => MYSQL_HOSTS_SQL,
+            };
+            let hosts: Vec<String> = conn
+                .exec(hosts_sql, (&account.user,))
+                .await
+                .map_err(|e| mysql_failure(&e))?;
+            let own: Option<String> = conn
+                .query_first(OWN_HOST_SQL)
+                .await
+                .map_err(|e| mysql_failure(&e))?;
+            Ok(own.is_none_or(|own| account.owns_session(&hosts, &own)))
+        })
+        .await;
+        close(conn).await;
+        reaches.unwrap_or(true)
+    }
+
     pub(super) async fn connect(
         target: &Target<'_>,
         user: &str,
@@ -136,8 +169,8 @@ impl Driver for MySqlDriver {
             plan(&mut conn, &account, new_password, target.tls).await
         })
         .await;
-        let statements = match planned {
-            Ok(statements) => statements,
+        let Planned { statements, flavor } = match planned {
+            Ok(planned) => planned,
             Err(f) => {
                 close(conn).await;
                 return Err(f.into_error(Phase::BeforeWrite, Role::Admin));
@@ -147,7 +180,7 @@ impl Driver for MySqlDriver {
             for statement in &statements {
                 conn.query_drop(statement)
                     .await
-                    .map_err(|e| mysql_failure(&e))?;
+                    .map_err(|e| write_failure(&e, &flavor))?;
             }
             Ok(())
         })
@@ -163,17 +196,34 @@ impl Driver for MySqlDriver {
         identity: &str,
         new_password: &str,
     ) -> Result<(), IntegrationError> {
-        // Authenticate by user name alone; the server picks the account matching this client's
-        // host, which is the one that must hold the new password.
+        // A login names no host: the server picks the account whose host pattern fits this
+        // client. The account it picked is checked, because a login that reached another
+        // account with the same user name proves nothing about this one.
         let account = Account::parse(identity, target)?;
+        let as_error = |f: Failure| f.into_error(Phase::AfterWrite, Role::Rotated);
         // The database privilege check comes after authentication, so an account that may not open
         // the configured database has still proven the password.
-        match Self::connect(target, account.user, new_password, false).await {
-            Ok(conn) => close(conn).await,
-            Err(Failure::PermissionDenied) => {}
-            Err(f) => return Err(f.into_error(Phase::AfterWrite, Role::Rotated)),
+        let mut conn = match Self::connect(target, &account.user, new_password, false).await {
+            Ok(conn) => conn,
+            Err(Failure::PermissionDenied) => return Ok(()),
+            Err(Failure::AuthRejected | Failure::HostNotAllowed)
+                if !Self::reaches_account(target, &account).await =>
+            {
+                return Err(as_error(Failure::AccountNotReachable));
+            }
+            Err(f) => return Err(as_error(f)),
+        };
+        let matched = bounded(TIMEOUTS.operation, async {
+            conn.query_first::<String, _>("SELECT CURRENT_USER()")
+                .await
+                .map_err(|e| mysql_failure(&e))
+        })
+        .await;
+        close(conn).await;
+        match matched.map_err(as_error)? {
+            Some(matched) if account.is_matched_by(&matched) => Ok(()),
+            _ => Err(as_error(Failure::AccountNotReachable)),
         }
-        Ok(())
     }
 
     async fn terminate_sessions(
@@ -183,22 +233,15 @@ impl Driver for MySqlDriver {
     ) -> Result<(), IntegrationError> {
         let account = Account::parse(identity, target)?;
         let as_error = |f: Failure| f.into_error(Phase::AfterWrite, Role::Admin);
+        // A netmask can't be compared with the host a session lists.
+        if account.host.contains('/') {
+            return Err(as_error(unsupported("UnsupportedHostPattern")));
+        }
         let mut conn = Self::connect(target, target.admin_user, target.admin_password, true)
             .await
             .map_err(as_error)?;
         let killed = bounded(TIMEOUTS.operation, async {
-            let ids: Vec<u64> = conn
-                .exec(LIST_SESSIONS_SQL, (account.user,))
-                .await
-                .map_err(|e| mysql_failure(&e))?;
-            for id in ids {
-                // `id` is a number read back from the server, so formatting it is safe.
-                match conn.query_drop(format!("KILL CONNECTION {id}")).await {
-                    Err(Error::Server(e)) if e.code == ER_NO_SUCH_THREAD => {}
-                    other => other.map_err(|e| mysql_failure(&e))?,
-                }
-            }
-            Ok(())
+            terminate(&mut conn, &account).await
         })
         .await;
         close(conn).await;
@@ -206,39 +249,302 @@ impl Driver for MySqlDriver {
     }
 }
 
+/// Ends the sessions of the account, and keeps going when the server refuses one of them.
+async fn terminate(conn: &mut Conn, account: &Account) -> Result<(), Failure> {
+    let version: Option<String> = conn
+        .query_first("SELECT VERSION()")
+        .await
+        .map_err(|e| mysql_failure(&e))?;
+    let flavor = Flavor::from_version(&version.unwrap_or_default());
+    // Without PROCESS the list holds only the admin's own sessions, so an empty list would say
+    // nothing about the account.
+    if !has_process_privilege(conn, &flavor).await? {
+        return Err(Failure::PermissionDenied);
+    }
+    let sessions: Vec<(u64, String)> = conn
+        .exec(LIST_SESSIONS_SQL, (&account.user,))
+        .await
+        .map_err(|e| mysql_failure(&e))?;
+    let hosts_sql = match flavor {
+        Flavor::MariaDb => MARIADB_HOSTS_SQL,
+        _ => MYSQL_HOSTS_SQL,
+    };
+    let hosts: Vec<String> = conn
+        .exec(hosts_sql, (&account.user,))
+        .await
+        .map_err(|e| mysql_failure(&e))?;
+    let (mut killed, mut refused) = (0_usize, None);
+    for (id, host) in sessions {
+        if !account.owns_session(&hosts, &host) {
+            continue;
+        }
+        // `id` is a number read back from the server, so formatting it is safe.
+        match conn.query_drop(format!("KILL CONNECTION {id}")).await {
+            Ok(()) => killed += 1,
+            // The session ended before it was killed, which is the goal.
+            Err(Error::Server(e)) if e.code == ER_NO_SUCH_THREAD => {}
+            Err(e) => {
+                let failure = mysql_failure(&e);
+                let gone = matches!(failure, Failure::Network(_) | Failure::Tls);
+                refused.get_or_insert(failure);
+                if gone {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(failure) = refused {
+        return Err(if killed > 0 {
+            unsupported("SessionsPartiallyTerminated")
+        } else {
+            failure
+        });
+    }
+    // A kill reaches the node that answered, and the account may have sessions on others.
+    if has_other_nodes(conn).await {
+        return Err(unsupported("OtherClusterNodesNotReached"));
+    }
+    Ok(())
+}
+
+/// Whether the admin sees every session, which takes the global `PROCESS` privilege, held
+/// directly or through a role.
+async fn has_process_privilege(conn: &mut Conn, flavor: &Flavor) -> Result<bool, Failure> {
+    let grants: Vec<String> = conn
+        .query("SHOW GRANTS FOR CURRENT_USER()")
+        .await
+        .map_err(|e| mysql_failure(&e))?;
+    let (process, roles) = scan_grants(&grants);
+    if process || roles.is_empty() {
+        return Ok(process);
+    }
+    // The server prints role names already quoted.
+    let grants: Vec<String> = match flavor {
+        Flavor::MariaDb => {
+            let mut all = Vec::new();
+            for role in roles {
+                let granted: Vec<String> = conn
+                    .query(format!("SHOW GRANTS FOR {role}"))
+                    .await
+                    .map_err(|e| mysql_failure(&e))?;
+                all.extend(granted);
+            }
+            all
+        }
+        _ => conn
+            .query(format!(
+                "SHOW GRANTS FOR CURRENT_USER() USING {}",
+                roles.join(", ")
+            ))
+            .await
+            .map_err(|e| mysql_failure(&e))?,
+    };
+    Ok(scan_grants(&grants).0)
+}
+
+/// Whether the grants hold `PROCESS` on all databases, and the roles they grant, as the server
+/// printed them.
+fn scan_grants(grants: &[String]) -> (bool, Vec<String>) {
+    let (mut process, mut roles) = (false, Vec::new());
+    for grant in grants {
+        let Some(body) = grant.strip_prefix("GRANT ") else {
+            continue;
+        };
+        match body.split_once(" ON ") {
+            Some((privileges, rest)) if rest.starts_with("*.* TO ") => {
+                process |= privileges
+                    .split(',')
+                    .map(|p| p.trim().to_ascii_uppercase())
+                    .any(|p| p == "PROCESS" || p == "ALL PRIVILEGES" || p == "ALL");
+            }
+            Some(_) => {}
+            None => {
+                if let Some((role, _)) = body.split_once(" TO ") {
+                    roles.push(role.to_owned());
+                }
+            }
+        }
+    }
+    (process, roles)
+}
+
+/// Whether the server is one node of a Galera cluster or a Group Replication group, which the
+/// connector can't follow with a `KILL`. Not being able to tell counts as a single server.
+async fn has_other_nodes(conn: &mut Conn) -> bool {
+    let galera: Result<Option<(String, String)>, _> = conn
+        .query_first("SHOW GLOBAL STATUS LIKE 'wsrep_cluster_size'")
+        .await;
+    if let Ok(Some((_, size))) = galera
+        && size.parse::<u32>().is_ok_and(|n| n > 1)
+    {
+        return true;
+    }
+    let group: Result<Option<u64>, _> = conn
+        .query_first("SELECT COUNT(*) FROM performance_schema.replication_group_members")
+        .await;
+    matches!(group, Ok(Some(n)) if n > 1)
+}
+
 /// Best effort, and bounded because a peer that stopped reading can stall the close handshake.
 async fn close(conn: Conn) {
     drop(tokio::time::timeout(TIMEOUTS.close, conn.disconnect()).await);
 }
 
-/// The user is bound as a parameter. Sessions are matched by user name alone, since a session
-/// lists the host it connected from, not the host pattern its account was created with.
-const LIST_SESSIONS_SQL: &str = "SELECT id FROM information_schema.processlist \
-     WHERE user = ? AND id <> CONNECTION_ID()";
+/// The processlist compares `user` without regard to case and accents and ignoring trailing
+/// spaces, so `app`, `APP` and `àpp` would all match; casting the parameter to `BINARY` makes the
+/// comparison exact, as it is for accounts. The host column holds the client address and port,
+/// not the host pattern of the account, so the pattern is matched by [`Account::owns_session`].
+const LIST_SESSIONS_SQL: &str = "SELECT id, host FROM information_schema.processlist \
+     WHERE user = CAST(? AS BINARY) AND id <> CONNECTION_ID()";
 
-/// An account written as `user` or `user@host`.
+/// The host this connection came from, as the processlist lists it.
+const OWN_HOST_SQL: &str =
+    "SELECT host FROM information_schema.processlist WHERE id = CONNECTION_ID()";
+
+/// The host patterns of the accounts that share a user name.
+const MYSQL_HOSTS_SQL: &str = "SELECT Host FROM mysql.user WHERE User = CAST(? AS BINARY)";
+const MARIADB_HOSTS_SQL: &str = "SELECT Host FROM mysql.global_priv WHERE User = CAST(? AS BINARY)";
+
+/// An account written as `user`, `user@host` or in MySQL's quoted notation, `'user'@'host'`.
 #[derive(Debug, PartialEq, Eq)]
-struct Account<'a> {
-    user: &'a str,
-    host: &'a str,
+struct Account {
+    user: String,
+    host: String,
 }
 
-impl<'a> Account<'a> {
-    /// Splits at the last `@`. The connector's own admin login is refused: resetting it would cut
-    /// off the connection that every later rotation depends on.
-    fn parse(identity: &'a str, target: &Target<'_>) -> Result<Self, IntegrationError> {
-        let (user, host) = match identity.rsplit_once('@') {
-            Some((user, host)) => (user, host),
-            None => (identity, ANY_HOST),
+const QUOTES: [char; 3] = ['\'', '"', '`'];
+
+/// Reads a string in `quote`s from the start of `text`, where a doubled quote stands for itself
+/// and a backslash is an ordinary character. Returns the value and what follows the closing
+/// quote.
+fn unquote(text: &str) -> Option<(String, &str)> {
+    let quote = text.chars().next().filter(|c| QUOTES.contains(c))?;
+    let mut rest = text.strip_prefix(quote)?;
+    let mut value = String::new();
+    loop {
+        let (chunk, after) = rest.split_once(quote)?;
+        value.push_str(chunk);
+        match after.strip_prefix(quote) {
+            Some(doubled) => {
+                value.push(quote);
+                rest = doubled;
+            }
+            None => return Some((value, after)),
+        }
+    }
+}
+
+impl Account {
+    /// A quoted user may hold `@`, and so may an unquoted one when a host follows, since an
+    /// unquoted identity splits at its last `@`. A bare user means any host.
+    ///
+    /// Names that start or end in whitespace are refused. MySQL compares account names with PAD
+    /// SPACE, so `rotator ` is the account `rotator` to the server but a different string here.
+    ///
+    /// The connector's own admin login is refused: resetting it would cut off the connection
+    /// that every later rotation depends on.
+    fn parse(identity: &str, target: &Target<'_>) -> Result<Self, IntegrationError> {
+        let invalid = || account_error("InvalidAccountIdentity");
+        let (user, host) = if identity.starts_with(QUOTES) {
+            let (user, rest) = unquote(identity).ok_or_else(invalid)?;
+            match rest.strip_prefix('@') {
+                None if rest.is_empty() => (user, ANY_HOST.to_owned()),
+                None => return Err(invalid()),
+                Some(host) => (user, Self::host(host).ok_or_else(invalid)?),
+            }
+        } else if let Some((user, host)) = Self::quoted_host_split(identity) {
+            (user, host)
+        } else {
+            match identity.rsplit_once('@') {
+                Some((user, host)) => (user.to_owned(), host.to_owned()),
+                None => (identity.to_owned(), ANY_HOST.to_owned()),
+            }
         };
-        if user.is_empty() || host.is_empty() || identity.contains('\0') {
-            return Err(account_error("InvalidAccountIdentity"));
+        let padded = |name: &str| name.trim() != name;
+        if user.is_empty()
+            || host.is_empty()
+            || padded(&user)
+            || padded(&host)
+            || identity.contains('\0')
+        {
+            return Err(invalid());
         }
         if user == target.admin_user {
             return Err(account_error("AdminAccountNotRotatable"));
         }
         Ok(Self { user, host })
     }
+
+    /// Whether `current_user`, as `CURRENT_USER()` prints it, is this account.
+    fn is_matched_by(&self, current_user: &str) -> bool {
+        current_user
+            .rsplit_once('@')
+            .is_some_and(|(user, host)| user == self.user && host.eq_ignore_ascii_case(&self.host))
+    }
+
+    /// Whether a session that connected from `session_host` (`address:port`) belongs to this
+    /// account: its host pattern fits, and no other account of the same user name with a more
+    /// specific pattern fits too, since the server would have picked that one.
+    fn owns_session(&self, all_hosts: &[String], session_host: &str) -> bool {
+        let client = strip_port(session_host);
+        let specificity = |pattern: &str| {
+            let literal = pattern.chars().filter(|c| !matches!(c, '%' | '_')).count();
+            (literal == pattern.chars().count(), literal)
+        };
+        host_matches(&self.host, client)
+            && !all_hosts.iter().any(|other| {
+                !other.eq_ignore_ascii_case(&self.host)
+                    && host_matches(other, client)
+                    && specificity(other) > specificity(&self.host)
+            })
+    }
+
+    fn host(text: &str) -> Option<String> {
+        if text.starts_with(QUOTES) {
+            let (host, rest) = unquote(text)?;
+            rest.is_empty().then_some(host)
+        } else {
+            Some(text.to_owned())
+        }
+    }
+
+    /// `user@'host'`: an unquoted user with a quoted host.
+    fn quoted_host_split(identity: &str) -> Option<(String, String)> {
+        if !identity.ends_with(QUOTES) {
+            return None;
+        }
+        identity.match_indices('@').find_map(|(at, _)| {
+            let (user, host) = identity.split_at_checked(at)?;
+            let (host, rest) = unquote(host.strip_prefix('@')?)?;
+            rest.is_empty().then(|| (user.to_owned(), host))
+        })
+    }
+}
+
+/// The address of a processlist host, without the port the client connected from.
+pub(super) fn strip_port(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((address, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+            address
+        }
+        _ => host,
+    }
+}
+
+/// Matches a host pattern, where `%` stands for any run of characters and `_` for one, without
+/// regard to case.
+fn host_matches(pattern: &str, host: &str) -> bool {
+    fn go(pattern: &[char], host: &[char]) -> bool {
+        match pattern.split_first() {
+            None => host.is_empty(),
+            Some(('%', rest)) => (0..=host.len()).any(|skip| go(rest, &host[skip..])),
+            Some((p, rest)) => host.split_first().is_some_and(|(h, tail)| {
+                (*p == '_' || p.eq_ignore_ascii_case(h)) && go(rest, tail)
+            }),
+        }
+    }
+    let lower = |s: &str| s.chars().collect::<Vec<_>>();
+    go(&lower(pattern), &lower(host))
 }
 
 /// A single-quoted string literal with backslashes escaped and quotes doubled. `None` if it holds
@@ -337,15 +643,15 @@ fn mariadb_mechanisms(priv_json: &str) -> Option<Vec<Mechanism>> {
 /// would turn every account into `mysql_native_password`, so its statement names each mechanism
 /// again.
 fn alter_user_sql(
-    account: &Account<'_>,
+    account: &Account,
     password: &str,
     flavor: &Flavor,
     mechanisms: &[Mechanism],
 ) -> Option<String> {
     let user = format!(
         "{}@{}",
-        quote_literal(account.user)?,
-        quote_literal(account.host)?
+        quote_literal(&account.user)?,
+        quote_literal(&account.host)?
     );
     let password = quote_literal(password)?;
     Some(match flavor {
@@ -372,11 +678,11 @@ fn alter_user_sql(
 /// Without it that password stays valid after a rotation. The statement can't be combined with
 /// `IDENTIFIED BY`, and it comes first so that a failure between the two leaves the current
 /// password working.
-fn discard_old_password_sql(account: &Account<'_>) -> Option<String> {
+fn discard_old_password_sql(account: &Account) -> Option<String> {
     Some(format!(
         "ALTER USER {}@{} DISCARD OLD PASSWORD",
-        quote_literal(account.user)?,
-        quote_literal(account.host)?
+        quote_literal(&account.user)?,
+        quote_literal(&account.host)?
     ))
 }
 
@@ -393,10 +699,10 @@ fn unsupported(kind: &'static str) -> Failure {
 /// changing how the account logs in. Refuses what that can't be done for, without writing.
 async fn plan(
     conn: &mut Conn,
-    account: &Account<'_>,
+    account: &Account,
     password: &str,
     tls: Tls<'_>,
-) -> Result<Vec<String>, Failure> {
+) -> Result<Planned, Failure> {
     // A server that is read-only for ordinary accounts still takes writes from an admin with
     // SUPER, so the write would succeed on a replica and be overwritten by replication.
     let read_only: Option<bool> = conn
@@ -415,7 +721,7 @@ async fn plan(
     let mut mechanisms = Vec::new();
     if flavor == Flavor::MariaDb {
         let entry: Option<String> = conn
-            .exec_first(MARIADB_AUTH_SQL, (account.user, account.host))
+            .exec_first(MARIADB_AUTH_SQL, (&account.user, &account.host))
             .await
             .map_err(|e| mysql_failure(&e))?;
         let entry = entry.ok_or(Failure::AccountMissingOrRejected)?;
@@ -426,7 +732,7 @@ async fn plan(
         }
     } else {
         let plugin: Option<String> = conn
-            .exec_first(MYSQL_AUTH_SQL, (account.user, account.host))
+            .exec_first(MYSQL_AUTH_SQL, (&account.user, &account.host))
             .await
             .map_err(|e| mysql_failure(&e))?;
         let plugin = plugin.ok_or(Failure::AccountMissingOrRejected)?;
@@ -447,7 +753,23 @@ async fn plan(
     }
     statements
         .push(alter_user_sql(account, password, &flavor, &mechanisms).ok_or_else(not_encodable)?);
-    Ok(statements)
+    Ok(Planned { statements, flavor })
+}
+
+/// What [`plan`] decided to send, and the server software it is for.
+struct Planned {
+    statements: Vec<String>,
+    flavor: Flavor,
+}
+
+/// The server's answer to a password statement. MariaDB refuses a password that its policy
+/// plugin dislikes with the code it also uses for a missing account, but the account was read
+/// just before, so here the password is what was refused.
+fn write_failure(err: &Error, flavor: &Flavor) -> Failure {
+    match mysql_failure(err) {
+        Failure::AccountMissingOrRejected if *flavor == Flavor::MariaDb => Failure::PasswordPolicy,
+        other => other,
+    }
 }
 
 /// The account's login mechanisms as MariaDB stores them. The host is compared without regard to
@@ -462,8 +784,16 @@ const MYSQL_AUTH_SQL: &str =
 /// <https://dev.mysql.com/doc/mysql-errors/8.0/en/server-error-reference.html>.
 fn failure_from_error_code(code: u16) -> Failure {
     match code {
-        // ER_ACCESS_DENIED_ERROR, ER_HOST_NOT_PRIVILEGED
-        1045 | 1130 => Failure::AuthRejected,
+        // ER_ACCESS_DENIED_ERROR
+        1045 => Failure::AuthRejected,
+        // ER_HOST_NOT_PRIVILEGED: no account fits the client's host
+        1130 => Failure::HostNotAllowed,
+        // ER_HOST_IS_BLOCKED: too many aborted connections from this host, until FLUSH HOSTS
+        1129 => Failure::HostBlocked,
+        // ER_MUST_CHANGE_PASSWORD_LOGIN, ER_MUST_CHANGE_PASSWORD, ER_ACCOUNT_HAS_BEEN_LOCKED,
+        // ER_USER_ACCESS_DENIED_FOR_USER_ACCOUNT_BLOCKED_BY_PASSWORD_LOCK, and MariaDB's
+        // ER_ACCOUNT_HAS_BEEN_LOCKED and ER_PASSWORD_EXPIRE_ANONYMOUS_USER-style expiry
+        1862 | 1820 | 3118 | 3955 | 4150 | 4151 => Failure::AccountUnusable,
         // ER_DBACCESS_DENIED_ERROR, ER_TABLEACCESS_DENIED_ERROR, ER_SPECIFIC_ACCESS_DENIED_ERROR,
         // ER_KILL_DENIED_ERROR, ER_PROCACCESS_DENIED_ERROR
         1044 | 1142 | 1227 | 1095 | 1370 => Failure::PermissionDenied,
@@ -475,13 +805,18 @@ fn failure_from_error_code(code: u16) -> Failure {
         // ER_CREDENTIALS_CONTRADICT_TO_HISTORY: the password is in the account's history
         1819 | 3638 => Failure::PasswordPolicy,
         // ER_OPTION_PREVENTS_STATEMENT: read-only server
-        1290 => Failure::ReadOnly,
+        // ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION
+        1290 | 1792 => Failure::ReadOnly,
+        // ER_QUERY_INTERRUPTED: a restart or a KILL QUERY stopped the statement, which may have
+        // committed first
+        1317 => Failure::Interrupted,
         // ER_SERVER_SHUTDOWN: can arrive after the statement committed
         1053 => Failure::ServerShutdown,
         // ER_CON_COUNT_ERROR, ER_LOCK_WAIT_TIMEOUT, ER_LOCK_DEADLOCK,
-        // ER_TOO_MANY_USER_CONNECTIONS, and MariaDB's ER_STATEMENT_TIMEOUT: the statement was
-        // stopped before it took effect
-        1040 | 1205 | 1213 | 1203 | 1969 => Failure::Busy,
+        // ER_TOO_MANY_USER_CONNECTIONS, ER_USER_LIMIT_REACHED (an account's
+        // MAX_USER_CONNECTIONS), and MariaDB's ER_STATEMENT_TIMEOUT: the statement was stopped
+        // before it took effect
+        1040 | 1205 | 1213 | 1203 | 1226 | 1969 => Failure::Busy,
         other => Failure::Other(SafeDetail::from_mysql_error_code(other)),
     }
 }
@@ -497,10 +832,17 @@ fn mysql_failure(err: &Error) -> Failure {
         {
             Failure::Tls
         }
-        Error::Io(IoError::Io(e)) => Failure::Network(io_kind_name(e.kind())),
+        Error::Io(IoError::Io(e)) => Failure::Network(io_error_name(e)),
         Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer) => Failure::Tls,
         Error::Driver(mysql_async::DriverError::ConnectionClosed) => {
             Failure::Network("ConnectionClosed")
+        }
+        // A MySQL 8 server answers a login for an account that doesn't exist, or doesn't fit the
+        // client's host, with a switch to this plugin, so it can't be told from a refusal.
+        Error::Driver(mysql_async::DriverError::UnknownAuthPlugin { name })
+            if name == "sha256_password" =>
+        {
+            Failure::AuthRejected
         }
         Error::Driver(
             mysql_async::DriverError::UnknownAuthPlugin { .. }
@@ -530,6 +872,13 @@ mod tests {
         c
     }
 
+    fn acct(user: &str, host: &str) -> Account {
+        Account {
+            user: user.to_owned(),
+            host: host.to_owned(),
+        }
+    }
+
     #[test]
     fn literals_escape_backslashes_and_quotes() {
         assert_eq!(quote_literal("plain").as_deref(), Some("'plain'"));
@@ -546,10 +895,7 @@ mod tests {
 
     #[test]
     fn alter_user_quotes_account_and_password() {
-        let account = Account {
-            user: "a'b",
-            host: "10.%",
-        };
+        let account = acct("a'b", "10.%");
         assert_eq!(
             alter_user_sql(&account, "p\\w'd", &Flavor::MySql, &[]).as_deref(),
             Some("ALTER USER 'a''b'@'10.%' IDENTIFIED BY 'p\\\\w''d'")
@@ -559,10 +905,7 @@ mod tests {
 
     #[test]
     fn an_injection_attempt_stays_inside_the_literal() {
-        let account = Account {
-            user: "x' IDENTIFIED BY 'y'; DROP USER 'z",
-            host: "%",
-        };
+        let account = acct("x' IDENTIFIED BY 'y'; DROP USER 'z", "%");
         let sql = alter_user_sql(&account, "pw", &Flavor::MySql, &[]).unwrap();
         assert_eq!(
             sql,
@@ -572,10 +915,7 @@ mod tests {
 
     #[test]
     fn mysql_8_discards_the_retained_old_password_in_its_own_statement() {
-        let account = Account {
-            user: "a'p",
-            host: "%",
-        };
+        let account = acct("a'p", "%");
         assert_eq!(
             discard_old_password_sql(&account).as_deref(),
             Some("ALTER USER 'a''p'@'%' DISCARD OLD PASSWORD")
@@ -666,10 +1006,7 @@ mod tests {
 
     #[test]
     fn mariadb_statements_name_every_mechanism_again() {
-        let account = Account {
-            user: "app",
-            host: "%",
-        };
+        let account = acct("app", "%");
         let ed = Mechanism {
             plugin: "ed25519",
             password: true,
@@ -704,27 +1041,12 @@ mod tests {
     fn accounts_split_at_the_last_at_sign() {
         let c = creds();
         let t = Target::resolve(&c).unwrap();
-        assert_eq!(
-            Account::parse("app", &t).unwrap(),
-            Account {
-                user: "app",
-                host: "%"
-            }
-        );
+        assert_eq!(Account::parse("app", &t).unwrap(), acct("app", "%"));
         assert_eq!(
             Account::parse("app@10.0.0.%", &t).unwrap(),
-            Account {
-                user: "app",
-                host: "10.0.0.%"
-            }
+            acct("app", "10.0.0.%")
         );
-        assert_eq!(
-            Account::parse("a@b@host", &t).unwrap(),
-            Account {
-                user: "a@b",
-                host: "host"
-            }
-        );
+        assert_eq!(Account::parse("a@b@host", &t).unwrap(), acct("a@b", "host"));
     }
 
     #[test]
@@ -757,7 +1079,7 @@ mod tests {
 
     #[test]
     fn the_session_listing_binds_the_user() {
-        assert!(LIST_SESSIONS_SQL.contains("user = ?"));
+        assert!(LIST_SESSIONS_SQL.contains("user = CAST(? AS BINARY)"));
         assert!(LIST_SESSIONS_SQL.contains("id <> CONNECTION_ID()"));
     }
 
@@ -775,6 +1097,14 @@ mod tests {
         assert_eq!(failure_from_error_code(3638), Failure::PasswordPolicy);
         assert_eq!(failure_from_error_code(1290), Failure::ReadOnly);
         assert_eq!(failure_from_error_code(1040), Failure::Busy);
+        assert_eq!(failure_from_error_code(1226), Failure::Busy);
+        assert_eq!(failure_from_error_code(1792), Failure::ReadOnly);
+        assert_eq!(failure_from_error_code(1317), Failure::Interrupted);
+        assert_eq!(failure_from_error_code(1129), Failure::HostBlocked);
+        assert_eq!(failure_from_error_code(1130), Failure::HostNotAllowed);
+        for code in [1862, 1820, 3118, 3955, 4150, 4151] {
+            assert_eq!(failure_from_error_code(code), Failure::AccountUnusable);
+        }
         assert_eq!(failure_from_error_code(1213), Failure::Busy);
         assert_eq!(failure_from_error_code(1205), Failure::Busy);
         assert_eq!(failure_from_error_code(1969), Failure::Busy);
@@ -803,5 +1133,153 @@ mod tests {
             mysql_failure(&refused),
             Failure::Network("ConnectionRefused")
         );
+    }
+
+    fn parsed(identity: &str) -> Result<(String, String), String> {
+        let c = creds();
+        let t = Target::resolve(&c).unwrap();
+        Account::parse(identity, &t)
+            .map(|a| (a.user, a.host))
+            .map_err(|e| e.detail.as_str().to_owned())
+    }
+
+    #[test]
+    fn quoted_notation_is_read_not_quoted_again() {
+        let ok = |u: &str, h: &str| Ok((u.to_owned(), h.to_owned()));
+        assert_eq!(parsed("'app'@'%'"), ok("app", "%"));
+        assert_eq!(parsed("`app`@`10.%`"), ok("app", "10.%"));
+        assert_eq!(parsed("\"app\"@\"h\""), ok("app", "h"));
+        assert_eq!(parsed("'app'"), ok("app", "%"));
+        assert_eq!(parsed("app@'10.%'"), ok("app", "10.%"));
+        assert_eq!(parsed("'app'@10.%"), ok("app", "10.%"));
+        assert_eq!(parsed("'a@b'@'host'"), ok("a@b", "host"));
+        assert_eq!(parsed("'it''s'@'%'"), ok("it's", "%"));
+        assert_eq!(parsed("svc@corp@%"), ok("svc@corp", "%"));
+        assert_eq!(parsed("o'brien"), ok("o'brien", "%"));
+        for bad in [
+            "'app",
+            "'app'x",
+            "'app'@",
+            "'app'@'h",
+            "'app'@'h'x",
+            "''@'%'",
+        ] {
+            assert_eq!(
+                parsed(bad),
+                Err("error kind: InvalidAccountIdentity".to_owned()),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn padded_names_cannot_reach_the_admin_account() {
+        // MySQL compares account names with PAD SPACE, so these all name `rotator` or an
+        // account no one meant.
+        for padded in [
+            "rotator ",
+            "rotator @%",
+            "'rotator '@'%'",
+            "rotator\t@%",
+            "rotator\n",
+            " rotator",
+            "app@% ",
+            "app@ %",
+        ] {
+            assert_eq!(
+                parsed(padded),
+                Err("error kind: InvalidAccountIdentity".to_owned()),
+                "{padded:?}"
+            );
+        }
+        assert_eq!(
+            parsed("'rotator'@'%'"),
+            Err("error kind: AdminAccountNotRotatable".to_owned())
+        );
+        // user names are case sensitive for accounts
+        assert!(parsed("ROTATOR").is_ok());
+    }
+
+    #[test]
+    fn the_matched_account_must_be_the_rotated_one() {
+        let app = acct("app", "10.%");
+        assert!(app.is_matched_by("app@10.%"));
+        assert!(app.is_matched_by("app@10.%"));
+        assert!(!app.is_matched_by("app@%"));
+        assert!(!app.is_matched_by("App@10.%"));
+        assert!(acct("a@b", "H").is_matched_by("a@b@h"));
+    }
+
+    #[test]
+    fn sessions_belong_to_the_most_specific_account() {
+        let hosts = |l: &[&str]| l.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>();
+        let wild = acct("app", "%");
+        let all = hosts(&["%", "172.17.0.1", "10.%"]);
+        assert!(wild.owns_session(&all, "192.168.1.5:5000"));
+        assert!(!wild.owns_session(&all, "172.17.0.1:41000"));
+        assert!(!wild.owns_session(&all, "10.1.2.3:41000"));
+        assert!(acct("app", "10.%").owns_session(&all, "10.1.2.3:41000"));
+        assert!(acct("app", "172.17.0.1").owns_session(&all, "172.17.0.1:41000"));
+        assert!(!acct("app", "10.%").owns_session(&all, "172.17.0.1:41000"));
+        assert!(wild.owns_session(&hosts(&["%"]), "::1:3306"));
+        assert!(acct("app", "LOCALHOST").owns_session(&hosts(&["LOCALHOST"]), "localhost"));
+        assert_eq!(strip_port("fe80::1:5000"), "fe80::1");
+        assert_eq!(strip_port("localhost"), "localhost");
+        assert!(host_matches("10.0.0._", "10.0.0.7"));
+        assert!(!host_matches("10.0.0._", "10.0.0.77"));
+    }
+
+    #[test]
+    fn a_grant_scan_finds_process_and_roles() {
+        let g = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            scan_grants(&g(&["GRANT CREATE USER, PROCESS ON *.* TO `a`@`%`"])),
+            (true, vec![])
+        );
+        assert!(
+            scan_grants(&g(&[
+                "GRANT ALL PRIVILEGES ON *.* TO `a`@`%` WITH GRANT OPTION"
+            ]))
+            .0
+        );
+        // PROCESS on one database, or only the name of the privilege in a database, is not it
+        assert!(!scan_grants(&g(&["GRANT PROCESS ON `x`.* TO `a`@`%`"])).0);
+        assert!(!scan_grants(&g(&["GRANT CREATE USER ON *.* TO `a`@`%`"])).0);
+        assert_eq!(
+            scan_grants(&g(&[
+                "GRANT USAGE ON *.* TO `a`@`%`",
+                "GRANT `r`@`%` TO `a`@`%`"
+            ])),
+            (false, vec!["`r`@`%`".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_mariadb_policy_refusal_is_not_a_missing_account() {
+        let refused = Error::Server(mysql_async::ServerError {
+            code: 1396,
+            message: String::new(),
+            state: "HY000".into(),
+        });
+        assert_eq!(
+            write_failure(&refused, &Flavor::MariaDb),
+            Failure::PasswordPolicy
+        );
+        assert_eq!(
+            write_failure(&refused, &Flavor::MySql),
+            Failure::AccountMissingOrRejected
+        );
+    }
+
+    #[test]
+    fn the_sha256_auth_switch_is_a_refused_login() {
+        let switch = |name: &str| {
+            Error::Driver(mysql_async::DriverError::UnknownAuthPlugin { name: name.into() })
+        };
+        assert_eq!(
+            mysql_failure(&switch("sha256_password")),
+            Failure::AuthRejected
+        );
+        assert_ne!(mysql_failure(&switch("other")), Failure::AuthRejected);
     }
 }

@@ -186,6 +186,17 @@ impl Session {
         }
     }
 
+    /// A MySQL or MariaDB session as `user`.
+    async fn open_as(live: &Live, user: &str, password: &str) -> Self {
+        let creds = Live::creds(&live.vars);
+        let target = Target::resolve(&creds).unwrap();
+        Self::MySql(
+            MySqlDriver::connect(&target, user, password, false)
+                .await
+                .expect("session opens"),
+        )
+    }
+
     async fn is_alive(&mut self) -> bool {
         match self {
             Self::Postgres(client) => client.simple_query("SELECT 1").await.is_ok(),
@@ -401,18 +412,7 @@ async fn a_weak_password_is_a_policy_rejection() {
         .rotate(&live.ctx(&live.vars, ACCOUNT, weak))
         .await
         .expect_err("policy rejects it");
-    match live.engine {
-        Engine::Postgres => assert_eq!(err.detail.as_str(), "error kind: PasswordPolicyRejected"),
-        // MariaDB answers a refused password with the same code as a missing account.
-        Engine::MySql => assert!(
-            [
-                "error kind: PasswordPolicyRejected",
-                "error kind: AccountMissingOrPasswordRejected"
-            ]
-            .contains(&err.detail.as_str()),
-            "{err}"
-        ),
-    }
+    assert_eq!(err.detail.as_str(), "error kind: PasswordPolicyRejected");
     assert_eq!(err.code, RotationFailureCode::TargetRejected);
     assert_eq!(err.retry, Retry::Permanent);
     assert_eq!(err.effect, TargetEffect::NotApplied);
@@ -1262,4 +1262,285 @@ async fn a_read_only_server_is_refused_even_for_a_super_admin() {
     assert_eq!(err.detail.as_str(), "error kind: ServerReadOnly");
     assert_eq!(err.effect, TargetEffect::NotApplied);
     assert!(unchanged, "the password was changed");
+}
+
+impl Live {
+    /// The host the server sees this machine connect from.
+    async fn own_host(&self) -> String {
+        let host = self
+            .mysql_column(
+                "SELECT host FROM information_schema.processlist WHERE id = CONNECTION_ID()",
+            )
+            .await
+            .remove(0);
+        super::mysql::strip_port(&host).to_owned()
+    }
+
+    async fn rotate_to(
+        &self,
+        identity: &str,
+        password: &str,
+    ) -> Result<(), crate::integrations::IntegrationError> {
+        DatabaseIntegration::new()
+            .rotate(&self.ctx(&plaintext(self), identity, password))
+            .await
+    }
+}
+
+/// Findings 14, 17, 20 and 44: padded names reach neither the admin nor another account, and the
+/// quoted notation names the account it quotes.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB"]
+async fn mysql_identities_are_padded_or_quoted_safely() {
+    let live = Live::from_env();
+    let admin = live
+        .vars
+        .iter()
+        .find(|(k, _)| *k == DB_ADMIN_USER_SUFFIX)
+        .unwrap()
+        .1
+        .clone();
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_q'@'%'")
+        .await;
+    live.admin_sql("CREATE USER 'bwac_live_q'@'%' IDENTIFIED BY 'Old-pw-1!'")
+        .await;
+    for padded in [
+        format!("{admin} "),
+        format!("{admin} @%"),
+        "bwac_live_q ".to_owned(),
+    ] {
+        let err = live
+            .rotate_to(&padded, "New-pw-1!")
+            .await
+            .expect_err("refused");
+        assert_eq!(err.detail.as_str(), "error kind: InvalidAccountIdentity");
+        assert_eq!(err.effect, TargetEffect::NotApplied);
+    }
+    assert!(live.logs_in("bwac_live_q", "Old-pw-1!").await);
+    for quoted in [
+        "'bwac_live_q'@'%'",
+        "`bwac_live_q`@`%`",
+        "\"bwac_live_q\"",
+        "bwac_live_q@'%'",
+    ] {
+        let password = format!("New-{}-pw-1!", quoted.len());
+        live.rotate_to(quoted, &password).await.expect(quoted);
+        assert!(live.logs_in("bwac_live_q", &password).await, "{quoted}");
+    }
+    live.admin_sql("DROP USER 'bwac_live_q'@'%'").await;
+}
+
+/// Findings 6, 9, 10 and 61: verify names the account it checked. A login that another account
+/// of the same user name answers, or that no account answers, is not reported as a refused
+/// password.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB"]
+async fn mysql_verify_follows_the_account_host() {
+    let live = Live::from_env();
+    let own = live.own_host().await;
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_h'@'%'")
+        .await;
+    live.admin_sql(&format!("DROP USER IF EXISTS 'bwac_live_h'@'{own}'"))
+        .await;
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_far'@'10.255.255.1'")
+        .await;
+    live.admin_sql("CREATE USER 'bwac_live_h'@'%' IDENTIFIED BY 'Old-pw-1!'")
+        .await;
+    live.admin_sql(&format!(
+        "CREATE USER 'bwac_live_h'@'{own}' IDENTIFIED BY 'Other-pw-1!'"
+    ))
+    .await;
+    live.admin_sql("CREATE USER 'bwac_live_far'@'10.255.255.1' IDENTIFIED BY 'Old-pw-1!'")
+        .await;
+
+    live.rotate_to("bwac_live_h@%", "New-pw-1!")
+        .await
+        .expect("rotates the wildcard account");
+    let verify = |identity: &'static str, password: &'static str| {
+        let ctx = live.ctx(&plaintext(&live), identity, password);
+        async move { DatabaseIntegration::new().verify(&ctx).await }
+    };
+    let err = verify("bwac_live_h@%", "New-pw-1!")
+        .await
+        .expect_err("shadowed");
+    assert_eq!(err.detail.as_str(), "error kind: LoginAccountNotReachable");
+    assert_eq!(err.effect, TargetEffect::Applied);
+    verify(
+        Box::leak(format!("bwac_live_h@{own}").into_boxed_str()),
+        "Other-pw-1!",
+    )
+    .await
+    .expect("the specific account answers its own login");
+    let err = verify("bwac_live_far@10.255.255.1", "Old-pw-1!")
+        .await
+        .expect_err("far");
+    assert_eq!(err.detail.as_str(), "error kind: LoginAccountNotReachable");
+
+    live.admin_sql("DROP USER 'bwac_live_h'@'%'").await;
+    live.admin_sql(&format!("DROP USER 'bwac_live_h'@'{own}'"))
+        .await;
+    live.admin_sql("DROP USER 'bwac_live_far'@'10.255.255.1'")
+        .await;
+}
+
+/// Findings 19, 46, 51, 55 and 76: sessions are matched exactly, only the rotated account's host
+/// loses them, and a refused kill neither hides behind success nor stops the others.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB whose admin holds PROCESS and CONNECTION_ADMIN"]
+async fn mysql_termination_is_exact_and_honest() {
+    let live = Live::from_env();
+    let own = live.own_host().await;
+    for user in ["bwac_live_t", "BWAC_LIVE_T", "bwac_live_tx"] {
+        live.admin_sql(&format!("DROP USER IF EXISTS '{user}'@'%'"))
+            .await;
+        live.admin_sql(&format!("CREATE USER '{user}'@'%' IDENTIFIED BY 'Pw-1!'"))
+            .await;
+    }
+    live.admin_sql(&format!("DROP USER IF EXISTS 'bwac_live_t'@'{own}'"))
+        .await;
+    live.admin_sql(&format!(
+        "CREATE USER 'bwac_live_t'@'{own}' IDENTIFIED BY 'Pw-1!'"
+    ))
+    .await;
+    // the wildcard account is shadowed from here, so open its sessions through the case twin
+    let mut target = Session::open_as(&live, "bwac_live_t", "Pw-1!").await;
+    let mut twin = Session::open_as(&live, "BWAC_LIVE_T", "Pw-1!").await;
+    let mut longer = Session::open_as(&live, "bwac_live_tx", "Pw-1!").await;
+
+    DatabaseIntegration::new()
+        .terminate_sessions(&live.ctx(&plaintext(&live), &format!("bwac_live_t@{own}"), "x"))
+        .await
+        .expect("terminates");
+    assert!(
+        !target.is_alive().await,
+        "the rotated account's session is gone"
+    );
+    assert!(twin.is_alive().await, "a case variant is another account");
+    assert!(longer.is_alive().await, "so is a longer name");
+
+    for user in ["bwac_live_t", "BWAC_LIVE_T", "bwac_live_tx"] {
+        live.admin_sql(&format!("DROP USER '{user}'@'%'")).await;
+    }
+    live.admin_sql(&format!("DROP USER 'bwac_live_t'@'{own}'"))
+        .await;
+}
+
+/// Finding 76 and 46: an admin without PROCESS can't see the account's sessions, so the job says
+/// so instead of reporting success.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB whose admin may create users and grant"]
+async fn mysql_termination_without_process_is_refused() {
+    let live = Live::from_env();
+    for user in ["bwac_live_np", "bwac_live_npadm"] {
+        live.admin_sql(&format!("DROP USER IF EXISTS '{user}'@'%'"))
+            .await;
+    }
+    live.admin_sql("CREATE USER 'bwac_live_np'@'%' IDENTIFIED BY 'Pw-1!'")
+        .await;
+    live.admin_sql("CREATE USER 'bwac_live_npadm'@'%' IDENTIFIED BY 'Adm-pw-1!'")
+        .await;
+    live.admin_sql("GRANT CREATE USER ON *.* TO 'bwac_live_npadm'@'%'")
+        .await;
+    let mut session = Session::open_as(&live, "bwac_live_np", "Pw-1!").await;
+
+    let vars = live.with(DB_ADMIN_USER_SUFFIX, "bwac_live_npadm");
+    let vars: Vec<_> = vars
+        .into_iter()
+        .filter(|(k, _)| *k != DB_ADMIN_PASSWORD_SUFFIX && *k != DB_TLS_SUFFIX)
+        .chain([
+            (DB_ADMIN_PASSWORD_SUFFIX, "Adm-pw-1!".to_owned()),
+            (DB_TLS_SUFFIX, "disabled".to_owned()),
+        ])
+        .collect();
+    let err = DatabaseIntegration::new()
+        .terminate_sessions(&live.ctx(&vars, "bwac_live_np", "x"))
+        .await
+        .expect_err("cannot see the sessions");
+    assert_eq!(err.detail.as_str(), "error kind: PermissionDenied");
+    assert!(session.is_alive().await);
+
+    for user in ["bwac_live_np", "bwac_live_npadm"] {
+        live.admin_sql(&format!("DROP USER '{user}'@'%'")).await;
+    }
+}
+
+/// Findings 56, 61, 62, 74: states of the admin and of the rotated account that used to surface as
+/// bare error codes have stable names.
+#[tokio::test]
+#[ignore = "needs a live MySQL 8 or MariaDB whose admin may create users"]
+async fn mysql_login_states_have_stable_names() {
+    let live = Live::from_env();
+    for user in ["bwac_live_s", "bwac_live_sadm"] {
+        live.admin_sql(&format!("DROP USER IF EXISTS '{user}'@'%'"))
+            .await;
+    }
+    live.admin_sql("CREATE USER 'bwac_live_s'@'%' IDENTIFIED BY 'Pw-1!'")
+        .await;
+    live.admin_sql("CREATE USER 'bwac_live_sadm'@'%' IDENTIFIED BY 'Adm-pw-1!'")
+        .await;
+    live.admin_sql("GRANT CREATE USER, SELECT ON *.* TO 'bwac_live_sadm'@'%'")
+        .await;
+    let as_admin = |live: &Live| {
+        let mut vars: Vec<_> = live
+            .vars
+            .iter()
+            .filter(|(k, _)| {
+                ![
+                    DB_ADMIN_USER_SUFFIX,
+                    DB_ADMIN_PASSWORD_SUFFIX,
+                    DB_TLS_SUFFIX,
+                ]
+                .contains(k)
+            })
+            .cloned()
+            .collect();
+        vars.push((DB_ADMIN_USER_SUFFIX, "bwac_live_sadm".to_owned()));
+        vars.push((DB_ADMIN_PASSWORD_SUFFIX, "Adm-pw-1!".to_owned()));
+        vars.push((DB_TLS_SUFFIX, "disabled".to_owned()));
+        vars
+    };
+
+    live.admin_sql("ALTER USER 'bwac_live_sadm'@'%' ACCOUNT LOCK")
+        .await;
+    let err = DatabaseIntegration::new()
+        .rotate(&live.ctx(&as_admin(&live), "bwac_live_s", "New-pw-1!"))
+        .await
+        .expect_err("locked admin");
+    assert_eq!(
+        err.detail.as_str(),
+        "error kind: AdminAccountLockedOrExpired"
+    );
+    assert_eq!(err.effect, TargetEffect::NotApplied);
+    assert!(
+        live.logs_in("bwac_live_s", "Pw-1!").await,
+        "the target is unchanged"
+    );
+    live.admin_sql("ALTER USER 'bwac_live_sadm'@'%' ACCOUNT UNLOCK")
+        .await;
+
+    live.admin_sql("ALTER USER 'bwac_live_s'@'%' WITH MAX_USER_CONNECTIONS 1")
+        .await;
+    let mut held = Session::open_as(&live, "bwac_live_s", "Pw-1!").await;
+    let err = DatabaseIntegration::new()
+        .verify(&live.ctx(&plaintext(&live), "bwac_live_s", "Pw-1!"))
+        .await
+        .expect_err("limit reached");
+    assert_eq!(err.retry, Retry::Transient);
+    assert_eq!(err.code, RotationFailureCode::TargetUnreachable);
+    assert_eq!(err.detail.as_str(), "error kind: ServerBusy");
+    assert!(held.is_alive().await);
+
+    let err = DatabaseIntegration::new()
+        .rotate(&live.ctx(
+            &live.with(DB_HOST_SUFFIX, "nonexistent.invalid"),
+            "bwac_live_s",
+            "New-pw-1!",
+        ))
+        .await
+        .expect_err("no such host");
+    assert_eq!(err.detail.as_str(), "error kind: HostNotFound");
+
+    for user in ["bwac_live_s", "bwac_live_sadm"] {
+        live.admin_sql(&format!("DROP USER '{user}'@'%'")).await;
+    }
 }

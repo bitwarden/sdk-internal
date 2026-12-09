@@ -6,7 +6,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use super::{
     Driver, TIMEOUTS, account_error,
-    failure::{Failure, Phase, Role, bounded, io_kind_name},
+    failure::{Failure, Phase, Role, bounded, io_error_name},
     scram::{self, ScramVerifier},
     settings::{Target, Tls},
     tls,
@@ -292,7 +292,7 @@ fn pg_failure(err: &tokio_postgres::Error) -> Failure {
             return if wraps_tls {
                 Failure::Tls
             } else {
-                Failure::Network(io_kind_name(io.kind()))
+                Failure::Network(io_error_name(io))
             };
         }
         source = cause.source();

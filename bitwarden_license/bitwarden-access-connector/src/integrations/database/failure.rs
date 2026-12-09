@@ -12,6 +12,17 @@ use crate::{
 pub(super) enum Failure {
     /// The server refused the login: wrong password, or a role that may not connect.
     AuthRejected,
+    /// The server refused the login because no account fits the client's host.
+    HostNotAllowed,
+    /// The server blocked the client's host after too many aborted connections.
+    HostBlocked,
+    /// The account is locked or its password expired, so it can't log in.
+    AccountUnusable,
+    /// No login from this host reaches the rotated account: another account of the same user name,
+    /// or none, fits the client's host.
+    AccountNotReachable,
+    /// The server stopped the statement, for example for a restart; it may have committed first.
+    Interrupted,
     /// The server refused the statement for lack of privilege.
     PermissionDenied,
     /// The account to rotate doesn't exist.
@@ -108,6 +119,28 @@ impl Failure {
                 SafeDetail::from_kind("LoginRejected"),
             ),
             Self::AuthRejected => rejected("AdminAuthenticationFailed"),
+            Self::HostNotAllowed | Self::AccountUnusable | Self::AccountNotReachable
+                if role == Role::Rotated =>
+            {
+                let kind = match self {
+                    Self::HostNotAllowed => "LoginHostNotAllowed",
+                    Self::AccountUnusable => "LoginAccountLockedOrExpired",
+                    _ => "LoginAccountNotReachable",
+                };
+                IntegrationError::new(
+                    Retry::Permanent,
+                    TargetEffect::Applied,
+                    RotationFailureCode::VerificationFailed,
+                    SafeDetail::from_kind(kind),
+                )
+            }
+            Self::HostNotAllowed => rejected("AdminHostNotAllowed"),
+            Self::AccountUnusable => rejected("AdminAccountLockedOrExpired"),
+            Self::AccountNotReachable => rejected("LoginAccountNotReachable"),
+            Self::HostBlocked => unreachable(Retry::Permanent, settled, "ClientHostBlocked"),
+            Self::Interrupted => {
+                unreachable(Retry::Transient, phase.indeterminate(), "QueryInterrupted")
+            }
             Self::PermissionDenied => rejected("PermissionDenied"),
             Self::AccountNotFound => rejected("AccountNotFound"),
             Self::AccountMissingOrRejected => rejected("AccountMissingOrPasswordRejected"),
@@ -154,8 +187,21 @@ pub(super) async fn bounded<T>(
         .unwrap_or(Err(Failure::Timeout))
 }
 
+/// Like [`io_kind_name`], for an error that may come from a name lookup. A failed lookup has no
+/// kind of its own on stable Rust, so it is told by the message `std` gives it, which is read
+/// here and never reported.
+pub(super) fn io_error_name(err: &std::io::Error) -> &'static str {
+    if err
+        .to_string()
+        .starts_with("failed to lookup address information")
+    {
+        return "HostNotFound";
+    }
+    io_kind_name(err.kind())
+}
+
 /// A stable name for a transport failure, never the OS message, which can carry addresses.
-pub(super) fn io_kind_name(kind: std::io::ErrorKind) -> &'static str {
+fn io_kind_name(kind: std::io::ErrorKind) -> &'static str {
     use std::io::ErrorKind::*;
     match kind {
         ConnectionRefused => "ConnectionRefused",
@@ -298,5 +344,38 @@ mod tests {
             "ConnectionRefused"
         );
         assert_eq!(io_kind_name(std::io::ErrorKind::Other), "NetworkError");
+    }
+
+    #[test]
+    fn a_failed_name_lookup_is_host_not_found() {
+        let lookup = std::io::Error::other(
+            "failed to lookup address information: Name or service not known",
+        );
+        assert_eq!(io_error_name(&lookup), "HostNotFound");
+        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        assert_eq!(io_error_name(&refused), "ConnectionRefused");
+    }
+
+    #[test]
+    fn mysql_login_states_are_stable_classes() {
+        let e = err(Failure::AccountUnusable, Phase::BeforeWrite, Role::Admin);
+        assert_eq!(e.detail.as_str(), "error kind: AdminAccountLockedOrExpired");
+        assert_eq!(e.effect, TargetEffect::NotApplied);
+        let e = err(Failure::HostNotAllowed, Phase::AfterWrite, Role::Rotated);
+        assert_eq!(e.code, RotationFailureCode::VerificationFailed);
+        assert_eq!(e.effect, TargetEffect::Applied);
+        let e = err(Failure::HostBlocked, Phase::BeforeWrite, Role::Admin);
+        assert_eq!(e.detail.as_str(), "error kind: ClientHostBlocked");
+        assert_eq!(e.effect, TargetEffect::NotApplied);
+        let e = err(Failure::Interrupted, Phase::Write, Role::Admin);
+        assert_eq!(e.retry, Retry::Transient);
+        assert_eq!(e.effect, TargetEffect::Unknown);
+        let e = err(
+            Failure::AccountNotReachable,
+            Phase::AfterWrite,
+            Role::Rotated,
+        );
+        assert_eq!(e.detail.as_str(), "error kind: LoginAccountNotReachable");
+        assert_eq!(e.effect, TargetEffect::Applied);
     }
 }

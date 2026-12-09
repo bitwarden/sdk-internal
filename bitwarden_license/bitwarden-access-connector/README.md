@@ -558,8 +558,13 @@ another external plugin have no password to reset here. Microsoft SQL Server isn
 target; rotate its logins with a [custom script](#custom-scripts).
 
 The account identity of the rotation config is the role name on PostgreSQL, and `user` or
-`user@host` on MySQL and MariaDB. A bare `user` means `'user'@'%'`. The identity is split at the
-last `@`.
+`user@host` on MySQL and MariaDB. A bare `user` means `'user'@'%'`. An unquoted identity is split at
+the last `@`, so `svc@corp@%` is the user `svc@corp` on host `%`. MySQL's quoted notation is read,
+not quoted again: `'app'@'%'`, `` `app`@`10.%` ``, `"app"`, `app@'10.%'` and `'a@b'@'host'` name the
+accounts they quote, with a doubled quote standing for itself (a backslash is an ordinary
+character). A user or host that starts or ends with whitespace is refused
+(`InvalidAccountIdentity`): MySQL compares account names with PAD SPACE, so `rotator ` would be the
+admin's own account to the server and a different string to the connector.
 
 ### Credentials
 
@@ -629,6 +634,11 @@ Use a dedicated login, not a superuser or `root`, and grant it only what the res
 | MySQL      | `CREATE USER`, or `UPDATE` on `mysql.*`, and `SELECT` on `mysql.user`                                   | `CONNECTION_ADMIN` (or `SUPER`) and `PROCESS`, to see and kill sessions   |
 | MariaDB    | `CREATE USER`, and `SELECT` on `mysql.global_priv` (MariaDB 10.4 or later)                              | `CONNECTION ADMIN` (or `SUPER`) and `PROCESS`                             |
 
+The connector knows only its own target's admin, so it can't tell that an account is the admin login
+of another target on the same server. Rotating that login cuts the other target off, and its next
+rotation fails with `AdminAuthenticationFailed`. Give every target its own admin login and never list
+one target's admin as another target's account.
+
 Changing a superuser role's password needs a superuser on PostgreSQL. A login without the privilege
 fails with `target_rejected` (`PermissionDenied`). The connector refuses to rotate the login it
 connects with, because resetting it would cut off every later rotation. Rotate that password by
@@ -646,11 +656,28 @@ it.
    with a fresh password.
 3. `verify` opens a **new** connection as the rotated account with the new password, a direct proof
    that the server accepts it. A refused login fails the rotation with `verification_failed` and the
-   target reported as updated.
+   target reported as updated. On MySQL and MariaDB a login names no host, so the server picks the
+   account whose host pattern fits the connector's address. `verify` reads `CURRENT_USER()` and
+   only accepts a login that reached the rotated account. When another account of the same user
+   name fits the connector better, or none fits, the password can't be proven from this host and the
+   rotation fails with `verification_failed` (`LoginAccountNotReachable`), target updated, instead of
+   a refused password.
 4. When the job asks for it, `terminate_sessions` runs after verification. It ends the account's
-   sessions other than the admin connection's own. On MySQL and MariaDB, sessions are matched by
-   user name alone, so an account name that exists for several hosts loses all of their sessions. A
-   failure here never fails the rotation.
+   sessions other than the admin connection's own. A failure here never fails the rotation. On MySQL
+   and MariaDB:
+   - The admin needs the global `PROCESS` privilege (directly or through a role), or the session
+     list holds only its own sessions. The connector checks the admin's grants first and fails
+     with `PermissionDenied` instead of reporting success.
+   - Sessions are matched on the exact user name (case, accents and trailing spaces count) and on
+     the host pattern of the account. A session that a more specific account of the same user name
+     would have taken is left alone. Accounts with a netmask host (`10.0.0.0/255.0.0.0`) are
+     refused (`UnsupportedHostPattern`).
+   - A refused `KILL` doesn't stop the others. If some sessions ended and some didn't, the report is
+     `SessionsPartiallyTerminated`.
+   - `KILL` reaches only the node the connector is connected to. On a Galera cluster or a Group
+     Replication group the account's sessions on other nodes stay open, so the report is
+     `OtherClusterNodesNotReached` even when the local sessions ended. Terminate them on each node.
+     Rotate against the primary: the connector refuses a server with `read_only` on.
 
 `ALTER ROLE` and `ALTER USER` accept no bind parameters, so the account name and the new password
 (on PostgreSQL, its verifier) are quoted into the statement: PostgreSQL identifiers in double quotes
@@ -742,8 +769,10 @@ need it.
 | Any other error code from the server (`SQLSTATE` shown)   | Permanent | unchanged                                           | `target_rejected`        |
 | Login with the new password refused                       | Permanent | updated                                             | `verification_failed`    |
 
-MySQL and MariaDB answer error 1396 both for a missing account and, on MariaDB, for a password a
-policy plugin refused. The report says `AccountMissingOrPasswordRejected` for it. MySQL error 3638,
+MySQL answers error 1396 for a missing account, and MariaDB also for a password a policy plugin
+such as `simple_password_check` refused. The connector reads the account before writing, so on
+MariaDB it reports a 1396 from the write as `PasswordPolicyRejected`, and elsewhere
+`AccountMissingOrPasswordRejected`. MySQL error 3638,
 a password found in the account's `PASSWORD HISTORY`, counts as a policy refusal.
 
 The connector gives up on a reset after 30 seconds. So that a reset blocked behind a lock doesn't
@@ -779,6 +808,23 @@ claimed for, with the vault item's revision date, so a vault write from an earli
 silently replace a later one. Two vault items that rotate the same database account, or two
 connectors given the same item, are not supported: their rotations can interleave, and the vault can
 end up holding a password the account no longer has.
+
+Further MySQL and MariaDB conditions have their own report:
+
+| Server answer                                                      | Report                                                   |
+| ------------------------------------------------------------------ | -------------------------------------------------------- |
+| 1129, the host is blocked after too many aborted connections       | `ClientHostBlocked`, permanent, until `FLUSH HOSTS`      |
+| 1130, or MySQL 8's switch to `sha256_password` for an unknown account | admin: `AdminHostNotAllowed` or `AdminAuthenticationFailed`; rotated account: see verify above |
+| 1226, an account's `MAX_USER_CONNECTIONS` is used up               | `ServerBusy`, transient                                  |
+| 1317, the statement was interrupted (a restart, `KILL QUERY`)      | `QueryInterrupted`, transient, **indeterminate** after the write |
+| 1862, 1820, 3118, 3955, 4150, 4151: expired, locked account        | admin: `AdminAccountLockedOrExpired`; rotated: `LoginAccountLockedOrExpired` |
+| 1792, a read-only transaction                                      | `ServerReadOnly`                                         |
+| A host name that doesn't resolve                                   | `HostNotFound`, transient                                |
+
+The connector's own aborted handshakes (a refused certificate, a wrong CA, a timeout) each count
+towards `max_connect_errors` on the server, and enough of them block the connector's host for every
+target on that server (1129). Fix the TLS setting before retrying, and run `FLUSH HOSTS` to lift the
+block.
 
 Only a fixed kind, an SQLSTATE or a numeric MySQL error code reaches the failure report. The
 server's message is never read, because it can echo role names and statement text.
