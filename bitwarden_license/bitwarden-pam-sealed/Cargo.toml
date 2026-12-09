@@ -26,6 +26,7 @@ bitwarden-encoding = { workspace = true }
 # Pins the GENERATOR_*_LENGTH constants. `wasm` keeps it building when another crate enables
 # `bitwarden-error/wasm`.
 bitwarden-generators = { workspace = true, features = ["wasm"] }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

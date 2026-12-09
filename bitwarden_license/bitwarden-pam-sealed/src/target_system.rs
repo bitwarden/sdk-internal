@@ -32,6 +32,13 @@ pub enum SealedTargetSystemKind {
     /// A PostgreSQL, MySQL or MariaDB database. The engine is a setting of the connector's
     /// credentials for the target, not part of the sealed data.
     Database,
+    /// A local administrator account on a host, reset over SSH.
+    ///
+    /// Added after the first sealed target systems shipped. A reader that predates it cannot
+    /// deserialize the sealed blob at all, so it rejects the target system and its jobs instead
+    /// of misreading them. Such a reader cannot read the target system, but a client that only
+    /// writes could still overwrite its sealed blob, so older clients must not edit these targets.
+    HostLocalAdmin,
 }
 
 /// Security-relevant fields of a PAM target system. Sealed so neither a hostile server nor a MitM
@@ -113,6 +120,39 @@ mod tests {
         }
     }
 
+    fn sample_host() -> TargetSystemSealedV1 {
+        TargetSystemSealedV1 {
+            kind: Some(SealedTargetSystemKind::HostLocalAdmin),
+            ..sample()
+        }
+    }
+
+    #[test]
+    fn kinds_serialize_to_snake_case_names() {
+        for (kind, name) in [
+            (SealedTargetSystemKind::Entra, "entra"),
+            (SealedTargetSystemKind::CustomScript, "custom_script"),
+            (SealedTargetSystemKind::ActiveDirectory, "active_directory"),
+            (SealedTargetSystemKind::Database, "database"),
+            (SealedTargetSystemKind::HostLocalAdmin, "host_local_admin"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<SealedTargetSystemKind>(name.into()).unwrap(),
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn a_reader_without_a_kind_rejects_the_whole_blob() {
+        // What a reader that predates `host_local_admin` does with it: the enum has no catch-all,
+        // so the target system fails to unseal instead of being read as some other kind.
+        let mut value = serde_json::to_value(sample_host()).unwrap();
+        value["kind"] = "a_kind_from_the_future".into();
+        assert!(serde_json::from_value::<TargetSystemSealedV1>(value).is_err());
+    }
+
     #[test]
     fn round_trip() {
         let store = KeyStore::<TestIds>::default();
@@ -136,6 +176,7 @@ mod tests {
             SealedTargetSystemKind::CustomScript,
             SealedTargetSystemKind::ActiveDirectory,
             SealedTargetSystemKind::Database,
+            SealedTargetSystemKind::HostLocalAdmin,
         ] {
             let store = KeyStore::<TestIds>::default();
             let mut ctx = store.context_mut();
@@ -224,6 +265,16 @@ mod tests {
     #[test]
     #[ignore = "Manual test to generate test vectors"]
     fn generate_test_vectors() {
+        generate_vectors(sample(), "");
+    }
+
+    #[test]
+    #[ignore = "Manual test to generate test vectors"]
+    fn generate_host_test_vectors() {
+        generate_vectors(sample_host(), "HOST_");
+    }
+
+    fn generate_vectors(data: TargetSystemSealedV1, prefix: &str) {
         let store = KeyStore::<TestIds>::default();
         let mut ctx = store.context_mut();
         let org_key = ctx.generate_symmetric_key();
@@ -236,12 +287,12 @@ mod tests {
         let Sealed {
             envelope,
             wrapped_key,
-        } = seal_target_system(sample(), &org_key, &mut ctx).unwrap();
+        } = seal_target_system(data, &org_key, &mut ctx).unwrap();
 
         let (envelope, wrapped_key) = (envelope.to_string(), wrapped_key.to_string());
-        println!("const TEST_VECTOR_ORG_KEY: &str = \"{key_b64}\";");
-        println!("const TEST_VECTOR_TARGET_SYSTEM_SEALED_DATA: &str = \"{envelope}\";");
-        println!("const TEST_VECTOR_TARGET_SYSTEM_WRAPPED_KEY: &str = \"{wrapped_key}\";");
+        println!("const TEST_VECTOR_{prefix}ORG_KEY: &str = \"{key_b64}\";");
+        println!("const TEST_VECTOR_{prefix}TARGET_SYSTEM_SEALED_DATA: &str = \"{envelope}\";");
+        println!("const TEST_VECTOR_{prefix}TARGET_SYSTEM_WRAPPED_KEY: &str = \"{wrapped_key}\";");
     }
 
     const TEST_VECTOR_ORG_KEY: &str =
@@ -266,5 +317,29 @@ mod tests {
         );
 
         assert_eq!(unsealed, sample());
+    }
+
+    const TEST_VECTOR_HOST_ORG_KEY: &str =
+        "X7uCU2AaM8hpoIMAQOcvOdUAIiF9nv58Qk23XKsZ46C/Azv8a3s5vGi9DD4Z0pcehrGg0bmb2CiWjB1qYCWHqw==";
+    const TEST_VECTOR_HOST_TARGET_SYSTEM_SEALED_DATA: &str = "g1hHpQEDA3gjYXBwbGljYXRpb24veC5iaXR3YXJkZW4uY2Jvci1wYWRkZWQEULZT7b0HTTZM0NzFlYEIjwQ6AAE4gQI6AAE4gAShBUx0lO0QX22fFLUWVwVY/Ua6twWbAwlFYRi5LQxKedHRQeS4o8X6FCL6y49tx//6IxQtzUIDd/ptC5w84QD53zqgRUlrThgW1hi+RJx6hgNGcobRrxFgWND45dh660WYIcD9sWELuPznVGcDSqqlY05NHsTXT2KYjUEOL0YKwsg5WfohHuogzxJoSDiXxOhzmDfn7Hods0UqerVXsutCC1+uqez0/T0Ie+hYg0NJ51rE/otVuWpptH7OC/M1EPEhuA0XJVn4TQ0JwiYLl/A/qh2d7jsL1T+cNu47TYG6cqMiGhJ0zcey26zIqedbnUpU9lJ9zAfO0p7Es8EgYILgcPw86NAq2E/TXxCcnS4=";
+    const TEST_VECTOR_HOST_TARGET_SYSTEM_WRAPPED_KEY: &str = "2.SWJ/KcS+vCURUzP3gpgohQ==|k1MBNRJ7rNHXxi1kJw5jWZ2HZHQytZXWPfKihDV+ie3BGiDzMqG1RpS+l9dR1A/KEbP5THJdMyg4g8+e9q/07g8gk7pqeEiet8zyDVG0p8Y=|grTooeKN/uu7bkmIFTRe+mQWN+dsg6CK+EFnOHgstuY=";
+
+    #[test]
+    fn host_local_admin_target_system_test_vector() {
+        let org_key =
+            SymmetricCryptoKey::try_from(B64::try_from(TEST_VECTOR_HOST_ORG_KEY).unwrap()).unwrap();
+
+        let store = KeyStore::<TestIds>::default();
+        let mut ctx = store.context_mut();
+        let org_key_id = ctx.add_local_symmetric_key(org_key);
+
+        let envelope = DataEnvelope::from_str(TEST_VECTOR_HOST_TARGET_SYSTEM_SEALED_DATA).unwrap();
+        let wrapped_key = EncString::from_str(TEST_VECTOR_HOST_TARGET_SYSTEM_WRAPPED_KEY).unwrap();
+        let unsealed = unseal_target_system(&envelope, &wrapped_key, &org_key_id, &mut ctx).expect(
+            "TargetSystemSealed wire format has changed in a backwards-incompatible way. \
+                 Existing sealed data must remain deserializable.",
+        );
+
+        assert_eq!(unsealed, sample_host());
     }
 }

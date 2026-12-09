@@ -793,6 +793,51 @@ ca_certificate = "/etc/pki/ad-ca.pem"
     }
 
     #[test]
+    fn host_target_values_are_used() {
+        let toml = format!(
+            r#"{URLS}
+[targets.00000000-0000-0000-0000-000000000004]
+ssh_host             = "web01.corp.example:2222"
+ssh_user             = "svc-rotate"
+ssh_host_key         = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODcO0E9nctMAEf50aqlzesofpwFtYzk8NdBIQvJvOZX"
+ssh_private_key_file = "/etc/bwac/rotate_ed25519"
+host_os              = "linux"
+"#
+        );
+        let cfg = build(&toml)
+            .expect("expected Ok")
+            .into_access_connector_config();
+        let host: Uuid = "00000000-0000-0000-0000-000000000004".parse().unwrap();
+        let entry = &cfg.targets[&host];
+        assert_eq!(entry.ssh_host.as_deref(), Some("web01.corp.example:2222"));
+        assert_eq!(entry.ssh_user.as_deref(), Some("svc-rotate"));
+        assert!(
+            entry
+                .ssh_host_key
+                .as_deref()
+                .unwrap()
+                .starts_with("ssh-ed25519 ")
+        );
+        assert_eq!(
+            entry.ssh_private_key_file.as_deref(),
+            Some("/etc/bwac/rotate_ed25519")
+        );
+        assert_eq!(entry.host_os.as_deref(), Some("linux"));
+    }
+
+    #[test]
+    fn a_host_password_is_not_a_config_key() {
+        let toml = format!(
+            r#"{URLS}
+[targets.00000000-0000-0000-0000-000000000004]
+ssh_password = "hunter2"
+"#
+        );
+        let err = parse_err(&toml);
+        assert!(err.to_string().contains("ssh_password"), "{err}");
+    }
+
+    #[test]
     fn defaults_apply_when_file_omits_tunables() {
         let cfg = build(URLS)
             .expect("expected Ok")
