@@ -5,7 +5,7 @@ mod account_recovery_enrollment;
 mod account_recovery_member_client;
 mod account_recovery_new_master_password;
 mod account_recovery_v2_upgrade;
-mod current_member_user_key;
+mod member_user_key;
 pub use account_recovery_administrator_client::{
     AccountRecoveryAdministratorClient, AccountRecoveryAdministratorClientExt,
 };

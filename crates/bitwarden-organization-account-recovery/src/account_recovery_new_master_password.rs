@@ -23,7 +23,7 @@ use thiserror::Error;
 
 use crate::{
     AccountRecoveryAdministratorClient,
-    current_member_user_key::{CurrentMemberUserKeyError, unseal_current_member_user_key},
+    member_user_key::{MemberUserKeyError, unseal_member_user_key},
 };
 
 /// The member's account recovery details, as the server returns them, and the new master password.
@@ -119,20 +119,20 @@ impl AccountRecoveryAdministratorClient {
             .parse()
             .map_err(|_| AccountRecoveryMasterPasswordError::MalformedAccountRecoveryKey)?;
 
-        let user_key = unseal_current_member_user_key(
+        let user_key = unseal_member_user_key(
             &account_recovery,
             request.v2_upgrade_token.as_ref(),
             &organization_private_key,
             &mut ctx,
         )
         .map_err(|error| match error {
-            CurrentMemberUserKeyError::AccountRecoveryKeyDecapsulationFailed => {
+            MemberUserKeyError::AccountRecoveryKeyDecapsulationFailed => {
                 AccountRecoveryMasterPasswordError::AccountRecoveryKeyDecapsulationFailed
             }
-            CurrentMemberUserKeyError::OrganizationPrivateKeyNotInContext => {
+            MemberUserKeyError::OrganizationPrivateKeyNotInContext => {
                 AccountRecoveryMasterPasswordError::OrganizationPrivateKeyNotInContext
             }
-            CurrentMemberUserKeyError::UpgradeTokenUnwrapFailed => {
+            MemberUserKeyError::UpgradeTokenUnwrapFailed => {
                 AccountRecoveryMasterPasswordError::UpgradeTokenUnwrapFailed
             }
         })?;
