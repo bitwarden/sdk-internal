@@ -14,4 +14,17 @@ pub(crate) struct UserDecryptionOptionsResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) master_password_unlock: Option<MasterPasswordUnlockResponseModel>,
+    #[serde(
+        rename = "keyConnectorOption",
+        alias = "KeyConnectorOption",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) key_connector_option: Option<KeyConnectorOptionResponseModel>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub(crate) struct KeyConnectorOptionResponseModel {
+    #[serde(rename = "keyConnectorUrl", alias = "KeyConnectorUrl")]
+    pub(crate) key_connector_url: String,
 }
