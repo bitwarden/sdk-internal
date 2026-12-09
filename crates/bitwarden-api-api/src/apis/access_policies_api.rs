@@ -90,6 +90,13 @@ pub trait AccessPoliciesApi: Send + Sync {
         >,
     ) -> Result<models::ProjectServiceAccountsAccessPoliciesResponseModel, Error>;
 
+    /// PUT /secrets/{secretId}/access-policies
+    async fn put_secret_access_policies<'a>(
+        &self,
+        secret_id: uuid::Uuid,
+        secret_access_policies_requests_model: Option<models::SecretAccessPoliciesRequestsModel>,
+    ) -> Result<models::SecretAccessPoliciesResponseModel, Error>;
+
     /// PUT /service-accounts/{id}/granted-policies
     async fn put_service_account_granted_policies<'a>(
         &self,
@@ -333,6 +340,29 @@ impl AccessPoliciesApi for AccessPoliciesApiClient {
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
         local_var_req_builder =
             local_var_req_builder.json(&project_service_accounts_access_policies_request_model);
+
+        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+    }
+
+    async fn put_secret_access_policies<'a>(
+        &self,
+        secret_id: uuid::Uuid,
+        secret_access_policies_requests_model: Option<models::SecretAccessPoliciesRequestsModel>,
+    ) -> Result<models::SecretAccessPoliciesResponseModel, Error> {
+        let local_var_configuration = &self.configuration;
+
+        let local_var_client = &local_var_configuration.client;
+
+        let local_var_uri_str = format!(
+            "{}/secrets/{secretId}/access-policies",
+            local_var_configuration.base_path,
+            secretId = secret_id
+        );
+        let mut local_var_req_builder =
+            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
+
+        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
+        local_var_req_builder = local_var_req_builder.json(&secret_access_policies_requests_model);
 
         bitwarden_api_base::process_with_json_response(local_var_req_builder).await
     }

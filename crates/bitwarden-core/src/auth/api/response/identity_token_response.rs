@@ -12,7 +12,7 @@ use crate::auth::{
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) enum IdentityTokenResponse {
-    Authenticated(IdentityTokenSuccessResponse),
+    Authenticated(Box<IdentityTokenSuccessResponse>),
     Payload(IdentityTokenPayloadResponse),
     Refreshed(IdentityTokenRefreshResponse),
     TwoFactorRequired(Box<IdentityTwoFactorResponse>),
@@ -23,7 +23,7 @@ pub(crate) fn parse_identity_response(
     response: String,
 ) -> Result<IdentityTokenResponse, LoginError> {
     if let Ok(r) = serde_json::from_str::<IdentityTokenSuccessResponse>(&response) {
-        Ok(IdentityTokenResponse::Authenticated(r))
+        Ok(IdentityTokenResponse::Authenticated(Box::new(r)))
     } else if let Ok(r) = serde_json::from_str::<IdentityTokenPayloadResponse>(&response) {
         Ok(IdentityTokenResponse::Payload(r))
     } else if let Ok(r) = serde_json::from_str::<IdentityTokenRefreshResponse>(&response) {
@@ -51,7 +51,7 @@ mod test {
     fn success() {
         let expected = IdentityTokenSuccessResponse::default();
         let success = serde_json::to_string(&expected).unwrap();
-        let expected = IdentityTokenResponse::Authenticated(expected);
+        let expected = IdentityTokenResponse::Authenticated(Box::new(expected));
         let actual = parse_identity_response(StatusCode::OK, success).unwrap();
         assert_eq!(expected, actual);
     }
