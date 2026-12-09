@@ -195,6 +195,7 @@ impl InviteLinkUserClient {
                     code,
                     org_user_key,
                     reset_password_key,
+                    reset_password_key_contained_key_id: None,
                     default_user_collection_name,
                 })
             } else {
@@ -202,6 +203,7 @@ impl InviteLinkUserClient {
                     organization_id: organization_id.into(),
                     code,
                     reset_password_key,
+                    reset_password_key_contained_key_id: None,
                 })
             }
         };

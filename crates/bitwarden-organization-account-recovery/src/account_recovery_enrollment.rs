@@ -176,6 +176,7 @@ impl AccountRecoveryMemberClient {
                 Some(OrganizationUserResetPasswordEnrollmentRequestModel {
                     reset_password_key: Some(reset_password_key),
                     master_password_hash: Some(master_password_hash),
+                    reset_password_key_contained_key_id: None,
                 }),
             )
             .await?;
@@ -209,6 +210,7 @@ impl AccountRecoveryMemberClient {
                     // empty string would store an unusable key instead of removing it.
                     reset_password_key: None,
                     master_password_hash: None,
+                    reset_password_key_contained_key_id: None,
                 }),
             )
             .await?;
