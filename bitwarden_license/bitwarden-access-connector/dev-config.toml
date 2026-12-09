@@ -60,3 +60,14 @@ script = "/tmp/bwac-dev-rotate.sh"
 # bind_dn        = "CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example"
 # base_dn        = "OU=Managed Accounts,DC=corp,DC=example"
 # ca_certificate = "/etc/bwac/ad-ca.pem"
+
+# Database target (PostgreSQL, MySQL or MariaDB). Connections require TLS with a verified
+# certificate; db_tls = "disabled" is the only way to send plaintext. db_admin_user needs the
+# privileges listed in the README, not a superuser. Its password is env-only:
+#   BWAC_00000000_0000_0000_0000_000000000004_DB_ADMIN_PASSWORD=<secret>
+#
+# [targets.00000000-0000-0000-0000-000000000004]
+# db_engine      = "postgres"   # or "mysql", "mariadb"
+# db_host        = "db01.corp.example"
+# db_admin_user  = "bwac_rotator"
+# ca_certificate = "/etc/bwac/db-ca.pem"

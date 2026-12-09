@@ -568,8 +568,61 @@ mod tests {
             get: impl wiremock::Respond + 'static,
             put: impl wiremock::Respond + 'static,
         ) -> Self {
-            use bitwarden_pam::WorkSnapshot;
             use bitwarden_pam_sealed::SealedTargetSystemKind;
+
+            struct AlwaysOkResolver;
+            #[async_trait::async_trait]
+            impl CredentialResolver for AlwaysOkResolver {
+                async fn resolve(
+                    &self,
+                    _id: Uuid,
+                    _kind: SealedTargetSystemKind,
+                ) -> Result<crate::resolver::ResolvedCredentials, ResolveError> {
+                    Ok(crate::resolver::ResolvedCredentials::new())
+                }
+            }
+
+            let rotate_calls = Arc::clone(&integ.rotate_calls);
+            let mut registry = IntegrationRegistry::new();
+            registry.register(SealedTargetSystemKind::CustomScript, Arc::new(integ));
+            Self::assemble(
+                SealedTargetSystemKind::CustomScript,
+                registry,
+                Arc::new(AlwaysOkResolver),
+                rotate_calls,
+                get,
+                put,
+            )
+            .await
+        }
+
+        /// A claim of `kind` served by `registry`, with `resolver` supplying the target's
+        /// credentials.
+        pub(super) async fn with_registry(
+            kind: bitwarden_pam_sealed::SealedTargetSystemKind,
+            registry: IntegrationRegistry,
+            resolver: Arc<dyn CredentialResolver>,
+        ) -> Self {
+            Self::assemble(
+                kind,
+                registry,
+                resolver,
+                Arc::default(),
+                json_response(keyed_login_json()),
+                ResponseTemplate::new(200),
+            )
+            .await
+        }
+
+        async fn assemble(
+            kind: bitwarden_pam_sealed::SealedTargetSystemKind,
+            registry: IntegrationRegistry,
+            resolver: Arc<dyn CredentialResolver>,
+            rotate_calls: Arc<Mutex<u32>>,
+            get: impl wiremock::Respond + 'static,
+            put: impl wiremock::Respond + 'static,
+        ) -> Self {
+            use bitwarden_pam::WorkSnapshot;
             use tokio::sync::watch;
             use wiremock::{
                 Mock, MockServer,
@@ -579,7 +632,6 @@ mod tests {
             use crate::{
                 api::{REQUEST_TIMEOUT, build_sdk_client},
                 auth::identity::IdentityClient,
-                resolver::ResolvedCredentials,
                 test_support::{sample_config, sample_target, sealed_pair},
             };
 
@@ -630,34 +682,17 @@ mod tests {
                     .await;
             }
 
-            struct AlwaysOkResolver;
-            #[async_trait::async_trait]
-            impl CredentialResolver for AlwaysOkResolver {
-                async fn resolve(
-                    &self,
-                    _id: Uuid,
-                    _kind: SealedTargetSystemKind,
-                ) -> Result<ResolvedCredentials, ResolveError> {
-                    Ok(ResolvedCredentials::new())
-                }
-            }
-
-            let rotate_calls = Arc::clone(&integ.rotate_calls);
-            let mut registry = IntegrationRegistry::new();
-            registry.register(SealedTargetSystemKind::CustomScript, Arc::new(integ));
-
-            let (target_blob, config_blob) = sealed_pair(
-                &store,
-                sample_target(target_system_id),
-                sample_config(target_system_id, cipher_id),
-            );
+            let mut target = sample_target(target_system_id);
+            target.kind = Some(kind);
+            let (target_blob, config_blob) =
+                sealed_pair(&store, target, sample_config(target_system_id, cipher_id));
 
             let last_ok_time = Arc::new(Mutex::new(Instant::now()));
             let ctx = ExecutionContext {
                 client,
                 session: Arc::clone(&session),
                 integrations: Arc::new(registry),
-                resolver: Arc::new(AlwaysOkResolver),
+                resolver,
                 organization_id: test_org_id(),
                 retry_cfg: RetryCfg {
                     max_retry_attempts: 1,
@@ -815,6 +850,96 @@ mod tests {
         assert_eq!(run.rotate_calls, 0, "rotate must not run");
         assert!(run.requests_to("POST", "/failure").is_empty());
         assert!(run.requests_to("POST", "/success").is_empty());
+    }
+
+    /// Resolves the same database credentials for every target.
+    struct DatabaseResolver(Vec<(&'static str, String)>);
+
+    #[async_trait]
+    impl CredentialResolver for DatabaseResolver {
+        async fn resolve(
+            &self,
+            _id: Uuid,
+            _kind: bitwarden_pam_sealed::SealedTargetSystemKind,
+        ) -> Result<crate::resolver::ResolvedCredentials, ResolveError> {
+            let mut creds = crate::resolver::ResolvedCredentials::new();
+            for (suffix, value) in &self.0 {
+                creds.insert((*suffix).to_owned(), value.clone());
+            }
+            Ok(creds)
+        }
+    }
+
+    /// Runs a `Database` claim through the registry the connector builds at startup.
+    async fn run_database_claim(creds: Vec<(&'static str, String)>) -> Run {
+        use crate::{
+            executor::{AccessConnectorConfig, build_integrations},
+            test_support::test_token,
+        };
+
+        let cfg = AccessConnectorConfig::new_for_test(
+            "http://api.invalid".to_owned(),
+            "http://identity.invalid".to_owned(),
+            test_token(),
+            Duration::from_millis(30),
+            None,
+        );
+        let registry = build_integrations(&cfg);
+        let registry = Arc::into_inner(registry).expect("sole owner of the registry");
+        Fixture::with_registry(
+            bitwarden_pam_sealed::SealedTargetSystemKind::Database,
+            registry,
+            Arc::new(DatabaseResolver(creds)),
+        )
+        .await
+        .run()
+        .await
+    }
+
+    fn database_creds(engine: &str, port: u16) -> Vec<(&'static str, String)> {
+        use crate::resolver::env::*;
+        vec![
+            (DB_ENGINE_SUFFIX, engine.to_owned()),
+            (DB_HOST_SUFFIX, "127.0.0.1".to_owned()),
+            (DB_PORT_SUFFIX, port.to_string()),
+            (DB_ADMIN_USER_SUFFIX, "rotator".to_owned()),
+            (DB_ADMIN_PASSWORD_SUFFIX, "AdminPw-secret-1".to_owned()),
+        ]
+    }
+
+    /// A `Database` claim reaches the database driver, and its unreachable-target failure comes
+    /// out of the report as `target_unreachable` with nothing changed and no secret in the body.
+    #[tokio::test]
+    async fn database_claim_dispatches_to_the_driver_and_reports_its_failure() {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let run = run_database_claim(database_creds("postgres", port)).await;
+
+        assert!(matches!(run.result, ExecutionResult::Reported));
+        assert!(run.requests_to("PUT", "/cipher").is_empty());
+        assert!(run.requests_to("POST", "/success").is_empty());
+        let body = run.failure_body();
+        assert_eq!(body["errorCode"], "target_unreachable");
+        assert_eq!(body["syncState"], serde_json::json!(0));
+        assert_eq!(body["detail"], "error kind: ConnectionRefused");
+        let text = body.to_string();
+        for secret in ["AdminPw-secret-1", "rotator", "127.0.0.1"] {
+            assert!(!text.contains(secret), "{secret} leaked into {text}");
+        }
+    }
+
+    /// Credentials the database driver can't use are reported as unresolved, which only that
+    /// driver's settings parsing can say, so the claim did reach it.
+    #[tokio::test]
+    async fn database_claim_with_unusable_credentials_reports_credentials_unresolved() {
+        let run = run_database_claim(database_creds("oracle", 5432)).await;
+
+        assert!(matches!(run.result, ExecutionResult::Reported));
+        let body = run.failure_body();
+        assert_eq!(body["errorCode"], "credentials_unresolved");
+        assert_eq!(body["syncState"], serde_json::json!(0));
     }
 
     /// A permanent rotate failure reports the integration's code and the sync state of its effect.

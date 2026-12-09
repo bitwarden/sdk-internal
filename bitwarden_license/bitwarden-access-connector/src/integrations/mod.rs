@@ -28,6 +28,7 @@
 //! # Drivers
 //!
 //! - [`active_directory`]: on-premises Active Directory, over LDAPS.
+//! - [`database`]: PostgreSQL, MySQL and MariaDB, over a privileged connection.
 //! - [`entra`]: Microsoft Entra ID, through Microsoft Graph.
 //! - [`scripting`]: an operator-supplied script, run directly or through a PowerShell host.
 //!
@@ -35,6 +36,7 @@
 //! documented in the crate README.
 
 pub(crate) mod active_directory;
+pub(crate) mod database;
 pub(crate) mod entra;
 pub(crate) mod scripting;
 

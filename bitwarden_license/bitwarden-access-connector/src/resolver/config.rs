@@ -1,6 +1,6 @@
 //! Config-file-based credential resolver: `[targets.<uuid>]` entries win per key over the
-//! target's environment variables. `client_secret` and `bind_password` are env-only, since the
-//! config file is often checked into a repo.
+//! target's environment variables. `client_secret`, `bind_password` and `db_admin_password` are
+//! env-only, since the config file is often checked into a repo.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -11,14 +11,15 @@ use uuid::Uuid;
 use super::{CredentialResolver, ResolveError, ResolvedCredentials};
 use crate::{
     resolver::env::{
-        BASE_DN_SUFFIX, BIND_DN_SUFFIX, CA_CERTIFICATE_SUFFIX, LDAP_HOST_SUFFIX, prefix_for,
-        required_suffixes,
+        BASE_DN_SUFFIX, BIND_DN_SUFFIX, CA_CERTIFICATE_SUFFIX, DB_ADMIN_USER_SUFFIX,
+        DB_ENGINE_SUFFIX, DB_HOST_SUFFIX, DB_NAME_SUFFIX, DB_PORT_SUFFIX, DB_TLS_SUFFIX,
+        LDAP_HOST_SUFFIX, prefix_for, required_suffixes,
     },
     sys::EnvSource,
 };
 
 /// Per-target overrides from the `[targets]` TOML section; each `Some` field shadows its env var.
-/// No `client_secret` or `bind_password` field, so secrets stay env-only.
+/// No `client_secret`, `bind_password` or `db_admin_password` field, so secrets stay env-only.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetEntry {
@@ -38,6 +39,18 @@ pub(crate) struct TargetEntry {
     pub(crate) base_dn: Option<String>,
     /// PEM file of extra TLS trust anchors (`CA_CERTIFICATE` suffix); a path, so not env-only.
     pub(crate) ca_certificate: Option<String>,
+    /// Database engine, `postgres` or `mysql` (`DB_ENGINE` suffix).
+    pub(crate) db_engine: Option<String>,
+    /// Host name of the database server (`DB_HOST` suffix).
+    pub(crate) db_host: Option<String>,
+    /// TCP port of the database server (`DB_PORT` suffix).
+    pub(crate) db_port: Option<String>,
+    /// Database to open (`DB_NAME` suffix).
+    pub(crate) db_name: Option<String>,
+    /// Privileged login that resets passwords (`DB_ADMIN_USER` suffix).
+    pub(crate) db_admin_user: Option<String>,
+    /// `required` or `disabled` (`DB_TLS` suffix).
+    pub(crate) db_tls: Option<String>,
 }
 
 impl TargetEntry {
@@ -51,6 +64,12 @@ impl TargetEntry {
             (BIND_DN_SUFFIX, self.bind_dn.as_deref()),
             (BASE_DN_SUFFIX, self.base_dn.as_deref()),
             (CA_CERTIFICATE_SUFFIX, self.ca_certificate.as_deref()),
+            (DB_ENGINE_SUFFIX, self.db_engine.as_deref()),
+            (DB_HOST_SUFFIX, self.db_host.as_deref()),
+            (DB_PORT_SUFFIX, self.db_port.as_deref()),
+            (DB_NAME_SUFFIX, self.db_name.as_deref()),
+            (DB_ADMIN_USER_SUFFIX, self.db_admin_user.as_deref()),
+            (DB_TLS_SUFFIX, self.db_tls.as_deref()),
         ]
         .into_iter()
         .filter_map(|(suffix, opt)| opt.map(|v| (suffix, v)))
@@ -152,6 +171,12 @@ mod tests {
                 bind_dn: None,
                 base_dn: None,
                 ca_certificate: None,
+                db_engine: None,
+                db_host: None,
+                db_port: None,
+                db_name: None,
+                db_admin_user: None,
+                db_tls: None,
             },
         );
         let creds = run_resolver_with_env(
@@ -186,6 +211,12 @@ mod tests {
                 bind_dn: None,
                 base_dn: None,
                 ca_certificate: None,
+                db_engine: None,
+                db_host: None,
+                db_port: None,
+                db_name: None,
+                db_admin_user: None,
+                db_tls: None,
             },
         );
 
@@ -224,6 +255,12 @@ mod tests {
                 bind_dn: Some("CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: None,
+                db_engine: None,
+                db_host: None,
+                db_port: None,
+                db_name: None,
+                db_admin_user: None,
+                db_tls: None,
             },
         );
 
@@ -263,6 +300,12 @@ mod tests {
                 bind_dn: Some("CN=svc-rotate,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: None,
+                db_engine: None,
+                db_host: None,
+                db_port: None,
+                db_name: None,
+                db_admin_user: None,
+                db_tls: None,
             },
         );
 
@@ -312,6 +355,12 @@ bind_password = "should-not-be-accepted"
                 bind_dn: Some("CN=svc-rotate,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: Some("/etc/pki/from-config.pem".to_string()),
+                db_engine: None,
+                db_host: None,
+                db_port: None,
+                db_name: None,
+                db_admin_user: None,
+                db_tls: None,
             },
         );
 
@@ -351,6 +400,12 @@ bind_password = "should-not-be-accepted"
                 bind_dn: Some("CN=svc-rotate,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: None,
+                db_engine: None,
+                db_host: None,
+                db_port: None,
+                db_name: None,
+                db_admin_user: None,
+                db_tls: None,
             },
         );
 
@@ -437,6 +492,12 @@ bind_password = "should-not-be-accepted"
                 bind_dn: None,
                 base_dn: None,
                 ca_certificate: None,
+                db_engine: None,
+                db_host: None,
+                db_port: None,
+                db_name: None,
+                db_admin_user: None,
+                db_tls: None,
             },
         );
 
@@ -618,5 +679,65 @@ bind_password = "should-not-be-accepted"
                 assert!(names.iter().any(|n| n == &format!("{prefix}BIND_PASSWORD")));
             }
         }
+    }
+
+    #[test]
+    fn database_keys_come_from_config_and_env() {
+        let id = Uuid::new_v4();
+        let prefix = prefix_for(id);
+        let mut targets = HashMap::new();
+        targets.insert(
+            id,
+            TargetEntry {
+                script: None,
+                script_type: None,
+                tenant_id: None,
+                client_id: None,
+                ldap_host: None,
+                bind_dn: None,
+                base_dn: None,
+                ca_certificate: None,
+                db_engine: Some("postgres".to_string()),
+                db_host: Some("db.corp.example".to_string()),
+                db_port: Some("5433".to_string()),
+                db_name: None,
+                db_admin_user: Some("rotator".to_string()),
+                db_tls: Some("required".to_string()),
+            },
+        );
+        let mut vars = HashMap::new();
+        vars.insert(format!("{prefix}DB_ADMIN_PASSWORD"), "pw".to_string());
+        // The config file wins over the environment.
+        vars.insert(format!("{prefix}DB_HOST"), "other".to_string());
+
+        let creds = run_resolver_with_env(id, SealedTargetSystemKind::Database, targets, &vars)
+            .expect("database credentials resolve");
+        use bitwarden_sensitive_value::ExposeSensitive as _;
+        let get = |k: &str| (*creds.get(k).expect(k).expose()).clone();
+        assert_eq!(get("DB_ENGINE"), "postgres");
+        assert_eq!(get("DB_HOST"), "db.corp.example");
+        assert_eq!(get("DB_PORT"), "5433");
+        assert_eq!(get("DB_ADMIN_USER"), "rotator");
+        assert_eq!(get("DB_ADMIN_PASSWORD"), "pw");
+        assert!(creds.get("DB_NAME").is_none());
+    }
+
+    #[test]
+    fn database_admin_password_is_env_only_and_required() {
+        let id = Uuid::new_v4();
+        let prefix = prefix_for(id);
+        let mut vars = HashMap::new();
+        for (k, v) in [
+            ("DB_ENGINE", "mysql"),
+            ("DB_HOST", "db"),
+            ("DB_ADMIN_USER", "u"),
+        ] {
+            vars.insert(format!("{prefix}{k}"), v.to_string());
+        }
+        let err =
+            run_resolver_with_env(id, SealedTargetSystemKind::Database, HashMap::new(), &vars)
+                .expect_err("the password is required");
+        let ResolveError::Missing(names) = err;
+        assert_eq!(names, vec![format!("{prefix}DB_ADMIN_PASSWORD")]);
     }
 }

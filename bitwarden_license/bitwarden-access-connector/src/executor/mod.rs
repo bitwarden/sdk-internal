@@ -34,6 +34,7 @@ use crate::{
     integrations::{
         IntegrationRegistry,
         active_directory::ActiveDirectoryIntegration,
+        database::DatabaseIntegration,
         entra::EntraIntegration,
         scripting::{CustomScriptIntegration, PowershellConfig, ProcessScriptRunner},
     },
@@ -440,6 +441,9 @@ fn build_integrations(cfg: &AccessConnectorConfig) -> Arc<IntegrationRegistry> {
 
     let active_directory = Arc::new(ActiveDirectoryIntegration::new());
     registry.register(SealedTargetSystemKind::ActiveDirectory, active_directory);
+
+    let database = Arc::new(DatabaseIntegration::new());
+    registry.register(SealedTargetSystemKind::Database, database);
 
     Arc::new(registry)
 }

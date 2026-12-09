@@ -19,6 +19,7 @@ pub mod executor;
 /// One process per access connector token on a host.
 pub mod instance_lock;
 pub(crate) mod integrations;
+pub mod logging;
 pub(crate) mod resolver;
 pub(crate) mod sys;
 #[cfg(test)]

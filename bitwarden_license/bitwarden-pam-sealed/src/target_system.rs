@@ -29,6 +29,9 @@ pub enum SealedTargetSystemKind {
     CustomScript,
     /// On-premises Active Directory, not Entra ID.
     ActiveDirectory,
+    /// A PostgreSQL, MySQL or MariaDB database. The engine is a setting of the connector's
+    /// credentials for the target, not part of the sealed data.
+    Database,
 }
 
 /// Security-relevant fields of a PAM target system. Sealed so neither a hostile server nor a MitM
@@ -124,6 +127,32 @@ mod tests {
         let unsealed = unseal_target_system(&envelope, &wrapped_key, &org_key, &mut ctx).unwrap();
 
         assert_eq!(unsealed, data);
+    }
+
+    #[test]
+    fn every_kind_round_trips() {
+        for kind in [
+            SealedTargetSystemKind::Entra,
+            SealedTargetSystemKind::CustomScript,
+            SealedTargetSystemKind::ActiveDirectory,
+            SealedTargetSystemKind::Database,
+        ] {
+            let store = KeyStore::<TestIds>::default();
+            let mut ctx = store.context_mut();
+            let org_key = ctx.generate_symmetric_key();
+
+            let data = TargetSystemSealedV1 {
+                kind: Some(kind),
+                ..sample()
+            };
+            let Sealed {
+                envelope,
+                wrapped_key,
+            } = seal_target_system(data.clone(), &org_key, &mut ctx).unwrap();
+            let unsealed =
+                unseal_target_system(&envelope, &wrapped_key, &org_key, &mut ctx).unwrap();
+            assert_eq!(unsealed, data);
+        }
     }
 
     #[test]

@@ -21,6 +21,7 @@ For the security model and hardening advice, see [SECURITY.md](SECURITY.md).
 - [Target credentials](#target-credentials)
 - [Microsoft Entra ID](#microsoft-entra-id)
 - [Active Directory](#active-directory)
+- [Databases](#databases)
 - [Custom scripts](#custom-scripts)
 - [PowerShell scripts](#powershell-scripts)
 - [Running in production](#running-in-production)
@@ -231,9 +232,10 @@ missing, for example `api` without `identity`, the connector fails at startup.
 Each target system needs credentials the connector can use to reset passwords on it. They're keyed
 by the target system's UUID, which is shown in the Admin Console.
 
-The connector supports Microsoft Entra ID, on-premises Active Directory and custom script targets.
-Other target kinds, such as Microsoft SQL Server, aren't available in this build and fail with
-`unsupported_kind`.
+The connector supports Microsoft Entra ID, on-premises Active Directory, PostgreSQL, MySQL and
+MariaDB databases, and custom script targets. Other target kinds aren't available in this build and
+fail with `unsupported_kind`. Microsoft SQL Server isn't supported by the database target; use a
+[custom script](#custom-scripts) for it.
 
 ### Environment variables
 
@@ -246,18 +248,26 @@ BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
 BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
 ```
 
-| Target kind      | Suffix           | Required | `[targets]` key  |
-| ---------------- | ---------------- | -------- | ---------------- |
-| Entra            | `TENANT_ID`      | Yes      | `tenant_id`      |
-| Entra            | `CLIENT_ID`      | Yes      | `client_id`      |
-| Entra            | `CLIENT_SECRET`  | Yes      | Environment only |
-| Active Directory | `LDAP_HOST`      | Yes      | `ldap_host`      |
-| Active Directory | `BIND_DN`        | Yes      | `bind_dn`        |
-| Active Directory | `BASE_DN`        | Yes      | `base_dn`        |
-| Active Directory | `BIND_PASSWORD`  | Yes      | Environment only |
-| Active Directory | `CA_CERTIFICATE` | No       | `ca_certificate` |
-| Custom script    | `SCRIPT`         | Yes      | `script`         |
-| Custom script    | `SCRIPT_TYPE`    | No       | `script_type`    |
+| Target kind      | Suffix              | Required | `[targets]` key  |
+| ---------------- | ------------------- | -------- | ---------------- |
+| Entra            | `TENANT_ID`         | Yes      | `tenant_id`      |
+| Entra            | `CLIENT_ID`         | Yes      | `client_id`      |
+| Entra            | `CLIENT_SECRET`     | Yes      | Environment only |
+| Active Directory | `LDAP_HOST`         | Yes      | `ldap_host`      |
+| Active Directory | `BIND_DN`           | Yes      | `bind_dn`        |
+| Active Directory | `BASE_DN`           | Yes      | `base_dn`        |
+| Active Directory | `BIND_PASSWORD`     | Yes      | Environment only |
+| Active Directory | `CA_CERTIFICATE`    | No       | `ca_certificate` |
+| Database         | `DB_ENGINE`         | Yes      | `db_engine`      |
+| Database         | `DB_HOST`           | Yes      | `db_host`        |
+| Database         | `DB_PORT`           | No       | `db_port`        |
+| Database         | `DB_NAME`           | No       | `db_name`        |
+| Database         | `DB_ADMIN_USER`     | Yes      | `db_admin_user`  |
+| Database         | `DB_ADMIN_PASSWORD` | Yes      | Environment only |
+| Database         | `DB_TLS`            | No       | `db_tls`         |
+| Database         | `CA_CERTIFICATE`    | No       | `ca_certificate` |
+| Custom script    | `SCRIPT`            | Yes      | `script`         |
+| Custom script    | `SCRIPT_TYPE`       | No       | `script_type`    |
 
 Any other variable with the same prefix is passed to the integration. That's how a script gets its
 own settings: `…_API_URL` above reaches the script as `credentials.API_URL`.
@@ -281,6 +291,11 @@ client_id = "yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy"
 ldap_host = "dc01.corp.example"
 bind_dn   = "CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example"
 base_dn   = "OU=Managed Accounts,DC=corp,DC=example"
+
+[targets.00000000-0000-0000-0000-000000000004]
+db_engine     = "postgres"
+db_host       = "db01.corp.example"
+db_admin_user = "bwac_rotator"
 ```
 
 The keys accepted here are in the last column of the table under
@@ -519,6 +534,154 @@ is reported as indeterminate, since that earlier write may have landed.
 
 Only the numeric LDAP result code reaches the failure report. The directory's `diagnosticMessage`
 and matched DN are never read: both can echo account names and password-policy text.
+
+## Databases
+
+The `Database` target kind rotates the password of a PostgreSQL role or a MySQL or MariaDB account
+with the engine's own administrative reset, over a privileged connection:
+
+| Engine     | Reset                                        | Session termination                |
+| ---------- | -------------------------------------------- | ---------------------------------- |
+| PostgreSQL | `ALTER ROLE "role" WITH PASSWORD '…'`        | `pg_terminate_backend` per session |
+| MySQL      | `ALTER USER 'user'@'host' IDENTIFIED BY '…'` | `KILL CONNECTION` per session      |
+| MariaDB    | `ALTER USER 'user'@'host' IDENTIFIED BY '…'` | `KILL CONNECTION` per session      |
+
+The driver is tested against PostgreSQL 16, MySQL 8.0 and MariaDB 11, with SQL authentication (a
+password the database itself checks). Accounts that authenticate through LDAP, Kerberos, IAM or
+another external plugin have no password to reset here. Microsoft SQL Server isn't supported by this
+target; rotate its logins with a [custom script](#custom-scripts).
+
+The account identity of the rotation config is the role name on PostgreSQL, and `user` or
+`user@host` on MySQL and MariaDB. A bare `user` means `'user'@'%'`. The identity is split at the
+last `@`.
+
+### Credentials
+
+| Suffix              | Value                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `DB_ENGINE`         | `postgres`, `mysql` or `mariadb`                                                      |
+| `DB_HOST`           | Host name or IP address of the server. No scheme, path, port or list.                 |
+| `DB_PORT`           | _Optional._ TCP port. Defaults to 5432 for PostgreSQL and 3306 for MySQL and MariaDB. |
+| `DB_NAME`           | _Optional._ Database to open. Defaults to `postgres` on PostgreSQL, none on MySQL.    |
+| `DB_ADMIN_USER`     | The privileged login that resets passwords                                            |
+| `DB_ADMIN_PASSWORD` | Its password (**environment only**)                                                   |
+| `DB_TLS`            | _Optional._ `required` (the default) or `disabled`. See [TLS](#tls).                  |
+| `CA_CERTIFICATE`    | _Optional._ Path to a PEM file of additional TLS trust anchors                        |
+
+```
+BWAC_ABC_1234_…_DB_ENGINE=postgres
+BWAC_ABC_1234_…_DB_HOST=db01.corp.example
+BWAC_ABC_1234_…_DB_ADMIN_USER=bwac_rotator
+BWAC_ABC_1234_…_DB_ADMIN_PASSWORD=<secret>
+```
+
+`DB_HOST` is a bare host name or IP address. A value with a path (which a client would take for a
+Unix socket and so connect without TLS), a comma-separated list, a scheme, userinfo or whitespace
+fails the rotation with `credentials_unresolved`. `DB_NAME` is used for the admin connection and for
+the verification login, so the rotated account must be allowed to connect to it. On PostgreSQL the
+default database is `postgres`, which every role may connect to unless an operator has revoked that.
+
+### TLS
+
+Every connection requires TLS, with the server certificate chain and host name verified, unless the
+target sets `DB_TLS=disabled`. There is no mode that encrypts without verifying. A server that
+doesn't offer TLS, an untrusted certificate or a host name the certificate doesn't cover fails the
+attempt at once with `target_unreachable` (`TlsHandshakeFailed`), with no retry and nothing changed.
+
+On PostgreSQL the certificate is checked by the host's platform verifier, as for the connector's
+HTTPS (see [Active Directory](#ldaps-is-mandatory)). On MySQL and MariaDB it is checked against the
+bundled Mozilla roots. In both cases `CA_CERTIFICATE` adds trust anchors for that target. A server
+with a private or self-signed certificate needs it, and `DB_HOST` has to match a name in the
+certificate. A missing, unreadable or malformed file fails the rotation with
+`credentials_unresolved` instead of falling back.
+
+The host name is checked against the certificate's subject alternative names, so a certificate
+without any fails even when its chain is trusted. MySQL 8 generates such a certificate on first
+start, and a connection to it fails with `TlsHandshakeFailed` whatever `CA_CERTIFICATE` holds.
+Install a certificate whose subject alternative names include the `DB_HOST` value, issued by a CA
+the connector trusts, and set `CA_CERTIFICATE` to that CA if it is private.
+
+`DB_TLS=disabled` sends both the admin password and every new password in plaintext. Use it only on
+a network you control end to end, such as a loopback or a private link to a database that can't be
+given a certificate, and prefer fixing the certificate. The connector logs a warning each time it
+connects to such a target.
+
+### The admin login
+
+Use a dedicated login, not a superuser or `root`, and grant it only what the reset needs:
+
+| Engine     | Reset passwords                                                                                         | Terminate sessions                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| PostgreSQL | `CREATEROLE`, and on 16 and later `ADMIN OPTION` on each managed role (a role the admin created has it) | Membership in `pg_signal_backend`, which can't end a superuser's sessions |
+| MySQL      | `CREATE USER`, or `UPDATE` on `mysql.*`                                                                 | `CONNECTION_ADMIN` (or `SUPER`) and `PROCESS`, to see and kill sessions   |
+| MariaDB    | `CREATE USER`                                                                                           | `CONNECTION ADMIN` (or `SUPER`) and `PROCESS`                             |
+
+Changing a superuser role's password needs a superuser on PostgreSQL. A login without the privilege
+fails with `target_rejected` (`PermissionDenied`). The connector refuses to rotate the login it
+connects with, because resetting it would cut off every later rotation. Rotate that password by
+hand, or give each managed account to a separate admin login.
+
+The admin must be allowed to connect from the connector's host. On PostgreSQL that is a
+`pg_hba.conf` line with `hostssl`, and on MySQL and MariaDB an account whose host pattern matches
+it.
+
+### How rotation works
+
+1. Connect to the server over TLS and log in as `DB_ADMIN_USER`.
+2. Run the reset statement for the account. The new password replaces the old one at once: the
+   previous password stops working, and the reset never needs it, so a failed attempt can be retried
+   with a fresh password.
+3. `verify` opens a **new** connection as the rotated account with the new password, a direct proof
+   that the server accepts it. A refused login fails the rotation with `verification_failed` and the
+   target reported as updated.
+4. When the job asks for it, `terminate_sessions` runs after verification. It ends the account's
+   sessions other than the admin connection's own. On MySQL and MariaDB, sessions are matched by
+   user name alone, so an account name that exists for several hosts loses all of their sessions. A
+   failure here never fails the rotation.
+
+`ALTER ROLE` and `ALTER USER` accept no bind parameters, so the account name and the new password
+are quoted into the statement: PostgreSQL identifiers in double quotes with embedded quotes doubled,
+and values as `E'…'` strings on PostgreSQL and `'…'` strings on MySQL, with backslashes and quotes
+escaped. The MySQL admin session first clears `NO_BACKSLASH_ESCAPES`, which would otherwise read the
+escaping literally. A name or password containing a NUL byte can't be quoted and is refused. The
+session lookups use bind parameters.
+
+The new password travels inside the statement, so a server that logs statements (`log_statement` set
+to `ddl` or `all` on PostgreSQL, or the MySQL and MariaDB general log) records it. Keep those logs
+off for the admin login, or protect them like the password itself.
+
+On PostgreSQL the server checks the password only through an extension such as `passwordcheck`, and
+the password is hashed with the server's `password_encryption` setting.
+
+### Error classification
+
+| Condition                                                 | Retry     | Sync state                                          | Failure code             |
+| --------------------------------------------------------- | --------- | --------------------------------------------------- | ------------------------ |
+| Missing or malformed setting, unreadable `CA_CERTIFICATE` | Permanent | unchanged                                           | `credentials_unresolved` |
+| TCP failure, reset connection                             | Transient | unchanged before the write, **indeterminate** after | `target_unreachable`     |
+| TLS refused, untrusted certificate, no TLS offered        | Permanent | unchanged before the write, **indeterminate** after | `target_unreachable`     |
+| Server busy, out of connections, lock conflict, deadlock  | Transient | unchanged                                           | `target_unreachable`     |
+| Server shutting down or dropping sessions                 | Transient | unchanged before the write, **indeterminate** after | `target_unreachable`     |
+| Admin login refused                                       | Permanent | unchanged                                           | `target_rejected`        |
+| Permission denied                                         | Permanent | unchanged                                           | `target_rejected`        |
+| Account doesn't exist                                     | Permanent | unchanged                                           | `target_rejected`        |
+| Password policy or complexity check refused the password  | Permanent | unchanged                                           | `target_rejected`        |
+| Read-only server (a replica)                              | Permanent | unchanged                                           | `target_rejected`        |
+| Timeout or dropped connection after the reset is sent     | Transient | **indeterminate**                                   | `target_unreachable`     |
+| Login with the new password refused                       | Permanent | updated                                             | `verification_failed`    |
+
+MySQL and MariaDB answer error 1396 both for a missing account and, on MariaDB, for a password a
+policy plugin refused. The report says `AccountMissingOrPasswordRejected` for it.
+
+A reset that gets no answer may still have landed: the server can finish a statement after the
+client gave up on it. Such a failure is therefore reported as **indeterminate**, never as unchanged.
+Once a reset in an attempt has gone unanswered, a later try of the same attempt that is permanently
+rejected logs in as the account with the new password to find out. An accepted login means the
+password is live, and a refused one means it isn't. Any other answer is reported as indeterminate. A
+retry that fails before writing, or fails with a temporary error, is reported as indeterminate too.
+
+Only a fixed kind, an SQLSTATE or a numeric MySQL error code reaches the failure report. The
+server's message is never read, because it can echo role names and statement text.
 
 ## Custom scripts
 
@@ -873,6 +1036,8 @@ RUST_LOG=bitwarden_access_connector=trace,info bwac run --config /etc/bwac/confi
 
 At `info` you get a line for each step of a rotation. `debug` adds poll ticks with the number of
 available jobs, heartbeats, jobs another connector claimed first, and more detail per step.
+The PostgreSQL client library (`tokio_postgres`) stays at `info` whatever `RUST_LOG` says, because at
+`debug` it logs the statements it sends, which carry the new password.
 
 | Level   | Event                                                        | Fields                                                                                           |
 | ------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
@@ -999,6 +1164,24 @@ cargo test -p bitwarden-access-connector --all-features
 BWAC_TOKEN="…" cargo run -p bitwarden-access-connector -- run \
   --config bitwarden_license/bitwarden-access-connector/dev-config.toml
 ```
+
+### Database tests
+
+The unit tests need no database. The database driver also has tests that rotate real accounts on a
+running PostgreSQL, MySQL or MariaDB server, which `cargo test` skips. Point them at a disposable
+server whose admin can create and drop roles. They create and drop accounts named `bwac_live_*`:
+
+```sh
+BWAC_DB_LIVE_ENGINE=postgres BWAC_DB_LIVE_HOST=127.0.0.1 BWAC_DB_LIVE_PORT=5432 \
+BWAC_DB_LIVE_ADMIN_USER=postgres BWAC_DB_LIVE_ADMIN_PASSWORD=… \
+BWAC_DB_LIVE_CA=/path/to/ca.pem \
+  cargo test -p bitwarden-access-connector --lib database::live_tests -- --ignored --test-threads=1
+```
+
+`BWAC_DB_LIVE_ENGINE` is `postgres`, `mysql` or `mariadb`. `BWAC_DB_LIVE_TLS=disabled` and
+`BWAC_DB_LIVE_DATABASE` are optional. Some tests need a server with TLS, a server without it, a certificate without subject
+alternative names, or a password policy (PostgreSQL's `passwordcheck` module or a MySQL or MariaDB
+plugin), and say so in their `#[ignore]` reason.
 
 ### End-to-end tests
 
