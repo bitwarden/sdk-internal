@@ -3,7 +3,6 @@
 use std::collections::{HashMap, VecDeque};
 
 use serde::de::DeserializeOwned;
-use zeroize::Zeroizing;
 
 use super::{
     account_key::AccountKey,
@@ -94,7 +93,7 @@ impl Keychain {
         &self,
         envelope: &EncryptedEnvelope,
     ) -> Result<T, OnePasswordError> {
-        let plaintext = Zeroizing::new(self.decrypt(&Encrypted::parse(envelope)?)?);
+        let plaintext = self.decrypt(&Encrypted::parse(envelope)?)?;
         serde_json::from_slice(&plaintext).map_err(|_| OnePasswordError::Parse)
     }
 
@@ -141,19 +140,16 @@ impl Keychain {
         &mut self,
         envelope: &EncryptedEnvelope,
     ) -> Result<(), OnePasswordError> {
-        let plaintext = Zeroizing::new(self.decrypt(&Encrypted::parse(envelope)?)?);
-        let mut json: AesKeyJson =
+        let plaintext = self.decrypt(&Encrypted::parse(envelope)?)?;
+        let json: AesKeyJson =
             serde_json::from_slice(&plaintext).map_err(|_| OnePasswordError::Parse)?;
-        self.add_aes(AesKey::new(
-            std::mem::take(&mut json.kid),
-            decode64_loose(&json.k)?,
-        ));
+        self.add_aes(AesKey::new(json.kid, decode64_loose(&json.k)?));
         Ok(())
     }
 
     /// Decrypts an encrypted RSA key and adds it to the keychain.
     fn decrypt_rsa_key(&mut self, envelope: &EncryptedEnvelope) -> Result<(), OnePasswordError> {
-        let plaintext = Zeroizing::new(self.decrypt(&Encrypted::parse(envelope)?)?);
+        let plaintext = self.decrypt(&Encrypted::parse(envelope)?)?;
         let jwk: RsaKeyJwk =
             serde_json::from_slice(&plaintext).map_err(|_| OnePasswordError::Parse)?;
         self.add_rsa(RsaKey::parse(&jwk)?);

@@ -17,10 +17,12 @@ Exposes `client.importers()` ([`ImporterClient`]) with:
   `OnePasswordAccount` handle that reports what could not be imported and how many items of each
   type it holds, and keeps the items inside the SDK.
 - `submit_onepassword_account` — the second half: sends a handle to the personal vault or an
-  organization. It consumes the handle, so a failed submit needs a new one. `import_onepassword` and
-  `import_onepassword_sso` are these two calls in a row. A handle that is not submitted must be
-  released (`free()` in JavaScript). The downloaded account is overwritten once converted, but the
-  converted ciphers the handle holds are not (see the access README).
+  organization. It consumes the handle, so a failed submit needs a new one. A handle that is not
+  submitted must be released (`free()` in JavaScript). The downloaded account is overwritten once
+  converted, but the converted ciphers the handle holds are not (see the access README).
+  `import_onepassword` and `import_onepassword_sso` do not use these: they run the original one-step
+  code, unchanged, and the two paths are kept apart on purpose until the one-step import is retired
+  (the `v2` modules hold the copies the staged import runs).
 
 ## Keeper direct importer
 

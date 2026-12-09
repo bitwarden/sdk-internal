@@ -23,11 +23,20 @@ each one into a Bitwarden folder. 1P doesn't have folders, only tags.
   client to mint a `PBES2-HS256` account fails: the server answers `POST /api/v1/user/auth` with a
   400, so no new account can be created on it. `fixtures/master-key-vectors.json` covers the
   derivation for both algorithms instead
-- The credentials, the keys, the plaintext buffers of the key unwrap and the item payloads, and the
-  downloaded account (vaults and items) are zeroed when dropped. Not zeroed: the session-decrypted
-  response bodies (`rest.rs`), vault attributes (the vault name), the converted ciphers the import
-  hands on (`ImportingCipher`, in `bitwarden-exporters`), the titles of skipped items, the numbers
-  inside a field's JSON value, and the scratch buffer serde uses to decode an escaped string
+- `v2/` is a copy of the download (types suffixed `V2`) used by the staged import
+  (`open_onepassword_account`), with the one-step import's code left as it was. It differs in two
+  ways: its decrypted data is zeroed when dropped, and its sign-in asks for the two-step code again
+  after a bare 400 or 401. Changes to the download or the conversion must be made in both copies
+  until the one-step import is retired
+- In `v2/`, the credentials, the keys, the plaintext buffers of the key unwrap and the item
+  payloads, the key material parsed out of them (`AesKeyJsonV2`, `RsaKeyJwkV2`, the decoded RSA key
+  in `rsa.rs`), the master key and its intermediate values (`kdf.rs`), and the downloaded account
+  (vaults and items) are zeroed when dropped; the one-step import zeroes only the credentials and
+  the keys. Not zeroed: the session-decrypted response bodies (`rest.rs`), vault attributes (the
+  vault name), the converted ciphers the import hands on (`ImportingCipher`, in
+  `bitwarden-exporters`), the titles of skipped items, the numbers inside a field's JSON value, the
+  scratch buffer serde uses to decode an escaped string, and copies of fixed-size arrays that Rust
+  moved on the stack before they reached a `Zeroizing` wrapper
 - The replay tests run on an account captured into `fixtures/account`, re-keyed to the fake
   credentials in `replay.rs`. After a recapture, run `node scripts/reencrypt.mjs <keysets|account>`
   from `fixtures` on each response, passing the real account's credentials as `--old-*`

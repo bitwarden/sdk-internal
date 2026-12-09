@@ -47,12 +47,27 @@ impl OnePasswordAccount {
 impl OnePasswordAccount {
     /// Vaults the account could not open, with the reason for each.
     pub fn skipped_vaults(&self) -> Vec<SkippedVault> {
-        self.skipped_vaults.clone()
+        self.skipped_vaults
+            .iter()
+            .map(|vault| SkippedVault {
+                id: vault.id.clone(),
+                item_count: vault.item_count,
+                reason: vault.reason,
+            })
+            .collect()
     }
 
     /// Items that could not be read from the vaults that opened, with the reason for each.
     pub fn skipped_items(&self) -> Vec<SkippedItem> {
-        self.skipped_items.clone()
+        self.skipped_items
+            .iter()
+            .map(|item| SkippedItem {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                category: item.category.clone(),
+                reason: item.reason,
+            })
+            .collect()
     }
 
     /// How many items of each Bitwarden type the account converted to, before any type a
@@ -74,7 +89,7 @@ mod tests {
         import::{converted, open_onepassword_account, submit_onepassword_account},
         importers::onepassword::access::{
             model::{ItemCategory, SkippedReason},
-            replay::download_captured_account,
+            v2::replay::download_captured_account,
         },
     };
 

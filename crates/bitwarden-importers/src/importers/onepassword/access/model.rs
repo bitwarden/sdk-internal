@@ -2,25 +2,17 @@
 //!
 //! Mapping these onto Bitwarden ciphers is the importer's job and happens elsewhere.
 
-use zeroize::{Zeroize, ZeroizeOnDrop};
-
 use super::wire::{VaultItemDetails, VaultItemOverview};
 
 /// Everything recovered from an account, including source data that could not be read.
-///
-/// The decrypted items are overwritten when it is dropped. What could not be read carries no item
-/// content, only ids, categories and at most a title.
-#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DownloadedAccount {
     /// Vaults that were opened, possibly with individual skipped items.
     pub vaults: Vec<Vault>,
     /// Vaults that could not be opened.
-    #[zeroize(skip)]
     pub skipped_vaults: Vec<SkippedVault>,
 }
 
 /// A decrypted vault with its items.
-#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Vault {
     /// The vault's 1Password uuid. The import goes by name.
     #[allow(dead_code)]
@@ -30,12 +22,11 @@ pub struct Vault {
     /// Every item in the vault except the trashed ones.
     pub items: Vec<Item>,
     /// Non-trashed items whose encrypted payloads could not be read.
-    #[zeroize(skip)]
     pub skipped_items: Vec<SkippedItem>,
 }
 
 /// A vault that could not be opened.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[bitwarden_ffi::wasm_record]
 pub struct SkippedVault {
@@ -48,7 +39,7 @@ pub struct SkippedVault {
 }
 
 /// An item that could not be read from an otherwise accessible vault.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[bitwarden_ffi::wasm_record]
 pub struct SkippedItem {
@@ -74,13 +65,11 @@ pub enum SkippedReason {
 }
 
 /// A decrypted item: its identity plus both payloads exactly as 1Password sends them.
-#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Item {
     /// The item's 1Password uuid. The server assigns imported ciphers their own.
     #[allow(dead_code)]
     pub id: String,
     /// The item's category, derived from its template id.
-    #[zeroize(skip)]
     pub category: ItemCategory,
     /// The decrypted `encOverview`: title, websites, tags.
     pub overview: VaultItemOverview,

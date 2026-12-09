@@ -6,7 +6,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zeroize::Zeroizing;
 
 /// The JSON "opdata" envelope as it appears on the wire.
 ///
@@ -25,7 +25,7 @@ pub(super) struct EncryptedEnvelope {
 ///
 /// Extra JWK members (`dp`, `dq`, `qi`, `alg`, `kty`, `ext`) are ignored: the CRT values are
 /// recomputed from `p` and `q` when the key is built.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub(super) struct RsaKeyJwk {
     pub kid: String,
     pub e: String,
@@ -36,7 +36,7 @@ pub(super) struct RsaKeyJwk {
 }
 
 /// The decrypted AES key JSON.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub(super) struct AesKeyJson {
     pub kid: String,
     pub k: String,
@@ -395,7 +395,7 @@ pub(super) struct VaultItem {
 }
 
 /// A decrypted item overview.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct VaultItemOverview {
     pub title: Option<String>,
     pub url: Option<String>,
@@ -405,14 +405,14 @@ pub struct VaultItemOverview {
 }
 
 /// A URL entry in an item overview.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct VaultItemUrl {
     #[serde(rename = "u")]
     pub url: Option<String>,
 }
 
 /// Decrypted item details.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct VaultItemDetails {
     #[serde(rename = "notesPlain")]
     pub note: Option<String>,
@@ -423,7 +423,7 @@ pub struct VaultItemDetails {
 }
 
 /// A designation-based login field (username/password).
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct VaultItemField {
     pub designation: Option<String>,
     pub value: Option<String>,
@@ -434,7 +434,7 @@ pub struct VaultItemField {
 }
 
 /// A section of fields. Bitwarden custom fields are a flat list, so only the fields are read.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct VaultItemSection {
     pub fields: Option<Vec<VaultItemSectionField>>,
 }
@@ -455,101 +455,18 @@ pub struct VaultItemSectionField {
 }
 
 /// Extra attributes on a section field.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct VaultItemFieldAttributes {
     #[serde(rename = "sshKeyAttributes")]
     pub ssh_key: Option<SshKeyAttributes>,
 }
 
 /// The SSH key material carried on a `sshKey` field.
-#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct SshKeyAttributes {
     #[serde(rename = "privateKey")]
     pub private_key: Option<String>,
     #[serde(rename = "publicKey")]
     pub public_key: Option<String>,
     pub fingerprint: Option<String>,
-}
-
-// The value of a section field can be any JSON type, which has no `Zeroize`, so this one is
-// written by hand: strings are overwritten wherever they sit in the value.
-impl Zeroize for VaultItemSectionField {
-    fn zeroize(&mut self) {
-        self.id.zeroize();
-        self.name.zeroize();
-        if let Some(value) = &mut self.value {
-            zeroize_json(value);
-        }
-        self.value = None;
-        self.kind.zeroize();
-        self.attributes.zeroize();
-    }
-}
-
-impl Drop for VaultItemSectionField {
-    fn drop(&mut self) {
-        self.zeroize();
-    }
-}
-
-impl ZeroizeOnDrop for VaultItemSectionField {}
-
-/// Overwrites every string in a JSON value, object keys included, and leaves null behind.
-fn zeroize_json(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::String(text) => text.zeroize(),
-        serde_json::Value::Array(items) => items.iter_mut().for_each(zeroize_json),
-        serde_json::Value::Object(map) => {
-            for (mut key, mut item) in std::mem::take(map) {
-                key.zeroize();
-                zeroize_json(&mut item);
-            }
-        }
-        _ => {}
-    }
-    *value = serde_json::Value::Null;
-}
-
-#[cfg(test)]
-mod zeroize_tests {
-    use super::*;
-
-    #[test]
-    fn a_section_field_is_emptied_including_its_json_value() {
-        let mut field: VaultItemSectionField = serde_json::from_str(
-            r#"{"n":"id","t":"Secret","v":{"concealed":"hunter2","list":["a",{"b":"c"}]},"k":"concealed"}"#,
-        )
-        .expect("a section field");
-        assert!(field.value.is_some());
-
-        field.zeroize();
-
-        assert!(field.id.is_none());
-        assert!(field.name.is_none());
-        assert!(field.value.is_none());
-        assert!(field.kind.is_none());
-    }
-
-    #[test]
-    fn every_string_in_a_json_value_is_overwritten() {
-        let mut value = serde_json::json!({"a": "secret", "b": ["x", {"c": "y"}], "n": 1});
-
-        zeroize_json(&mut value);
-
-        assert_eq!(value, serde_json::Value::Null);
-    }
-
-    #[test]
-    fn details_are_emptied() {
-        let mut details: VaultItemDetails = serde_json::from_str(
-            r#"{"notesPlain":"note","password":"pw","fields":[{"value":"v"}]}"#,
-        )
-        .expect("item details");
-
-        details.zeroize();
-
-        assert!(details.note.is_none());
-        assert!(details.password.is_none());
-        assert!(details.fields.is_none());
-    }
 }

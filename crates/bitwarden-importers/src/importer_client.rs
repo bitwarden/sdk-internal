@@ -162,7 +162,8 @@ impl ImporterClient {
     /// `two_factor` for a code when the account requires one, then downloads and decrypts every
     /// vault the account can open and converts the items. The result waits in the returned
     /// [`OnePasswordAccount`] until [`ImporterClient::submit_onepassword_account`] sends it to a
-    /// destination. [`ImporterClient::import_onepassword`] is this followed by that.
+    /// destination. [`ImporterClient::import_onepassword`] does the same in one step, on the
+    /// original download code (see the crate README).
     pub async fn open_onepassword_account(
         &self,
         credentials: Credentials,

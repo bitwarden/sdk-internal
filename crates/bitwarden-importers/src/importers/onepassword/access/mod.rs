@@ -21,7 +21,7 @@ mod mac;
 pub mod model;
 mod opdata;
 #[cfg(test)]
-pub(crate) mod replay;
+pub(in crate::importers::onepassword) mod replay;
 mod rest;
 mod rsa;
 mod session;
@@ -35,4 +35,5 @@ pub use sso::ui::{
 };
 mod two_factor;
 pub use two_factor::{TotpResult, TwoFactorUi};
+pub(crate) mod v2;
 pub mod wire;

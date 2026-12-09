@@ -32,7 +32,8 @@ pub(crate) async fn import_onepassword(
     two_factor: &dyn OnePasswordTwoFactorUi,
     options: ImportOptions,
 ) -> Result<OnePasswordImportSummary, ImportError> {
-    let account = open_onepassword_account(client, credentials, two_factor).await?;
+    let onepassword = access_client(client);
+    let account = onepassword.open_account(credentials, two_factor).await?;
     submit_onepassword(client, account, options).await
 }
 
@@ -43,9 +44,14 @@ pub(crate) async fn import_onepassword_sso(
     ui: &dyn OnePasswordSsoUi,
     options: ImportOptions,
 ) -> Result<OnePasswordImportSummary, ImportError> {
-    let account = open_onepassword_account_sso(client, credentials, ui).await?;
+    let onepassword = access_client(client);
+    let account = onepassword.open_account_sso(credentials, ui).await?;
     submit_onepassword(client, account, options).await
 }
+
+// The one-step imports above run the original 1Password download and conversion. The staged import
+// below runs the `V2` copies of them (`access::v2`, `convert::v2`) so the two do not share code
+// that differs. Both stay until the one-step import is retired.
 
 /// See [crate::ImporterClient::open_onepassword_account] for more documentation.
 pub(crate) async fn open_onepassword_account(
@@ -53,7 +59,7 @@ pub(crate) async fn open_onepassword_account(
     credentials: Credentials,
     two_factor: &dyn OnePasswordTwoFactorUi,
 ) -> Result<OnePasswordAccount, ImportError> {
-    let account = access_client(client)
+    let account = access_client_v2(client)
         .open_account(credentials, two_factor)
         .await?;
     Ok(converted(account))
@@ -65,7 +71,7 @@ pub(crate) async fn open_onepassword_account_sso(
     credentials: OnePasswordSsoCredentials,
     ui: &dyn OnePasswordSsoUi,
 ) -> Result<OnePasswordAccount, ImportError> {
-    let account = access_client(client)
+    let account = access_client_v2(client)
         .open_account_sso(credentials, ui)
         .await?;
     Ok(converted(account))
@@ -98,8 +104,13 @@ fn access_client(client: &Client) -> access::Client {
     access::Client::new(client.internal.get_http_client().clone())
 }
 
+/// The staged import's counterpart of [`access_client`].
+fn access_client_v2(client: &Client) -> access::v2::client::ClientV2 {
+    access::v2::client::ClientV2::new(client.internal.get_http_client().clone())
+}
+
 /// Converts a downloaded account, keeping what could not be imported alongside it.
-pub(crate) fn converted(mut account: access::model::DownloadedAccount) -> OnePasswordAccount {
+pub(crate) fn converted(mut account: access::v2::model::DownloadedAccountV2) -> OnePasswordAccount {
     // The account is overwritten when dropped, so its parts are taken out rather than moved out.
     let mut vaults = std::mem::take(&mut account.vaults);
     let skipped_vaults = std::mem::take(&mut account.skipped_vaults);
@@ -107,21 +118,26 @@ pub(crate) fn converted(mut account: access::model::DownloadedAccount) -> OnePas
         .iter_mut()
         .flat_map(|vault| std::mem::take(&mut vault.skipped_items))
         .collect();
-    OnePasswordAccount::new(convert::convert(vaults), skipped_vaults, skipped_items)
+    OnePasswordAccount::new(convert::v2::convert(vaults), skipped_vaults, skipped_items)
 }
 
-/// Submits an opened account, collecting what could not be imported.
+/// Converts a downloaded account and submits it, collecting what could not be imported.
 async fn submit_onepassword(
     client: &Client,
-    account: OnePasswordAccount,
+    mut account: access::model::DownloadedAccount,
     options: ImportOptions,
 ) -> Result<OnePasswordImportSummary, ImportError> {
-    let (parsed, skipped_vaults, skipped_items) = account.into_parts();
-    let imported = pipeline::submit_import(client, parsed, options).await?;
+    let skipped_items = account
+        .vaults
+        .iter_mut()
+        .flat_map(|vault| std::mem::take(&mut vault.skipped_items))
+        .collect();
+    let imported =
+        pipeline::submit_import(client, convert::convert(account.vaults), options).await?;
 
     Ok(OnePasswordImportSummary {
         imported,
-        skipped_vaults,
+        skipped_vaults: account.skipped_vaults,
         skipped_items,
     })
 }
