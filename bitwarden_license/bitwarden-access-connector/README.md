@@ -552,14 +552,16 @@ with the engine's own administrative reset, over a privileged connection:
 | MySQL      | `ALTER USER 'user'@'host' IDENTIFIED BY '…'`        | `KILL CONNECTION` per session      |
 | MariaDB    | `ALTER USER 'user'@'host' IDENTIFIED VIA … USING PASSWORD('…')` | `KILL CONNECTION` per session |
 
-The driver is tested against PostgreSQL 16, MySQL 8.0 and MariaDB 11, with SQL authentication (a
-password the database itself checks). Accounts that authenticate through LDAP, Kerberos, IAM or
+The driver is tested against PostgreSQL 16, MySQL 8.0 and 8.4, and MariaDB 11, with SQL
+authentication (a password the database itself checks). Accounts that authenticate through LDAP, Kerberos, IAM or
 another external plugin have no password to reset here. Microsoft SQL Server isn't supported by this
 target; rotate its logins with a [custom script](#custom-scripts).
 
 The account identity of the rotation config is the role name on PostgreSQL, and `user` or
 `user@host` on MySQL and MariaDB. A bare `user` means `'user'@'%'`. An unquoted identity is split at
-the last `@`, so `svc@corp@%` is the user `svc@corp` on host `%`. MySQL's quoted notation is read,
+the last `@`, so `svc@corp` is the user `svc` on host `corp`, and `svc@corp@%` is the user
+`svc@corp` on host `%`. To name an account whose user name contains an `@`, always give the host
+too. MySQL's quoted notation is read,
 not quoted again: `'app'@'%'`, `` `app`@`10.%` ``, `"app"`, `app@'10.%'` and `'a@b'@'host'` name the
 accounts they quote, with a doubled quote standing for itself (a backslash is an ordinary
 character). A user or host that starts or ends with whitespace is refused
@@ -611,7 +613,9 @@ access.
 Every connection requires TLS, with the server certificate chain and host name verified, unless the
 target sets `DB_TLS=disabled`. There is no mode that encrypts without verifying. A server that
 doesn't offer TLS, an untrusted certificate or a host name the certificate doesn't cover fails the
-attempt at once with `target_unreachable` (`TlsHandshakeFailed`), with no retry and nothing changed.
+attempt at once with `target_unreachable` (`TlsHandshakeFailed`), with no retry. The handshake
+comes before the reset is sent, so a failed `rotate` leaves the account unchanged. A failed `verify`
+comes after the reset, so the report says the password was updated.
 
 On PostgreSQL the certificate is checked by the host's platform verifier, as for the connector's
 HTTPS (see [Active Directory](#ldaps-is-mandatory)). On MySQL and MariaDB it is checked against the
@@ -641,8 +645,9 @@ bytes that were checked are the bytes the connection uses.
 
 `DB_TLS=disabled` sends both the admin password and every new password in plaintext. Use it only on
 a network you control end to end, such as a loopback or a private link to a database that can't be
-given a certificate, and prefer fixing the certificate. The connector logs a warning each time it
-connects to such a target.
+given a certificate, and prefer fixing the certificate. The connector logs a warning on every
+`rotate`, `verify` and `terminate_sessions` of such a target, with the target's id and nothing
+else.
 
 ### The admin login
 
@@ -653,6 +658,14 @@ Use a dedicated login, not a superuser or `root`, and grant it only what the res
 | PostgreSQL | `CREATEROLE`, and on 16 and later `ADMIN OPTION` on each managed role (a role the admin created has it) | Membership in `pg_signal_backend`, which can't end a superuser's sessions |
 | MySQL      | `CREATE USER`, or `UPDATE` on `mysql.*`, and `SELECT` on `mysql.user`                                   | `CONNECTION_ADMIN` (or `SUPER`) and `PROCESS`, to see and kill sessions   |
 | MariaDB    | `CREATE USER`, and `SELECT` on `mysql.global_priv` (MariaDB 10.4 or later)                              | `CONNECTION ADMIN` (or `SUPER`) and `PROCESS`                             |
+
+`PROCESS` is a global privilege that shows every session's statement text. On MariaDB the text
+includes a password being set, so give it only to a login that terminates sessions (see
+[keep statement logs protected](#mysql-and-mariadb-keep-statement-logs-protected)).
+
+On MySQL 8, an account that holds `SYSTEM_USER` can be changed or have its sessions killed only by an
+admin that holds `SYSTEM_USER` too. Without it, `rotate` and `terminate_sessions` fail with
+`PermissionDenied` and the account is unchanged. MariaDB has no such privilege.
 
 The connector knows only its own target's admin, so it can't tell that an account is the admin login
 of another target on the same server. Rotating that login cuts the other target off, and its next
@@ -681,7 +694,10 @@ it.
    only accepts a login that reached the rotated account. When another account of the same user
    name fits the connector better, or none fits, the password can't be proven from this host and the
    rotation fails with `verification_failed` (`LoginAccountNotReachable`), target updated, instead of
-   a refused password.
+   a refused password. In practice the identity has to name the account that the connector's own
+   host matches: with `app@%` and `app@10.0.0.5` both present, rotating `app@%` from `10.0.0.5`
+   resets the right account but `verify` reaches the other one and fails. Give the identity the host
+   the connector connects from, or keep one account per user name.
 4. When the job asks for it, `terminate_sessions` runs after verification. It ends the account's
    sessions other than the admin connection's own. A failure here never fails the rotation. On MySQL
    and MariaDB:
@@ -738,6 +754,14 @@ Before writing, the connector reads the account's authentication from `mysql.use
   rotation is refused before the write (`PasswordTooLongForPlaintextLogin`). An admin login that
   hits the same limit fails with `ClientPanic`. TLS has no such limit.
 
+MySQL 8.4 disables `mysql_native_password` by default. An account that still uses it can't be
+changed (`MySQL error 1524`, target unchanged); enable the plugin or move the account to
+`caching_sha2_password`. A `sha256_password` account can have its password reset, but `verify`
+can't log in to it (`UnsupportedAuthPlugin`), so the rotation is reported as a failure although the
+new password is live. A MariaDB `parsec` account keeps `parsec`, as `ed25519` does. A MariaDB
+`unix_socket` alternative is kept as it is. A secondary password on MySQL is discarded, so the old
+password stops working.
+
 #### PostgreSQL: the server never sees the password
 
 On PostgreSQL the connector computes the SCRAM-SHA-256 verifier itself and sends only that:
@@ -769,6 +793,11 @@ is visible in its general log, slow log, binary log in `STATEMENT` or `MIXED` fo
 process list while the reset runs, including for a rejected reset. On MariaDB, keep those logs off
 for the admin login, or protect them like the password itself, and limit `PROCESS` to logins that
 need it.
+
+The probe login (see below) and `verify` are real logins, so a refused one counts towards the
+account's `FAILED_LOGIN_ATTEMPTS` on MySQL, and `PASSWORD_LOCK_TIME` can then lock the account
+(`LoginAccountLockedOrExpired`). With a low limit, an unanswered write followed by retries can lock the
+rotated account itself. Raise the limit for the rotated accounts or exempt them.
 
 ### Error classification
 

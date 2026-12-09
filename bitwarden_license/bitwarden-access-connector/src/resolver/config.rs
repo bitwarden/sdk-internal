@@ -39,7 +39,7 @@ pub(crate) struct TargetEntry {
     pub(crate) base_dn: Option<String>,
     /// PEM file of extra TLS trust anchors (`CA_CERTIFICATE` suffix); a path, so not env-only.
     pub(crate) ca_certificate: Option<String>,
-    /// Database engine, `postgres` or `mysql` (`DB_ENGINE` suffix).
+    /// Database engine: `postgres` (or `postgresql`), `mysql` or `mariadb` (`DB_ENGINE` suffix).
     pub(crate) db_engine: Option<String>,
     /// Host name of the database server (`DB_HOST` suffix).
     pub(crate) db_host: Option<String>,

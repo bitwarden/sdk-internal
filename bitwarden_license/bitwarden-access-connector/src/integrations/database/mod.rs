@@ -138,6 +138,12 @@ fn as_applied(mut err: IntegrationError) -> IntegrationError {
     err
 }
 
+fn warn_if_plaintext(target: &Target<'_>, ctx: &RotateContext) {
+    if target.tls == Tls::Disabled {
+        tracing::warn!(target_system_id = %ctx.target_system_id, "database target has TLS disabled");
+    }
+}
+
 #[async_trait]
 impl Integration for DatabaseIntegration {
     async fn rotate(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
@@ -157,9 +163,7 @@ impl Integration for DatabaseIntegration {
                 return Err(err);
             }
         };
-        if target.tls == Tls::Disabled {
-            tracing::warn!(target_system_id = %ctx.target_system_id, "database target has TLS disabled");
-        }
+        warn_if_plaintext(&target, ctx);
         let driver = self.driver(target.engine);
 
         let mut written = driver
@@ -194,6 +198,7 @@ impl Integration for DatabaseIntegration {
     async fn verify(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
         // A login with the new password can't be stale, unlike a metadata read.
         let target = Target::resolve(&ctx.creds).map_err(as_applied)?;
+        warn_if_plaintext(&target, ctx);
         self.driver(target.engine)
             .verify_login(&target, &ctx.account_identity, &ctx.new_password)
             .await
@@ -201,6 +206,7 @@ impl Integration for DatabaseIntegration {
 
     async fn terminate_sessions(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
         let target = Target::resolve(&ctx.creds).map_err(as_applied)?;
+        warn_if_plaintext(&target, ctx);
         self.driver(target.engine)
             .terminate_sessions(&target, &ctx.account_identity)
             .await
@@ -310,6 +316,65 @@ mod tests {
 
     fn integration(postgres: &Arc<FakeDriver>, mysql: &Arc<FakeDriver>) -> DatabaseIntegration {
         DatabaseIntegration::with_drivers(postgres.clone(), mysql.clone())
+    }
+
+    #[derive(Clone, Default)]
+    struct LogSink(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl tracing_subscriber::fmt::MakeWriter<'_> for LogSink {
+        type Writer = LogSink;
+
+        fn make_writer(&self) -> LogSink {
+            self.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn every_connection_to_a_plaintext_target_warns() {
+        use tracing_subscriber::prelude::*;
+
+        let sink = LogSink::default();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry().with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(sink.clone()),
+            ),
+        );
+        let warnings = || {
+            String::from_utf8(sink.0.lock().unwrap().clone())
+                .unwrap()
+                .matches("TLS disabled")
+                .count()
+        };
+        let pg = FakeDriver::new(vec![Ok(()), Ok(())], vec![Ok(())]);
+        let my = FakeDriver::new(vec![], vec![]);
+        let integration = integration(&pg, &my);
+
+        let mut plaintext = ctx("postgres");
+        plaintext
+            .creds
+            .insert(DB_TLS_SUFFIX.into(), "disabled".into());
+        integration.rotate(&plaintext).await.unwrap();
+        assert_eq!(warnings(), 1);
+        integration.verify(&plaintext).await.unwrap();
+        assert_eq!(warnings(), 2);
+        integration.terminate_sessions(&plaintext).await.unwrap();
+        assert_eq!(warnings(), 3);
+
+        integration.rotate(&ctx("postgres")).await.unwrap();
+        assert_eq!(warnings(), 3, "TLS required logs nothing");
     }
 
     #[tokio::test]
