@@ -2,6 +2,7 @@
 //! Bitwarden users via various mechanisms (password, SSO, etc.) to obtain
 //! OAuth2 tokens from the Bitwarden Identity API.
 
+mod auth_request;
 mod login_client;
 
 pub use login_client::LoginClient;
