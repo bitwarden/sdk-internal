@@ -215,6 +215,8 @@ src/models/claimable_rotation_job_response_model_list_response_model.rs
 src/models/client_type.rs
 src/models/collection_access_details_response_model.rs
 src/models/collection_access_details_response_model_list_response_model.rs
+src/models/collection_assignments_response_model.rs
+src/models/collection_assignments_response_model_list_response_model.rs
 src/models/collection_bulk_delete_request_model.rs
 src/models/collection_details_response_model.rs
 src/models/collection_details_response_model_list_response_model.rs
@@ -565,6 +567,7 @@ src/models/request_sm_access_request_model.rs
 src/models/resident_key_requirement.rs
 src/models/restart_subscription_request.rs
 src/models/restore_secret_version_request_model.rs
+src/models/reverse_premium_trial_group.rs
 src/models/revocation_reason.rs
 src/models/revoke_access_tokens_request.rs
 src/models/rotate_user_account_keys_and_data_request_model.rs
