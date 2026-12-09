@@ -15,5 +15,10 @@ its fingerprint phrase and confirms it, and that confirmed phrase is passed back
 `AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint`. `Untrusted` skips the check and is
 reserved for V1 flows that can show the member no prompt.
 
+An owner or admin recovers an enrolled member's account with `recover_account`, choosing an
+`AccountRecoveryAction`: reset the master password, reset two-step login, or both. Resetting the
+master password opens the member's user key with the organization's private key and wraps it with
+the new password, all inside the key store, so the member's user key never leaves the SDK.
+
 Shared organization types such as `OrganizationUserId` and the membership status and role enums live
 in `bitwarden-organizations`.

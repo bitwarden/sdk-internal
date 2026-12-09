@@ -8,8 +8,12 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::KeyStore;
 use bitwarden_error::bitwarden_error;
-use bitwarden_organization_crypto::account_recovery::{
-    AccountRecoveryMakeError, AccountRecoveryMakeUntrustedError,
+use bitwarden_organization_crypto::{
+    account_recovery::{
+        AccountRecoveryMakeError, AccountRecoveryMakeUntrustedError, AccountRecoveryParseError,
+        AccountRecoveryUnsealError,
+    },
+    organization_private_key::OrganizationPrivateKeyUnwrapError,
 };
 use bitwarden_organizations::OrganizationUserId;
 use thiserror::Error;
@@ -49,6 +53,21 @@ pub enum OrganizationUsersManagementError {
     /// used without being verified.
     #[error(transparent)]
     AccountRecoveryMakeUntrusted(#[from] AccountRecoveryMakeUntrustedError),
+    /// The organization key is not in the key store, so the organization's private key cannot be
+    /// unwrapped to recover a member's account.
+    #[error("The organization key is not available")]
+    OrganizationKeyMissing,
+    /// The organization's private key from the server could not be unwrapped with the
+    /// organization key, because it is corrupt or was wrapped with a different organization key.
+    #[error(transparent)]
+    OrganizationPrivateKeyUnwrap(#[from] OrganizationPrivateKeyUnwrapError),
+    /// The member's account recovery key from the server is in no known format.
+    #[error(transparent)]
+    AccountRecoveryParse(#[from] AccountRecoveryParseError),
+    /// The member's account recovery key could not be opened with the organization's private key,
+    /// because it is corrupt or was encapsulated to a different organization key pair.
+    #[error(transparent)]
+    AccountRecoveryUnseal(#[from] AccountRecoveryUnsealError),
     /// A cryptographic operation failed.
     #[error(transparent)]
     Crypto(#[from] bitwarden_crypto::CryptoError),
