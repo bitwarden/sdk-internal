@@ -405,12 +405,12 @@ async fn a_weak_password_is_a_policy_rejection() {
     live.drop_account(ACCOUNT).await;
 }
 
-/// A write blocked behind another session's lock gets no answer within the time limit. The
-/// statement is still queued on the server and lands when the lock goes, which is why the
-/// effect must be unknown rather than unchanged.
+/// A write blocked behind another session's lock is cancelled by the server before the client's
+/// time limit, so it is reported as a busy server with the target unchanged, and it can't land
+/// once the lock goes.
 #[tokio::test]
-#[ignore = "needs a live database; takes as long as the operation timeout"]
-async fn a_write_that_gets_no_answer_is_unknown_and_may_land() {
+#[ignore = "needs a live database; takes as long as the server-side statement limit"]
+async fn a_blocked_write_is_cancelled_on_the_server_and_never_lands() {
     let live = Live::from_env();
     live.create_account(ACCOUNT).await;
     let integration = DatabaseIntegration::new();
@@ -449,13 +449,17 @@ async fn a_write_that_gets_no_answer_is_unknown_and_may_land() {
     };
 
     let ctx = live.ctx(&live.vars, ACCOUNT, "Queued-pw-1!");
+    let started = std::time::Instant::now();
     let err = integration
         .rotate(&ctx)
         .await
         .expect_err("the write is blocked");
-    assert_eq!(err.effect, TargetEffect::Unknown);
+    assert!(started.elapsed() < super::TIMEOUTS.operation);
+    assert_eq!(err.effect, TargetEffect::NotApplied);
     assert_eq!(err.retry, Retry::Transient);
-    assert_eq!(err.detail.as_str(), "error kind: OperationTimeout");
+    assert_eq!(err.code, RotationFailureCode::TargetUnreachable);
+    assert_eq!(err.detail.as_str(), "error kind: ServerBusy");
+    assert!(!unanswered(&ctx));
 
     match &mut blocker {
         Blocker::Postgres(client) => client.batch_execute("ROLLBACK").await.unwrap(),
@@ -466,9 +470,45 @@ async fn a_write_that_gets_no_answer_is_unknown_and_may_land() {
     }
     drop(blocker);
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    // The queued statement outlives the client's timeout, so the password may have changed.
-    let landed = integration.verify(&ctx).await.is_ok();
-    println!("blocked write landed after the lock was released: {landed}");
+    let new_password = integration.verify(&ctx).await.expect_err("never landed");
+    assert_eq!(new_password.code, RotationFailureCode::VerificationFailed);
+    let old = live.ctx(&live.vars, ACCOUNT, "Initial-pw-1!");
+    integration
+        .verify(&old)
+        .await
+        .expect("the old password still works");
+
+    live.drop_account(ACCOUNT).await;
+}
+
+fn unanswered(ctx: &RotateContext) -> bool {
+    ctx.write_unanswered
+        .load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A login with the account's correct password can still be refused, which is why a refused login
+/// after an unanswered write leaves the effect unknown instead of proving the write didn't land.
+#[tokio::test]
+#[ignore = "needs a live database"]
+async fn a_correct_password_can_still_be_refused() {
+    let live = Live::from_env();
+    live.create_account(ACCOUNT).await;
+    match live.engine {
+        Engine::Postgres => {
+            live.admin_sql(&format!("ALTER ROLE \"{ACCOUNT}\" NOLOGIN"))
+                .await
+        }
+        Engine::MySql => {
+            live.admin_sql(&format!("ALTER USER '{ACCOUNT}'@'%' REQUIRE X509"))
+                .await
+        }
+    }
+    let ctx = live.ctx(&live.vars, ACCOUNT, "Initial-pw-1!");
+    let err = DatabaseIntegration::new()
+        .verify(&ctx)
+        .await
+        .expect_err("refused despite the right password");
+    assert_eq!(err.code, RotationFailureCode::VerificationFailed);
 
     live.drop_account(ACCOUNT).await;
 }

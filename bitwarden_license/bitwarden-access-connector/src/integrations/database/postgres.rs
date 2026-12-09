@@ -75,9 +75,20 @@ impl Driver for PostgresDriver {
         let role = parse_role(identity, target)?;
         let statement = alter_role_sql(role, new_password)
             .ok_or_else(|| account_error("PasswordNotEncodable"))?;
+        let before_write = |f: Failure| f.into_error(Phase::BeforeWrite, Role::Admin);
         let client = Self::connect(target, target.admin_user, target.admin_password)
             .await
-            .map_err(|f| f.into_error(Phase::BeforeWrite, Role::Admin))?;
+            .map_err(before_write)?;
+        // A separate statement, because a timeout set inside the same query string doesn't
+        // govern the rest of it on every supported server version.
+        bounded(TIMEOUTS.operation, async {
+            client
+                .batch_execute(&statement_timeout_sql())
+                .await
+                .map_err(|e| pg_failure(&e))
+        })
+        .await
+        .map_err(before_write)?;
         bounded(TIMEOUTS.operation, async {
             client
                 .batch_execute(&statement)
@@ -155,6 +166,15 @@ fn quote_password(password: &str) -> Option<String> {
     })
 }
 
+/// Makes the server cancel the password statement, lock waits included, before the client gives
+/// up on it, so it can't stay queued and land later.
+fn statement_timeout_sql() -> String {
+    format!(
+        "SET statement_timeout = {}",
+        TIMEOUTS.server_statement.as_millis()
+    )
+}
+
 /// `ALTER ROLE` is a utility statement, which takes no bind parameters, so both operands are
 /// quoted.
 fn alter_role_sql(role: &str, password: &str) -> Option<String> {
@@ -179,6 +199,9 @@ fn failure_from_sql_state(state: &str) -> Failure {
         "22023" => Failure::PasswordPolicy,
         // read_only_sql_transaction
         "25006" => Failure::ReadOnly,
+        // query_canceled, lock_not_available: the statement timeout or a lock timeout stopped the
+        // statement, and the transaction rolled back
+        "57014" | "55P03" => Failure::Busy,
         // admin_shutdown, crash_shutdown: can arrive after the commit record was flushed
         "57P01" | "57P02" => Failure::ServerShutdown,
         // too_many_connections, cannot_connect_now, insufficient_resources, out_of_memory,
@@ -256,6 +279,11 @@ mod tests {
     }
 
     #[test]
+    fn the_server_side_limit_is_in_milliseconds() {
+        assert_eq!(statement_timeout_sql(), "SET statement_timeout = 20000");
+    }
+
+    #[test]
     fn the_termination_statement_binds_the_role_and_spares_the_admin_session() {
         assert!(TERMINATE_SQL.contains("usename = $1"));
         assert!(TERMINATE_SQL.contains("pid <> pg_backend_pid()"));
@@ -272,6 +300,8 @@ mod tests {
         assert_eq!(failure_from_sql_state("53300"), Failure::Busy);
         assert_eq!(failure_from_sql_state("57P03"), Failure::Busy);
         assert_eq!(failure_from_sql_state("40P01"), Failure::Busy);
+        assert_eq!(failure_from_sql_state("57014"), Failure::Busy);
+        assert_eq!(failure_from_sql_state("55P03"), Failure::Busy);
         assert_eq!(failure_from_sql_state("57P01"), Failure::ServerShutdown);
         assert_eq!(failure_from_sql_state("57P02"), Failure::ServerShutdown);
         assert_eq!(

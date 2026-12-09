@@ -661,6 +661,7 @@ the password is hashed with the server's `password_encryption` setting.
 | TCP failure, reset connection                             | Transient | unchanged before the write, **indeterminate** after | `target_unreachable`     |
 | TLS refused, untrusted certificate, no TLS offered        | Permanent | unchanged before the write, **indeterminate** after | `target_unreachable`     |
 | Server busy, out of connections, lock conflict, deadlock  | Transient | unchanged                                           | `target_unreachable`     |
+| Server stopped the reset at its time limit (see below)    | Transient | unchanged                                           | `target_unreachable`     |
 | Server shutting down or dropping sessions                 | Transient | unchanged before the write, **indeterminate** after | `target_unreachable`     |
 | Admin login refused                                       | Permanent | unchanged                                           | `target_rejected`        |
 | Permission denied                                         | Permanent | unchanged                                           | `target_rejected`        |
@@ -671,14 +672,42 @@ the password is hashed with the server's `password_encryption` setting.
 | Login with the new password refused                       | Permanent | updated                                             | `verification_failed`    |
 
 MySQL and MariaDB answer error 1396 both for a missing account and, on MariaDB, for a password a
-policy plugin refused. The report says `AccountMissingOrPasswordRejected` for it.
+policy plugin refused. The report says `AccountMissingOrPasswordRejected` for it. MySQL error 3638,
+a password found in the account's `PASSWORD HISTORY`, counts as a policy refusal.
 
-A reset that gets no answer may still have landed: the server can finish a statement after the
-client gave up on it. Such a failure is therefore reported as **indeterminate**, never as unchanged.
-Once a reset in an attempt has gone unanswered, a later try of the same attempt that is permanently
-rejected logs in as the account with the new password to find out. An accepted login means the
-password is live, and a refused one means it isn't. Any other answer is reported as indeterminate. A
-retry that fails before writing, or fails with a temporary error, is reported as indeterminate too.
+The connector gives up on a reset after 30 seconds. So that a reset blocked behind a lock doesn't
+stay queued on the server and land later, the admin session tells the server to stop the statement
+after 20 seconds: `statement_timeout` on PostgreSQL, `lock_wait_timeout` on MySQL, and
+`lock_wait_timeout` plus `max_statement_time` on MariaDB, whose backup lock ignores
+`lock_wait_timeout`. A reset stopped this way rolls back and is reported as a busy server, target
+unchanged, and the next try sends it again.
+
+A reset that still gets no answer, because the connection dropped or stalled, may have landed. Such
+a failure is reported as **indeterminate**, never as unchanged. Once a reset in an attempt has gone
+unanswered, a later try of the same attempt that is permanently rejected logs in as the account with
+the new password to find out. No one else knows that password, so an accepted login proves the
+earlier reset landed: the try counts as a successful rotation, and the attempt goes on to verify and
+store the password in the vault. A refused login proves nothing, because the server refuses a
+correct password the same way when the role has `NOLOGIN` or an expired `VALID UNTIL`, a
+`pg_hba.conf` or host rule turns the connection away, the account requires TLS or a client
+certificate, or a more specific MySQL account matches the connector's host. A refused login, or any
+other answer, is therefore reported as indeterminate. A retry that fails before writing, or fails
+with a temporary error, is reported as indeterminate too. Only a permanently rejected retry logs in,
+and only once per try; on MySQL an account with `FAILED_LOGIN_ATTEMPTS` counts a refused login.
+
+The record of an unanswered reset belongs to the attempt and its account, and is kept in memory
+only. It ends with the attempt, together with the new password it would be checked against, so it
+never carries over to another account on the same server or to a later attempt. If the connector
+stops or restarts during an attempt, the attempt is abandoned unreported and the server hands the
+job out again. The new attempt generates a fresh password and resets the account without needing the
+old one, so the account and the vault converge on the new password. The abandoned attempt's reset
+can't land on top of it, because the server stopped that statement within 20 seconds.
+
+The connector runs one rotation at a time, and stores the password through the attempt it was
+claimed for, with the vault item's revision date, so a vault write from an earlier attempt can't
+silently replace a later one. Two vault items that rotate the same database account, or two
+connectors given the same item, are not supported: their rotations can interleave, and the vault can
+end up holding a password the account no longer has.
 
 Only a fixed kind, an SQLSTATE or a numeric MySQL error code reaches the failure report. The
 server's message is never read, because it can echo role names and statement text.
@@ -1035,8 +1064,8 @@ RUST_LOG=bitwarden_access_connector=trace,info bwac run --config /etc/bwac/confi
 ```
 
 At `info` you get a line for each step of a rotation. `debug` adds poll ticks with the number of
-available jobs, heartbeats, jobs another connector claimed first, and more detail per step.
-The PostgreSQL client library (`tokio_postgres`) stays at `info` whatever `RUST_LOG` says, because at
+available jobs, heartbeats, jobs another connector claimed first, and more detail per step. The
+PostgreSQL client library (`tokio_postgres`) stays at `info` whatever `RUST_LOG` says, because at
 `debug` it logs the statements it sends, which carry the new password.
 
 | Level   | Event                                                        | Fields                                                                                           |
@@ -1179,9 +1208,9 @@ BWAC_DB_LIVE_CA=/path/to/ca.pem \
 ```
 
 `BWAC_DB_LIVE_ENGINE` is `postgres`, `mysql` or `mariadb`. `BWAC_DB_LIVE_TLS=disabled` and
-`BWAC_DB_LIVE_DATABASE` are optional. Some tests need a server with TLS, a server without it, a certificate without subject
-alternative names, or a password policy (PostgreSQL's `passwordcheck` module or a MySQL or MariaDB
-plugin), and say so in their `#[ignore]` reason.
+`BWAC_DB_LIVE_DATABASE` are optional. Some tests need a server with TLS, a server without it, a
+certificate without subject alternative names, or a password policy (PostgreSQL's `passwordcheck`
+module or a MySQL or MariaDB plugin), and say so in their `#[ignore]` reason.
 
 ### End-to-end tests
 

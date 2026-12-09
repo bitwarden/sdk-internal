@@ -17,8 +17,11 @@
 //! What a failure says about the target depends on its [`Phase`](failure::Phase). A failure before
 //! the write and a rejected write both leave the target unchanged, while a write that got no
 //! answer may have landed. Once a write in an attempt has gone unanswered, a later try that fails
-//! before writing reports the effect as unknown, and a permanent rejection is settled by logging
-//! in as the account with the new password. Operator-facing behaviour is in the crate README.
+//! before writing reports the effect as unknown, and a permanent rejection is followed by a login
+//! as the account with the new password: an accepted login proves the write landed, so the try
+//! succeeds, and anything else leaves the effect unknown. The admin session also sets a server-side
+//! time limit below [`TIMEOUTS`], so a blocked write is cancelled on the server instead of landing
+//! after the connector gave up on it. Operator-facing behaviour is in the crate README.
 
 mod failure;
 mod mysql;
@@ -27,15 +30,12 @@ mod settings;
 mod tls;
 
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use async_trait::async_trait;
 use bitwarden_pam::RotationFailureCode;
-use chrono::{DateTime, Utc};
-use uuid::Uuid;
 
 use self::{
     mysql::MySqlDriver,
@@ -50,12 +50,17 @@ use crate::error::{Retry, SafeDetail};
 struct Timeouts {
     connect: Duration,
     operation: Duration,
+    /// How long the server may work on the password statement, lock waits included. It stays well
+    /// below `operation` so the server cancels a blocked write and answers before the client gives
+    /// up; otherwise the write would stay queued and could land after a later try or attempt.
+    server_statement: Duration,
     close: Duration,
 }
 
 const TIMEOUTS: Timeouts = Timeouts {
     connect: Duration::from_secs(15),
     operation: Duration::from_secs(30),
+    server_statement: Duration::from_secs(20),
     close: Duration::from_secs(5),
 };
 
@@ -96,37 +101,9 @@ fn account_error(kind: &'static str) -> IntegrationError {
     )
 }
 
-/// Targets whose last write got no answer, mapped to the start of the attempt that sent it, so a
-/// later attempt doesn't inherit the entry.
-#[derive(Debug, Default)]
-struct UnsettledWrites(Mutex<HashMap<Uuid, DateTime<Utc>>>);
-
-impl UnsettledWrites {
-    fn contains(&self, ctx: &RotateContext) -> bool {
-        self.lock().get(&ctx.target_system_id) == Some(&ctx.rotation_started_at)
-    }
-
-    fn record(&self, ctx: &RotateContext, outcome: &Result<(), IntegrationError>) {
-        let mut writes = self.lock();
-        match outcome {
-            Err(err) if err.effect == TargetEffect::Unknown => {
-                writes.insert(ctx.target_system_id, ctx.rotation_started_at);
-            }
-            _ => {
-                writes.remove(&ctx.target_system_id);
-            }
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, DateTime<Utc>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 pub(crate) struct DatabaseIntegration {
     postgres: Arc<dyn Driver>,
     mysql: Arc<dyn Driver>,
-    unsettled_writes: UnsettledWrites,
 }
 
 impl std::fmt::Debug for DatabaseIntegration {
@@ -142,11 +119,7 @@ impl DatabaseIntegration {
     }
 
     fn with_drivers(postgres: Arc<dyn Driver>, mysql: Arc<dyn Driver>) -> Self {
-        Self {
-            postgres,
-            mysql,
-            unsettled_writes: UnsettledWrites::default(),
-        }
+        Self { postgres, mysql }
     }
 
     fn driver(&self, engine: Engine) -> &dyn Driver {
@@ -162,26 +135,16 @@ fn as_applied(mut err: IntegrationError) -> IntegrationError {
     err
 }
 
-/// What a login with the new password says about an earlier write that got no answer. Only a
-/// refused login proves the write didn't land; any other failure says nothing.
-fn effect_from_probe(probe: &Result<(), IntegrationError>) -> TargetEffect {
-    match probe {
-        Ok(()) => TargetEffect::Applied,
-        Err(err) if err.code == RotationFailureCode::VerificationFailed => TargetEffect::NotApplied,
-        Err(_) => TargetEffect::Unknown,
-    }
-}
-
 #[async_trait]
 impl Integration for DatabaseIntegration {
     async fn rotate(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
-        let earlier_write_unsettled = self.unsettled_writes.contains(ctx);
+        let earlier_write_unanswered = ctx.write_unanswered.load(Ordering::SeqCst);
         let target = match Target::resolve(&ctx.creds) {
             Ok(target) => target,
             Err(mut err) => {
                 // No statement goes out on this try, but an earlier write may have landed, and
                 // that record must outlive the failed try.
-                if earlier_write_unsettled && err.effect == TargetEffect::NotApplied {
+                if earlier_write_unanswered && err.effect == TargetEffect::NotApplied {
                     err.effect = TargetEffect::Unknown;
                 }
                 return Err(err);
@@ -195,23 +158,29 @@ impl Integration for DatabaseIntegration {
         let mut written = driver
             .reset_password(&target, &ctx.account_identity, &ctx.new_password)
             .await;
-        if let Err(err) = &mut written
-            && earlier_write_unsettled
+        if let Err(err) = &written
+            && earlier_write_unanswered
             && err.effect == TargetEffect::NotApplied
         {
             // This try changed nothing, but the earlier write may have landed. Only a permanent
             // rejection is worth a login, since the same try would fail the same way, and a
-            // failed login can count towards an account lockout.
-            err.effect = match err.retry {
-                Retry::Permanent => effect_from_probe(
-                    &driver
-                        .verify_login(&target, &ctx.account_identity, &ctx.new_password)
-                        .await,
-                ),
-                Retry::Transient => TargetEffect::Unknown,
-            };
+            // failed login can count towards an account lockout. No one else knows this
+            // attempt's password, so an accepted login proves the earlier write landed. A refused
+            // one proves nothing: NOLOGIN, an expired VALID UNTIL, a pg_hba or host rule, or a
+            // TLS requirement refuse a correct password the same way as a wrong one.
+            let proven = err.retry == Retry::Permanent
+                && driver
+                    .verify_login(&target, &ctx.account_identity, &ctx.new_password)
+                    .await
+                    .is_ok();
+            if proven {
+                written = Ok(());
+            } else if let Err(err) = &mut written {
+                err.effect = TargetEffect::Unknown;
+            }
         }
-        self.unsettled_writes.record(ctx, &written);
+        let unanswered = matches!(&written, Err(err) if err.effect == TargetEffect::Unknown);
+        ctx.write_unanswered.store(unanswered, Ordering::SeqCst);
         written
     }
 
@@ -233,7 +202,10 @@ impl Integration for DatabaseIntegration {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, atomic::AtomicUsize};
+
+    use chrono::Utc;
+    use uuid::Uuid;
 
     use super::{failure::Failure, *};
     use crate::resolver::{ResolvedCredentials, env::*};
@@ -405,22 +377,82 @@ mod tests {
         assert_eq!(pg.logins.load(Ordering::SeqCst), 0);
     }
 
+    fn unanswered_recorded(ctx: &RotateContext) -> bool {
+        ctx.write_unanswered.load(Ordering::SeqCst)
+    }
+
     #[tokio::test]
-    async fn a_rejection_after_an_unanswered_write_is_settled_by_a_login() {
-        for (login, expected) in [
-            (Ok(()), TargetEffect::Applied),
-            (Err(refused_login()), TargetEffect::NotApplied),
-            (Err(unanswered()), TargetEffect::Unknown),
-        ] {
+    async fn an_accepted_login_after_an_unanswered_write_proves_the_rotation() {
+        let pg = FakeDriver::new(vec![Err(unanswered()), Err(rejected())], vec![Ok(())]);
+        let my = FakeDriver::new(vec![], vec![]);
+        let integration = integration(&pg, &my);
+        let ctx = ctx("postgres");
+
+        let first = integration.rotate(&ctx).await.expect_err("unanswered");
+        assert_eq!(first.effect, TargetEffect::Unknown);
+        integration
+            .rotate(&ctx)
+            .await
+            .expect("the login proved the earlier write landed");
+        assert_eq!(pg.logins.load(Ordering::SeqCst), 1);
+        assert!(!unanswered_recorded(&ctx));
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_after_an_unanswered_write_proves_nothing() {
+        for login in [Err(refused_login()), Err(unanswered())] {
             let pg = FakeDriver::new(vec![Err(unanswered()), Err(rejected())], vec![login]);
             let my = FakeDriver::new(vec![], vec![]);
             let integration = integration(&pg, &my);
             let ctx = ctx("postgres");
 
-            let first = integration.rotate(&ctx).await.expect_err("unanswered");
-            assert_eq!(first.effect, TargetEffect::Unknown);
+            integration.rotate(&ctx).await.expect_err("unanswered");
             let second = integration.rotate(&ctx).await.expect_err("rejected");
-            assert_eq!(second.effect, expected);
+            assert_eq!(second.effect, TargetEffect::Unknown);
+            assert_eq!(second.code, RotationFailureCode::TargetRejected);
+            assert_eq!(second.detail.as_str(), "error kind: PermissionDenied");
+            assert_eq!(pg.logins.load(Ordering::SeqCst), 1);
+            assert!(unanswered_recorded(&ctx));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_record_survives_a_refused_login_until_a_later_login_settles_it() {
+        let pg = FakeDriver::new(
+            vec![Err(unanswered()), Err(rejected()), Err(rejected())],
+            vec![Err(refused_login()), Ok(())],
+        );
+        let my = FakeDriver::new(vec![], vec![]);
+        let integration = integration(&pg, &my);
+        let ctx = ctx("postgres");
+
+        integration.rotate(&ctx).await.expect_err("unanswered");
+        let second = integration.rotate(&ctx).await.expect_err("rejected");
+        assert_eq!(second.effect, TargetEffect::Unknown);
+        integration.rotate(&ctx).await.expect("proven by the login");
+        assert_eq!(pg.logins.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn another_account_on_the_same_target_keeps_its_own_record() {
+        for other in [Ok(()), Err(unanswered()), Err(rejected())] {
+            let pg = FakeDriver::new(
+                vec![Err(unanswered()), other, Err(rejected())],
+                vec![Ok(())],
+            );
+            let my = FakeDriver::new(vec![], vec![]);
+            let integration = integration(&pg, &my);
+            let a = ctx("postgres");
+            let mut b = ctx("postgres");
+            b.account_identity = "other".into();
+            b.rotation_started_at = a.rotation_started_at + chrono::Duration::seconds(5);
+
+            integration.rotate(&a).await.expect_err("a unanswered");
+            let _ = integration.rotate(&b).await;
+            integration
+                .rotate(&a)
+                .await
+                .expect("a's earlier write is probed and proven");
             assert_eq!(pg.logins.load(Ordering::SeqCst), 1);
         }
     }
@@ -430,17 +462,17 @@ mod tests {
         let pg = FakeDriver::new(vec![Err(unanswered())], vec![]);
         let my = FakeDriver::new(vec![], vec![]);
         let integration = integration(&pg, &my);
-        let good = ctx("postgres");
-        let mut broken = ctx("postgres");
-        broken.creds = ResolvedCredentials::new();
-        broken.rotation_started_at = good.rotation_started_at;
+        let mut ctx = ctx("postgres");
 
-        integration.rotate(&good).await.expect_err("unanswered");
-        let second = integration.rotate(&broken).await.expect_err("no creds");
+        integration.rotate(&ctx).await.expect_err("unanswered");
+        let good = std::mem::take(&mut ctx.creds);
+        let second = integration.rotate(&ctx).await.expect_err("no creds");
         assert_eq!(second.code, RotationFailureCode::CredentialsUnresolved);
         assert_eq!(second.effect, TargetEffect::Unknown);
-        assert!(integration.unsettled_writes.contains(&good));
+        assert!(unanswered_recorded(&ctx));
         assert_eq!(pg.resets.load(Ordering::SeqCst), 1);
+        ctx.creds = good;
+        assert!(unanswered_recorded(&ctx));
     }
 
     #[tokio::test]
@@ -455,6 +487,7 @@ mod tests {
         let second = integration.rotate(&ctx).await.expect_err("busy");
         assert_eq!(second.effect, TargetEffect::Unknown);
         assert_eq!(pg.logins.load(Ordering::SeqCst), 0);
+        assert!(unanswered_recorded(&ctx));
     }
 
     #[tokio::test]
@@ -482,9 +515,15 @@ mod tests {
         let ctx = ctx("postgres");
 
         integration.rotate(&ctx).await.expect_err("unanswered");
-        assert!(integration.unsettled_writes.contains(&ctx));
+        assert!(unanswered_recorded(&ctx));
         integration.rotate(&ctx).await.unwrap();
-        assert!(!integration.unsettled_writes.contains(&ctx));
+        assert!(!unanswered_recorded(&ctx));
+        assert_eq!(pg.logins.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_server_gives_up_on_a_write_well_before_the_client_does() {
+        assert!(TIMEOUTS.server_statement + Duration::from_secs(5) <= TIMEOUTS.operation);
     }
 
     #[test]

@@ -20,6 +20,16 @@ const ANY_HOST: &str = "%";
 const CLEAR_BACKSLASH_MODE: &str =
     "SET SESSION sql_mode = REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', '')";
 
+/// Makes the server give up on the password statement before the client gives up on it, so the
+/// statement can't stay queued and land later. MySQL bounds the wait for a lock, including a
+/// global read lock, with `lock_wait_timeout`; `max_execution_time` would not help, as it covers
+/// `SELECT` only. MariaDB waits for its backup lock regardless of `lock_wait_timeout`, so it also
+/// gets `max_statement_time`, inside a `/*M! */` comment that only MariaDB executes.
+fn statement_limits_sql() -> String {
+    let secs = TIMEOUTS.server_statement.as_secs();
+    format!("SET SESSION lock_wait_timeout = {secs} /*M! , max_statement_time = {secs} */")
+}
+
 /// `ER_NO_SUCH_THREAD`: the session ended before it was killed, which is the goal.
 const ER_NO_SUCH_THREAD: u16 = 1094;
 
@@ -55,7 +65,10 @@ impl MySqlDriver {
             .ssl_opts(ssl)
             .prefer_socket(false);
         if as_admin {
-            builder = builder.init(vec![CLEAR_BACKSLASH_MODE]);
+            builder = builder.init(vec![
+                CLEAR_BACKSLASH_MODE.to_owned(),
+                statement_limits_sql(),
+            ]);
         }
         Ok(builder.into())
     }
@@ -213,15 +226,17 @@ fn failure_from_error_code(code: u16) -> Failure {
         1133 => Failure::AccountNotFound,
         // ER_CANNOT_USER: the account doesn't exist, or on MariaDB the policy plugin refused it
         1396 => Failure::AccountMissingOrRejected,
-        // ER_NOT_VALID_PASSWORD: validate_password or simple_password_check refused it
-        1819 => Failure::PasswordPolicy,
+        // ER_NOT_VALID_PASSWORD: validate_password or simple_password_check refused it;
+        // ER_CREDENTIALS_CONTRADICT_TO_HISTORY: the password is in the account's history
+        1819 | 3638 => Failure::PasswordPolicy,
         // ER_OPTION_PREVENTS_STATEMENT: read-only server
         1290 => Failure::ReadOnly,
         // ER_SERVER_SHUTDOWN: can arrive after the statement committed
         1053 => Failure::ServerShutdown,
         // ER_CON_COUNT_ERROR, ER_LOCK_WAIT_TIMEOUT, ER_LOCK_DEADLOCK,
-        // ER_TOO_MANY_USER_CONNECTIONS
-        1040 | 1205 | 1213 | 1203 => Failure::Busy,
+        // ER_TOO_MANY_USER_CONNECTIONS, and MariaDB's ER_STATEMENT_TIMEOUT: the statement was
+        // stopped before it took effect
+        1040 | 1205 | 1213 | 1203 | 1969 => Failure::Busy,
         other => Failure::Other(SafeDetail::from_mysql_error_code(other)),
     }
 }
@@ -347,6 +362,20 @@ mod tests {
     }
 
     #[test]
+    fn the_admin_session_bounds_the_statement_below_the_client_limit() {
+        assert_eq!(
+            statement_limits_sql(),
+            "SET SESSION lock_wait_timeout = 20 /*M! , max_statement_time = 20 */"
+        );
+        let c = creds();
+        let t = Target::resolve(&c).unwrap();
+        let admin = MySqlDriver::options(&t, "rotator", "x", true).unwrap();
+        assert!(admin.init().contains(&statement_limits_sql()));
+        let rotated = MySqlDriver::options(&t, "app", "x", false).unwrap();
+        assert!(rotated.init().is_empty());
+    }
+
+    #[test]
     fn the_session_listing_binds_the_user() {
         assert!(LIST_SESSIONS_SQL.contains("user = ?"));
         assert!(LIST_SESSIONS_SQL.contains("id <> CONNECTION_ID()"));
@@ -363,9 +392,12 @@ mod tests {
         );
         assert_eq!(failure_from_error_code(1133), Failure::AccountNotFound);
         assert_eq!(failure_from_error_code(1819), Failure::PasswordPolicy);
+        assert_eq!(failure_from_error_code(3638), Failure::PasswordPolicy);
         assert_eq!(failure_from_error_code(1290), Failure::ReadOnly);
         assert_eq!(failure_from_error_code(1040), Failure::Busy);
         assert_eq!(failure_from_error_code(1213), Failure::Busy);
+        assert_eq!(failure_from_error_code(1205), Failure::Busy);
+        assert_eq!(failure_from_error_code(1969), Failure::Busy);
         assert_eq!(failure_from_error_code(1053), Failure::ServerShutdown);
         assert_eq!(
             failure_from_error_code(1064),
