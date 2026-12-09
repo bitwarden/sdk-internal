@@ -258,6 +258,20 @@ mod tests {
             .to_vec()
     }
 
+    /// RFC 6979 §A.2.7 P-521 key, as stored in the vault (PKCS#8 DER).
+    fn p521_pkcs8_key_for_testing() -> Vec<u8> {
+        let scalar = hex_to_array(
+            "00fad06daa62ba3b25d2fb40133da757205de67f5bb0018fee8c86e1b68c7e75\
+             caa896eb32f1f47c70855836a6d16fcc1466f6d8fbec67db89ec0c08b0e996b8\
+             3538",
+        );
+        p521_primitives::SigningKey::from_bytes(&scalar)
+            .unwrap()
+            .to_pkcs8_der()
+            .unwrap()
+            .to_vec()
+    }
+
     fn hex_to_array<const N: usize>(hex: &str) -> [u8; N] {
         let hex: String = hex.split_whitespace().collect();
         hex.as_bytes()
@@ -284,6 +298,32 @@ mod tests {
                 hex_to_array::<48>(
                     "ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e\
                      06aae5286b300c64def8f0ea9055866064a254515480bc13"
+                )
+                .to_vec()
+            ))
+        );
+
+        let pkcs8_2 = cose_key_to_pkcs8(&cose_key).expect("CoseKey to PKCS8 failed");
+        assert_eq!(pkcs8, pkcs8_2);
+    }
+
+    #[test]
+    fn test_p521_pkcs8_to_cose_key_and_back() {
+        let pkcs8 = p521_pkcs8_key_for_testing();
+
+        let cose_key = pkcs8_to_cose_key(&pkcs8).expect("PKCS8 to CoseKey failed");
+        assert_eq!(
+            cose_key.alg,
+            Some(RegisteredLabelWithPrivate::Assigned(iana::Algorithm::ES512))
+        );
+        assert_eq!(key_curve_for_cose_key(&cose_key), Some("P-521"));
+        assert_eq!(
+            ec2_param(&cose_key, iana::Ec2KeyParameter::X),
+            Some(&Value::Bytes(
+                hex_to_array::<66>(
+                    "01894550d0785932e00eaa23b694f213f8c3121f86dc97a04e5a7167db4e5bcd\
+                     371123d46e45db6b5d5370a7f20fb633155d38ffa16d2bd761dcac474b9a2f50\
+                     23a4"
                 )
                 .to_vec()
             ))
@@ -335,6 +375,41 @@ mod tests {
     }
 
     #[test]
+    fn test_p521_cose_key_with_wrong_public_key_is_rejected() {
+        let mut cose_key = pkcs8_to_cose_key(&p521_pkcs8_key_for_testing()).unwrap();
+        let other = BitwardenFidoCrypto
+            .generate_key(iana::Algorithm::ES512)
+            .unwrap()
+            .to_cose_key();
+        let x = iana::Ec2KeyParameter::X.to_i64();
+        let y = iana::Ec2KeyParameter::Y.to_i64();
+        for (label, value) in cose_key.params.iter_mut() {
+            if *label == Label::Int(x) || *label == Label::Int(y) {
+                let (_, other_value) = other.params.iter().find(|(l, _)| l == label).unwrap();
+                *value = other_value.clone();
+            }
+        }
+
+        assert!(matches!(
+            RustCryptoSecretKey::from_cose_key(&cose_key),
+            Err(CoseKeyConversionError::InvalidCredential)
+        ));
+    }
+
+    #[test]
+    fn test_p521_cose_key_with_p384_curve_is_rejected() {
+        let mut cose_key = pkcs8_to_cose_key(&p521_pkcs8_key_for_testing()).unwrap();
+        let crv = iana::Ec2KeyParameter::Crv.to_i64();
+        for (label, value) in cose_key.params.iter_mut() {
+            if *label == Label::Int(crv) {
+                *value = Value::from(iana::EllipticCurve::P_384.to_i64());
+            }
+        }
+
+        assert!(cose_key_to_pkcs8(&cose_key).is_err());
+    }
+
+    #[test]
     fn test_sign_and_verify_with_every_supported_algorithm() {
         for algorithm in SUPPORTED_ALGORITHMS {
             let mut key = BitwardenFidoCrypto.generate_key(algorithm).unwrap();
@@ -366,6 +441,18 @@ mod tests {
             .unwrap();
         let signing_key = p384_primitives::SigningKey::from_pkcs8_der(&key.to_pkcs8().unwrap())
             .expect("expected a P-384 key");
+
+        let der = RustCryptoPublicKey::der_from_cose_key(&key.public_key().to_cose_key()).unwrap();
+        assert_eq!(der, signing_key.verifying_key().to_spki_der().unwrap());
+    }
+
+    #[test]
+    fn test_p521_der_from_cose_key_matches_spki() {
+        let key = BitwardenFidoCrypto
+            .generate_key(iana::Algorithm::ES512)
+            .unwrap();
+        let signing_key = p521_primitives::SigningKey::from_pkcs8_der(&key.to_pkcs8().unwrap())
+            .expect("expected a P-521 key");
 
         let der = RustCryptoPublicKey::der_from_cose_key(&key.public_key().to_cose_key()).unwrap();
         assert_eq!(der, signing_key.verifying_key().to_spki_der().unwrap());
