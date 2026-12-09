@@ -1358,6 +1358,7 @@ dependencies = [
  "serde",
  "thiserror",
  "tokio",
+ "tracing",
  "tsify",
  "uuid",
  "wasm-bindgen",

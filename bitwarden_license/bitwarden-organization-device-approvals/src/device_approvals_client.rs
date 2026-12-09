@@ -15,6 +15,8 @@ pub struct OrganizationDeviceApprovalsClient {
 impl OrganizationDeviceApprovalsClient {
     /// Returns the organization's pending admin device requests, each with the fingerprint phrase
     /// worked out from the member's email and the device's public key.
+    ///
+    /// A malformed or invalid request is logged and skipped from the results.
     pub async fn list_pending_requests(
         &self,
         organization_id: OrganizationId,
@@ -26,10 +28,22 @@ impl OrganizationDeviceApprovalsClient {
             .get_pending_requests(organization_id.into())
             .await?;
 
-        require!(response.data)
+        Ok(require!(response.data)
             .into_iter()
-            .map(PendingAdminDeviceRequestView::try_from)
-            .collect()
+            .filter_map(|request| {
+                // Logged by id only: the email and device details are personal data.
+                let (id, organization_user_id) = (request.id, request.organization_user_id);
+                PendingAdminDeviceRequestView::try_from(request)
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            ?id,
+                            ?organization_user_id,
+                            "skipping malformed pending device request: {error}"
+                        );
+                    })
+                    .ok()
+            })
+            .collect())
     }
 }
 
@@ -160,18 +174,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn errors_when_a_request_fails_to_convert() {
+    async fn skips_requests_that_fail_to_convert() {
         let mut invalid = pending_request_response();
         invalid.email = None;
-        let client = client_returning(Some(vec![pending_request_response(), invalid]));
+        let client = client_returning(Some(vec![invalid, pending_request_response()]));
 
         let result = client
             .list_pending_requests(OrganizationId::new(ORGANIZATION_ID))
-            .await;
+            .await
+            .unwrap();
 
-        assert!(matches!(
+        assert_eq!(
             result,
-            Err(OrganizationDeviceApprovalsError::MissingField(_))
-        ));
+            vec![PendingAdminDeviceRequestView::try_from(pending_request_response()).unwrap()]
+        );
     }
 }
