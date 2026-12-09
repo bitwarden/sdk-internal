@@ -2,38 +2,29 @@
 //!
 //! The client reads the member's account recovery details from the server and sends the result back
 //! to the server. This module does only the cryptography in between: it recovers the member's
-//! current user key and wraps it with the new master password.
-//!
-//! The account recovery key does not always hold the member's current user key. After a V1 to V2
-//! upgrade, it still holds the V1 user key, and the server also returns the V2 upgrade token of the
-//! membership until an admin re-encapsulates the account recovery key (see
-//! [`crate::AccountRecoveryV2UpgradeError`]). The token unwraps the V2 user key from the V1 one:
-//!
-//! ```text
-//! OrganizationPrivateKey -> AccountRecovery -> V1 user key
-//! V1 user key            -> V2UpgradeToken  -> V2 user key
-//! ```
-//!
-//! Wrapping the V1 user key with the new master password would leave the member unable to unlock
-//! the vault.
+//! current user key and wraps it with the new master password. After a V1 to V2 upgrade, the
+//! account recovery key can still hold the V1 user key. Wrapping the V1 user key with the new
+//! master password would leave the member unable to unlock the vault.
 
 use bitwarden_core::{
     OrganizationId,
     key_management::{
-        KeySlotIds, MasterPasswordAuthenticationData, MasterPasswordError,
-        MasterPasswordUnlockData, SymmetricKeySlotId, V2UpgradeToken,
+        MasterPasswordAuthenticationData, MasterPasswordError, MasterPasswordUnlockData,
+        SymmetricKeySlotId, V2UpgradeToken,
     },
 };
-use bitwarden_crypto::{EncString, Kdf, KeyStoreContext};
+use bitwarden_crypto::{EncString, Kdf};
 use bitwarden_error::bitwarden_error;
 use bitwarden_organization_crypto::{
-    account_recovery::{AccountRecovery, AccountRecoveryUnsealError},
-    organization_private_key::OrganizationPrivateKey,
+    account_recovery::AccountRecovery, organization_private_key::OrganizationPrivateKey,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::AccountRecoveryAdministratorClient;
+use crate::{
+    AccountRecoveryAdministratorClient,
+    current_member_user_key::{CurrentMemberUserKeyError, unseal_current_member_user_key},
+};
 
 /// The member's account recovery details, as the server returns them, and the new master password.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -98,54 +89,6 @@ pub enum AccountRecoveryMasterPasswordError {
     /// The new master password data could not be derived.
     #[error(transparent)]
     MasterPassword(#[from] MasterPasswordError),
-}
-
-/// Errors that stop the member's current user key from being recovered.
-#[derive(Debug, Error)]
-pub(crate) enum CurrentMemberUserKeyError {
-    /// The account recovery key was encapsulated to a different organization key pair, or is
-    /// corrupted.
-    #[error(
-        "The account recovery key could not be decapsulated with the organization's private key"
-    )]
-    AccountRecoveryKeyDecapsulationFailed,
-    /// The organization's private key is not in the key store context.
-    #[error("The organization's private key does not exist in the key store context")]
-    OrganizationPrivateKeyNotInContext,
-    /// The upgrade token was created with a V1 user key other than the one in the account recovery
-    /// key, holds a wrapped user key in no known format, or was tampered with.
-    #[error("The upgrade token could not be unwrapped with the member's V1 user key")]
-    UpgradeTokenUnwrapFailed,
-}
-
-/// Opens the member's user key from the account recovery key and, when the membership has an
-/// upgrade token, unwraps the V2 user key with it. Returns the id of the member's current user key
-/// in the context.
-pub(crate) fn unseal_current_member_user_key(
-    account_recovery: &AccountRecovery,
-    upgrade_token: Option<&V2UpgradeToken>,
-    organization_private_key: &OrganizationPrivateKey<KeySlotIds>,
-    ctx: &mut KeyStoreContext<KeySlotIds>,
-) -> Result<SymmetricKeySlotId, CurrentMemberUserKeyError> {
-    let user_key = account_recovery
-        .unseal_member_user_key(organization_private_key, ctx)
-        .map_err(|error| match error {
-            AccountRecoveryUnsealError::DecapsulationFailed => {
-                CurrentMemberUserKeyError::AccountRecoveryKeyDecapsulationFailed
-            }
-            AccountRecoveryUnsealError::PrivateKeyNotInContext => {
-                CurrentMemberUserKeyError::OrganizationPrivateKeyNotInContext
-            }
-        })?;
-
-    let Some(upgrade_token) = upgrade_token else {
-        return Ok(user_key);
-    };
-
-    // Unwrapping cross-validates both halves of the token, so a tampered token fails here.
-    upgrade_token
-        .unwrap_v2(user_key, ctx)
-        .map_err(|_| CurrentMemberUserKeyError::UpgradeTokenUnwrapFailed)
 }
 
 #[bitwarden_ffi::wasm_export]
@@ -220,10 +163,11 @@ mod tests {
 
     use bitwarden_api_api::apis::ApiClient;
     use bitwarden_core::{
-        client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
+        client::ApiConfigurations,
+        key_management::{KeySlotIds, create_test_crypto_with_user_and_org_key},
     };
     use bitwarden_crypto::{
-        PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        KeyStoreContext, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
     };
 
     use super::*;
