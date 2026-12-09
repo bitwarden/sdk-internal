@@ -12,9 +12,10 @@
 //!
 //! # Adding a type
 //!
-//! Add an entry to [`DECLARED_TYPES`] with the name of the Rust type and a function that writes its
-//! TypeScript type. The function gets the type arguments and turns each one into TypeScript with
-//! [`ts_type`]. For example, `BwStream<T>` becomes `AsyncIterable<T>`.
+//! Add a file next to `stream.rs` with a function that writes the TypeScript type, and an entry to
+//! [`DECLARED_TYPES`] with the name of the Rust type and that function. The function gets the type
+//! arguments and turns each one into TypeScript with [`ts_type`]. For example, `stream.rs` turns
+//! `BwStream<T>` into `AsyncIterable<T>`.
 //!
 //! The type is matched by name only, so the entry also covers `bitwarden_ffi::BwStream`. It also
 //! applies inside other types: `BwStream<BwStream<Cipher>>` becomes
@@ -29,6 +30,8 @@ use syn::{GenericArgument, PathArguments, ReturnType, Signature, Type};
 
 use crate::attrs;
 
+mod stream;
+
 /// A generic type that wasm_bindgen types as `any`, and the TypeScript type to declare for it.
 struct DeclaredType {
     /// The name of the Rust type, without its path.
@@ -41,21 +44,8 @@ struct DeclaredType {
 /// The types `#[wasm_export]` declares a TypeScript return type for.
 const DECLARED_TYPES: &[DeclaredType] = &[DeclaredType {
     name: "BwStream",
-    declare: declare_stream,
+    declare: stream::declare_stream,
 }];
-
-/// `BwStream<T>` is an `AsyncIterable<T>`. A `Result` item is handed out as a `BwResult` object,
-/// as `BwStream::from_results` does, so it is not thrown.
-fn declare_stream(ty: &Type, args: &[&Type]) -> syn::Result<String> {
-    let [item] = args else {
-        return Err(unmappable(ty));
-    };
-    let item = match generic_args(item, "Result").as_deref() {
-        Some([ok, err]) => format!("BwResult<{}, {}>", ts_type(ok)?, ts_type(err)?),
-        _ => ts_type(item)?,
-    };
-    Ok(format!("AsyncIterable<{item}>"))
-}
 
 /// Declares the TypeScript type of a function's return in the `#[wasm_bindgen]` arguments of its
 /// shim, when the return is one of [`DECLARED_TYPES`] and the arguments do not declare one.
@@ -111,7 +101,7 @@ fn declared_type(ty: &Type) -> Option<syn::Result<String>> {
 }
 
 /// The TypeScript type of a value converted with `ToWasm`, as wasm_bindgen types its wire form.
-fn ts_type(ty: &Type) -> syn::Result<String> {
+pub(super) fn ts_type(ty: &Type) -> syn::Result<String> {
     if let Some(declared) = declared_type(ty) {
         return declared;
     }
@@ -177,7 +167,7 @@ fn typed_array(element: &Type) -> Option<&'static str> {
 }
 
 /// The type arguments of `ty` if it is a path ending in `name`, as in `name<..>`.
-fn generic_args<'a>(ty: &'a Type, name: &str) -> Option<Vec<&'a Type>> {
+pub(super) fn generic_args<'a>(ty: &'a Type, name: &str) -> Option<Vec<&'a Type>> {
     let Type::Path(path) = ty else { return None };
     let segment = path.path.segments.last()?;
     if path.qself.is_some() || segment.ident != name {
@@ -214,7 +204,7 @@ fn mentions_declared_type(tokens: TokenStream) -> bool {
     })
 }
 
-fn unmappable(ty: &Type) -> syn::Error {
+pub(super) fn unmappable(ty: &Type) -> syn::Error {
     syn::Error::new_spanned(
         ty,
         format!(
@@ -247,26 +237,6 @@ mod tests {
         assert_eq!(infer(quote!(-> Vec<Cipher>)).unwrap(), None);
         assert_eq!(infer(quote!(-> Result<Cipher, Error>)).unwrap(), None);
         assert_eq!(infer(quote!()).unwrap(), None);
-    }
-
-    #[test]
-    fn types_a_stream_as_an_async_iterable() {
-        assert_eq!(
-            infer_ok(quote!(-> BwStream<Cipher>)),
-            "AsyncIterable<Cipher>"
-        );
-        assert_eq!(
-            infer_ok(quote!(-> bitwarden_ffi::BwStream<crate::Cipher>)),
-            "AsyncIterable<Cipher>"
-        );
-    }
-
-    #[test]
-    fn types_result_items_as_bw_results() {
-        assert_eq!(
-            infer_ok(quote!(-> BwStream<Result<CipherListView, Box<Cipher>>>)),
-            "AsyncIterable<BwResult<CipherListView, Cipher>>"
-        );
     }
 
     #[test]

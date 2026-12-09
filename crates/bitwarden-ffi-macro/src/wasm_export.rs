@@ -7,7 +7,7 @@ use syn::{
 
 use crate::{
     attrs::{self, Args},
-    ts_type,
+    ts_return_type,
     wire::{crosses_bare, from_wire_type, split_result, to_wire_type},
 };
 
@@ -303,7 +303,7 @@ fn take_shim(
         }
         None => true,
     });
-    ts_type::declare_return_type(&mut moved, sig)?;
+    ts_return_type::declare_return_type(&mut moved, sig)?;
 
     build_shim(
         sig,
@@ -844,41 +844,6 @@ mod tests {
     }
 
     #[test]
-    fn infers_the_type_of_an_async_stream_without_a_promise() {
-        // wasm_bindgen wraps the declared type of an async function in `Promise<..>` itself.
-        let out = expand(
-            TokenStream::new(),
-            quote! {
-                impl CiphersClient {
-                    pub async fn decrypt(&self) -> Result<BwStream<Cipher>, StreamError> {
-                        todo!()
-                    }
-                }
-            },
-        );
-
-        assert!(
-            out.contains("unchecked_return_type=\"AsyncIterable<Cipher>\""),
-            "{out}"
-        );
-        assert!(!out.contains("Promise"), "{out}");
-    }
-
-    #[test]
-    fn leaves_a_method_without_a_stream_alone() {
-        let out = expand(
-            TokenStream::new(),
-            quote! {
-                impl CiphersClient {
-                    pub fn list(&self) -> Result<Vec<Cipher>, Error> { todo!() }
-                }
-            },
-        );
-
-        assert!(!out.contains("unchecked_return_type"), "{out}");
-    }
-
-    #[test]
     fn keeps_a_return_type_the_method_declares() {
         let out = expand(
             TokenStream::new(),
@@ -911,21 +876,6 @@ mod tests {
 
         assert!(!out.contains("compile_error!"), "{out}");
         assert!(!out.contains("unchecked_return_type"), "{out}");
-    }
-
-    #[test]
-    fn rejects_a_stream_type_it_cannot_infer() {
-        let out = expand(
-            TokenStream::new(),
-            quote! {
-                impl CiphersClient {
-                    pub fn decrypt(&self) -> BwStream<(u8, u8)> { todo!() }
-                }
-            },
-        );
-
-        assert!(out.contains("compile_error!"), "{out}");
-        assert!(out.contains("cannotinfertheTypeScripttype"), "{out}");
     }
 
     #[test]

@@ -16,7 +16,7 @@
 use proc_macro::TokenStream;
 
 mod attrs;
-mod ts_type;
+mod ts_return_type;
 mod wasm_export;
 mod wasm_import;
 mod wasm_object;
