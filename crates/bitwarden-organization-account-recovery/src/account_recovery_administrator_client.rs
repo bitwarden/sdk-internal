@@ -3,8 +3,8 @@ use std::sync::Arc;
 use bitwarden_core::{Client, FromClient, client::ApiConfigurations, key_management::KeySlotIds};
 use bitwarden_crypto::KeyStore;
 
-/// Client for the account recovery operations that an account recovery administrator runs on the
-/// account recovery keys of the organization's members.
+/// Client for an account recovery administrator to manage the account recovery of the
+/// organization's members.
 #[bitwarden_ffi::wasm_object]
 #[derive(FromClient)]
 pub struct AccountRecoveryAdministratorClient {

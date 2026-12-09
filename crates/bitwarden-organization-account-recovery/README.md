@@ -3,10 +3,10 @@
 Operations for an organization's account recovery, split into two clients reached from the password
 manager client:
 
-- `AccountRecoveryMemberClient`, via `account_recovery_member()`, for the signed-in member's own
+- `AccountRecoveryMemberClient`, via `account_recovery_member()`, for a member to manage their own
   enrollment.
-- `AccountRecoveryAdministratorClient`, via `account_recovery_administrator()`, for operations an
-  account recovery administrator runs on the account recovery keys of the organization's members.
+- `AccountRecoveryAdministratorClient`, via `account_recovery_administrator()`, for an account
+  recovery administrator to manage the account recovery of the organization's members.
 
 Members enroll themselves into their organization's account recovery. Enrolling hands the
 organization a copy of the member's user key, encapsulated to the organization's public key, so the
