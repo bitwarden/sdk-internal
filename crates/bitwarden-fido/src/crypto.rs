@@ -3,7 +3,9 @@
 
 use std::ops::RangeInclusive;
 
-use bitwarden_crypto_primitives::{p256 as p256_primitives, p384 as p384_primitives};
+use bitwarden_crypto_primitives::{
+    p256 as p256_primitives, p384 as p384_primitives, p521 as p521_primitives,
+};
 use coset::{CoseKey, RegisteredLabelWithPrivate, iana};
 use passkey::crypto::{
     CryptoBackend, Pkcs8, SecretKeyT,
@@ -13,16 +15,19 @@ use passkey::crypto::{
 use rand::{Rng, RngExt};
 use thiserror::Error;
 
-/// Signing algorithms the authenticator supports, in order of preference when the relying party
-/// does not express one.
-pub(crate) const SUPPORTED_ALGORITHMS: [iana::Algorithm; 2] =
-    [iana::Algorithm::ES256, iana::Algorithm::ES384];
+/// Signing algorithms the authenticator supports.
+pub(crate) const SUPPORTED_ALGORITHMS: [iana::Algorithm; 3] = [
+    iana::Algorithm::ES256,
+    iana::Algorithm::ES384,
+    iana::Algorithm::ES512,
+];
 
 /// The `keyCurve` stored in the vault for a passkey created with `algorithm`.
 pub(crate) fn key_curve_for_algorithm(algorithm: iana::Algorithm) -> Option<&'static str> {
     match algorithm {
         iana::Algorithm::ES256 | iana::Algorithm::ESP256 => Some("P-256"),
-        iana::Algorithm::ES384 => Some("P-384"),
+        iana::Algorithm::ES384 | iana::Algorithm::ESP384 => Some("P-384"),
+        iana::Algorithm::ES512 | iana::Algorithm::ESP512 => Some("P-521"),
         _ => None,
     }
 }
@@ -39,8 +44,8 @@ pub(crate) fn key_curve_for_cose_key(cose_key: &CoseKey) -> Option<&'static str>
 ///
 /// Keys are generated with [bitwarden_crypto_primitives] and handed to passkey-rs' RustCrypto
 /// implementation as PKCS#8. Other randomness comes from [bitwarden_random], the SDK's single
-/// source of randomness. Only ECDSA keys on P-256 (ES256) and P-384 (ES384) are offered, because
-/// the vault stores passkeys as ECDSA keys.
+/// source of randomness. Currently, we only support ECDSA keys with P-256, P-384 and P-521
+/// curves.
 pub(crate) struct BitwardenFidoCrypto;
 
 impl CryptoBackend for BitwardenFidoCrypto {
@@ -60,7 +65,12 @@ impl CryptoBackend for BitwardenFidoCrypto {
             iana::Algorithm::ES256 | iana::Algorithm::ESP256 => {
                 p256_primitives::SecretKey::generate().to_pkcs8_der()?
             }
-            iana::Algorithm::ES384 => p384_primitives::SigningKey::generate().to_pkcs8_der()?,
+            iana::Algorithm::ES384 | iana::Algorithm::ESP384 => {
+                p384_primitives::SigningKey::generate().to_pkcs8_der()?
+            }
+            iana::Algorithm::ES512 | iana::Algorithm::ESP512 => {
+                p521_primitives::SigningKey::generate().to_pkcs8_der()?
+            }
             _ => return Err(Box::new(UnsupportedAlgorithmError)),
         };
         RustCryptoSecretKey::from_pkcs8(&pkcs8)
@@ -137,7 +147,7 @@ pub fn pkcs8_to_cose_key(secret_key: &[u8]) -> Result<CoseKey, PrivateKeyFromSec
 
     let cose_key = secret_key.to_cose_key();
     if key_curve_for_cose_key(&cose_key).is_none() {
-        tracing::error!("Stored passkey is not a P-256 or P-384 key.");
+        tracing::error!("Stored passkey is not a P-256, P-384 or P-521 key.");
         return Err(PrivateKeyFromSecretKeyError);
     }
     Ok(cose_key)
