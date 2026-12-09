@@ -18,16 +18,13 @@ use crate::{
 /// What a run was for, which decides what a failure says about the account's password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Operation {
-    /// Resets the password.
     Rotate,
     /// Logs in with the new password, so only runs after a successful rotate.
     Verify,
-    /// Ends the account's sessions.
     Terminate,
 }
 
 impl Operation {
-    /// The effect of a failure known to have happened before the command could run.
     fn effect_if_not_started(self) -> TargetEffect {
         match self {
             Self::Rotate | Self::Terminate => TargetEffect::NotApplied,
@@ -35,7 +32,6 @@ impl Operation {
         }
     }
 
-    /// The effect of a failure after which the command may or may not have run.
     fn effect_if_interrupted(self) -> TargetEffect {
         match self {
             Self::Rotate => TargetEffect::Unknown,
@@ -54,7 +50,6 @@ fn failure(
     IntegrationError::new(retry, effect, code, SafeDetail::from_kind(kind))
 }
 
-/// A failure to run the client at all.
 pub(super) fn classify_invoke_error(
     op: Operation,
     err: SshInvokeError,
@@ -98,7 +93,6 @@ pub(super) fn classify_invoke_error(
     error.with_source(err)
 }
 
-/// The outcome of a finished run.
 pub(super) fn classify_output(op: Operation, out: &SshOutput) -> Result<(), IntegrationError> {
     let stderr = out.stderr.to_ascii_lowercase();
     match out.exit {

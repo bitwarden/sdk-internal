@@ -59,7 +59,6 @@ pub(super) struct HostKey {
     pub(super) blob: String,
 }
 
-/// How the connector authenticates to the host.
 pub(super) enum Login<'a> {
     /// A private key file, read by the `ssh` client itself.
     KeyFile(PathBuf),
@@ -67,7 +66,6 @@ pub(super) enum Login<'a> {
     Password(&'a str),
 }
 
-/// Where to connect and which keys vouch for the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Endpoint {
     pub(super) host: String,
@@ -75,7 +73,6 @@ pub(super) struct Endpoint {
     pub(super) host_keys: Vec<HostKey>,
 }
 
-/// The validated credentials of a host target.
 pub(super) struct HostCredentials<'a> {
     pub(super) endpoint: Endpoint,
     pub(super) admin_user: &'a str,

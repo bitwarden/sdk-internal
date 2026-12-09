@@ -45,7 +45,6 @@ use crate::error::{Retry, SafeDetail};
 /// handshake itself.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The [`Integration`] for local administrator accounts on Unix-like hosts.
 pub(crate) struct HostIntegration {
     runner: Arc<dyn SshRunner>,
     timeout: Duration,

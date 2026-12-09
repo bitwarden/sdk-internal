@@ -21,7 +21,6 @@ const STDERR_LIMIT: usize = 16 * 1024;
 /// Seconds `ssh` waits for the TCP connection and the handshake.
 const CONNECT_TIMEOUT_SECS: u32 = 15;
 
-/// Name of the variable that carries a password to the askpass helper.
 const SECRET_VAR: &str = "BWAC_SSH_SECRET";
 
 /// One command to run on a host over a fresh connection.
@@ -36,7 +35,6 @@ pub(super) struct SshRequest<'a> {
     pub(super) timeout: Duration,
 }
 
-/// How the `ssh` process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SshExit {
     /// The exit status: the remote command's, or 255 when `ssh` itself failed.
@@ -45,17 +43,14 @@ pub(super) enum SshExit {
     Signal,
 }
 
-/// What the `ssh` client reported.
 pub(super) struct SshOutput {
     pub(super) exit: SshExit,
     /// The client's and remote command's stderr, for classification only. It is never reported.
     pub(super) stderr: String,
 }
 
-/// Why the client could not report an outcome.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SshInvokeError {
-    /// The `ssh` client could not be started or prepared.
     #[error("ssh client unavailable")]
     Unavailable(#[source] std::io::Error),
     /// The temporary directory does not allow running the askpass helper, for example because it
@@ -67,21 +62,17 @@ pub(super) enum SshInvokeError {
     #[cfg(not(unix))]
     #[error("ssh password login is unsupported on this platform")]
     UnsupportedPlatform,
-    /// Waiting for the client failed.
     #[error("waiting for ssh failed")]
     Wait(#[source] std::io::Error),
-    /// The client outlived its timeout and was killed.
     #[error("ssh timed out")]
     Timeout,
 }
 
-/// Runs an [`SshRequest`] and reports how it ended.
 #[async_trait]
 pub(super) trait SshRunner: Send + Sync {
     async fn run(&self, request: SshRequest<'_>) -> Result<SshOutput, SshInvokeError>;
 }
 
-/// Runs the real `ssh` client as a child process.
 pub(super) struct ProcessSshRunner {
     program: std::ffi::OsString,
 }
