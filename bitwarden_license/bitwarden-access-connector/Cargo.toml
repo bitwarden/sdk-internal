@@ -58,9 +58,14 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 bitwarden-test = { workspace = true }
+log = ">=0.4, <0.5"
 tempfile = ">=3.27.0, <4"
+tracing-log = ">=0.2, <0.3"
 tokio = { workspace = true, features = ["rt", "test-util"] }
 wiremock = { workspace = true }
 

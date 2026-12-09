@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, net::Ipv6Addr};
 
 use bitwarden_pam::RotationFailureCode;
 use bitwarden_sensitive_value::ExposeSensitive as _;
@@ -87,34 +87,44 @@ impl<'a> Target<'a> {
                 .filter(|port| *port != 0)
                 .ok_or_else(|| invalid("InvalidDbPort"))?,
         };
-        let tls = match optional(creds, DB_TLS_SUFFIX).map(str::trim) {
-            None | Some("required") => Tls::Required {
-                ca_certificate: optional(creds, CA_CERTIFICATE_SUFFIX),
-            },
-            Some("disabled") => Tls::Disabled,
+        let ca_certificate =
+            optional(creds, CA_CERTIFICATE_SUFFIX).filter(|path| !path.trim().is_empty());
+        let tls = match optional(creds, DB_TLS_SUFFIX).map(|tls| tls.trim().to_ascii_lowercase()) {
+            None => Tls::Required { ca_certificate },
+            Some(tls) if tls == "required" => Tls::Required { ca_certificate },
+            // A CA means the operator expects an encrypted connection; plaintext would drop it
+            // without a word.
+            Some(tls) if tls == "disabled" && ca_certificate.is_some() => {
+                return Err(invalid("DbTlsDisabledWithCaCertificate"));
+            }
+            Some(tls) if tls == "disabled" => Tls::Disabled,
             Some(_) => return Err(invalid("InvalidDbTls")),
         };
         Ok(Self {
             engine,
             host,
             port,
-            database: optional(creds, DB_NAME_SUFFIX).filter(|name| !name.is_empty()),
-            admin_user: get(creds, DB_ADMIN_USER_SUFFIX)?,
-            admin_password: get(creds, DB_ADMIN_PASSWORD_SUFFIX)?,
+            database: optional(creds, DB_NAME_SUFFIX).filter(|name| !name.trim().is_empty()),
+            admin_user: get_nonblank(creds, DB_ADMIN_USER_SUFFIX)?,
+            admin_password: get_non_empty(creds, DB_ADMIN_PASSWORD_SUFFIX)?,
             tls,
         })
     }
 }
 
 /// A bare host name or IP address. A URL, a path (which a client would take for a Unix socket
-/// and so talk plaintext), a comma-separated host list or whitespace is refused, so a mistyped
-/// value can't silently change where or how the client connects.
+/// and so talk plaintext), a comma-separated host list, a port or whitespace is refused, so a
+/// mistyped value can't silently change where or how the client connects. Only an IPv6 literal
+/// may contain a colon.
 fn is_plain_host(host: &str) -> bool {
+    if host.contains(':') {
+        return host.parse::<Ipv6Addr>().is_ok();
+    }
     !host.is_empty()
         && host.len() <= 253
         && host
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
 fn optional<'a>(creds: &'a ResolvedCredentials, suffix: &'static str) -> Option<&'a str> {
@@ -125,13 +135,34 @@ fn get<'a>(
     creds: &'a ResolvedCredentials,
     suffix: &'static str,
 ) -> Result<&'a str, IntegrationError> {
-    optional(creds, suffix).ok_or_else(|| {
-        IntegrationError::new(
-            Retry::Permanent,
-            TargetEffect::NotApplied,
-            RotationFailureCode::CredentialsUnresolved,
-            SafeDetail::from_kind(suffix),
-        )
+    optional(creds, suffix).ok_or_else(|| invalid(suffix))
+}
+
+/// A setting that is present but empty is as good as missing: an empty admin login would let a
+/// `trust` rule in the server's access list through.
+fn get_non_empty<'a>(
+    creds: &'a ResolvedCredentials,
+    suffix: &'static str,
+) -> Result<&'a str, IntegrationError> {
+    get(creds, suffix).and_then(|value| {
+        if value.is_empty() {
+            Err(invalid(suffix))
+        } else {
+            Ok(value)
+        }
+    })
+}
+
+fn get_nonblank<'a>(
+    creds: &'a ResolvedCredentials,
+    suffix: &'static str,
+) -> Result<&'a str, IntegrationError> {
+    get(creds, suffix).and_then(|value| {
+        if value.trim().is_empty() {
+            Err(invalid(suffix))
+        } else {
+            Ok(value)
+        }
     })
 }
 
@@ -206,12 +237,47 @@ mod tests {
         c.insert(DB_TLS_SUFFIX.into(), "disabled".into());
         assert_eq!(Target::resolve(&c).unwrap().tls, Tls::Disabled);
 
-        for other in ["off", "false", "none", "prefer", "DISABLED", ""] {
+        for other in ["off", "false", "none", "prefer", ""] {
             let mut c = creds("postgres");
             c.insert(DB_TLS_SUFFIX.into(), other.into());
             let err = Target::resolve(&c).expect_err(other);
             assert_eq!(err.detail.as_str(), "error kind: InvalidDbTls", "{other}");
         }
+    }
+
+    #[test]
+    fn tls_values_are_matched_without_regard_to_case() {
+        for (value, disabled) in [
+            ("DISABLED", true),
+            (" Disabled ", true),
+            ("Required", false),
+            ("REQUIRED", false),
+        ] {
+            let mut c = creds("postgres");
+            c.insert(DB_TLS_SUFFIX.into(), value.into());
+            let tls = Target::resolve(&c).expect(value).tls;
+            assert_eq!(tls == Tls::Disabled, disabled, "{value}");
+        }
+    }
+
+    #[test]
+    fn plaintext_with_a_ca_certificate_is_refused() {
+        for tls in ["disabled", "DISABLED"] {
+            let mut c = creds("postgres");
+            c.insert(DB_TLS_SUFFIX.into(), tls.into());
+            c.insert(CA_CERTIFICATE_SUFFIX.into(), "/etc/ca.pem".into());
+            let err = Target::resolve(&c).expect_err(tls);
+            assert_eq!(err.code, RotationFailureCode::CredentialsUnresolved);
+            assert_eq!(err.effect, TargetEffect::NotApplied);
+            assert_eq!(
+                err.detail.as_str(),
+                "error kind: DbTlsDisabledWithCaCertificate"
+            );
+        }
+        let mut c = creds("postgres");
+        c.insert(DB_TLS_SUFFIX.into(), "disabled".into());
+        c.insert(CA_CERTIFICATE_SUFFIX.into(), "  ".into());
+        assert_eq!(Target::resolve(&c).unwrap().tls, Tls::Disabled);
     }
 
     #[test]
@@ -274,6 +340,66 @@ mod tests {
             let mut c = creds("postgres");
             c.insert(DB_HOST_SUFFIX.into(), host.into());
             assert!(Target::resolve(&c).is_ok(), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_host_with_a_port_or_stray_colons_is_refused() {
+        for host in [
+            "db.corp:5433",
+            "db:",
+            ":",
+            "::::",
+            "10.0.0.5:5433",
+            "localhost:3306",
+            "[::1]:5432",
+            "::1:5432:zz",
+            "fe80::1%eth0",
+        ] {
+            let mut c = creds("mysql");
+            c.insert(DB_HOST_SUFFIX.into(), host.into());
+            let err = Target::resolve(&c).expect_err(host);
+            assert_eq!(
+                err.code,
+                RotationFailureCode::CredentialsUnresolved,
+                "{host}"
+            );
+            assert_eq!(err.effect, TargetEffect::NotApplied, "{host}");
+            assert_eq!(err.detail.as_str(), "error kind: InvalidDbHost", "{host}");
+        }
+        for host in ["::1", "2001:db8::5", "::ffff:10.0.0.5"] {
+            let mut c = creds("postgres");
+            c.insert(DB_HOST_SUFFIX.into(), host.into());
+            assert!(Target::resolve(&c).is_ok(), "{host}");
+        }
+    }
+
+    #[test]
+    fn empty_or_blank_admin_settings_count_as_missing() {
+        for (suffix, value) in [
+            (DB_ADMIN_USER_SUFFIX, ""),
+            (DB_ADMIN_USER_SUFFIX, "  "),
+            (DB_ADMIN_USER_SUFFIX, "\t\n"),
+            (DB_ADMIN_PASSWORD_SUFFIX, ""),
+        ] {
+            let mut c = creds("postgres");
+            c.insert(suffix.into(), value.into());
+            let err = Target::resolve(&c).expect_err(suffix);
+            assert_eq!(err.code, RotationFailureCode::CredentialsUnresolved);
+            assert_eq!(err.effect, TargetEffect::NotApplied);
+            assert_eq!(err.detail.as_str(), format!("error kind: {suffix}"));
+        }
+        let mut c = creds("postgres");
+        c.insert(DB_ADMIN_PASSWORD_SUFFIX.into(), " ".into());
+        assert_eq!(Target::resolve(&c).unwrap().admin_password, " ");
+    }
+
+    #[test]
+    fn a_blank_database_name_falls_back_to_the_default() {
+        for name in ["", "  ", "\t"] {
+            let mut c = creds("postgres");
+            c.insert(DB_NAME_SUFFIX.into(), name.into());
+            assert_eq!(Target::resolve(&c).unwrap().database, None, "{name:?}");
         }
     }
 

@@ -10,8 +10,12 @@ use tracing_subscriber::{
 
 /// The `RUST_LOG` filter, defaulting to INFO when unset or invalid.
 ///
-/// `tokio_postgres` is held at INFO whatever `RUST_LOG` says, because at DEBUG it logs every
-/// statement it sends and the password statement carries the new password in clear text.
+/// The database clients and the TLS stack under them are held at WARN whatever `RUST_LOG` says.
+/// `tokio_postgres` logs every statement it sends at DEBUG and every server notice at INFO,
+/// which can echo a statement when the server logs statements to the client; `mysql_async`, when
+/// built with its `tracing` feature, records the raw `ALTER USER` text at DEBUG; `rustls` names
+/// the host it connects to at DEBUG and TRACE. The password statement carries the new password
+/// in clear text.
 pub fn env_filter<S>() -> impl Filter<S>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -23,12 +27,27 @@ where
     )
 }
 
+const CAPPED_TARGETS: [&str; 5] = [
+    "tokio_postgres",
+    "tokio_postgres_rustls",
+    "mysql_async",
+    "rustls",
+    "tokio_rustls",
+];
+
+/// Whether `target` is the crate `name` or one of its modules.
+fn in_crate(target: &str, name: &str) -> bool {
+    target
+        .strip_prefix(name)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+}
+
 fn cap_database_clients<S>(filter: EnvFilter) -> impl Filter<S>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
     filter.and(filter_fn(|meta| {
-        !meta.target().starts_with("tokio_postgres") || *meta.level() <= Level::INFO
+        *meta.level() <= Level::WARN || !CAPPED_TARGETS.iter().any(|t| in_crate(meta.target(), t))
     }))
 }
 
@@ -63,6 +82,14 @@ mod tests {
     }
 
     fn logged_under(spec: &str) -> String {
+        logged_under_with(spec, || {
+            tracing::debug!(target: "tokio_postgres::simple_query", "statement with a secret");
+            tracing::trace!(target: "tokio_postgres::connection", "poll_write");
+            tracing::debug!(target: "bitwarden_access_connector", "own debug line");
+        })
+    }
+
+    fn logged_under_with(spec: &str, emit: impl FnOnce()) -> String {
         let sink = Sink::default();
         let subscriber = tracing_subscriber::registry().with(
             tracing_subscriber::fmt::layer()
@@ -70,17 +97,13 @@ mod tests {
                 .with_writer(sink.clone())
                 .with_filter(cap_database_clients(EnvFilter::new(spec))),
         );
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::debug!(target: "tokio_postgres::simple_query", "statement with a secret");
-            tracing::trace!(target: "tokio_postgres::connection", "poll_write");
-            tracing::debug!(target: "bitwarden_access_connector", "own debug line");
-        });
+        tracing::subscriber::with_default(subscriber, emit);
         let bytes = sink.0.lock().unwrap().clone();
         String::from_utf8(bytes).unwrap()
     }
 
     #[test]
-    fn the_postgres_client_stays_at_info_whatever_the_filter_says() {
+    fn the_postgres_client_stays_capped_whatever_the_filter_says() {
         for spec in [
             "trace",
             "debug",
@@ -91,6 +114,76 @@ mod tests {
             assert!(!logged.contains("secret"), "{spec}: {logged}");
             assert!(!logged.contains("poll_write"), "{spec}: {logged}");
         }
+    }
+
+    fn bridged(target: &str, level: log::Level, message: &str) {
+        tracing_log::format_trace(
+            &log::Record::builder()
+                .target(target)
+                .level(level)
+                .args(format_args!("{message}"))
+                .build(),
+        )
+        .unwrap();
+    }
+
+    fn logged_bridged(spec: &str, emit: impl FnOnce()) -> String {
+        let sink = Sink::default();
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(sink.clone())
+                .with_filter(cap_database_clients(EnvFilter::new(spec))),
+        );
+        tracing::subscriber::with_default(subscriber, emit);
+        let bytes = sink.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn database_and_tls_crates_log_nothing_below_warn_through_the_log_bridge() {
+        for spec in ["trace", "info", "debug"] {
+            let logged = logged_bridged(spec, || {
+                bridged(
+                    "tokio_postgres::connection",
+                    log::Level::Info,
+                    "NOTICE: ALTER ROLE app PASSWORD secret-sentinel",
+                );
+                bridged(
+                    "tokio_postgres::simple_query",
+                    log::Level::Debug,
+                    "statement secret-sentinel",
+                );
+                bridged(
+                    "mysql_async::conn",
+                    log::Level::Debug,
+                    "ALTER USER secret-sentinel",
+                );
+                bridged(
+                    "rustls::client::hs",
+                    log::Level::Debug,
+                    "No cached session for host-sentinel",
+                );
+                bridged("tokio_postgres_rustls", log::Level::Trace, "host-sentinel");
+                bridged("bitwarden_access_connector", log::Level::Info, "own line");
+            });
+            assert!(!logged.contains("sentinel"), "{spec}: {logged}");
+            assert!(logged.contains("own line"), "{spec}: {logged}");
+        }
+    }
+
+    #[test]
+    fn database_and_tls_crates_log_nothing_below_warn_as_tracing_events() {
+        let logged = logged_under_with("trace", || {
+            tracing::info!(target: "tokio_postgres::connection", "notice sentinel");
+            tracing::debug!(target: "mysql_async::conn", "ALTER USER sentinel");
+            tracing::trace!(target: "rustls::client::hs", "host sentinel");
+            let span = tracing::debug_span!(target: "mysql_async::conn", "query", sql = "sentinel");
+            let _entered = span.enter();
+            tracing::warn!(target: "mysql_async::conn", "kept warning");
+        });
+        assert!(!logged.contains("sentinel"), "{logged}");
+        assert!(logged.contains("kept warning"), "{logged}");
     }
 
     #[test]

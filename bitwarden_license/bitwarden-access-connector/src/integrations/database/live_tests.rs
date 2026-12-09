@@ -73,6 +73,10 @@ impl Live {
             .vars
             .iter()
             .filter(|(k, _)| *k != suffix)
+            // A CA beside a plaintext connection is refused as contradictory.
+            .filter(|(k, _)| {
+                !(suffix == DB_TLS_SUFFIX && value == "disabled" && *k == CA_CERTIFICATE_SUFFIX)
+            })
             .cloned()
             .collect();
         vars.push((suffix, value.to_string()));
@@ -1245,6 +1249,74 @@ async fn a_multibyte_server_charset_cannot_inject_through_the_password() {
     assert!(bystander_login, "another account was changed");
 }
 
+/// A session in `NO_BACKSLASH_ESCAPES` mode reads a backslash literally, so an escaped password
+/// would be stored as a different one. The admin session clears the mode, whether the server sets
+/// it globally or through `init_connect` for an admin that can't override it.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB whose admin may set global variables"]
+async fn no_backslash_escapes_mode_does_not_change_the_stored_password() {
+    let live = Live::from_env();
+    let password = "a\\'b\\\\c'\\Zz9!";
+    let previous = live
+        .mysql_column("SELECT @@global.sql_mode")
+        .await
+        .remove(0);
+    let modes = [
+        "NO_BACKSLASH_ESCAPES",
+        "NO_BACKSLASH_ESCAPES,ANSI_QUOTES",
+        "ANSI_QUOTES,NO_BACKSLASH_ESCAPES,PIPES_AS_CONCAT",
+    ];
+    let mut outcomes = Vec::new();
+    for mode in modes {
+        live.create_account(ACCOUNT).await;
+        live.admin_sql(&format!("SET GLOBAL sql_mode = '{mode}'"))
+            .await;
+        let result = live.rotate_to(ACCOUNT, password).await;
+        live.admin_sql(&format!(
+            "SET GLOBAL sql_mode = '{}'",
+            previous.replace('\'', "''")
+        ))
+        .await;
+        outcomes.push((mode, result, live.logs_in(ACCOUNT, password).await));
+    }
+    live.drop_account(ACCOUNT).await;
+    for (mode, result, logs_in) in outcomes {
+        result.unwrap_or_else(|e| panic!("{mode}: {e}"));
+        assert!(logs_in, "{mode}: the account does not hold the password");
+    }
+}
+
+/// Account names with non-ASCII characters are quoted into the statement and matched against
+/// `mysql.user` exactly, for rotate, verify and terminate.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB"]
+async fn multibyte_account_names_rotate_verify_and_terminate() {
+    let live = Live::from_env();
+    for name in ["bwac_é漢", "bwac_Ж語_x", "bwac_ü'q"] {
+        let quoted = name.replace('\'', "''");
+        live.admin_sql(&format!("DROP USER IF EXISTS '{quoted}'@'%'"))
+            .await;
+        live.admin_sql(&format!(
+            "CREATE USER '{quoted}'@'%' IDENTIFIED BY 'Initial-pw-1!'"
+        ))
+        .await;
+        let ctx = live.ctx(&plaintext(&live), name, "New-pw-é1!");
+        let integration = DatabaseIntegration::new();
+        let rotated = integration.rotate(&ctx).await;
+        let verified = integration.verify(&ctx).await;
+        let terminated = integration.terminate_sessions(&ctx).await;
+        let logs_in = live.logs_in(name, "New-pw-é1!").await;
+        let old_works = live.logs_in(name, "Initial-pw-1!").await;
+        live.admin_sql(&format!("DROP USER IF EXISTS '{quoted}'@'%'"))
+            .await;
+        rotated.unwrap_or_else(|e| panic!("{name}: rotate: {e}"));
+        verified.unwrap_or_else(|e| panic!("{name}: verify: {e}"));
+        terminated.unwrap_or_else(|e| panic!("{name}: terminate: {e}"));
+        assert!(logs_in, "{name}: new password refused");
+        assert!(!old_works, "{name}: old password still works");
+    }
+}
+
 /// Finding 58: a server in read-only mode takes the write from an admin with SUPER, and a replica
 /// would then differ from its primary, so the rotation is refused.
 #[tokio::test]
@@ -1446,7 +1518,14 @@ async fn mysql_termination_without_process_is_refused() {
     let vars = live.with(DB_ADMIN_USER_SUFFIX, "bwac_live_npadm");
     let vars: Vec<_> = vars
         .into_iter()
-        .filter(|(k, _)| *k != DB_ADMIN_PASSWORD_SUFFIX && *k != DB_TLS_SUFFIX)
+        .filter(|(k, _)| {
+            ![
+                DB_ADMIN_PASSWORD_SUFFIX,
+                DB_TLS_SUFFIX,
+                CA_CERTIFICATE_SUFFIX,
+            ]
+            .contains(k)
+        })
         .chain([
             (DB_ADMIN_PASSWORD_SUFFIX, "Adm-pw-1!".to_owned()),
             (DB_TLS_SUFFIX, "disabled".to_owned()),
@@ -1489,6 +1568,7 @@ async fn mysql_login_states_have_stable_names() {
                     DB_ADMIN_USER_SUFFIX,
                     DB_ADMIN_PASSWORD_SUFFIX,
                     DB_TLS_SUFFIX,
+                    CA_CERTIFICATE_SUFFIX,
                 ]
                 .contains(k)
             })

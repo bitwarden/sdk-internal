@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use async_trait::async_trait;
 use mysql_async::{Conn, Error, IoError, Opts, OptsBuilder, SslOpts, prelude::Queryable as _};
 use tokio::task::JoinHandle;
@@ -56,9 +54,11 @@ impl MySqlDriver {
             Tls::Required { ca_certificate } => {
                 let mut ssl = SslOpts::default();
                 if let Some(path) = ca_certificate {
-                    // Check the file here so a bad one reports the same fixed kinds as elsewhere.
-                    tls::read_anchors(path)?;
-                    ssl = ssl.with_root_certs(vec![PathBuf::from(path).into()]);
+                    // The client is handed the bytes that were checked, not the path, so the file
+                    // can't change or disappear between the check and the handshake.
+                    let pem = tls::read_pem(path)?;
+                    tls::parse_anchors(&pem)?;
+                    ssl = ssl.with_root_certs(vec![pem.into()]);
                 }
                 Some(ssl)
             }
@@ -121,6 +121,7 @@ impl MySqlDriver {
         password: &str,
         as_admin: bool,
     ) -> Result<Conn, Failure> {
+        crate::install_default_crypto_provider();
         let opts = Self::options(target, user, password, as_admin)?;
         bounded(TIMEOUTS.connect, async {
             // The client library panics, instead of failing, on a few server answers it can't

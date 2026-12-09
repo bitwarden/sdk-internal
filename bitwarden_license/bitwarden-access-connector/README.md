@@ -587,8 +587,11 @@ BWAC_ABC_1234_…_DB_ADMIN_PASSWORD=<secret>
 ```
 
 `DB_HOST` is a bare host name or IP address. A value with a path (which a client would take for a
-Unix socket and so connect without TLS), a comma-separated list, a scheme, userinfo or whitespace
-fails the rotation with `credentials_unresolved`. `DB_NAME` is used for the admin connection and for
+Unix socket and so connect without TLS), a comma-separated list, a scheme, userinfo, a port
+(`db01:5432`, set `DB_PORT` instead) or whitespace fails the rotation with `credentials_unresolved`
+(`InvalidDbHost`). Only an IPv6 literal such as `::1` may contain a colon. An empty `DB_ADMIN_USER`
+or `DB_ADMIN_PASSWORD` is treated as missing, and a blank `DB_NAME` as unset. In a `[targets]` entry
+`db_port` may be a number (`db_port = 5433`) or a string. `DB_NAME` is used for the admin connection and for
 the verification login. On PostgreSQL the default database is `postgres`. The server checks the
 role's right to open the database only after it has accepted the password, so an account that may
 not open that database still passes verification: the check proves the password, not database
@@ -618,6 +621,14 @@ ECDSA certificate for a PostgreSQL server that the macOS connector reaches. This
 to MySQL and MariaDB, which use the bundled roots.
 Install a certificate whose subject alternative names include the `DB_HOST` value, issued by a CA
 the connector trusts, and set `CA_CERTIFICATE` to that CA if it is private.
+
+`DB_TLS` is matched without regard to case, like `DB_ENGINE`. Combining `DB_TLS=disabled` with
+`CA_CERTIFICATE` is refused with `credentials_unresolved` (`DbTlsDisabledWithCaCertificate`), because
+the CA shows the operator expects an encrypted connection and plaintext would silently ignore it.
+
+`CA_CERTIFICATE` must be a regular file of at most 1 MiB. A FIFO, a device or a directory is refused
+(`CaCertificateNotRegularFile`), an oversized file is refused (`CaCertificateTooLarge`), and the
+bytes that were checked are the bytes the connection uses.
 
 `DB_TLS=disabled` sends both the admin password and every new password in plaintext. Use it only on
 a network you control end to end, such as a loopback or a private link to a database that can't be
@@ -1182,8 +1193,10 @@ RUST_LOG=bitwarden_access_connector=trace,info bwac run --config /etc/bwac/confi
 
 At `info` you get a line for each step of a rotation. `debug` adds poll ticks with the number of
 available jobs, heartbeats, jobs another connector claimed first, and more detail per step. The
-PostgreSQL client library (`tokio_postgres`) stays at `info` whatever `RUST_LOG` says, because at
-`debug` it logs the statements it sends, which carry the new password.
+database client libraries (`tokio_postgres`, `mysql_async`) and the TLS stack under them (`rustls`,
+`tokio_rustls`, `tokio_postgres_rustls`) stay at `warn` whatever `RUST_LOG` says. The clients log the
+statements they send, which carry the new password, and a PostgreSQL server notice, which can echo a
+statement. `rustls` logs the host it connects to.
 
 | Level   | Event                                                        | Fields                                                                                           |
 | ------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
