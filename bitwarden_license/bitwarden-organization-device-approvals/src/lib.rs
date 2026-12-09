@@ -14,4 +14,4 @@ pub use device_approvals_client::{
     OrganizationDeviceApprovalsClient, OrganizationDeviceApprovalsClientExt,
 };
 pub use error::OrganizationDeviceApprovalsError;
-pub use models::PendingAdminDeviceRequest;
+pub use models::PendingAdminDeviceRequestView;
