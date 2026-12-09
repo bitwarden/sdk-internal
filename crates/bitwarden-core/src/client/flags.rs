@@ -28,6 +28,9 @@ pub struct Flags {
 
     /// Allow creating ES384 (P-384) passkeys. Signing with existing P-384 passkeys is not gated.
     pub p384_passkeys: bool,
+
+    /// Allow creating ES512 (P-521) passkeys. Signing with existing P-521 passkeys is not gated.
+    pub p521_passkeys: bool,
 }
 
 impl Flags {
