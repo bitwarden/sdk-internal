@@ -33,7 +33,7 @@ use bitwarden_organization_crypto::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::OrganizationUsersManagementClient;
+use crate::AccountRecoveryAdministratorClient;
 
 /// The member's account recovery details, as the server returns them, and the new master password.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -149,7 +149,7 @@ pub(crate) fn unseal_current_member_user_key(
 }
 
 #[bitwarden_ffi::wasm_export]
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryAdministratorClient {
     /// Makes the master password data that recovers a member's account with a new master password.
     ///
     /// Recovers the member's current user key from the account recovery details and wraps it with
@@ -220,7 +220,7 @@ mod tests {
 
     use bitwarden_api_api::apis::ApiClient;
     use bitwarden_core::{
-        Client, client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
+        client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
     };
     use bitwarden_crypto::{
         PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
@@ -239,7 +239,7 @@ mod tests {
 
     /// An organization with its key in the key store and its wrapped private key.
     struct TestOrganization {
-        client: OrganizationUsersManagementClient,
+        client: AccountRecoveryAdministratorClient,
         organization_id: OrganizationId,
         wrapped_private_key: EncString,
     }
@@ -271,8 +271,7 @@ mod tests {
             };
 
             Self {
-                client: OrganizationUsersManagementClient {
-                    client: Client::new_test(None),
+                client: AccountRecoveryAdministratorClient {
                     key_store,
                     api_configurations: Arc::new(ApiConfigurations::from_api_client(
                         ApiClient::new_mocked(|_| {}),

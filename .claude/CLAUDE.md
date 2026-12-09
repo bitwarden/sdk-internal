@@ -3,7 +3,7 @@
 Bitwarden's internal cross-platform SDK: core business logic in Rust (edition 2024), consumed by web
 and desktop clients through WASM bindings and by mobile through UniFFI. Not for public use — the API
 is unstable and changes without warning. Two license zones: `crates/` (OSS) and `bitwarden_license/`
-(commercial: `bitwarden-sm`, `bitwarden-commercial-vault`).
+(commercial; every crate in that directory — see `bitwarden_license/CLAUDE.md` for the rules).
 
 Path-scoped rules live in `.claude/rules/` and load automatically when you touch matching files
 (crypto crates, generated API crates, binding crates, repo-wide Rust conventions). Several crates

@@ -5,7 +5,7 @@
 //! organization the account administers.
 
 use bitwarden_core::{Client, FlagsClient, FromClient, OrganizationId};
-use bitwarden_member_administration::OrganizationUsersManagementClient;
+use bitwarden_organization_account_recovery::AccountRecoveryAdministratorClient;
 use bitwarden_organizations::{OrganizationsClient, ProfileOrganization};
 use bitwarden_sensitive_value::MasterPassword;
 use tracing::warn;
@@ -15,7 +15,7 @@ use crate::migration::{EncryptedMigration, MigrationNeed};
 pub(crate) struct AccountRecoveryV2UpgradeMigration {
     flags: FlagsClient,
     organizations: OrganizationsClient,
-    organization_users_management: OrganizationUsersManagementClient,
+    account_recovery_administrator: AccountRecoveryAdministratorClient,
 }
 
 impl FromClient for AccountRecoveryV2UpgradeMigration {
@@ -23,7 +23,7 @@ impl FromClient for AccountRecoveryV2UpgradeMigration {
         Self {
             flags: client.flags(),
             organizations: OrganizationsClient::from_client(client),
-            organization_users_management: OrganizationUsersManagementClient::from_client(client),
+            account_recovery_administrator: AccountRecoveryAdministratorClient::from_client(client),
         }
     }
 }
@@ -51,7 +51,7 @@ impl EncryptedMigration for AccountRecoveryV2UpgradeMigration {
 
         for organization_id in self.organizations_to_upgrade(&organizations) {
             if let Err(e) = self
-                .organization_users_management
+                .account_recovery_administrator
                 .upgrade_pending_account_recovery_keys(organization_id)
                 .await
             {
@@ -73,7 +73,7 @@ impl AccountRecoveryV2UpgradeMigration {
         organizations
             .iter()
             .filter(|o| {
-                self.organization_users_management
+                self.account_recovery_administrator
                     .can_administer_account_recovery_keys(o.details.id, &o.membership.r#type)
             })
             .map(|o| o.details.id)

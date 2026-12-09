@@ -175,7 +175,11 @@ fn import_openssh_key(
 fn is_supported_algorithm(algorithm: &Algorithm) -> bool {
     matches!(
         algorithm,
-        Algorithm::Ed25519 | Algorithm::Rsa { .. } | Algorithm::Ecdsa { .. }
+        Algorithm::Ed25519
+            | Algorithm::Rsa { .. }
+            | Algorithm::Ecdsa { .. }
+            | Algorithm::MlDsa44Ed25519
+            | Algorithm::MlDsa87P384
     )
 }
 
@@ -186,15 +190,15 @@ fn import_rsa_pkcs8_der(encoded_key: &[u8]) -> Result<ssh_key::PrivateKey, SshKe
     // Cross from primitives into ssh-key via the big-endian components.
     let c = private_key.components();
     let public = ssh_key::public::RsaPublicKey::new(
-        Mpint::from_positive_bytes(&c.e),
-        Mpint::from_positive_bytes(&c.n),
+        Mpint::from_bytes(&c.e).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.n).map_err(|_| SshKeyImportError::Parsing)?,
     )
     .map_err(|_| SshKeyImportError::Parsing)?;
     let private = ssh_key::private::RsaPrivateKey::new(
-        Mpint::from_positive_bytes(&c.d),
-        Mpint::from_positive_bytes(&c.iqmp),
-        Mpint::from_positive_bytes(&c.p),
-        Mpint::from_positive_bytes(&c.q),
+        Mpint::from_bytes(&c.d).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.iqmp).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.p).map_err(|_| SshKeyImportError::Parsing)?,
+        Mpint::from_bytes(&c.q).map_err(|_| SshKeyImportError::Parsing)?,
     )
     .map_err(|_| SshKeyImportError::Parsing)?;
     let keypair = RsaKeypair::new(public, private).map_err(|_| SshKeyImportError::Parsing)?;
@@ -370,6 +374,22 @@ mod tests {
     }
 
     #[test]
+    fn import_mldsa44_ed25519_openssh_unencrypted() {
+        let private_key = include_str!("../resources/generator/mldsa44_ed25519_key");
+        let result = import_key(private_key.to_string(), None).unwrap();
+        assert!(result.public_key.starts_with("ssh-mldsa44-ed25519 "));
+        assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
+    }
+
+    #[test]
+    fn import_mldsa87_p384_openssh_unencrypted() {
+        let private_key = include_str!("../resources/generator/mldsa87_p384_key");
+        let result = import_key(private_key.to_string(), None).unwrap();
+        assert!(result.public_key.starts_with("ssh-mldsa87-p384 "));
+        assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
+    }
+
+    #[test]
     fn import_key_ed25519_putty() {
         let private_key = include_str!("../resources/import/ed25519_putty_openssh_unencrypted");
         let public_key =
@@ -424,6 +444,8 @@ mod tests {
             Algorithm::Ecdsa {
                 curve: ssh_key::EcdsaCurve::NistP521,
             },
+            Algorithm::MlDsa44Ed25519,
+            Algorithm::MlDsa87P384,
         ] {
             assert!(
                 is_supported_algorithm(&algorithm),
