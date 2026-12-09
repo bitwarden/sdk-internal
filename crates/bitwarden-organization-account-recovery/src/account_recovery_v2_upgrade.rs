@@ -62,7 +62,7 @@ use uuid::Uuid;
 
 use crate::{
     AccountRecoveryAdministratorClient,
-    account_recovery::{CurrentMemberUserKeyError, unseal_current_member_user_key},
+    current_member_user_key::{CurrentMemberUserKeyError, unseal_current_member_user_key},
 };
 
 /// Errors returned when upgrading members' account recovery keys.
