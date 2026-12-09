@@ -27,6 +27,8 @@ struct SecretsManagerTokenHandlerInner {
 
     // Filled in by initialize_middleware / set_sm_login_method.
     login_method: Option<Arc<ServiceAccountLoginMethod>>,
+    // Set after a member login with a personal API key.
+    user_api_key: Option<(String, String)>,
     identity_config: Option<bitwarden_api_api::Configuration>,
     key_store: Option<KeyStore<KeySlotIds>>,
 }
@@ -65,6 +67,12 @@ impl TokenHandler for SecretsManagerTokenHandler {
 }
 
 impl SecretsManagerTokenHandler {
+    /// Renew tokens with a personal API key when no access token login method is set.
+    pub fn set_user_api_key(&self, client_id: String, client_secret: String) {
+        let mut inner = self.inner.write().expect("RwLock is not poisoned");
+        inner.user_api_key = Some((client_id, client_secret));
+    }
+
     /// Get the organization ID associated with the current access token, if available.
     pub fn get_access_token_organization(&self) -> Option<OrganizationId> {
         let inner = self.inner.read().ok()?;
@@ -87,17 +95,29 @@ impl MiddlewareExt for SecretsManagerTokenHandler {
     async fn renew_token(&mut self) -> Result<Option<String>, LoginError> {
         let inner = self.inner.read().expect("RwLock is not poisoned").clone();
 
-        let login_method = inner.login_method.ok_or(NotAuthenticatedError)?;
         let identity_config = inner.identity_config.ok_or(NotAuthenticatedError)?;
-        let key_store = inner.key_store.ok_or(NotAuthenticatedError)?;
 
         let (access_token, refresh_token, expires_in) =
-            bitwarden_core::auth::renew::renew_sm_token_sdk_managed(
-                login_method.as_ref(),
-                identity_config,
-                key_store,
-            )
-            .await?;
+            match (inner.login_method, inner.user_api_key) {
+                (Some(login_method), _) => {
+                    let key_store = inner.key_store.ok_or(NotAuthenticatedError)?;
+                    bitwarden_core::auth::renew::renew_sm_token_sdk_managed(
+                        login_method.as_ref(),
+                        identity_config,
+                        key_store,
+                    )
+                    .await?
+                }
+                (None, Some((client_id, client_secret))) => {
+                    bitwarden_core::auth::renew::renew_user_api_key_token(
+                        &client_id,
+                        &client_secret,
+                        identity_config,
+                    )
+                    .await?
+                }
+                (None, None) => return Err(NotAuthenticatedError.into()),
+            };
 
         self.set_tokens(access_token.clone(), refresh_token, expires_in)
             .await;
@@ -301,5 +321,29 @@ mod tests {
                 "Bearer renewed-token"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn renews_with_user_api_key_when_no_access_token() {
+        let app_server = start_app_server().await;
+        let identity_server = start_renewal_server("renewed-token").await;
+
+        let handler = SecretsManagerTokenHandler::default();
+        handler.set_user_api_key("user.client-id".to_string(), "client-secret".to_string());
+        handler
+            .set_tokens("expired-token".to_string(), None, 0)
+            .await;
+
+        let registry = StateRegistry::new_with_memory_db();
+        let client = build_client(&handler, &registry, &identity_server);
+
+        let auth = send_auth_request(&client, &app_server).await;
+        assert_eq!(auth.as_deref(), Some("Bearer renewed-token"));
+
+        let requests = identity_server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body = String::from_utf8(requests[0].body.clone()).unwrap();
+        assert!(body.contains("grant_type=client_credentials"));
+        assert!(body.contains("client_id=user.client-id"));
     }
 }

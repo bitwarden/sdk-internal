@@ -52,6 +52,25 @@ pub async fn renew_pm_token_sdk_managed(
     }
 }
 
+/// Request a new access token with a personal API key.
+pub async fn renew_user_api_key_token(
+    client_id: &str,
+    client_secret: &str,
+    identity_config: bitwarden_api_api::Configuration,
+) -> Result<(String, Option<String>, u64), LoginError> {
+    let res = ApiTokenRequest::new(&client_id.to_string(), &client_secret.to_string())
+        .send(&identity_config)
+        .await?;
+
+    match res {
+        IdentityTokenResponse::Authenticated(r) => {
+            Ok((r.access_token, r.refresh_token, r.expires_in))
+        }
+        IdentityTokenResponse::Refreshed(r) => Ok((r.access_token, r.refresh_token, r.expires_in)),
+        _ => Err(LoginError::InvalidResponse),
+    }
+}
+
 #[cfg(feature = "secrets")]
 pub async fn renew_sm_token_sdk_managed(
     login_method: &ServiceAccountLoginMethod,

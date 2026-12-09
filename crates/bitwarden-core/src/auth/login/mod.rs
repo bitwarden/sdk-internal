@@ -81,4 +81,10 @@ pub enum LoginError {
     #[cfg(feature = "internal")]
     #[error(transparent)]
     MasterPassword(#[from] crate::key_management::MasterPasswordError),
+    #[cfg(feature = "internal")]
+    #[error("The account cannot be unlocked this way: {0}")]
+    UnlockMethodUnavailable(&'static str),
+    #[cfg(feature = "internal")]
+    #[error("The Key Connector URL doesn't match the organization's Key Connector URL")]
+    KeyConnectorUrlMismatch,
 }

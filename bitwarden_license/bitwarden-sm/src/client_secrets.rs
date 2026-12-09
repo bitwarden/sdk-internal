@@ -92,7 +92,7 @@ mod tests {
 
     use crate::{
         SecretsManagerClient,
-        secrets::{SecretGetRequest, SecretIdentifiersRequest},
+        secrets::{SecretCreateRequest, SecretGetRequest, SecretIdentifiersRequest},
     };
 
     async fn start_mock(
@@ -118,13 +118,14 @@ mod tests {
         (server, SecretsManagerClient::new(Some(settings)))
     }
 
-    #[tokio::test]
-    async fn test_access_token_login() {
+    const ACCESS_TOKEN: &str = "0.ec2c1d46-6a4b-4751-a310-af9601317f2d.C2IgxjjLF7qSshsbwe8JGcbM075YXw:X8vbvA0bduihIDe/qrzIQQ==";
+    const ACCESS_TOKEN_ORG: &str = "f4e44a7f-1190-432a-9d4a-af96013127cb";
+
+    /// Identity response for [`ACCESS_TOKEN`], whose organization is [`ACCESS_TOKEN_ORG`].
+    fn access_token_login_mock() -> wiremock::Mock {
         use wiremock::{Mock, ResponseTemplate, matchers};
 
-        // Create the mock server with the necessary routes for this test
-        let (_server, client) = start_mock(vec![
-            Mock::given(matchers::path("/identity/connect/token"))
+        Mock::given(matchers::path("/identity/connect/token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
                 serde_json::json!({
                     "access_token":"eyJhbGciOiJSUzI1NiIsImtpZCI6IjMwMURENkE1MEU4NEUxRDA5MUM4MUQzQjAwQkY5MDEwQzg1REJEOUFSUzI1NiIsInR5cCI6\
@@ -143,7 +144,28 @@ mod tests {
                     "scope":"api.secrets",
                     "encrypted_payload":"2.E9fE8+M/VWMfhhim1KlCbQ==|eLsHR484S/tJbIkM6spnG/HP65tj9A6Tba7kAAvUp+rYuQmGLixiOCfMsqt5OvBctDfvvr/Aes\
                     Bu7cZimPLyOEhqEAjn52jF0eaI38XZfeOG2VJl0LOf60Wkfh3ryAMvfvLj3G4ZCNYU8sNgoC2+IQ==|lNApuCQ4Pyakfo/wwuuajWNaEX/2MW8/3rjXB/V7n+k="})
-            )),
+            ))
+    }
+
+    async fn login(client: &SecretsManagerClient) {
+        let res = client
+            .auth()
+            .login_access_token(&AccessTokenLoginRequest {
+                access_token: ACCESS_TOKEN.into(),
+                state_file: None,
+            })
+            .await
+            .unwrap();
+        assert!(res.authenticated);
+    }
+
+    #[tokio::test]
+    async fn test_access_token_login() {
+        use wiremock::{Mock, ResponseTemplate, matchers};
+
+        // Create the mock server with the necessary routes for this test
+        let (_server, client) = start_mock(vec![
+            access_token_login_mock(),
             Mock::given(matchers::path("/api/organizations/f4e44a7f-1190-432a-9d4a-af96013127cb/secrets"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
                 serde_json::json!({
@@ -174,15 +196,7 @@ mod tests {
         ]).await;
 
         // Test the login is correct and we store the returned organization ID correctly
-        let res = client
-            .auth()
-            .login_access_token(&AccessTokenLoginRequest {
-                access_token: "0.ec2c1d46-6a4b-4751-a310-af9601317f2d.C2IgxjjLF7qSshsbwe8JGcbM075YXw:X8vbvA0bduihIDe/qrzIQQ==".into(),
-                state_file: None,
-            })
-            .await
-            .unwrap();
-        assert!(res.authenticated);
+        login(&client).await;
 
         let organization_id = "f4e44a7f-1190-432a-9d4a-af96013127cb".try_into().unwrap();
 
@@ -205,5 +219,106 @@ mod tests {
         assert_eq!(res.key, "TEST");
         assert_eq!(res.note, "TEST");
         assert_eq!(res.value, "TEST");
+    }
+
+    fn secret_model(
+        organization_id: &str,
+        key: &str,
+        value: &str,
+        note: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": "15744a66-341a-4c62-af50-af960166b6bc",
+            "organizationId": organization_id,
+            "key": key,
+            "value": value,
+            "note": note,
+            "creationDate": "2023-01-26T21:46:02.2182556Z",
+            "revisionDate": "2023-01-26T21:46:02.2182557Z",
+            "object": "secret"
+        })
+    }
+
+    fn create_request(organization_id: uuid::Uuid) -> SecretCreateRequest {
+        SecretCreateRequest {
+            organization_id,
+            key: "TEST".into(),
+            value: "TEST".into(),
+            note: "TEST".into(),
+            project_ids: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn access_token_create_uses_the_token_organization() {
+        use wiremock::{Mock, ResponseTemplate, matchers};
+
+        let (server, client) = start_mock(vec![access_token_login_mock()]).await;
+        Mock::given(matchers::method("POST"))
+            .and(matchers::path(format!(
+                "/api/organizations/{ACCESS_TOKEN_ORG}/secrets"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(secret_model(
+                ACCESS_TOKEN_ORG,
+                "2.pMS6/icTQABtulw52pq2lg==|XXbxKxDTh+mWiN1HjH2N1w==|Q6PkuT+KX/axrgN9ubD5Ajk2YNwxQkgs3WJM0S0wtG8=",
+                "2.Gl34n9JYABC7V21qHcBzHg==|c1Ds244pob7i+8+MXe4++w==|Shimz/qKMYZmzSFWdeBzFb9dFz7oF6Uv9oqkws7rEe0=",
+                "2.Cn9ABJy7+WfR4uUHwdYepg==|+nbJyU/6hSknoa5dcEJEUg==|1DTp/ZbwGO3L3RN+VMsCHz8XDr8egn/M5iSitGGysPA=",
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        login(&client).await;
+
+        let res = client
+            .secrets()
+            .create(&create_request(uuid::Uuid::new_v4()))
+            .await
+            .unwrap();
+        assert_eq!(res.organization_id.to_string(), ACCESS_TOKEN_ORG);
+        assert_eq!(res.value, "TEST");
+    }
+
+    #[tokio::test]
+    async fn create_without_access_token_uses_the_request_organization() {
+        use bitwarden_core::{OrganizationId, key_management::SymmetricKeySlotId};
+        use bitwarden_crypto::PrimitiveEncryptable;
+        use wiremock::{Mock, ResponseTemplate, matchers};
+
+        let (server, client) = start_mock(vec![]).await;
+        let org = uuid::Uuid::new_v4();
+        let slot = SymmetricKeySlotId::Organization(OrganizationId::new(org));
+        let encrypted = {
+            let mut ctx = client.client().internal.get_key_store().context_mut();
+            let local = ctx.generate_symmetric_key();
+            ctx.persist_symmetric_key(local, slot).unwrap();
+            "TEST".encrypt(&mut ctx, slot).unwrap().to_string()
+        };
+
+        Mock::given(matchers::method("POST"))
+            .and(matchers::path(format!("/api/organizations/{org}/secrets")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(secret_model(
+                &org.to_string(),
+                &encrypted,
+                &encrypted,
+                &encrypted,
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let res = client.secrets().create(&create_request(org)).await.unwrap();
+        assert_eq!(res.organization_id, org);
+
+        let other = uuid::Uuid::new_v4();
+        let err = client
+            .secrets()
+            .create(&create_request(other))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::error::SecretsManagerError::MissingOrganizationKey(id) if id == OrganizationId::new(other)
+        ));
     }
 }
