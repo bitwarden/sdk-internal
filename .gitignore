@@ -59,3 +59,5 @@ crates/bitwarden-uniffi/kotlin/jvm
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+.abacus-runs/
+.claude/worktrees/
