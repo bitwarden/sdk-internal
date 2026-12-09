@@ -596,8 +596,6 @@ mod tests {
             .await
         }
 
-        /// A claim of `kind` served by `registry`, with `resolver` supplying the target's
-        /// credentials.
         pub(super) async fn with_registry(
             kind: bitwarden_pam_sealed::SealedTargetSystemKind,
             registry: IntegrationRegistry,
@@ -852,7 +850,6 @@ mod tests {
         assert!(run.requests_to("POST", "/success").is_empty());
     }
 
-    /// Resolves the same database credentials for every target.
     struct DatabaseResolver(Vec<(&'static str, String)>);
 
     #[async_trait]
@@ -870,7 +867,6 @@ mod tests {
         }
     }
 
-    /// Runs a `Database` claim through the registry the connector builds at startup.
     async fn run_database_claim(creds: Vec<(&'static str, String)>) -> Run {
         use crate::{
             executor::{AccessConnectorConfig, build_integrations},

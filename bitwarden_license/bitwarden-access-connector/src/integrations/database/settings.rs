@@ -15,7 +15,6 @@ use crate::{
     },
 };
 
-/// The database engines this driver can rotate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Engine {
     Postgres,
@@ -39,7 +38,6 @@ impl Engine {
     }
 }
 
-/// How the connection is protected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tls<'a> {
     /// Encrypted, with the certificate chain and host name verified. `ca_certificate` is a PEM
@@ -49,7 +47,6 @@ pub(super) enum Tls<'a> {
     Disabled,
 }
 
-/// A target's connection settings, resolved from its credentials.
 pub(super) struct Target<'a> {
     pub(super) engine: Engine,
     pub(super) host: &'a str,

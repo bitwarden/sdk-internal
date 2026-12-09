@@ -62,7 +62,6 @@ const TIMEOUTS: Timeouts = Timeouts {
 /// The engine-specific half of each [`Integration`] operation.
 #[async_trait]
 trait Driver: Send + Sync {
-    /// Resets the account's password over an admin connection.
     async fn reset_password(
         &self,
         target: &Target<'_>,
@@ -124,7 +123,6 @@ impl UnsettledWrites {
     }
 }
 
-/// The [`Integration`] for database targets.
 pub(crate) struct DatabaseIntegration {
     postgres: Arc<dyn Driver>,
     mysql: Arc<dyn Driver>,
