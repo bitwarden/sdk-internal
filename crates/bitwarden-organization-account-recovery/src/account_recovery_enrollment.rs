@@ -1,4 +1,5 @@
-//! Enrolling the signed-in member into their organization's account recovery.
+//! Enrolling the signed-in member into their organization's account recovery, and withdrawing
+//! them from it.
 //!
 //! Account recovery hands the organization a copy of the member's user key, encapsulated to the
 //! organization's public key, so that an admin can reset the member's master password. The server
@@ -18,6 +19,22 @@
 //! [`AccountRecoveryEnrollmentVerification::Otp`] sends its code in that field unchanged, while
 //! [`AccountRecoveryEnrollmentVerification::MasterPassword`] derives the hash from the member's KDF
 //! settings and salt first.
+//!
+//! [`AccountRecoveryMemberClient::withdraw_from_account_recovery`] is the inverse: it posts
+//! the same request with no reset password key, which clears the stored key and leaves the
+//! organization unable to reset the member's password. It verifies nothing, because there is
+//! nothing for a prover to gain. The request only ever removes the caller's own recovery key, and
+//! the caller is already identified by the access token the request is authenticated with, so the
+//! server does not require the member to re-prove their identity:
+//!
+//! - Nothing secret is disclosed. Enrollment verifies the member because it *shares* the user key,
+//!   and a swapped organization public key would hand that key to an attacker. Withdrawal shares
+//!   nothing — it deletes — so there is no key to misdirect and no public key to fetch or trust.
+//! - The cost of an unauthorized withdrawal is availability, not confidentiality: the organization
+//!   loses the ability to recover that member's account. The member can re-enroll, and the server
+//!   re-enrolls or blocks members where policy requires account recovery.
+//!
+//! Withdrawal therefore needs no key store access, no verification, and no public key fetch.
 
 use bitwarden_api_api::models::OrganizationUserResetPasswordEnrollmentRequestModel;
 use bitwarden_core::{
@@ -32,7 +49,7 @@ use bitwarden_organization_crypto::{
     trust_proof::{FingerprintPhrase, TrustProof},
 };
 
-use crate::{OrganizationUsersManagementClient, OrganizationUsersManagementError};
+use crate::{AccountRecoveryMemberClient, AccountRecoveryMemberError};
 
 /// How the member trusts the organization's public key when enrolling.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
@@ -62,7 +79,7 @@ pub enum AccountRecoveryEnrollmentVerification {
 }
 
 #[bitwarden_ffi::wasm_export]
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryMemberClient {
     /// Returns the fingerprint phrase of the organization's public key, to show to the member
     /// before they enroll into account recovery.
     ///
@@ -73,7 +90,7 @@ impl OrganizationUsersManagementClient {
     pub async fn get_organization_public_key_fingerprint(
         &self,
         organization_id: OrganizationId,
-    ) -> Result<String, OrganizationUsersManagementError> {
+    ) -> Result<String, AccountRecoveryMemberError> {
         let public_key = self.fetch_organization_public_key(organization_id).await?;
 
         Ok(bitwarden_crypto::fingerprint(
@@ -92,7 +109,7 @@ impl OrganizationUsersManagementClient {
         organization_id: OrganizationId,
         verification: AccountRecoveryEnrollmentVerification,
         trust: AccountRecoveryEnrollmentTrust,
-    ) -> Result<(), OrganizationUsersManagementError> {
+    ) -> Result<(), AccountRecoveryMemberError> {
         let user_id = self
             .client
             .internal
@@ -111,7 +128,7 @@ impl OrganizationUsersManagementClient {
                     .km_state_bridge()
                     .get_masterpassword_unlock_data()
                     .await
-                    .ok_or(OrganizationUsersManagementError::MissingMasterPasswordUnlockData)?;
+                    .ok_or(AccountRecoveryMemberError::MissingMasterPasswordUnlockData)?;
 
                 MasterPasswordAuthenticationData::derive(
                     &password,
@@ -165,9 +182,42 @@ impl OrganizationUsersManagementClient {
 
         Ok(())
     }
+
+    /// Withdraws the signed-in member from the organization's account recovery.
+    ///
+    /// Posts the enrollment request with no reset password key, which clears the key the
+    /// organization holds. The key store does not need to be unlocked, and the member is not asked
+    /// to verify, because the request removes the caller's own key rather than sharing one.
+    pub async fn withdraw_from_account_recovery(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<(), AccountRecoveryMemberError> {
+        let user_id = self
+            .client
+            .internal
+            .get_user_id()
+            .ok_or(NotAuthenticatedError)?;
+
+        self.api_configurations
+            .api_client
+            .organization_users_api()
+            .put_reset_password_enrollment(
+                organization_id.into(),
+                user_id.into(),
+                Some(OrganizationUserResetPasswordEnrollmentRequestModel {
+                    // A request with no key is what the server reads as a withdrawal; sending an
+                    // empty string would store an unusable key instead of removing it.
+                    reset_password_key: None,
+                    master_password_hash: None,
+                }),
+            )
+            .await?;
+
+        Ok(())
+    }
 }
 
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryMemberClient {
     /// Fetches the organization's public key from the server and parses it.
     ///
     /// The returned key is whatever the server supplied, and is not verified here. Before it
@@ -177,7 +227,7 @@ impl OrganizationUsersManagementClient {
     async fn fetch_organization_public_key(
         &self,
         organization_id: OrganizationId,
-    ) -> Result<PublicKey, OrganizationUsersManagementError> {
+    ) -> Result<PublicKey, AccountRecoveryMemberError> {
         let response = self
             .api_configurations
             .api_client
@@ -187,16 +237,19 @@ impl OrganizationUsersManagementClient {
 
         let public_key = require!(response.public_key)
             .parse::<B64>()
-            .map_err(|_| OrganizationUsersManagementError::InvalidOrganizationPublicKey)?;
+            .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)?;
 
         PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))
-            .map_err(|_| OrganizationUsersManagementError::InvalidOrganizationPublicKey)
+            .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{str::FromStr, sync::Arc};
+    use std::{
+        str::FromStr,
+        sync::{Arc, Mutex},
+    };
 
     use bitwarden_api_api::apis::{ApiClient, ApiClientMock};
     use bitwarden_core::{
@@ -235,7 +288,7 @@ mod tests {
     async fn test_client(
         public_key_b64: Option<String>,
         configure: impl FnOnce(&mut ApiClientMock),
-    ) -> OrganizationUsersManagementClient {
+    ) -> AccountRecoveryMemberClient {
         let client = Client::new_test(None);
         client
             .internal
@@ -264,12 +317,27 @@ mod tests {
             }),
         ));
 
-        OrganizationUsersManagementClient {
+        AccountRecoveryMemberClient {
             client,
             key_store: create_test_crypto_with_user_key(SymmetricCryptoKey::make(
                 SymmetricKeyAlgorithm::Aes256CbcHmac,
             )),
             api_configurations,
+        }
+    }
+
+    /// Builds a client with no signed-in user, for the paths that must refuse to act without one.
+    fn test_client_without_user(
+        configure: impl FnOnce(&mut ApiClientMock),
+    ) -> AccountRecoveryMemberClient {
+        AccountRecoveryMemberClient {
+            client: Client::new_test(None),
+            key_store: create_test_crypto_with_user_key(SymmetricCryptoKey::make(
+                SymmetricKeyAlgorithm::Aes256CbcHmac,
+            )),
+            api_configurations: Arc::new(ApiConfigurations::from_api_client(
+                ApiClient::new_mocked(configure),
+            )),
         }
     }
 
@@ -306,7 +374,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(OrganizationUsersManagementError::InvalidOrganizationPublicKey)
+            Err(AccountRecoveryMemberError::InvalidOrganizationPublicKey)
         ));
     }
 
@@ -465,7 +533,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(OrganizationUsersManagementError::AccountRecoveryMake(
+            Err(AccountRecoveryMemberError::AccountRecoveryMake(
                 AccountRecoveryMakeError::UntrustedPublicKey
             ))
         ));
@@ -491,7 +559,122 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(OrganizationUsersManagementError::MissingMasterPasswordUnlockData)
+            Err(AccountRecoveryMemberError::MissingMasterPasswordUnlockData)
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_withdrawal_posts_neither_a_reset_password_key_nor_a_master_password_hash() {
+        let client = test_client(None, |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .once()
+                .withf(|_, _, body| {
+                    let body = body.as_ref().unwrap();
+                    // An absent key is what the server reads as a withdrawal. An empty string
+                    // would store an unusable key instead of removing it.
+                    assert_eq!(body.reset_password_key, None);
+                    // Removing the caller's own key needs no proof of identity.
+                    assert_eq!(body.master_password_hash, None);
+                    true
+                })
+                .returning(|_, _, _| Ok(()));
+        })
+        .await;
+
+        client
+            .withdraw_from_account_recovery(OrganizationId::new_v4())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_withdrawal_targets_the_signed_in_member_in_the_given_organization() {
+        let organization_id = OrganizationId::new_v4();
+
+        let client = test_client(None, move |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .once()
+                .withf(move |org_id, user_id, _| {
+                    assert_eq!(*org_id, uuid::Uuid::from(organization_id));
+                    // The member withdrawn must be the signed-in one, never a caller-supplied id.
+                    assert_eq!(*user_id, uuid::uuid!(TEST_USER_ID));
+                    true
+                })
+                .returning(|_, _, _| Ok(()));
+        })
+        .await;
+
+        client
+            .withdraw_from_account_recovery(organization_id)
+            .await
+            .unwrap();
+    }
+
+    /// Enrolling and then withdrawing must leave the organization holding no key: the second
+    /// request has to clear what the first stored, rather than merely posting alongside it.
+    #[tokio::test]
+    async fn test_enrolling_then_withdrawing_leaves_the_organization_without_a_key() {
+        let organization_id = OrganizationId::new_v4();
+        let (public_key_b64, _) = organization_key_pair();
+        // Both requests land here in order, so the pair can be asserted as a sequence.
+        let posted = Arc::new(Mutex::new(Vec::new()));
+
+        let recorded = posted.clone();
+        let client = test_client(Some(public_key_b64), move |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .times(2)
+                .returning(move |_, _, body| {
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(body.as_ref().unwrap().clone());
+                    Ok(())
+                });
+        })
+        .await;
+
+        client
+            .enroll_in_account_recovery(
+                organization_id,
+                AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
+                AccountRecoveryEnrollmentTrust::Untrusted,
+            )
+            .await
+            .unwrap();
+
+        client
+            .withdraw_from_account_recovery(organization_id)
+            .await
+            .unwrap();
+
+        let posted = posted.lock().unwrap();
+        // Enrollment stored a real encapsulation of the user key...
+        let enrolled = posted[0].reset_password_key.as_ref().unwrap();
+        assert!(UnsignedSharedKey::from_str(enrolled).is_ok());
+        // ...and withdrawal cleared it, rather than posting a second key alongside it.
+        assert_eq!(posted[1].reset_password_key, None);
+        assert_eq!(posted[1].master_password_hash, None);
+    }
+
+    #[tokio::test]
+    async fn test_withdrawal_without_a_signed_in_member_fails() {
+        let client = test_client_without_user(|mock| {
+            // There is no member to withdraw, so nothing may be posted.
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .never();
+        });
+
+        let result = client
+            .withdraw_from_account_recovery(OrganizationId::new_v4())
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(AccountRecoveryMemberError::NotAuthenticated(_))
         ));
     }
 }

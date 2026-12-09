@@ -189,6 +189,16 @@ impl PasswordManagerClient {
         self.0.organization_users_management()
     }
 
+    /// Account recovery operations of the signed-in organization member.
+    pub fn account_recovery_member(&self) -> AccountRecoveryMemberClient {
+        self.0.account_recovery_member()
+    }
+
+    /// Account recovery operations of an organization's administrator.
+    pub fn account_recovery_administrator(&self) -> AccountRecoveryAdministratorClient {
+        self.0.account_recovery_administrator()
+    }
+
     /// Crypto cipher suite operations.
     pub fn crypto_cipher_suite(&self) -> CryptoCipherSuiteClient {
         self.0.crypto_cipher_suite()
