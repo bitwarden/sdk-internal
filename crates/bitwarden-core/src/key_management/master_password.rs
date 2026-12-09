@@ -128,17 +128,18 @@ impl TryFrom<&MasterPasswordUnlockResponseModel> for MasterPasswordUnlockData {
     type Error = MasterPasswordError;
 
     fn try_from(response: &MasterPasswordUnlockResponseModel) -> Result<Self, Self::Error> {
-        let kdf = match response.kdf.kdf_type {
-            KdfType::PBKDF2_SHA256 => Kdf::PBKDF2 {
-                iterations: kdf_parse_nonzero_u32(response.kdf.iterations)?,
-            },
-            KdfType::Argon2id => Kdf::Argon2id {
-                iterations: kdf_parse_nonzero_u32(response.kdf.iterations)?,
-                memory: kdf_parse_nonzero_u32(require!(response.kdf.memory))?,
-                parallelism: kdf_parse_nonzero_u32(require!(response.kdf.parallelism))?,
-            },
-            KdfType::__Unknown(_) => return Err(MasterPasswordError::KdfMalformed),
-        };
+        let kdf = kdf_from_api_parts::<MasterPasswordError>(
+            response.kdf.kdf_type,
+            response.kdf.iterations,
+            response
+                .kdf
+                .memory
+                .ok_or(MissingFieldError("response.kdf.memory")),
+            response
+                .kdf
+                .parallelism
+                .ok_or(MissingFieldError("response.kdf.parallelism")),
+        )?;
 
         let master_key_wrapped_user_key =
             EncString::parse_strict(require!(&response.master_key_encrypted_user_key))
@@ -185,9 +186,37 @@ impl From<&MasterPasswordUnlockData>
     }
 }
 
-fn kdf_parse_nonzero_u32(value: impl TryInto<u32>) -> Result<NonZeroU32, MasterPasswordError> {
-    value
-        .try_into()
+/// Builds a [`Kdf`] from the flat KDF fields that server API responses carry.
+///
+/// `kdf_memory` and `kdf_parallelism` are only read for Argon2id. Callers pass them as
+/// `field.ok_or(MissingFieldError("response.field"))` so a missing Argon2id field keeps reporting
+/// the caller's own field name. A zero, negative or unknown value fails with
+/// [`MasterPasswordError::KdfMalformed`]. The error type is generic so callers keep their own
+/// top-level `MissingField` variant.
+pub fn kdf_from_api_parts<E>(
+    kdf_type: KdfType,
+    kdf_iterations: i32,
+    kdf_memory: Result<i32, MissingFieldError>,
+    kdf_parallelism: Result<i32, MissingFieldError>,
+) -> Result<Kdf, E>
+where
+    E: From<MasterPasswordError> + From<MissingFieldError>,
+{
+    Ok(match kdf_type {
+        KdfType::PBKDF2_SHA256 => Kdf::PBKDF2 {
+            iterations: kdf_parse_nonzero_u32(kdf_iterations)?,
+        },
+        KdfType::Argon2id => Kdf::Argon2id {
+            iterations: kdf_parse_nonzero_u32(kdf_iterations)?,
+            memory: kdf_parse_nonzero_u32(kdf_memory?)?,
+            parallelism: kdf_parse_nonzero_u32(kdf_parallelism?)?,
+        },
+        KdfType::__Unknown(_) => return Err(MasterPasswordError::KdfMalformed.into()),
+    })
+}
+
+fn kdf_parse_nonzero_u32(value: i32) -> Result<NonZeroU32, MasterPasswordError> {
+    u32::try_from(value)
         .ok()
         .and_then(NonZeroU32::new)
         .ok_or(MasterPasswordError::KdfMalformed)

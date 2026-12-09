@@ -19,17 +19,14 @@
 //! Resetting two-step login alone needs none of this. The server clears the member's two-step
 //! login providers on its own, so the request carries only the reset flags.
 
-use std::num::NonZeroU32;
-
 use bitwarden_api_api::models::{
-    KdfType, OrganizationUserResetPasswordDetailsResponseModel,
-    OrganizationUserResetPasswordRequestModel,
+    OrganizationUserResetPasswordDetailsResponseModel, OrganizationUserResetPasswordRequestModel,
 };
 use bitwarden_core::{
-    OrganizationId,
+    MissingFieldError, OrganizationId,
     key_management::{
-        MasterPasswordAuthenticationData, MasterPasswordError, MasterPasswordUnlockData,
-        SymmetricKeySlotId,
+        MasterPasswordAuthenticationData, MasterPasswordUnlockData, SymmetricKeySlotId,
+        kdf_from_api_parts,
     },
     require,
 };
@@ -115,18 +112,16 @@ impl TryFrom<OrganizationUserResetPasswordDetailsResponseModel> for AccountRecov
         let wrapped_organization_private_key =
             EncString::from(require!(response.encrypted_private_key));
 
-        let iterations = require!(response.kdf_iterations);
-        let kdf = match require!(response.kdf) {
-            KdfType::PBKDF2_SHA256 => Kdf::PBKDF2 {
-                iterations: kdf_parse_nonzero_u32(iterations)?,
-            },
-            KdfType::Argon2id => Kdf::Argon2id {
-                iterations: kdf_parse_nonzero_u32(iterations)?,
-                memory: kdf_parse_nonzero_u32(require!(response.kdf_memory))?,
-                parallelism: kdf_parse_nonzero_u32(require!(response.kdf_parallelism))?,
-            },
-            KdfType::__Unknown(_) => return Err(MasterPasswordError::KdfMalformed.into()),
-        };
+        let kdf = kdf_from_api_parts::<Self::Error>(
+            require!(response.kdf),
+            require!(response.kdf_iterations),
+            response
+                .kdf_memory
+                .ok_or(MissingFieldError("response.kdf_memory")),
+            response
+                .kdf_parallelism
+                .ok_or(MissingFieldError("response.kdf_parallelism")),
+        )?;
 
         Ok(Self {
             account_recovery,
@@ -238,26 +233,23 @@ impl OrganizationUsersManagementClient {
     }
 }
 
-fn kdf_parse_nonzero_u32(value: i32) -> Result<NonZeroU32, MasterPasswordError> {
-    u32::try_from(value)
-        .ok()
-        .and_then(NonZeroU32::new)
-        .ok_or(MasterPasswordError::KdfMalformed)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        num::NonZeroU32,
+        sync::{Arc, Mutex},
+    };
 
     use bitwarden_api_api::{
         apis::{ApiClient, ApiClientMock},
-        models::{KdfRequestModel, OrganizationPublicKeyResponseModel},
+        models::{KdfRequestModel, KdfType, OrganizationPublicKeyResponseModel},
     };
     use bitwarden_core::{
         Client, UserId,
         client::ApiConfigurations,
         key_management::{
-            KeySlotIds, create_test_crypto_with_user_and_org_key, create_test_crypto_with_user_key,
+            KeySlotIds, MasterPasswordError, create_test_crypto_with_user_and_org_key,
+            create_test_crypto_with_user_key,
         },
     };
     use bitwarden_crypto::{
