@@ -87,7 +87,7 @@ impl Driver for PostgresDriver {
         // govern the rest of it on every supported server version.
         bounded(TIMEOUTS.operation, async {
             client
-                .batch_execute(&statement_timeout_sql())
+                .batch_execute(&session_settings_sql())
                 .await
                 .map_err(|e| pg_failure(&e))
         })
@@ -127,11 +127,13 @@ impl Driver for PostgresDriver {
         identity: &str,
         new_password: &str,
     ) -> Result<(), IntegrationError> {
-        // Opening the connection is the proof: the server authenticated the new password.
-        Self::connect(target, identity, new_password)
-            .await
-            .map(drop)
-            .map_err(|f| f.into_error(Phase::AfterWrite, Role::Rotated))
+        // Opening the connection is the proof: the server authenticated the new password. The
+        // database privilege check comes after authentication, so a role that may not open the
+        // configured database has still proven the password.
+        match Self::connect(target, identity, new_password).await {
+            Ok(_) | Err(Failure::PermissionDenied) => Ok(()),
+            Err(f) => Err(f.into_error(Phase::AfterWrite, Role::Rotated)),
+        }
     }
 
     async fn terminate_sessions(
@@ -156,9 +158,14 @@ impl Driver for PostgresDriver {
     }
 }
 
-/// `usename` is bound as a parameter, so no role name is ever spliced into this statement.
-const TERMINATE_SQL: &str = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
-     WHERE usename = $1 AND pid <> pg_backend_pid()";
+/// `usename` is bound as a parameter, so no role name is ever spliced into this statement. Every
+/// function, view and operator is schema-qualified because the admin role's `search_path` is
+/// whatever its owner configured, and an unqualified name could resolve to an object that
+/// redirects the termination.
+const TERMINATE_SQL: &str = "SELECT pg_catalog.pg_terminate_backend(pid) \
+     FROM pg_catalog.pg_stat_activity \
+     WHERE usename OPERATOR(pg_catalog.=) $1 \
+     AND pid OPERATOR(pg_catalog.<>) pg_catalog.pg_backend_pid()";
 
 /// A role name the driver can aim a statement at. The connector's own admin login is refused:
 /// resetting it would cut off the connection that every later rotation depends on.
@@ -166,10 +173,20 @@ fn parse_role<'a>(identity: &'a str, target: &Target<'_>) -> Result<&'a str, Int
     if identity.is_empty() || identity.len() > MAX_ROLE_BYTES || identity.contains('\0') {
         return Err(account_error("InvalidAccountIdentity"));
     }
-    if identity == target.admin_user {
+    if truncate_identifier(identity) == truncate_identifier(target.admin_user) {
         return Err(account_error("AdminAccountNotRotatable"));
     }
     Ok(identity)
+}
+
+/// The name the server resolves a login to: it clips an identifier longer than 63 bytes at a
+/// character boundary, so a longer admin name logs in as its clipped form.
+fn truncate_identifier(name: &str) -> &str {
+    let mut end = name.len().min(MAX_ROLE_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.get(..end).unwrap_or(name)
 }
 
 /// The server's `scram_iterations`, which exists from PostgreSQL 16 on and is NULL before that.
@@ -208,10 +225,12 @@ fn quote_literal(value: &str) -> Option<String> {
 }
 
 /// Makes the server cancel the password statement, lock waits included, before the client gives
-/// up on it, so it can't stay queued and land later.
-fn statement_timeout_sql() -> String {
+/// up on it, so it can't stay queued and land later. It also forces a synchronous commit: a role
+/// or database default of `off` would acknowledge a password change that a crash can still lose,
+/// leaving the server on the old password while the vault holds the new one.
+fn session_settings_sql() -> String {
     format!(
-        "SET statement_timeout = {}",
+        "SET statement_timeout = {}; SET synchronous_commit = on",
         TIMEOUTS.server_statement.as_millis()
     )
 }
@@ -336,13 +355,36 @@ mod tests {
 
     #[test]
     fn the_server_side_limit_is_in_milliseconds() {
-        assert_eq!(statement_timeout_sql(), "SET statement_timeout = 20000");
+        assert!(session_settings_sql().starts_with("SET statement_timeout = 20000;"));
+    }
+
+    #[test]
+    fn the_admin_session_commits_synchronously() {
+        assert!(session_settings_sql().contains("SET synchronous_commit = on"));
+    }
+
+    #[test]
+    fn the_termination_statement_qualifies_every_catalog_object() {
+        assert!(TERMINATE_SQL.contains("pg_catalog.pg_terminate_backend("));
+        assert!(TERMINATE_SQL.contains("pg_catalog.pg_stat_activity"));
+        assert!(TERMINATE_SQL.contains("pg_catalog.pg_backend_pid()"));
+        assert!(TERMINATE_SQL.contains("OPERATOR(pg_catalog.=)"));
+        assert!(TERMINATE_SQL.contains("OPERATOR(pg_catalog.<>)"));
+    }
+
+    #[test]
+    fn an_admin_name_over_63_bytes_is_refused_as_its_clipped_form() {
+        let clipped = "a".repeat(63);
+        let long = format!("{clipped}yyy");
+        assert_eq!(truncate_identifier(&long), clipped);
+        let wide = format!("{}é", "a".repeat(62));
+        assert_eq!(truncate_identifier(&wide).len(), 62);
     }
 
     #[test]
     fn the_termination_statement_binds_the_role_and_spares_the_admin_session() {
-        assert!(TERMINATE_SQL.contains("usename = $1"));
-        assert!(TERMINATE_SQL.contains("pid <> pg_backend_pid()"));
+        assert!(TERMINATE_SQL.contains("usename OPERATOR(pg_catalog.=) $1"));
+        assert!(TERMINATE_SQL.contains("pid OPERATOR(pg_catalog.<>) pg_catalog.pg_backend_pid()"));
     }
 
     #[test]

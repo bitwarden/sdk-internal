@@ -121,10 +121,13 @@ impl Driver for MySqlDriver {
         // Authenticate by user name alone; the server picks the account matching this client's
         // host, which is the one that must hold the new password.
         let account = Account::parse(identity, target)?;
-        let conn = Self::connect(target, account.user, new_password, false)
-            .await
-            .map_err(|f| f.into_error(Phase::AfterWrite, Role::Rotated))?;
-        close(conn).await;
+        // The database privilege check comes after authentication, so an account that may not open
+        // the configured database has still proven the password.
+        match Self::connect(target, account.user, new_password, false).await {
+            Ok(conn) => close(conn).await,
+            Err(Failure::PermissionDenied) => {}
+            Err(f) => return Err(f.into_error(Phase::AfterWrite, Role::Rotated)),
+        }
         Ok(())
     }
 

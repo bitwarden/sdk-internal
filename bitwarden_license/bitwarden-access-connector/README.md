@@ -502,6 +502,12 @@ BWAC_ABC_1234_…_BASE_DN=OU=Managed Accounts,DC=corp,DC=example
 BWAC_ABC_1234_…_BIND_PASSWORD=<secret>
 ```
 
+The admin session sets `synchronous_commit = on` on PostgreSQL, whatever the role or database
+default, so a reset the connector reports as done has been flushed to the server's WAL. The session
+termination statement qualifies every catalog object with `pg_catalog`, so the admin role's
+`search_path` can't redirect it. A `DB_ADMIN_USER` over 63 bytes logs in as its clipped name, and the
+connector refuses to rotate that clipped name as it would the admin login itself.
+
 ### Error classification
 
 **Retry** applies within a single attempt: `Transient` is retried in place with exponential backoff
@@ -578,8 +584,10 @@ BWAC_ABC_1234_…_DB_ADMIN_PASSWORD=<secret>
 `DB_HOST` is a bare host name or IP address. A value with a path (which a client would take for a
 Unix socket and so connect without TLS), a comma-separated list, a scheme, userinfo or whitespace
 fails the rotation with `credentials_unresolved`. `DB_NAME` is used for the admin connection and for
-the verification login, so the rotated account must be allowed to connect to it. On PostgreSQL the
-default database is `postgres`, which every role may connect to unless an operator has revoked that.
+the verification login. On PostgreSQL the default database is `postgres`. The server checks the
+role's right to open the database only after it has accepted the password, so an account that may
+not open that database still passes verification: the check proves the password, not database
+access.
 
 ### TLS
 
@@ -598,6 +606,11 @@ certificate. A missing, unreadable or malformed file fails the rotation with
 The host name is checked against the certificate's subject alternative names, so a certificate
 without any fails even when its chain is trusted. MySQL 8 generates such a certificate on first
 start, and a connection to it fails with `TlsHandshakeFailed` whatever `CA_CERTIFICATE` holds.
+
+On macOS the PostgreSQL certificate check goes through Security.framework, which refuses a server
+certificate with an Ed25519 key (`TlsHandshakeFailed`, with the target unchanged). Use an RSA or
+ECDSA certificate for a PostgreSQL server that the macOS connector reaches. This limit does not apply
+to MySQL and MariaDB, which use the bundled roots.
 Install a certificate whose subject alternative names include the `DB_HOST` value, issued by a CA
 the connector trusts, and set `CA_CERTIFICATE` to that CA if it is private.
 
@@ -697,6 +710,7 @@ need it.
 | Password policy or complexity check refused the password  | Permanent | unchanged                                           | `target_rejected`        |
 | Read-only server (a replica)                              | Permanent | unchanged                                           | `target_rejected`        |
 | Timeout or dropped connection after the reset is sent     | Transient | **indeterminate**                                   | `target_unreachable`     |
+| Any other error code from the server (`SQLSTATE` shown)   | Permanent | unchanged                                           | `target_rejected`        |
 | Login with the new password refused                       | Permanent | updated                                             | `verification_failed`    |
 
 MySQL and MariaDB answer error 1396 both for a missing account and, on MariaDB, for a password a

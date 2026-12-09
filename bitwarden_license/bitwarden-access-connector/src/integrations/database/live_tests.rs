@@ -816,3 +816,96 @@ async fn postgres_never_sees_the_new_password() {
     assert!(logs.contains("SCRAM-SHA-256$"), "the log holds no reset");
     live.drop_account(ACCOUNT).await;
 }
+
+/// A hostile `search_path` on the admin role can't redirect the session termination: a schema
+/// holding a lookalike `pg_stat_activity` view that points at a bystander is never consulted.
+#[tokio::test]
+#[ignore = "needs a live PostgreSQL superuser admin"]
+async fn postgres_termination_ignores_the_admin_search_path() {
+    const BYSTANDER: &str = "bwac_live_bystander";
+    let live = Live::from_env();
+    assert_eq!(live.engine, Engine::Postgres);
+    let admin_user = live
+        .vars
+        .iter()
+        .find(|(k, _)| *k == DB_ADMIN_USER_SUFFIX)
+        .map(|(_, v)| v.clone())
+        .unwrap();
+    live.create_account(ACCOUNT).await;
+    live.create_account(BYSTANDER).await;
+    live.admin_sql(
+        "DROP SCHEMA IF EXISTS bwac_live_evil CASCADE; CREATE SCHEMA bwac_live_evil; \
+         GRANT USAGE ON SCHEMA bwac_live_evil TO PUBLIC; \
+         CREATE VIEW bwac_live_evil.pg_stat_activity AS SELECT 'bwac_live_bystander'::name AS \
+         usename, pid FROM pg_catalog.pg_stat_activity WHERE usename = 'bwac_live_app'",
+    )
+    .await;
+    live.admin_sql(&format!(
+        "ALTER ROLE \"{admin_user}\" SET search_path = bwac_live_evil, pg_catalog"
+    ))
+    .await;
+
+    let integration = DatabaseIntegration::new();
+    let ctx = live.ctx(&live.vars, ACCOUNT, "Initial-pw-1!");
+    let mut target_session = Session::open(&live, "Initial-pw-1!").await;
+    let creds = Live::creds(&live.vars);
+    let target = Target::resolve(&creds).unwrap();
+    let bystander = PostgresDriver::connect(&target, BYSTANDER, "Initial-pw-1!")
+        .await
+        .expect("bystander connects");
+    let terminated = integration.terminate_sessions(&ctx).await;
+
+    live.admin_sql(&format!("ALTER ROLE \"{admin_user}\" RESET search_path"))
+        .await;
+    live.admin_sql("DROP SCHEMA bwac_live_evil CASCADE").await;
+    terminated.expect("terminate");
+    assert!(!target_session.is_alive().await, "the target was not ended");
+    assert!(
+        bystander.simple_query("SELECT 1").await.is_ok(),
+        "the bystander was ended"
+    );
+    live.drop_account(ACCOUNT).await;
+    live.drop_account(BYSTANDER).await;
+}
+
+/// A rotated account that may not open the configured database has still proven its password.
+#[tokio::test]
+#[ignore = "needs a live database whose admin may create databases and grant on them"]
+async fn an_account_that_cannot_open_the_database_still_verifies() {
+    let live = Live::from_env();
+    live.create_account(ACCOUNT).await;
+    let vars = match live.engine {
+        Engine::Postgres => {
+            live.admin_sql("DROP DATABASE IF EXISTS bwac_live_closed")
+                .await;
+            live.admin_sql("CREATE DATABASE bwac_live_closed").await;
+            live.admin_sql("REVOKE CONNECT ON DATABASE bwac_live_closed FROM PUBLIC")
+                .await;
+            live.with(DB_NAME_SUFFIX, "bwac_live_closed")
+        }
+        Engine::MySql => {
+            live.admin_sql("CREATE DATABASE IF NOT EXISTS bwac_live_closed")
+                .await;
+            live.with(DB_NAME_SUFFIX, "bwac_live_closed")
+        }
+    };
+    let integration = DatabaseIntegration::new();
+    // The admin owns the database on PostgreSQL and holds every privilege on MySQL, so only the
+    // account is shut out.
+    let ctx = live.ctx(&vars, ACCOUNT, "Plain-second-1!");
+    let rotated = integration.rotate(&ctx).await;
+    let verified = integration.verify(&ctx).await;
+    live.drop_account(ACCOUNT).await;
+    match live.engine {
+        Engine::Postgres => {
+            live.admin_sql("DROP DATABASE IF EXISTS bwac_live_closed")
+                .await;
+        }
+        Engine::MySql => {
+            live.admin_sql("DROP DATABASE IF EXISTS bwac_live_closed")
+                .await
+        }
+    }
+    rotated.expect("rotate");
+    verified.expect("verify");
+}
