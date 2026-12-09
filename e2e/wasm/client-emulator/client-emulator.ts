@@ -305,7 +305,7 @@ export class ClientEmulator {
     }
 
     const { authenticationData, unlockData } = this.getPasswordManagerClient()
-      .organization_users_management()
+      .account_recovery_administrator()
       .make_account_recovery_master_password(organizationId, {
         wrappedOrganizationPrivateKey: asEncString(details.encryptedPrivateKey),
         accountRecoveryKey: details.resetPasswordKey,
