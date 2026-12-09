@@ -11,5 +11,6 @@ describe("commercial client", () => {
     // 2. Verify it is the commercial build and exposes the commercial clients.
     expect(client.version()).toMatch(/^COMMERCIAL-/);
     expect(client.commercial().vault()).toBeDefined();
+    expect(client.commercial().device_approvals()).toBeDefined();
   });
 });

@@ -36,6 +36,7 @@ crates/bitwarden-api-key-connector/src/** @bitwarden/team-key-management-dev
 
 # Team-owned crates
 bitwarden_license/bitwarden-access-connector/** @bitwarden/team-pam-dev
+bitwarden_license/bitwarden-organization-device-approvals/** @bitwarden/team-admin-console-dev
 bitwarden_license/bitwarden-pam/** @bitwarden/team-pam-dev
 bitwarden_license/bitwarden-pam-sealed/** @bitwarden/team-pam-dev
 bitwarden_license/bitwarden-sm/** @bitwarden/team-secrets-manager-dev @bitwarden/team-platform-dev
