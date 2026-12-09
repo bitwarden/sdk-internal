@@ -22,6 +22,15 @@ pub struct OrganizationUserAcceptRequestModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub reset_password_key: Option<String>,
+    /// The key id of the user key that
+    /// Bit.Api.AdminConsole.Models.Request.Organizations.OrganizationUserAcceptRequestModel.
+    /// ResetPasswordKey wraps.
+    #[serde(
+        rename = "resetPasswordKeyContainedKeyId",
+        alias = "ResetPasswordKeyContainedKeyId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reset_password_key_contained_key_id: Option<String>,
 }
 
 impl OrganizationUserAcceptRequestModel {
@@ -29,6 +38,7 @@ impl OrganizationUserAcceptRequestModel {
         OrganizationUserAcceptRequestModel {
             token,
             reset_password_key: None,
+            reset_password_key_contained_key_id: None,
         }
     }
 }
