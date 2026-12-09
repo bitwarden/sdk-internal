@@ -97,18 +97,27 @@ impl Live {
         )
     }
 
-    /// Runs `sql` as the admin over plaintext, so test setup works on a server without TLS and
-    /// stays out of the code under test.
+    /// An admin session over plaintext, so test setup works on a server without TLS and stays
+    /// out of the code under test.
+    async fn postgres_admin(&self) -> tokio_postgres::Client {
+        let creds = Self::creds(&self.with(DB_TLS_SUFFIX, "disabled"));
+        let target = Target::resolve(&creds).unwrap();
+        PostgresDriver::connect(&target, target.admin_user, target.admin_password)
+            .await
+            .expect("admin connects")
+    }
+
+    /// Runs `sql` as the admin over plaintext, like [`Self::postgres_admin`].
     async fn admin_sql(&self, sql: &str) {
         let creds = Self::creds(&self.with(DB_TLS_SUFFIX, "disabled"));
         let target = Target::resolve(&creds).unwrap();
         match self.engine {
             Engine::Postgres => {
-                let client =
-                    PostgresDriver::connect(&target, target.admin_user, target.admin_password)
-                        .await
-                        .expect("admin connects");
-                client.batch_execute(sql).await.expect(sql);
+                self.postgres_admin()
+                    .await
+                    .batch_execute(sql)
+                    .await
+                    .expect(sql);
             }
             Engine::MySql => {
                 use mysql_async::prelude::Queryable as _;
@@ -382,8 +391,14 @@ async fn an_untrusted_certificate_is_refused_and_plaintext_needs_the_opt_out() {
 async fn a_weak_password_is_a_policy_rejection() {
     let live = Live::from_env();
     live.create_account(ACCOUNT).await;
+    // `passwordcheck` sees only the verifier, from which it can tell just whether the password is
+    // the role name.
+    let weak = match live.engine {
+        Engine::Postgres => ACCOUNT,
+        Engine::MySql => "abc",
+    };
     let err = DatabaseIntegration::new()
-        .rotate(&live.ctx(&live.vars, ACCOUNT, "abc"))
+        .rotate(&live.ctx(&live.vars, ACCOUNT, weak))
         .await
         .expect_err("policy rejects it");
     match live.engine {
@@ -642,4 +657,162 @@ async fn trace_logs_hold_no_secrets() {
     ] {
         assert!(!logs.contains(secret), "{secret} leaked into the logs");
     }
+}
+
+/// The first column of every row `sql` returns, with NULL as an empty string.
+async fn postgres_column(client: &tokio_postgres::Client, sql: &str) -> Vec<String> {
+    client
+        .simple_query(sql)
+        .await
+        .expect(sql)
+        .into_iter()
+        .filter_map(|message| match message {
+            tokio_postgres::SimpleQueryMessage::Row(row) => {
+                Some(row.get(0).unwrap_or_default().to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+async fn stored_secret(live: &Live, role: &str) -> String {
+    let admin = live.postgres_admin().await;
+    postgres_column(
+        &admin,
+        &format!("SELECT rolpassword FROM pg_authid WHERE rolname = '{role}'"),
+    )
+    .await
+    .pop()
+    .expect("the role exists")
+}
+
+/// The role ends up with a SCRAM-SHA-256 verifier that logs in with the new password, whatever
+/// `password_encryption` and `pg_hba.conf` say, and passwords shaped like a stored hash are
+/// hashed like any other instead of being stored as one.
+#[tokio::test]
+#[ignore = "needs a live PostgreSQL server whose admin may read pg_authid"]
+async fn postgres_stores_a_scram_verifier_of_the_new_password() {
+    let live = Live::from_env();
+    assert_eq!(live.engine, Engine::Postgres);
+    live.create_account(ACCOUNT).await;
+    let integration = DatabaseIntegration::new();
+    let admin = live.postgres_admin().await;
+    let iterations = postgres_column(
+        &admin,
+        "SELECT coalesce(current_setting('scram_iterations', true), '4096')",
+    )
+    .await
+    .pop()
+    .unwrap();
+
+    let mut previous = "Initial-pw-1!".to_string();
+    for password in [
+        AWKWARD_PASSWORD.to_string(),
+        format!("md5{}", "0123456789abcdef".repeat(2)),
+        "SCRAM-SHA-256$4096:c2FsdHNhbHRzYWx0c2FsdA==$MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=:\
+         MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+            .to_string(),
+        // SASLprep maps the soft hyphen to nothing and the no-break space to a space, as the
+        // client does when it logs in.
+        "Soft\u{AD}hyphen\u{A0}pw-1!".to_string(),
+    ] {
+        let ctx = live.ctx(&live.vars, ACCOUNT, &password);
+        integration.rotate(&ctx).await.expect("rotate");
+        let stored = stored_secret(&live, ACCOUNT).await;
+        assert_ne!(stored, password);
+        assert!(
+            stored.starts_with(&format!("SCRAM-SHA-256${iterations}:")),
+            "not a verifier"
+        );
+        integration
+            .verify(&ctx)
+            .await
+            .expect("the new password logs in");
+        let err = integration
+            .verify(&live.ctx(&live.vars, ACCOUNT, &previous))
+            .await
+            .expect_err("the previous password is dead");
+        assert_eq!(err.detail.as_str(), "error kind: LoginRejected");
+        previous = password;
+    }
+
+    let before = stored_secret(&live, ACCOUNT).await;
+    let err = integration
+        .rotate(&live.ctx(&live.vars, ACCOUNT, ""))
+        .await
+        .expect_err("an empty password is refused");
+    assert_eq!(err.detail.as_str(), "error kind: EmptyPassword");
+    assert_eq!(err.effect, TargetEffect::NotApplied);
+    assert_eq!(stored_secret(&live, ACCOUNT).await, before);
+    live.drop_account(ACCOUNT).await;
+}
+
+/// Neither a reset, a rejected reset nor one blocked in flight shows the new password in the
+/// server log, `pg_stat_activity` or `pg_stat_statements`.
+#[tokio::test]
+#[ignore = "needs a live PostgreSQL superuser admin, with logging_collector=on, log_statement=all \
+            and pg_stat_statements preloaded; takes as long as the server-side statement limit"]
+async fn postgres_never_sees_the_new_password() {
+    let live = Live::from_env();
+    assert_eq!(live.engine, Engine::Postgres);
+    live.create_account(ACCOUNT).await;
+    let admin = live.postgres_admin().await;
+    admin
+        .batch_execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+        .await
+        .unwrap();
+    let integration = DatabaseIntegration::new();
+    let (applied, rejected, in_flight) = ("Applied-pw-1!", "Rejected-pw-1!", "In-flight-pw-1!");
+
+    let ctx = live.ctx(&live.vars, ACCOUNT, applied);
+    integration.rotate(&ctx).await.expect("rotate");
+    integration.verify(&ctx).await.expect("verify");
+    let err = integration
+        .rotate(&live.ctx(&live.vars, "bwac_live_nobody", rejected))
+        .await
+        .expect_err("no such role");
+    assert_eq!(err.detail.as_str(), "error kind: AccountNotFound");
+
+    let blocker = live.postgres_admin().await;
+    blocker
+        .batch_execute(&format!(
+            "BEGIN; ALTER ROLE \"{ACCOUNT}\" WITH PASSWORD 'held-by-blocker'"
+        ))
+        .await
+        .unwrap();
+    let watch = async {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        postgres_column(
+            &admin,
+            "SELECT query FROM pg_stat_activity WHERE query LIKE 'ALTER ROLE%' \
+             AND query NOT LIKE '%held-by-blocker%'",
+        )
+        .await
+    };
+    let blocked_ctx = live.ctx(&live.vars, ACCOUNT, in_flight);
+    let (blocked, seen) = tokio::join!(integration.rotate(&blocked_ctx), watch);
+    blocked.expect_err("blocked behind the lock");
+    blocker.batch_execute("ROLLBACK").await.unwrap();
+    assert!(!seen.is_empty(), "the blocked reset wasn't seen in flight");
+
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let statements = postgres_column(
+        &admin,
+        "SELECT query FROM pg_stat_statements WHERE query LIKE '%ALTER ROLE%'",
+    )
+    .await;
+    assert!(!statements.is_empty(), "pg_stat_statements saw no reset");
+    let logs = postgres_column(
+        &admin,
+        "SELECT pg_read_file(current_setting('log_directory') || '/' || name) FROM pg_ls_logdir()",
+    )
+    .await
+    .concat();
+    for text in seen.iter().chain(&statements).chain([&logs]) {
+        for password in [applied, rejected, in_flight] {
+            assert!(!text.contains(password), "the server saw a new password");
+        }
+    }
+    assert!(logs.contains("SCRAM-SHA-256$"), "the log holds no reset");
+    live.drop_account(ACCOUNT).await;
 }

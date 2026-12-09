@@ -540,11 +540,11 @@ and matched DN are never read: both can echo account names and password-policy t
 The `Database` target kind rotates the password of a PostgreSQL role or a MySQL or MariaDB account
 with the engine's own administrative reset, over a privileged connection:
 
-| Engine     | Reset                                        | Session termination                |
-| ---------- | -------------------------------------------- | ---------------------------------- |
-| PostgreSQL | `ALTER ROLE "role" WITH PASSWORD '…'`        | `pg_terminate_backend` per session |
-| MySQL      | `ALTER USER 'user'@'host' IDENTIFIED BY '…'` | `KILL CONNECTION` per session      |
-| MariaDB    | `ALTER USER 'user'@'host' IDENTIFIED BY '…'` | `KILL CONNECTION` per session      |
+| Engine     | Reset                                               | Session termination                |
+| ---------- | --------------------------------------------------- | ---------------------------------- |
+| PostgreSQL | `ALTER ROLE "role" WITH PASSWORD 'SCRAM-SHA-256$…'` | `pg_terminate_backend` per session |
+| MySQL      | `ALTER USER 'user'@'host' IDENTIFIED BY '…'`        | `KILL CONNECTION` per session      |
+| MariaDB    | `ALTER USER 'user'@'host' IDENTIFIED BY '…'`        | `KILL CONNECTION` per session      |
 
 The driver is tested against PostgreSQL 16, MySQL 8.0 and MariaDB 11, with SQL authentication (a
 password the database itself checks). Accounts that authenticate through LDAP, Kerberos, IAM or
@@ -640,18 +640,46 @@ it.
    failure here never fails the rotation.
 
 `ALTER ROLE` and `ALTER USER` accept no bind parameters, so the account name and the new password
-are quoted into the statement: PostgreSQL identifiers in double quotes with embedded quotes doubled,
-and values as `E'…'` strings on PostgreSQL and `'…'` strings on MySQL, with backslashes and quotes
-escaped. The MySQL admin session first clears `NO_BACKSLASH_ESCAPES`, which would otherwise read the
-escaping literally. A name or password containing a NUL byte can't be quoted and is refused. The
-session lookups use bind parameters.
+(on PostgreSQL, its verifier) are quoted into the statement: PostgreSQL identifiers in double quotes
+with embedded quotes doubled, and values as `E'…'` strings on PostgreSQL and `'…'` strings on MySQL,
+with backslashes and quotes escaped. The MySQL admin session first clears `NO_BACKSLASH_ESCAPES`,
+which would otherwise read the escaping literally. A name or password containing a NUL byte can't be
+quoted and is refused. The session lookups use bind parameters.
 
-The new password travels inside the statement, so a server that logs statements (`log_statement` set
-to `ddl` or `all` on PostgreSQL, or the MySQL and MariaDB general log) records it. Keep those logs
-off for the admin login, or protect them like the password itself.
+An empty new password is refused with `target_rejected` (`EmptyPassword`) before anything is sent,
+since every engine would take it as removing the password.
 
-On PostgreSQL the server checks the password only through an extension such as `passwordcheck`, and
-the password is hashed with the server's `password_encryption` setting.
+#### PostgreSQL: the server never sees the password
+
+On PostgreSQL the connector computes the SCRAM-SHA-256 verifier itself and sends only that:
+`SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>`, with a random 16-byte salt, the
+password prepared with SASLprep as PostgreSQL does, and the server's `scram_iterations` (4096 by
+default, and always 4096 before PostgreSQL 16). The server stores the verifier as it is, so the
+plaintext reaches neither the server log (with any `log_statement`, and in the `STATEMENT` line of a
+rejected reset), nor `pg_stat_activity` while the reset runs, nor `pg_stat_statements`. A verifier
+in those places is as sensitive as a password hash: it can be attacked offline, so keep the logs
+protected anyway.
+
+This has consequences for the target:
+
+- The role always gets a SCRAM-SHA-256 password, whatever `password_encryption` says. `pg_hba.conf`
+  lines with `md5` keep working, because the server then authenticates the role with SCRAM, but
+  every client of the account must support SCRAM (libpq from PostgreSQL 10, and current drivers).
+- An extension such as `passwordcheck` sees only the verifier, so it can refuse a password equal to
+  the role name but can't judge its length or strength. Password strength comes from the vault
+  item's generator settings.
+- A new password that looks like a stored hash, such as `md5` followed by 32 hex digits or a
+  `SCRAM-SHA-256$…` string, is hashed like any other password instead of being taken as a hash.
+
+#### MySQL and MariaDB: keep statement logs protected
+
+On MySQL and MariaDB the new password travels inside `ALTER USER ... IDENTIFIED BY`. MySQL 8
+rewrites the statement in its general, slow and binary logs so that they hold no password, unless
+the server runs with `--log-raw`, which keeps it in the general log. MariaDB doesn't: the password
+is visible in its general log, slow log, binary log in `STATEMENT` or `MIXED` format, and the
+process list while the reset runs, including for a rejected reset. On MariaDB, keep those logs off
+for the admin login, or protect them like the password itself, and limit `PROCESS` to logins that
+need it.
 
 ### Error classification
 
@@ -1210,7 +1238,10 @@ BWAC_DB_LIVE_CA=/path/to/ca.pem \
 `BWAC_DB_LIVE_ENGINE` is `postgres`, `mysql` or `mariadb`. `BWAC_DB_LIVE_TLS=disabled` and
 `BWAC_DB_LIVE_DATABASE` are optional. Some tests need a server with TLS, a server without it, a
 certificate without subject alternative names, or a password policy (PostgreSQL's `passwordcheck`
-module or a MySQL or MariaDB plugin), and say so in their `#[ignore]` reason.
+module or a MySQL or MariaDB plugin), and say so in their `#[ignore]` reason. The PostgreSQL tests
+that look for the password on the server need a superuser admin, `logging_collector=on`,
+`log_statement=all` and `pg_stat_statements` in `shared_preload_libraries`. Run them against a
+server with `scram-sha-256` and against one with `md5` in `pg_hba.conf`.
 
 ### End-to-end tests
 

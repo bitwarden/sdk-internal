@@ -1,4 +1,4 @@
-use std::error::Error as _;
+use std::{error::Error as _, num::NonZeroU32};
 
 use async_trait::async_trait;
 use tokio_postgres::{Client, Config, NoTls, config::SslMode};
@@ -7,6 +7,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 use super::{
     Driver, TIMEOUTS, account_error,
     failure::{Failure, Phase, Role, bounded, io_kind_name},
+    scram::{self, ScramVerifier},
     settings::{Target, Tls},
     tls,
 };
@@ -19,7 +20,8 @@ const DEFAULT_DATABASE: &str = "postgres";
 /// would aim the reset at a different role.
 const MAX_ROLE_BYTES: usize = 63;
 
-/// Rotates PostgreSQL roles with `ALTER ROLE ... PASSWORD`.
+/// Rotates PostgreSQL roles with `ALTER ROLE ... PASSWORD`, sending a SCRAM-SHA-256 verifier so the
+/// plaintext never reaches the server, its logs or its statistics views.
 #[derive(Debug, Default)]
 pub(super) struct PostgresDriver;
 
@@ -73,8 +75,10 @@ impl Driver for PostgresDriver {
         new_password: &str,
     ) -> Result<(), IntegrationError> {
         let role = parse_role(identity, target)?;
-        let statement = alter_role_sql(role, new_password)
-            .ok_or_else(|| account_error("PasswordNotEncodable"))?;
+        // No PostgreSQL client can send a NUL in a login, so such a password could never be used.
+        if new_password.contains('\0') {
+            return Err(account_error("PasswordNotEncodable"));
+        }
         let before_write = |f: Failure| f.into_error(Phase::BeforeWrite, Role::Admin);
         let client = Self::connect(target, target.admin_user, target.admin_password)
             .await
@@ -89,6 +93,24 @@ impl Driver for PostgresDriver {
         })
         .await
         .map_err(before_write)?;
+        let setting = bounded(TIMEOUTS.operation, async {
+            client
+                .simple_query(SCRAM_ITERATIONS_SQL)
+                .await
+                .map_err(|e| pg_failure(&e))
+        })
+        .await
+        .map_err(before_write)?;
+        let iterations = scram_iterations(first_value(&setting));
+        let password = new_password.to_owned();
+        // A server may raise `scram_iterations` far above the default, so the key derivation
+        // stays off the runtime's worker threads.
+        let verifier =
+            tokio::task::spawn_blocking(move || ScramVerifier::make(&password, iterations))
+                .await
+                .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
+        let statement = alter_role_sql(role, &verifier)
+            .ok_or_else(|| account_error("InvalidAccountIdentity"))?;
         bounded(TIMEOUTS.operation, async {
             client
                 .batch_execute(&statement)
@@ -150,6 +172,25 @@ fn parse_role<'a>(identity: &'a str, target: &Target<'_>) -> Result<&'a str, Int
     Ok(identity)
 }
 
+/// The server's `scram_iterations`, which exists from PostgreSQL 16 on and is NULL before that.
+const SCRAM_ITERATIONS_SQL: &str = "SELECT current_setting('scram_iterations', true)";
+
+fn first_value(messages: &[tokio_postgres::SimpleQueryMessage]) -> Option<&str> {
+    messages.iter().find_map(|message| match message {
+        tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
+        _ => None,
+    })
+}
+
+/// The iteration count the server would use itself, so the connector's verifier is never weaker
+/// than one the server makes.
+fn scram_iterations(setting: Option<&str>) -> NonZeroU32 {
+    setting
+        .and_then(|value| value.parse().ok())
+        .and_then(NonZeroU32::new)
+        .unwrap_or(scram::DEFAULT_ITERATIONS)
+}
+
 /// A double-quoted identifier, with embedded quotes doubled. `None` if it holds a NUL, which no
 /// quoting can carry.
 fn quote_ident(name: &str) -> Option<String> {
@@ -159,9 +200,9 @@ fn quote_ident(name: &str) -> Option<String> {
 /// An `E'...'` string literal. The escape-string form reads backslashes the same whatever
 /// `standard_conforming_strings` says, so the value can't be reinterpreted by a server setting.
 /// `None` if it holds a NUL.
-fn quote_password(password: &str) -> Option<String> {
-    (!password.contains('\0')).then(|| {
-        let escaped = password.replace('\\', "\\\\").replace('\'', "''");
+fn quote_literal(value: &str) -> Option<String> {
+    (!value.contains('\0')).then(|| {
+        let escaped = value.replace('\\', "\\\\").replace('\'', "''");
         format!("E'{escaped}'")
     })
 }
@@ -176,12 +217,13 @@ fn statement_timeout_sql() -> String {
 }
 
 /// `ALTER ROLE` is a utility statement, which takes no bind parameters, so both operands are
-/// quoted.
-fn alter_role_sql(role: &str, password: &str) -> Option<String> {
+/// quoted. The server stores a value in verifier form as is, so the statement, and every log line
+/// or statistics row that repeats it, holds no password.
+fn alter_role_sql(role: &str, verifier: &ScramVerifier) -> Option<String> {
     Some(format!(
         "ALTER ROLE {} WITH PASSWORD {}",
         quote_ident(role)?,
-        quote_password(password)?
+        quote_literal(verifier.as_str())?
     ))
 }
 
@@ -260,22 +302,36 @@ mod tests {
     }
 
     #[test]
-    fn passwords_are_quoted_as_escape_strings() {
-        assert_eq!(quote_password("plain").as_deref(), Some("E'plain'"));
-        assert_eq!(quote_password("it's").as_deref(), Some("E'it''s'"));
-        assert_eq!(quote_password("a\\b").as_deref(), Some("E'a\\\\b'"));
-        assert_eq!(quote_password("\\'").as_deref(), Some("E'\\\\'''"));
-        assert_eq!(quote_password("a\0b"), None);
+    fn literals_are_quoted_as_escape_strings() {
+        assert_eq!(quote_literal("plain").as_deref(), Some("E'plain'"));
+        assert_eq!(quote_literal("it's").as_deref(), Some("E'it''s'"));
+        assert_eq!(quote_literal("a\\b").as_deref(), Some("E'a\\\\b'"));
+        assert_eq!(quote_literal("\\'").as_deref(), Some("E'\\\\'''"));
+        assert_eq!(quote_literal("a\0b"), None);
     }
 
     #[test]
-    fn alter_role_quotes_both_operands() {
+    fn alter_role_sends_a_verifier_and_never_the_password() {
+        let password = "p'w-sentinel";
+        let verifier = ScramVerifier::make(password, scram::DEFAULT_ITERATIONS);
+        let sql = alter_role_sql("svc app", &verifier).unwrap();
         assert_eq!(
-            alter_role_sql("svc app", "p'w").as_deref(),
-            Some("ALTER ROLE \"svc app\" WITH PASSWORD E'p''w'")
+            sql,
+            format!(
+                "ALTER ROLE \"svc app\" WITH PASSWORD E'{}'",
+                verifier.as_str()
+            )
         );
-        assert_eq!(alter_role_sql("a\0", "x"), None);
-        assert_eq!(alter_role_sql("a", "x\0"), None);
+        assert!(!sql.contains(password));
+        assert_eq!(alter_role_sql("a\0", &verifier), None);
+    }
+
+    #[test]
+    fn the_server_iteration_count_is_used_when_it_has_one() {
+        assert_eq!(scram_iterations(Some("10000")).get(), 10000);
+        for unusable in [None, Some(""), Some("0"), Some("-1"), Some("many")] {
+            assert_eq!(scram_iterations(unusable), scram::DEFAULT_ITERATIONS);
+        }
     }
 
     #[test]

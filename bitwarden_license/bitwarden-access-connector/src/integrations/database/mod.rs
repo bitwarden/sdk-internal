@@ -2,10 +2,12 @@
 //! privileged connection.
 //!
 //! `rotate` connects as `DB_ADMIN_USER` and resets the password of the account named by the
-//! account identity: `ALTER ROLE ... PASSWORD` on PostgreSQL, `ALTER USER ... IDENTIFIED BY` on
-//! MySQL and MariaDB. A reset doesn't need the current password, so a retry can resend the same
-//! one. `verify` opens a fresh connection as the rotated account with the new password.
-//! `terminate_sessions` ends the account's other sessions with `pg_terminate_backend` or `KILL`.
+//! account identity: `ALTER ROLE ... PASSWORD` with a SCRAM-SHA-256 verifier computed by the
+//! connector on PostgreSQL, `ALTER USER ... IDENTIFIED BY` on MySQL and MariaDB. An empty new
+//! password is refused, since every engine would take it as removing the password. A reset doesn't
+//! need the current password, so a retry can resend the same one. `verify` opens a fresh connection
+//! as the rotated account with the new password. `terminate_sessions` ends the account's other
+//! sessions with `pg_terminate_backend` or `KILL`.
 //!
 //! Every connection requires TLS, with the certificate chain and host name verified, unless the
 //! target sets `DB_TLS=disabled`. There is no encrypt-without-verifying mode.
@@ -26,6 +28,7 @@
 mod failure;
 mod mysql;
 mod postgres;
+mod scram;
 mod settings;
 mod tls;
 
@@ -138,6 +141,10 @@ fn as_applied(mut err: IntegrationError) -> IntegrationError {
 #[async_trait]
 impl Integration for DatabaseIntegration {
     async fn rotate(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
+        // An earlier try of this attempt had the same empty password, so it wrote nothing either.
+        if ctx.new_password.is_empty() {
+            return Err(account_error("EmptyPassword"));
+        }
         let earlier_write_unanswered = ctx.write_unanswered.load(Ordering::SeqCst);
         let target = match Target::resolve(&ctx.creds) {
             Ok(target) => target,
@@ -317,6 +324,26 @@ mod tests {
 
         integration.rotate(&ctx("postgres")).await.unwrap();
         assert_eq!(pg.resets.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_password_is_refused_before_any_connection() {
+        for engine in ["postgres", "mysql", "mariadb"] {
+            let pg = FakeDriver::new(vec![], vec![]);
+            let my = FakeDriver::new(vec![], vec![]);
+            let mut ctx = ctx(engine);
+            ctx.new_password = String::new();
+            let err = integration(&pg, &my)
+                .rotate(&ctx)
+                .await
+                .expect_err("empty password");
+            assert_eq!(err.code, RotationFailureCode::TargetRejected);
+            assert_eq!(err.retry, Retry::Permanent);
+            assert_eq!(err.effect, TargetEffect::NotApplied);
+            assert_eq!(err.detail.as_str(), "error kind: EmptyPassword");
+            assert_eq!(pg.resets.load(Ordering::SeqCst), 0);
+            assert_eq!(my.resets.load(Ordering::SeqCst), 0);
+        }
     }
 
     #[tokio::test]
