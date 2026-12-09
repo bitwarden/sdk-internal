@@ -20,7 +20,7 @@
 //! [`AccountRecoveryEnrollmentVerification::MasterPassword`] derives the hash from the member's KDF
 //! settings and salt first.
 //!
-//! [`OrganizationUsersManagementClient::withdraw_from_account_recovery`] is the inverse: it posts
+//! [`AccountRecoveryMemberClient::withdraw_from_account_recovery`] is the inverse: it posts
 //! the same request with no reset password key, which clears the stored key and leaves the
 //! organization unable to reset the member's password. It verifies nothing, because there is
 //! nothing for a prover to gain. The request only ever removes the caller's own recovery key, and
@@ -49,7 +49,7 @@ use bitwarden_organization_crypto::{
     trust_proof::{FingerprintPhrase, TrustProof},
 };
 
-use crate::{OrganizationUsersManagementClient, OrganizationUsersManagementError};
+use crate::{AccountRecoveryMemberClient, AccountRecoveryMemberError};
 
 /// How the member trusts the organization's public key when enrolling.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
@@ -79,7 +79,7 @@ pub enum AccountRecoveryEnrollmentVerification {
 }
 
 #[bitwarden_ffi::wasm_export]
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryMemberClient {
     /// Returns the fingerprint phrase of the organization's public key, to show to the member
     /// before they enroll into account recovery.
     ///
@@ -90,7 +90,7 @@ impl OrganizationUsersManagementClient {
     pub async fn get_organization_public_key_fingerprint(
         &self,
         organization_id: OrganizationId,
-    ) -> Result<String, OrganizationUsersManagementError> {
+    ) -> Result<String, AccountRecoveryMemberError> {
         let public_key = self.fetch_organization_public_key(organization_id).await?;
 
         Ok(bitwarden_crypto::fingerprint(
@@ -109,7 +109,7 @@ impl OrganizationUsersManagementClient {
         organization_id: OrganizationId,
         verification: AccountRecoveryEnrollmentVerification,
         trust: AccountRecoveryEnrollmentTrust,
-    ) -> Result<(), OrganizationUsersManagementError> {
+    ) -> Result<(), AccountRecoveryMemberError> {
         let user_id = self
             .client
             .internal
@@ -128,7 +128,7 @@ impl OrganizationUsersManagementClient {
                     .km_state_bridge()
                     .get_masterpassword_unlock_data()
                     .await
-                    .ok_or(OrganizationUsersManagementError::MissingMasterPasswordUnlockData)?;
+                    .ok_or(AccountRecoveryMemberError::MissingMasterPasswordUnlockData)?;
 
                 MasterPasswordAuthenticationData::derive(
                     &password,
@@ -191,7 +191,7 @@ impl OrganizationUsersManagementClient {
     pub async fn withdraw_from_account_recovery(
         &self,
         organization_id: OrganizationId,
-    ) -> Result<(), OrganizationUsersManagementError> {
+    ) -> Result<(), AccountRecoveryMemberError> {
         let user_id = self
             .client
             .internal
@@ -217,7 +217,7 @@ impl OrganizationUsersManagementClient {
     }
 }
 
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryMemberClient {
     /// Fetches the organization's public key from the server and parses it.
     ///
     /// The returned key is whatever the server supplied, and is not verified here. Before it
@@ -227,7 +227,7 @@ impl OrganizationUsersManagementClient {
     async fn fetch_organization_public_key(
         &self,
         organization_id: OrganizationId,
-    ) -> Result<PublicKey, OrganizationUsersManagementError> {
+    ) -> Result<PublicKey, AccountRecoveryMemberError> {
         let response = self
             .api_configurations
             .api_client
@@ -237,10 +237,10 @@ impl OrganizationUsersManagementClient {
 
         let public_key = require!(response.public_key)
             .parse::<B64>()
-            .map_err(|_| OrganizationUsersManagementError::InvalidOrganizationPublicKey)?;
+            .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)?;
 
         PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))
-            .map_err(|_| OrganizationUsersManagementError::InvalidOrganizationPublicKey)
+            .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)
     }
 }
 
@@ -288,7 +288,7 @@ mod tests {
     async fn test_client(
         public_key_b64: Option<String>,
         configure: impl FnOnce(&mut ApiClientMock),
-    ) -> OrganizationUsersManagementClient {
+    ) -> AccountRecoveryMemberClient {
         let client = Client::new_test(None);
         client
             .internal
@@ -317,7 +317,7 @@ mod tests {
             }),
         ));
 
-        OrganizationUsersManagementClient {
+        AccountRecoveryMemberClient {
             client,
             key_store: create_test_crypto_with_user_key(SymmetricCryptoKey::make(
                 SymmetricKeyAlgorithm::Aes256CbcHmac,
@@ -329,8 +329,8 @@ mod tests {
     /// Builds a client with no signed-in user, for the paths that must refuse to act without one.
     fn test_client_without_user(
         configure: impl FnOnce(&mut ApiClientMock),
-    ) -> OrganizationUsersManagementClient {
-        OrganizationUsersManagementClient {
+    ) -> AccountRecoveryMemberClient {
+        AccountRecoveryMemberClient {
             client: Client::new_test(None),
             key_store: create_test_crypto_with_user_key(SymmetricCryptoKey::make(
                 SymmetricKeyAlgorithm::Aes256CbcHmac,
@@ -374,7 +374,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(OrganizationUsersManagementError::InvalidOrganizationPublicKey)
+            Err(AccountRecoveryMemberError::InvalidOrganizationPublicKey)
         ));
     }
 
@@ -533,7 +533,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(OrganizationUsersManagementError::AccountRecoveryMake(
+            Err(AccountRecoveryMemberError::AccountRecoveryMake(
                 AccountRecoveryMakeError::UntrustedPublicKey
             ))
         ));
@@ -559,7 +559,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(OrganizationUsersManagementError::MissingMasterPasswordUnlockData)
+            Err(AccountRecoveryMemberError::MissingMasterPasswordUnlockData)
         ));
     }
 
@@ -674,7 +674,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(OrganizationUsersManagementError::NotAuthenticated(_))
+            Err(AccountRecoveryMemberError::NotAuthenticated(_))
         ));
     }
 }

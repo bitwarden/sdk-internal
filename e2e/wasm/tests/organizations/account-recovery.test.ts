@@ -1,6 +1,6 @@
 // No Kotlin or Swift counterpart: account recovery enrollment is only exported to WASM, and these
 // tests need the server and client emulators, which only `e2e/wasm` has.
-import { isOrganizationUsersManagementError } from "@bitwarden/sdk-internal";
+import { isAccountRecoveryMemberError } from "@bitwarden/sdk-internal";
 
 import { LoginMethod } from "../../client-emulator/client-emulator";
 import { testHarness, type TestHarness } from "../../test-harness";
@@ -84,7 +84,7 @@ describe("account recovery", () => {
     async () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // 1. Read the fingerprint the member would be shown and asked to confirm.
       const phrase = await sdk.get_organization_public_key_fingerprint(organizationId);
@@ -108,7 +108,7 @@ describe("account recovery", () => {
     async () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // 1. Enroll against a phrase the organization's key does not derive. The phrase is
       //    well-formed, so this fails the trust check rather than failing to parse — which is
@@ -119,7 +119,7 @@ describe("account recovery", () => {
           { masterPassword: MEMBER_PASSWORD },
           { manuallyTrustedFingerprint: { fingerprintPhrase: "not-this-organizations-phrase" } },
         ),
-        isOrganizationUsersManagementError,
+        isAccountRecoveryMemberError,
       );
 
       expect(error.variant).toBe("AccountRecoveryMake");
@@ -135,7 +135,7 @@ describe("account recovery", () => {
     async () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // Auto-enrollment shows the member no prompt, so it has nothing to trust against.
       await sdk.enroll_in_account_recovery(
@@ -155,7 +155,7 @@ describe("account recovery", () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
       const organization = organizationId as unknown as string;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // 1. Enroll, so there is a key to remove.
       await sdk.enroll_in_account_recovery(
@@ -183,7 +183,7 @@ describe("account recovery", () => {
 
       await client
         .getPasswordManagerClient()
-        .organization_users_management()
+        .account_recovery_member()
         .withdraw_from_account_recovery(organizationId);
 
       expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);

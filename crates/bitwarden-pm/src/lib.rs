@@ -28,6 +28,9 @@ use bitwarden_generators::GeneratorClientsExt as _;
 use bitwarden_importers::ImporterClientExt as _;
 use bitwarden_managed_settings::{ManagedSettingsClient, ManagedSettingsClientExt as _};
 use bitwarden_member_administration::OrganizationUsersManagementClientExt as _;
+use bitwarden_organization_account_recovery::{
+    AccountRecoveryAdministratorClientExt as _, AccountRecoveryMemberClientExt as _,
+};
 use bitwarden_organization_crypto_management::OrganizationCryptoManagementClientExt as _;
 use bitwarden_organization_domains::OrganizationDomainsClientExt as _;
 use bitwarden_organization_invite_link::InviteLinkClientExt as _;
@@ -54,6 +57,9 @@ pub mod clients {
     pub use bitwarden_generators::GeneratorClient;
     pub use bitwarden_importers::ImporterClient;
     pub use bitwarden_member_administration::OrganizationUsersManagementClient;
+    pub use bitwarden_organization_account_recovery::{
+        AccountRecoveryAdministratorClient, AccountRecoveryMemberClient,
+    };
     pub use bitwarden_organization_crypto_management::OrganizationCryptoManagementClient;
     pub use bitwarden_organization_domains::OrganizationDomainsClient;
     pub use bitwarden_organization_invite_link::InviteLinkClient;
@@ -285,6 +291,20 @@ impl PasswordManagerClient {
         &self,
     ) -> bitwarden_member_administration::OrganizationUsersManagementClient {
         self.0.organization_users_management()
+    }
+
+    /// Account recovery operations of the signed-in organization member.
+    pub fn account_recovery_member(
+        &self,
+    ) -> bitwarden_organization_account_recovery::AccountRecoveryMemberClient {
+        self.0.account_recovery_member()
+    }
+
+    /// Account recovery operations of an organization's administrator.
+    pub fn account_recovery_administrator(
+        &self,
+    ) -> bitwarden_organization_account_recovery::AccountRecoveryAdministratorClient {
+        self.0.account_recovery_administrator()
     }
 
     /// Sync operations

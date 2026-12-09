@@ -55,6 +55,7 @@ crates/bitwarden-exporters/** @bitwarden/team-tools-dev
 crates/bitwarden-generators/** @bitwarden/team-tools-dev
 crates/bitwarden-importers/** @bitwarden/team-tools-dev
 crates/bitwarden-member-administration/** @bitwarden/team-admin-console-dev
+crates/bitwarden-organization-account-recovery/** @bitwarden/team-admin-console-dev
 crates/bitwarden-organization-crypto/** @bitwarden/team-key-management-dev
 crates/bitwarden-organization-crypto-management/** @bitwarden/team-key-management-dev
 crates/bitwarden-organization-domains/** @bitwarden/team-admin-console-dev
@@ -91,7 +92,7 @@ e2e/wasm/tests/user-crypto-management/** @bitwarden/team-key-management-dev
 crates/bitwarden-wasm-internal/src/pure_crypto.rs @bitwarden/team-key-management-dev
 crates/bitwarden-core/src/key_management/** @bitwarden/team-key-management-dev
 crates/bitwarden-ipc/src/crypto_provider/noise/ @bitwarden/team-key-management-dev
-crates/bitwarden-member-administration/src/account_recovery_v2_upgrade.rs @bitwarden/team-key-management-dev
+crates/bitwarden-organization-account-recovery/src/account_recovery_v2_upgrade.rs @bitwarden/team-key-management-dev
 
 # BW CLI
 crates/bw/src/admin_console/** @bitwarden/team-platform-dev
