@@ -550,7 +550,7 @@ with the engine's own administrative reset, over a privileged connection:
 | ---------- | --------------------------------------------------- | ---------------------------------- |
 | PostgreSQL | `ALTER ROLE "role" WITH PASSWORD 'SCRAM-SHA-256$…'` | `pg_terminate_backend` per session |
 | MySQL      | `ALTER USER 'user'@'host' IDENTIFIED BY '…'`        | `KILL CONNECTION` per session      |
-| MariaDB    | `ALTER USER 'user'@'host' IDENTIFIED BY '…'`        | `KILL CONNECTION` per session      |
+| MariaDB    | `ALTER USER 'user'@'host' IDENTIFIED VIA … USING PASSWORD('…')` | `KILL CONNECTION` per session |
 
 The driver is tested against PostgreSQL 16, MySQL 8.0 and MariaDB 11, with SQL authentication (a
 password the database itself checks). Accounts that authenticate through LDAP, Kerberos, IAM or
@@ -626,8 +626,8 @@ Use a dedicated login, not a superuser or `root`, and grant it only what the res
 | Engine     | Reset passwords                                                                                         | Terminate sessions                                                        |
 | ---------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | PostgreSQL | `CREATEROLE`, and on 16 and later `ADMIN OPTION` on each managed role (a role the admin created has it) | Membership in `pg_signal_backend`, which can't end a superuser's sessions |
-| MySQL      | `CREATE USER`, or `UPDATE` on `mysql.*`                                                                 | `CONNECTION_ADMIN` (or `SUPER`) and `PROCESS`, to see and kill sessions   |
-| MariaDB    | `CREATE USER`                                                                                           | `CONNECTION ADMIN` (or `SUPER`) and `PROCESS`                             |
+| MySQL      | `CREATE USER`, or `UPDATE` on `mysql.*`, and `SELECT` on `mysql.user`                                   | `CONNECTION_ADMIN` (or `SUPER`) and `PROCESS`, to see and kill sessions   |
+| MariaDB    | `CREATE USER`, and `SELECT` on `mysql.global_priv` (MariaDB 10.4 or later)                              | `CONNECTION ADMIN` (or `SUPER`) and `PROCESS`                             |
 
 Changing a superuser role's password needs a superuser on PostgreSQL. A login without the privilege
 fails with `target_rejected` (`PermissionDenied`). The connector refuses to rotate the login it
@@ -659,8 +659,37 @@ with backslashes and quotes escaped. The MySQL admin session first clears `NO_BA
 which would otherwise read the escaping literally. A name or password containing a NUL byte can't be
 quoted and is refused. The session lookups use bind parameters.
 
+The MySQL and MariaDB admin session also runs `SET NAMES utf8mb4` before anything else. A server
+can force a multibyte client charset such as gbk, big5 or sjis on a session (`init_connect`, or
+ignoring the client's charset), and in those a backslash can be the second byte of a character, which
+would let a password end its own quoted literal and add clauses to the statement.
+
 An empty new password is refused with `target_rejected` (`EmptyPassword`) before anything is sent,
 since every engine would take it as removing the password.
+
+#### MySQL and MariaDB: the account keeps how it logs in
+
+Before writing, the connector reads the account's authentication from `mysql.user` (MySQL) or
+`mysql.global_priv` (MariaDB) and keeps it:
+
+- MySQL accounts that use `mysql_native_password`, `caching_sha2_password` or `sha256_password` keep
+  their plugin. An account with any other plugin, such as `auth_socket` or an LDAP plugin, has no
+  password to set and is refused with `target_rejected` (`UnsupportedAccountAuthentication`).
+- MariaDB's `ALTER USER ... IDENTIFIED BY` would turn every account into `mysql_native_password` and
+  drop `OR` alternatives, so the connector spells out each mechanism again, for example
+  `IDENTIFIED VIA unix_socket OR ed25519 USING PASSWORD('…')`. `mysql_native_password`, `ed25519`,
+  `parsec` and `unix_socket` are supported. Every password mechanism of the account gets the new
+  password. An account with no password mechanism, or with another plugin such as `pam` or `gssapi`,
+  is refused (`AccountHasNoPassword`, `UnsupportedAccountAuthentication`) and left unchanged.
+- On MySQL 8.0.14 and later, a secondary password kept with `RETAIN CURRENT PASSWORD` would stay
+  valid, so the connector runs `ALTER USER ... DISCARD OLD PASSWORD` first.
+- A server with `read_only` on is refused (`ServerReadOnly`), even though an admin with `SUPER`
+  could write to it. On a replica the change would be overwritten by replication. Rotate against the
+  primary.
+- The client library can't carry a `caching_sha2_password` password of 214 bytes or more through the
+  RSA exchange of a login without TLS, and `verify` needs that login. With `DB_TLS=disabled`, such a
+  rotation is refused before the write (`PasswordTooLongForPlaintextLogin`). An admin login that
+  hits the same limit fails with `ClientPanic`. TLS has no such limit.
 
 #### PostgreSQL: the server never sees the password
 
@@ -708,7 +737,7 @@ need it.
 | Permission denied                                         | Permanent | unchanged                                           | `target_rejected`        |
 | Account doesn't exist                                     | Permanent | unchanged                                           | `target_rejected`        |
 | Password policy or complexity check refused the password  | Permanent | unchanged                                           | `target_rejected`        |
-| Read-only server (a replica)                              | Permanent | unchanged                                           | `target_rejected`        |
+| Read-only server (a replica), even for an admin with `SUPER` | Permanent | unchanged                                           | `target_rejected`        |
 | Timeout or dropped connection after the reset is sent     | Transient | **indeterminate**                                   | `target_unreachable`     |
 | Any other error code from the server (`SQLSTATE` shown)   | Permanent | unchanged                                           | `target_rejected`        |
 | Login with the new password refused                       | Permanent | updated                                             | `verification_failed`    |

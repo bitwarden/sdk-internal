@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use mysql_async::{Conn, Error, IoError, Opts, OptsBuilder, SslOpts, prelude::Queryable as _};
+use tokio::task::JoinHandle;
 
 use super::{
     Driver, TIMEOUTS, account_error,
@@ -19,6 +20,13 @@ const ANY_HOST: &str = "%";
 /// so the admin session drops the mode first.
 const CLEAR_BACKSLASH_MODE: &str =
     "SET SESSION sql_mode = REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', '')";
+
+/// In gbk, big5, sjis and cp932 a backslash can be the second byte of a character, so a client
+/// charset that is one of them lets a password swallow the backslash that escapes its quote and
+/// end the literal early. The server can force such a charset on the session (`init_connect`, or
+/// ignoring the client's handshake), so the admin session pins one in which every byte below 0x80
+/// stands alone.
+const PIN_CHARSET: &str = "SET NAMES utf8mb4";
 
 /// Makes the server give up on the password statement before the client gives up on it, so the
 /// statement can't stay queued and land later. MySQL bounds the wait for a lock, including a
@@ -66,6 +74,7 @@ impl MySqlDriver {
             .prefer_socket(false);
         if as_admin {
             builder = builder.init(vec![
+                PIN_CHARSET.to_owned(),
                 CLEAR_BACKSLASH_MODE.to_owned(),
                 statement_limits_sql(),
             ]);
@@ -81,9 +90,28 @@ impl MySqlDriver {
     ) -> Result<Conn, Failure> {
         let opts = Self::options(target, user, password, as_admin)?;
         bounded(TIMEOUTS.connect, async {
-            Conn::new(opts).await.map_err(|e| mysql_failure(&e))
+            // The client library panics, instead of failing, on a few server answers it can't
+            // handle: an ed25519 or parsec login without the matching feature, a password too
+            // long for the RSA exchange of a plaintext `caching_sha2_password` login, a malformed
+            // public key. A separate task turns such a panic into an error, so it can't unwind
+            // through the connector.
+            let mut task = AbortOnDrop(tokio::spawn(async move { Conn::new(opts).await }));
+            match (&mut task.0).await {
+                Ok(connected) => connected.map_err(|e| mysql_failure(&e)),
+                Err(e) if e.is_panic() => Err(Failure::Other(SafeDetail::from_kind("ClientPanic"))),
+                Err(_) => Err(Failure::Other(SafeDetail::from_kind("ClientError"))),
+            }
         })
         .await
+    }
+}
+
+/// Stops the task when the wait for it is dropped, such as on a timeout.
+struct AbortOnDrop<T>(JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -96,15 +124,32 @@ impl Driver for MySqlDriver {
         new_password: &str,
     ) -> Result<(), IntegrationError> {
         let account = Account::parse(identity, target)?;
-        let statement = alter_user_sql(&account, new_password)
-            .ok_or_else(|| account_error("PasswordNotEncodable"))?;
+        if new_password.contains('\0') {
+            return Err(account_error("PasswordNotEncodable"));
+        }
         let mut conn = Self::connect(target, target.admin_user, target.admin_password, true)
             .await
             .map_err(|f| f.into_error(Phase::BeforeWrite, Role::Admin))?;
+        // Nothing is written while the server and the account are inspected, so a failure here
+        // leaves the target unchanged.
+        let planned = bounded(TIMEOUTS.operation, async {
+            plan(&mut conn, &account, new_password, target.tls).await
+        })
+        .await;
+        let statements = match planned {
+            Ok(statements) => statements,
+            Err(f) => {
+                close(conn).await;
+                return Err(f.into_error(Phase::BeforeWrite, Role::Admin));
+            }
+        };
         let written = bounded(TIMEOUTS.operation, async {
-            conn.query_drop(&statement)
-                .await
-                .map_err(|e| mysql_failure(&e))
+            for statement in &statements {
+                conn.query_drop(statement)
+                    .await
+                    .map_err(|e| mysql_failure(&e))?;
+            }
+            Ok(())
         })
         .await;
         // Best effort: the write's answer is already in hand.
@@ -205,16 +250,213 @@ fn quote_literal(value: &str) -> Option<String> {
     })
 }
 
+/// Which server software answered, as far as `ALTER USER` is concerned.
+#[derive(Debug, PartialEq, Eq)]
+enum Flavor {
+    /// MySQL 8.0.14 or later, which can drop the retained second password.
+    MySqlWithDualPassword,
+    MySql,
+    MariaDb,
+}
+
+impl Flavor {
+    fn from_version(version: &str) -> Self {
+        if version.to_ascii_lowercase().contains("mariadb") {
+            return Self::MariaDb;
+        }
+        let mut parts = version
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse::<u32>().unwrap_or(0));
+        let numbers = (
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+        );
+        if numbers >= (8, 0, 14) {
+            Self::MySqlWithDualPassword
+        } else {
+            Self::MySql
+        }
+    }
+}
+
+/// Auth plugins for which `ALTER USER ... IDENTIFIED BY` on MySQL sets the password and keeps the
+/// plugin.
+const MYSQL_PASSWORD_PLUGINS: [&str; 3] = [
+    "mysql_native_password",
+    "caching_sha2_password",
+    "sha256_password",
+];
+
+/// A way to log in to a MariaDB account.
+#[derive(Debug, PartialEq, Eq)]
+struct Mechanism {
+    plugin: &'static str,
+    /// Whether the mechanism checks a password, which a rotation sets.
+    password: bool,
+}
+
+/// Plugins that can be set with `USING PASSWORD(...)` and the ones that take no password.
+fn mariadb_mechanism(plugin: &str) -> Option<Mechanism> {
+    let (plugin, password) = match plugin {
+        "mysql_native_password" => ("mysql_native_password", true),
+        "ed25519" => ("ed25519", true),
+        "parsec" => ("parsec", true),
+        "unix_socket" => ("unix_socket", false),
+        _ => return None,
+    };
+    Some(Mechanism { plugin, password })
+}
+
+/// The login mechanisms of a MariaDB account, in the order `IDENTIFIED VIA ... OR ...` lists
+/// them, read from its `mysql.global_priv` entry. The entry stores the chain rotated: the
+/// top-level plugin is one of the mechanisms and `auth_or` lists the others, with an empty object
+/// marking where the top-level one belongs. A shape or plugin this doesn't know is `None`.
+fn mariadb_mechanisms(priv_json: &str) -> Option<Vec<Mechanism>> {
+    let entry: serde_json::Value = serde_json::from_str(priv_json).ok()?;
+    let top = mariadb_mechanism(entry.get("plugin")?.as_str()?)?;
+    let Some(others) = entry.get("auth_or") else {
+        return Some(vec![top]);
+    };
+    let mut top = Some(top);
+    let mut chain = Vec::new();
+    for other in others.as_array()? {
+        let other = other.as_object()?;
+        if other.is_empty() {
+            chain.push(top.take()?);
+        } else {
+            chain.push(mariadb_mechanism(other.get("plugin")?.as_str()?)?);
+        }
+    }
+    top.is_none().then_some(chain)
+}
+
 /// `ALTER USER` takes no bind parameters for the account or the password, so both are quoted
-/// literals.
-fn alter_user_sql(account: &Account<'_>, password: &str) -> Option<String> {
-    Some(format!(
-        "ALTER USER {}@{} IDENTIFIED BY {}",
+/// literals. MySQL keeps an account's plugin when only the password changes. MariaDB doesn't, and
+/// would turn every account into `mysql_native_password`, so its statement names each mechanism
+/// again.
+fn alter_user_sql(
+    account: &Account<'_>,
+    password: &str,
+    flavor: &Flavor,
+    mechanisms: &[Mechanism],
+) -> Option<String> {
+    let user = format!(
+        "{}@{}",
         quote_literal(account.user)?,
-        quote_literal(account.host)?,
-        quote_literal(password)?
+        quote_literal(account.host)?
+    );
+    let password = quote_literal(password)?;
+    Some(match flavor {
+        Flavor::MySqlWithDualPassword | Flavor::MySql => {
+            format!("ALTER USER {user} IDENTIFIED BY {password}")
+        }
+        Flavor::MariaDb => {
+            let chain: Vec<String> = mechanisms
+                .iter()
+                .map(|m| {
+                    if m.password {
+                        format!("{} USING PASSWORD({password})", m.plugin)
+                    } else {
+                        m.plugin.to_owned()
+                    }
+                })
+                .collect();
+            format!("ALTER USER {user} IDENTIFIED VIA {}", chain.join(" OR "))
+        }
+    })
+}
+
+/// Drops the secondary password that an earlier `RETAIN CURRENT PASSWORD` left on the account.
+/// Without it that password stays valid after a rotation. The statement can't be combined with
+/// `IDENTIFIED BY`, and it comes first so that a failure between the two leaves the current
+/// password working.
+fn discard_old_password_sql(account: &Account<'_>) -> Option<String> {
+    Some(format!(
+        "ALTER USER {}@{} DISCARD OLD PASSWORD",
+        quote_literal(account.user)?,
+        quote_literal(account.host)?
     ))
 }
+
+/// The longest password, in bytes, that the RSA exchange of a plaintext `caching_sha2_password`
+/// login can carry: a 2048-bit key with OAEP holds 214 bytes, and the password goes with its
+/// terminating NUL. The client library panics beyond it.
+const MAX_PLAINTEXT_CACHING_SHA2_PASSWORD: usize = 213;
+
+fn unsupported(kind: &'static str) -> Failure {
+    Failure::Other(SafeDetail::from_kind(kind))
+}
+
+/// Inspects the server and the account, and returns the statements that set the password without
+/// changing how the account logs in. Refuses what that can't be done for, without writing.
+async fn plan(
+    conn: &mut Conn,
+    account: &Account<'_>,
+    password: &str,
+    tls: Tls<'_>,
+) -> Result<Vec<String>, Failure> {
+    // A server that is read-only for ordinary accounts still takes writes from an admin with
+    // SUPER, so the write would succeed on a replica and be overwritten by replication.
+    let read_only: Option<bool> = conn
+        .query_first("SELECT @@global.read_only")
+        .await
+        .map_err(|e| mysql_failure(&e))?;
+    if read_only == Some(true) {
+        return Err(Failure::ReadOnly);
+    }
+    let version: Option<String> = conn
+        .query_first("SELECT VERSION()")
+        .await
+        .map_err(|e| mysql_failure(&e))?;
+    let flavor = Flavor::from_version(&version.unwrap_or_default());
+
+    let mut mechanisms = Vec::new();
+    if flavor == Flavor::MariaDb {
+        let entry: Option<String> = conn
+            .exec_first(MARIADB_AUTH_SQL, (account.user, account.host))
+            .await
+            .map_err(|e| mysql_failure(&e))?;
+        let entry = entry.ok_or(Failure::AccountMissingOrRejected)?;
+        mechanisms = mariadb_mechanisms(&entry)
+            .ok_or_else(|| unsupported("UnsupportedAccountAuthentication"))?;
+        if !mechanisms.iter().any(|m| m.password) {
+            return Err(unsupported("AccountHasNoPassword"));
+        }
+    } else {
+        let plugin: Option<String> = conn
+            .exec_first(MYSQL_AUTH_SQL, (account.user, account.host))
+            .await
+            .map_err(|e| mysql_failure(&e))?;
+        let plugin = plugin.ok_or(Failure::AccountMissingOrRejected)?;
+        if !MYSQL_PASSWORD_PLUGINS.contains(&plugin.as_str()) {
+            return Err(unsupported("UnsupportedAccountAuthentication"));
+        }
+        if plugin == "caching_sha2_password"
+            && tls == Tls::Disabled
+            && password.len() > MAX_PLAINTEXT_CACHING_SHA2_PASSWORD
+        {
+            return Err(unsupported("PasswordTooLongForPlaintextLogin"));
+        }
+    }
+    let not_encodable = || unsupported("PasswordNotEncodable");
+    let mut statements = Vec::new();
+    if flavor == Flavor::MySqlWithDualPassword {
+        statements.push(discard_old_password_sql(account).ok_or_else(not_encodable)?);
+    }
+    statements
+        .push(alter_user_sql(account, password, &flavor, &mechanisms).ok_or_else(not_encodable)?);
+    Ok(statements)
+}
+
+/// The account's login mechanisms as MariaDB stores them. The host is compared without regard to
+/// case, as `ALTER USER` does.
+const MARIADB_AUTH_SQL: &str =
+    "SELECT Priv FROM mysql.global_priv WHERE User = ? AND LOWER(Host) = LOWER(?)";
+
+const MYSQL_AUTH_SQL: &str =
+    "SELECT plugin FROM mysql.user WHERE User = ? AND LOWER(Host) = LOWER(?)";
 
 /// Maps a server error code to what it means for a rotation. Codes are listed in
 /// <https://dev.mysql.com/doc/mysql-errors/8.0/en/server-error-reference.html>.
@@ -297,6 +539,11 @@ mod tests {
         assert_eq!(quote_literal("a\0b"), None);
     }
 
+    const NATIVE: Mechanism = Mechanism {
+        plugin: "mysql_native_password",
+        password: true,
+    };
+
     #[test]
     fn alter_user_quotes_account_and_password() {
         let account = Account {
@@ -304,10 +551,10 @@ mod tests {
             host: "10.%",
         };
         assert_eq!(
-            alter_user_sql(&account, "p\\w'd").as_deref(),
+            alter_user_sql(&account, "p\\w'd", &Flavor::MySql, &[]).as_deref(),
             Some("ALTER USER 'a''b'@'10.%' IDENTIFIED BY 'p\\\\w''d'")
         );
-        assert_eq!(alter_user_sql(&account, "x\0"), None);
+        assert_eq!(alter_user_sql(&account, "x\0", &Flavor::MySql, &[]), None);
     }
 
     #[test]
@@ -316,11 +563,141 @@ mod tests {
             user: "x' IDENTIFIED BY 'y'; DROP USER 'z",
             host: "%",
         };
-        let sql = alter_user_sql(&account, "pw").unwrap();
+        let sql = alter_user_sql(&account, "pw", &Flavor::MySql, &[]).unwrap();
         assert_eq!(
             sql,
             "ALTER USER 'x'' IDENTIFIED BY ''y''; DROP USER ''z'@'%' IDENTIFIED BY 'pw'"
         );
+    }
+
+    #[test]
+    fn mysql_8_discards_the_retained_old_password_in_its_own_statement() {
+        let account = Account {
+            user: "a'p",
+            host: "%",
+        };
+        assert_eq!(
+            discard_old_password_sql(&account).as_deref(),
+            Some("ALTER USER 'a''p'@'%' DISCARD OLD PASSWORD")
+        );
+        assert_eq!(
+            alter_user_sql(&account, "pw", &Flavor::MySqlWithDualPassword, &[]).as_deref(),
+            Some("ALTER USER 'a''p'@'%' IDENTIFIED BY 'pw'")
+        );
+    }
+
+    #[test]
+    fn the_flavor_follows_the_version_string() {
+        assert_eq!(
+            Flavor::from_version("8.0.14"),
+            Flavor::MySqlWithDualPassword
+        );
+        assert_eq!(Flavor::from_version("8.4.3"), Flavor::MySqlWithDualPassword);
+        assert_eq!(
+            Flavor::from_version("9.1.0-cloud"),
+            Flavor::MySqlWithDualPassword
+        );
+        assert_eq!(Flavor::from_version("8.0.13"), Flavor::MySql);
+        assert_eq!(Flavor::from_version("5.7.44-log"), Flavor::MySql);
+        assert_eq!(Flavor::from_version(""), Flavor::MySql);
+        assert_eq!(
+            Flavor::from_version("11.8.10-MariaDB-ubu2404"),
+            Flavor::MariaDb
+        );
+        assert_eq!(Flavor::from_version("10.11.6-mariadb"), Flavor::MariaDb);
+        // MariaDB's compatibility prefix looks like an old MySQL version
+        assert_eq!(
+            Flavor::from_version("5.5.5-10.6.12-MariaDB"),
+            Flavor::MariaDb
+        );
+    }
+
+    fn chain(priv_json: &str) -> Option<Vec<(&'static str, bool)>> {
+        Some(
+            mariadb_mechanisms(priv_json)?
+                .into_iter()
+                .map(|m| (m.plugin, m.password))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_mariadb_chain_is_read_back_in_statement_order() {
+        // As MariaDB 11.8 stores `a OR b OR c`: the top level holds b and `{}` marks its place.
+        let three = r#"{"access":0,"plugin":"mysql_native_password","authentication_string":"*B6",
+            "auth_or":[{"plugin":"unix_socket"},{},{"plugin":"ed25519","authentication_string":"x"}]}"#;
+        assert_eq!(
+            chain(three),
+            Some(vec![
+                ("unix_socket", false),
+                ("mysql_native_password", true),
+                ("ed25519", true)
+            ])
+        );
+        let two = r#"{"plugin":"unix_socket","auth_or":[{"plugin":"ed25519"},{}]}"#;
+        assert_eq!(
+            chain(two),
+            Some(vec![("ed25519", true), ("unix_socket", false)])
+        );
+        assert_eq!(
+            chain(r#"{"plugin":"parsec","authentication_string":"P0:x"}"#),
+            Some(vec![("parsec", true)])
+        );
+        assert_eq!(
+            chain(r#"{"plugin":"unix_socket"}"#),
+            Some(vec![("unix_socket", false)])
+        );
+    }
+
+    #[test]
+    fn a_mariadb_account_that_cannot_be_rebuilt_is_not_guessed_at() {
+        for unknown in [
+            "not json",
+            "{}",
+            r#"{"plugin":"pam"}"#,
+            r#"{"plugin":"unix_socket","auth_or":[{"plugin":"gssapi"},{}]}"#,
+            // the top-level entry has no marked place
+            r#"{"plugin":"unix_socket","auth_or":[{"plugin":"ed25519"}]}"#,
+            r#"{"plugin":"unix_socket","auth_or":"x"}"#,
+        ] {
+            assert_eq!(chain(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn mariadb_statements_name_every_mechanism_again() {
+        let account = Account {
+            user: "app",
+            host: "%",
+        };
+        let ed = Mechanism {
+            plugin: "ed25519",
+            password: true,
+        };
+        let socket = Mechanism {
+            plugin: "unix_socket",
+            password: false,
+        };
+        assert_eq!(
+            alter_user_sql(&account, "p'w", &Flavor::MariaDb, &[ed]).as_deref(),
+            Some("ALTER USER 'app'@'%' IDENTIFIED VIA ed25519 USING PASSWORD('p''w')")
+        );
+        assert_eq!(
+            alter_user_sql(&account, "pw", &Flavor::MariaDb, &[socket, NATIVE]).as_deref(),
+            Some(
+                "ALTER USER 'app'@'%' IDENTIFIED VIA unix_socket OR mysql_native_password \
+                 USING PASSWORD('pw')"
+            )
+        );
+    }
+
+    #[test]
+    fn the_admin_session_pins_a_safe_charset_first() {
+        let c = creds();
+        let t = Target::resolve(&c).unwrap();
+        let admin = MySqlDriver::options(&t, "rotator", "x", true).unwrap();
+        assert_eq!(admin.init()[0], "SET NAMES utf8mb4");
+        assert!(admin.init().contains(&CLEAR_BACKSLASH_MODE.to_owned()));
     }
 
     #[test]

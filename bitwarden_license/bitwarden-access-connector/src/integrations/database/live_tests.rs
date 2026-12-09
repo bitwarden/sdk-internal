@@ -909,3 +909,357 @@ async fn an_account_that_cannot_open_the_database_still_verifies() {
     rotated.expect("rotate");
     verified.expect("verify");
 }
+
+impl Live {
+    /// The first column of every row `sql` returns, run as the admin over plaintext.
+    async fn mysql_column(&self, sql: &str) -> Vec<String> {
+        use mysql_async::prelude::Queryable as _;
+        let creds = Self::creds(&self.with(DB_TLS_SUFFIX, "disabled"));
+        let target = Target::resolve(&creds).unwrap();
+        let mut conn =
+            MySqlDriver::connect(&target, target.admin_user, target.admin_password, true)
+                .await
+                .expect("admin connects");
+        conn.query(sql).await.expect(sql)
+    }
+
+    async fn is_mariadb(&self) -> bool {
+        self.mysql_column("SELECT VERSION()")
+            .await
+            .first()
+            .is_some_and(|v| v.to_ascii_lowercase().contains("mariadb"))
+    }
+
+    /// Whether `password` opens a session as `user`, over plaintext.
+    async fn logs_in(&self, user: &str, password: &str) -> bool {
+        let vars = self.with(DB_TLS_SUFFIX, "disabled");
+        DatabaseIntegration::new()
+            .verify(&self.ctx(&vars, user, password))
+            .await
+            .is_ok()
+    }
+
+    /// The login mechanisms of a MariaDB account, without the hashes.
+    async fn mariadb_mechanisms(&self, user: &str, host: &str) -> String {
+        self.mysql_column(&format!(
+            "SELECT CONCAT_WS(',', JSON_VALUE(Priv, '$.plugin'), \
+             JSON_VALUE(Priv, '$.auth_or[0].plugin'), JSON_VALUE(Priv, '$.auth_or[1].plugin'), \
+             JSON_VALUE(Priv, '$.auth_or[2].plugin')) \
+             FROM mysql.global_priv WHERE User = '{user}' AND Host = '{host}'"
+        ))
+        .await
+        .remove(0)
+    }
+}
+
+fn plaintext(live: &Live) -> Vec<(&'static str, String)> {
+    live.with(DB_TLS_SUFFIX, "disabled")
+}
+
+/// Findings 5, 42, 45, 59 and 165: a MariaDB account keeps every way of logging in, an account
+/// without a password is refused, and an ed25519 or parsec login no longer panics the client.
+#[tokio::test]
+#[ignore = "needs a live MariaDB 10.4 or later whose admin may create users"]
+async fn mariadb_rotation_keeps_the_login_mechanisms() {
+    let live = Live::from_env();
+    if !live.is_mariadb().await {
+        panic!("this test needs MariaDB");
+    }
+    live.admin_sql("INSTALL SONAME 'auth_ed25519'").await;
+    let parsec = {
+        use mysql_async::prelude::Queryable as _;
+        let creds = Live::creds(&plaintext(&live));
+        let target = Target::resolve(&creds).unwrap();
+        let mut conn =
+            MySqlDriver::connect(&target, target.admin_user, target.admin_password, true)
+                .await
+                .unwrap();
+        conn.query_drop("INSTALL SONAME 'auth_parsec'")
+            .await
+            .is_ok()
+    };
+    let mut cases = vec![
+        (
+            "ed25519",
+            "IDENTIFIED VIA ed25519 USING PASSWORD('Initial-pw-1!')",
+            "ed25519",
+        ),
+        (
+            "native",
+            "IDENTIFIED VIA mysql_native_password USING PASSWORD('Initial-pw-1!')",
+            "mysql_native_password",
+        ),
+        (
+            "or_chain",
+            "IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('Initial-pw-1!') \
+             OR ed25519 USING PASSWORD('Other-pw-1!')",
+            "mysql_native_password,unix_socket,ed25519",
+        ),
+    ];
+    if parsec {
+        cases.push((
+            "parsec",
+            "IDENTIFIED VIA parsec USING PASSWORD('Initial-pw-1!')",
+            "parsec",
+        ));
+    }
+    let integration = DatabaseIntegration::new();
+    for (name, identified, mechanisms) in cases {
+        let user = format!("bwac_live_{name}");
+        live.admin_sql(&format!("DROP USER IF EXISTS '{user}'@'%'"))
+            .await;
+        live.admin_sql(&format!("CREATE USER '{user}'@'%' {identified}"))
+            .await;
+        assert_eq!(live.mariadb_mechanisms(&user, "%").await, mechanisms);
+
+        let ctx = live.ctx(&plaintext(&live), &user, AWKWARD_PASSWORD);
+        integration
+            .rotate(&ctx)
+            .await
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(
+            live.mariadb_mechanisms(&user, "%").await,
+            mechanisms,
+            "{name} changed how it logs in"
+        );
+        // The login runs the ed25519 or parsec client code that used to panic.
+        integration
+            .verify(&ctx)
+            .await
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(
+            !live.logs_in(&user, "Initial-pw-1!").await,
+            "{name}: old password"
+        );
+        live.admin_sql(&format!("DROP USER '{user}'@'%'")).await;
+    }
+
+    for (name, create) in [
+        ("sock", "IDENTIFIED VIA unix_socket"),
+        ("socks", "IDENTIFIED VIA unix_socket OR unix_socket"),
+    ] {
+        let user = format!("bwac_live_{name}");
+        live.admin_sql(&format!("DROP USER IF EXISTS '{user}'@'localhost'"))
+            .await;
+        live.admin_sql(&format!("CREATE USER '{user}'@'localhost' {create}"))
+            .await;
+        let before = live.mariadb_mechanisms(&user, "localhost").await;
+        let ctx = live.ctx(
+            &plaintext(&live),
+            &format!("{user}@localhost"),
+            "Plain-new-pw-1!",
+        );
+        let err = integration
+            .rotate(&ctx)
+            .await
+            .expect_err("no password to set");
+        assert_eq!(err.effect, TargetEffect::NotApplied, "{name}");
+        assert_eq!(
+            err.detail.as_str(),
+            "error kind: AccountHasNoPassword",
+            "{name}"
+        );
+        assert_eq!(live.mariadb_mechanisms(&user, "localhost").await, before);
+        live.admin_sql(&format!("DROP USER '{user}'@'localhost'"))
+            .await;
+    }
+}
+
+/// Finding 47: the retained second password stops working.
+#[tokio::test]
+#[ignore = "needs a live MySQL 8.0.14 or later whose admin may create users"]
+async fn mysql_rotation_discards_the_retained_old_password() {
+    let live = Live::from_env();
+    assert!(!live.is_mariadb().await, "this test needs MySQL");
+    live.create_account(ACCOUNT).await;
+    live.admin_sql(&format!(
+        "ALTER USER '{ACCOUNT}'@'%' IDENTIFIED BY 'Second-pw-1!' RETAIN CURRENT PASSWORD"
+    ))
+    .await;
+    assert!(live.logs_in(ACCOUNT, "Initial-pw-1!").await);
+    assert!(live.logs_in(ACCOUNT, "Second-pw-1!").await);
+
+    let ctx = live.ctx(&plaintext(&live), ACCOUNT, "Third-pw-1!");
+    DatabaseIntegration::new()
+        .rotate(&ctx)
+        .await
+        .expect("rotate");
+
+    assert!(live.logs_in(ACCOUNT, "Third-pw-1!").await);
+    assert!(!live.logs_in(ACCOUNT, "Second-pw-1!").await);
+    assert!(
+        !live.logs_in(ACCOUNT, "Initial-pw-1!").await,
+        "the retained secondary password still works"
+    );
+    live.drop_account(ACCOUNT).await;
+}
+
+/// Finding 45: an account whose plugin takes no password is refused and left as it was.
+#[tokio::test]
+#[ignore = "needs a live MySQL"]
+async fn mysql_socket_accounts_are_refused() {
+    let live = Live::from_env();
+    assert!(!live.is_mariadb().await, "this test needs MySQL");
+    let loaded = live
+        .mysql_column(
+            "SELECT plugin_name FROM information_schema.plugins WHERE plugin_name = 'auth_socket'",
+        )
+        .await;
+    if loaded.is_empty() {
+        live.admin_sql("INSTALL PLUGIN auth_socket SONAME 'auth_socket.so'")
+            .await;
+    }
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_sock'@'localhost'")
+        .await;
+    live.admin_sql("CREATE USER 'bwac_live_sock'@'localhost' IDENTIFIED WITH auth_socket")
+        .await;
+    let ctx = live.ctx(
+        &plaintext(&live),
+        "bwac_live_sock@localhost",
+        "Plain-new-pw-1!",
+    );
+    let err = DatabaseIntegration::new()
+        .rotate(&ctx)
+        .await
+        .expect_err("no password to set");
+    assert_eq!(err.effect, TargetEffect::NotApplied);
+    assert_eq!(
+        err.detail.as_str(),
+        "error kind: UnsupportedAccountAuthentication"
+    );
+    let plugin = live
+        .mysql_column("SELECT plugin FROM mysql.user WHERE User = 'bwac_live_sock'")
+        .await;
+    assert_eq!(plugin, ["auth_socket"]);
+    live.admin_sql("DROP USER 'bwac_live_sock'@'localhost'")
+        .await;
+}
+
+/// Finding 48: a plaintext `caching_sha2_password` login can't carry a long password. The client
+/// library panics on one, so a rotation to it is refused and an admin with one fails cleanly.
+#[tokio::test]
+#[ignore = "needs a live MySQL 8 reached without TLS"]
+async fn long_passwords_over_plaintext_caching_sha2_fail_without_a_panic() {
+    let live = Live::from_env();
+    assert!(!live.is_mariadb().await, "this test needs MySQL");
+    live.create_account(ACCOUNT).await;
+    let integration = DatabaseIntegration::new();
+
+    let longest = format!("{}{}", "Aa1!", "x".repeat(209));
+    assert_eq!(longest.len(), 213);
+    let ctx = live.ctx(&plaintext(&live), ACCOUNT, &longest);
+    integration
+        .rotate(&ctx)
+        .await
+        .expect("rotate to the longest");
+    integration.verify(&ctx).await.expect("verify the longest");
+
+    let too_long = format!("{longest}x");
+    let ctx = live.ctx(&plaintext(&live), ACCOUNT, &too_long);
+    let err = integration.rotate(&ctx).await.expect_err("too long");
+    assert_eq!(err.effect, TargetEffect::NotApplied);
+    assert_eq!(
+        err.detail.as_str(),
+        "error kind: PasswordTooLongForPlaintextLogin"
+    );
+    assert!(
+        live.logs_in(ACCOUNT, &longest).await,
+        "the account was changed"
+    );
+
+    // An admin whose password is too long can't log in over plaintext, and says so instead of
+    // unwinding.
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_longadm'@'%'")
+        .await;
+    live.admin_sql(&format!(
+        "CREATE USER 'bwac_live_longadm'@'%' IDENTIFIED BY '{too_long}'"
+    ))
+    .await;
+    live.admin_sql("GRANT CREATE USER ON *.* TO 'bwac_live_longadm'@'%'")
+        .await;
+    let mut vars = plaintext(&live);
+    vars.retain(|(k, _)| *k != DB_ADMIN_USER_SUFFIX && *k != DB_ADMIN_PASSWORD_SUFFIX);
+    vars.push((DB_ADMIN_USER_SUFFIX, "bwac_live_longadm".into()));
+    vars.push((DB_ADMIN_PASSWORD_SUFFIX, too_long.clone()));
+    let err = integration
+        .rotate(&live.ctx(&vars, ACCOUNT, "Plain-new-pw-1!"))
+        .await
+        .expect_err("admin can't log in");
+    assert_eq!(err.effect, TargetEffect::NotApplied);
+    assert_eq!(err.detail.as_str(), "error kind: ClientPanic");
+    live.admin_sql("DROP USER 'bwac_live_longadm'@'%'").await;
+    live.drop_account(ACCOUNT).await;
+}
+
+/// Finding 50: a server that forces a multibyte client charset on the session can't turn a
+/// password into more `ALTER USER` clauses.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB whose admin may set global variables"]
+async fn a_multibyte_server_charset_cannot_inject_through_the_password() {
+    let live = Live::from_env();
+    live.create_account(ACCOUNT).await;
+    live.drop_account("bwac_live_bystander").await;
+    live.admin_sql("CREATE USER 'bwac_live_bystander'@'%' IDENTIFIED BY 'Bystander-pw-1!'")
+        .await;
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_gbkadm'@'%'")
+        .await;
+    // No SUPER and no CONNECTION_ADMIN, so the server's init_connect applies to this session.
+    live.admin_sql("CREATE USER 'bwac_live_gbkadm'@'%' IDENTIFIED BY 'Admin-pw-1!'")
+        .await;
+    live.admin_sql("GRANT CREATE USER, SELECT ON *.* TO 'bwac_live_gbkadm'@'%'")
+        .await;
+    live.admin_sql("GRANT SELECT ON mysql.* TO 'bwac_live_gbkadm'@'%'")
+        .await;
+    let previous = live
+        .mysql_column("SELECT @@global.init_connect")
+        .await
+        .remove(0);
+    live.admin_sql("SET GLOBAL init_connect = 'SET NAMES gbk'")
+        .await;
+
+    let mut vars = plaintext(&live);
+    vars.retain(|(k, _)| *k != DB_ADMIN_USER_SUFFIX && *k != DB_ADMIN_PASSWORD_SUFFIX);
+    vars.push((DB_ADMIN_USER_SUFFIX, "bwac_live_gbkadm".into()));
+    vars.push((DB_ADMIN_PASSWORD_SUFFIX, "Admin-pw-1!".into()));
+    // U+7E17 ends in 0x5C, so a gbk reader takes it and the escaping backslash after it as one
+    // character and sees the next quote as the end of the literal.
+    let hostile = "\u{7e17}\\' , 'bwac_live_bystander'@'%' IDENTIFIED BY '-- ";
+    let result = DatabaseIntegration::new()
+        .rotate(&live.ctx(&vars, ACCOUNT, hostile))
+        .await;
+
+    live.admin_sql(&format!(
+        "SET GLOBAL init_connect = '{}'",
+        previous.replace('\'', "''")
+    ))
+    .await;
+    let account_login = live.logs_in(ACCOUNT, hostile).await;
+    let bystander_login = live.logs_in("bwac_live_bystander", "Bystander-pw-1!").await;
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_gbkadm'@'%'")
+        .await;
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_bystander'@'%'")
+        .await;
+    live.drop_account(ACCOUNT).await;
+    result.expect("rotate");
+    assert!(account_login, "the account does not hold the password");
+    assert!(bystander_login, "another account was changed");
+}
+
+/// Finding 58: a server in read-only mode takes the write from an admin with SUPER, and a replica
+/// would then differ from its primary, so the rotation is refused.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB whose admin may set global variables"]
+async fn a_read_only_server_is_refused_even_for_a_super_admin() {
+    let live = Live::from_env();
+    live.create_account(ACCOUNT).await;
+    live.admin_sql("SET GLOBAL read_only = ON").await;
+    let ctx = live.ctx(&plaintext(&live), ACCOUNT, "Plain-new-pw-1!");
+    let result = DatabaseIntegration::new().rotate(&ctx).await;
+    live.admin_sql("SET GLOBAL read_only = OFF").await;
+    let unchanged = live.logs_in(ACCOUNT, "Initial-pw-1!").await;
+    live.drop_account(ACCOUNT).await;
+    let err = result.expect_err("read-only server");
+    assert_eq!(err.detail.as_str(), "error kind: ServerReadOnly");
+    assert_eq!(err.effect, TargetEffect::NotApplied);
+    assert!(unchanged, "the password was changed");
+}
