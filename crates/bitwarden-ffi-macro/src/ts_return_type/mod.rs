@@ -24,7 +24,7 @@
 //! A type the mapping cannot name, such as a tuple, fails to compile with a message that asks for
 //! an explicit `unchecked_return_type`. That is better than declaring a wrong type.
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::{GenericArgument, PathArguments, ReturnType, Signature, Type};
 
@@ -93,11 +93,16 @@ fn declared_type(ty: &Type) -> Option<syn::Result<String>> {
     if path.qself.is_some() {
         return None;
     }
-    let declared = DECLARED_TYPES
-        .iter()
-        .find(|declared| segment.ident == declared.name)?;
+    let declared = find_declared_type(&segment.ident)?;
     let args = type_args(&segment.arguments).unwrap_or_default();
     Some((declared.declare)(ty, &args))
+}
+
+/// The entry of [`DECLARED_TYPES`] for a Rust type named `ident`.
+fn find_declared_type(ident: &Ident) -> Option<&'static DeclaredType> {
+    DECLARED_TYPES
+        .iter()
+        .find(|declared| ident == declared.name)
 }
 
 /// The TypeScript type of a value converted with `ToWasm`, as wasm_bindgen types its wire form.
@@ -198,7 +203,7 @@ fn is_ident(ty: &Type, name: &str) -> bool {
 /// Whether any of [`DECLARED_TYPES`] appears anywhere in the tokens.
 fn mentions_declared_type(tokens: TokenStream) -> bool {
     tokens.into_iter().any(|token| match token {
-        TokenTree::Ident(ident) => DECLARED_TYPES.iter().any(|declared| ident == declared.name),
+        TokenTree::Ident(ident) => find_declared_type(&ident).is_some(),
         TokenTree::Group(group) => mentions_declared_type(group.stream()),
         _ => false,
     })
