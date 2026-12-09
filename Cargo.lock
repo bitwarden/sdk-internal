@@ -1325,6 +1325,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitwarden-organization-device-approvals"
+version = "4.0.0"
+dependencies = [
+ "bitwarden-commercial-marker",
+ "bitwarden-core",
+ "bitwarden-ffi",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "bitwarden-organization-domains"
 version = "4.0.0"
 dependencies = [
@@ -1448,6 +1458,7 @@ dependencies = [
  "bitwarden-managed-settings",
  "bitwarden-member-administration",
  "bitwarden-organization-crypto-management",
+ "bitwarden-organization-device-approvals",
  "bitwarden-organization-domains",
  "bitwarden-organization-invite-link",
  "bitwarden-organizations",
