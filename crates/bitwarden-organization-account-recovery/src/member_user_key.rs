@@ -1,4 +1,5 @@
-//! Recovering the member's current user key from the account recovery key.
+//! Recovering the member's user key from the account recovery key and, when present, the V2
+//! upgrade token.
 //!
 //! The account recovery key does not always hold the member's current user key. After a V1 to V2
 //! upgrade, it still holds the V1 user key, and the server also returns the V2 upgrade token of the
@@ -18,9 +19,9 @@ use bitwarden_organization_crypto::{
 };
 use thiserror::Error;
 
-/// Errors that stop the member's current user key from being recovered.
+/// Errors that stop the member's user key from being recovered.
 #[derive(Debug, Error)]
-pub(crate) enum CurrentMemberUserKeyError {
+pub(crate) enum MemberUserKeyError {
     /// The account recovery key was encapsulated to a different organization key pair, or is
     /// corrupted.
     #[error(
@@ -37,22 +38,23 @@ pub(crate) enum CurrentMemberUserKeyError {
 }
 
 /// Opens the member's user key from the account recovery key and, when the membership has an
-/// upgrade token, unwraps the V2 user key with it. Returns the id of the member's current user key
-/// in the context.
-pub(crate) fn unseal_current_member_user_key(
+/// upgrade token, unwraps the V2 user key with it. Returns the id of the V2 user key in the context
+/// when an upgrade token is passed, and otherwise the id of the user key that the account recovery
+/// key holds.
+pub(crate) fn unseal_member_user_key(
     account_recovery: &AccountRecovery,
     upgrade_token: Option<&V2UpgradeToken>,
     organization_private_key: &OrganizationPrivateKey<KeySlotIds>,
     ctx: &mut KeyStoreContext<KeySlotIds>,
-) -> Result<SymmetricKeySlotId, CurrentMemberUserKeyError> {
+) -> Result<SymmetricKeySlotId, MemberUserKeyError> {
     let user_key = account_recovery
         .unseal_member_user_key(organization_private_key, ctx)
         .map_err(|error| match error {
             AccountRecoveryUnsealError::DecapsulationFailed => {
-                CurrentMemberUserKeyError::AccountRecoveryKeyDecapsulationFailed
+                MemberUserKeyError::AccountRecoveryKeyDecapsulationFailed
             }
             AccountRecoveryUnsealError::PrivateKeyNotInContext => {
-                CurrentMemberUserKeyError::OrganizationPrivateKeyNotInContext
+                MemberUserKeyError::OrganizationPrivateKeyNotInContext
             }
         })?;
 
@@ -63,5 +65,5 @@ pub(crate) fn unseal_current_member_user_key(
     // Unwrapping cross-validates both halves of the token, so a tampered token fails here.
     upgrade_token
         .unwrap_v2(user_key, ctx)
-        .map_err(|_| CurrentMemberUserKeyError::UpgradeTokenUnwrapFailed)
+        .map_err(|_| MemberUserKeyError::UpgradeTokenUnwrapFailed)
 }

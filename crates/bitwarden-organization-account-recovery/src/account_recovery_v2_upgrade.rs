@@ -62,7 +62,7 @@ use uuid::Uuid;
 
 use crate::{
     AccountRecoveryAdministratorClient,
-    current_member_user_key::{CurrentMemberUserKeyError, unseal_current_member_user_key},
+    member_user_key::{MemberUserKeyError, unseal_member_user_key},
 };
 
 /// Errors returned when upgrading members' account recovery keys.
@@ -406,20 +406,20 @@ fn make_new_account_recovery_key(
         .parse()
         .map_err(|_| PendingMembershipError::MalformedAccountRecoveryKey)?;
 
-    let v2_user_key = unseal_current_member_user_key(
+    let v2_user_key = unseal_member_user_key(
         &account_recovery,
         Some(&upgrade_token),
         organization_private_key,
         ctx,
     )
     .map_err(|error| match error {
-        CurrentMemberUserKeyError::AccountRecoveryKeyDecapsulationFailed => {
+        MemberUserKeyError::AccountRecoveryKeyDecapsulationFailed => {
             PendingMembershipError::AccountRecoveryKeyDecapsulationFailed
         }
-        CurrentMemberUserKeyError::OrganizationPrivateKeyNotInContext => {
+        MemberUserKeyError::OrganizationPrivateKeyNotInContext => {
             PendingMembershipError::OrganizationPrivateKeyNotInContext
         }
-        CurrentMemberUserKeyError::UpgradeTokenUnwrapFailed => {
+        MemberUserKeyError::UpgradeTokenUnwrapFailed => {
             PendingMembershipError::UpgradeTokenUnwrapFailed
         }
     })?;
