@@ -838,6 +838,38 @@ ssh_password = "hunter2"
     }
 
     #[test]
+    fn a_numeric_or_string_db_port_is_accepted() {
+        let db: Uuid = "00000000-0000-0000-0000-000000000004".parse().unwrap();
+        for (written, expected) in [("5433", "5433"), ("\"5433\"", "5433")] {
+            let toml = format!(
+                r#"{URLS}
+[targets.{db}]
+db_engine = "postgres"
+db_host = "db01.corp.example"
+db_admin_user = "bwac_rotator"
+db_port = {written}
+"#
+            );
+            let cfg = build(&toml)
+                .expect("expected Ok")
+                .into_access_connector_config();
+            assert_eq!(cfg.targets[&db].db_port.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_db_port_of_the_wrong_type_names_the_key() {
+        let toml = format!(
+            r#"{URLS}
+[targets.00000000-0000-0000-0000-000000000004]
+db_port = true
+"#
+        );
+        let err = invalid_config_message(parse_err(&toml));
+        assert!(err.contains("db_port"), "{err}");
+    }
+
+    #[test]
     fn defaults_apply_when_file_omits_tunables() {
         let cfg = build(URLS)
             .expect("expected Ok")

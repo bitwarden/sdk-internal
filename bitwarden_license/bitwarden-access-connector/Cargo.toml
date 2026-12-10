@@ -25,10 +25,12 @@ bitwarden-api-base = { workspace = true }
 bitwarden-commercial-marker = { workspace = true }
 bitwarden-core = { workspace = true }
 bitwarden-crypto = { workspace = true }
+bitwarden-crypto-primitives = { workspace = true }
 bitwarden-encoding = { workspace = true }
 bitwarden-generators = { workspace = true }
 bitwarden-pam = { workspace = true }
 bitwarden-pam-sealed = { workspace = true }
+bitwarden-random = { workspace = true }
 bitwarden-sensitive-value = { workspace = true }
 bitwarden-state = { workspace = true }
 bitwarden-threading = { workspace = true }
@@ -38,12 +40,14 @@ clap = { workspace = true, features = ["env"] }
 http = { workspace = true }
 ldap3 = { workspace = true }
 mysql_async = { workspace = true }
+rand = { workspace = true }
 reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }
 rustls = { workspace = true }
 rustls-platform-verifier = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+stringprep = ">=0.1.5, <0.2"
 tempfile = ">=3.27.0, <4"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
@@ -55,8 +59,13 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 bitwarden-test = { workspace = true }
+log = ">=0.4, <0.5"
+tracing-log = ">=0.2, <0.3"
 tokio = { workspace = true, features = ["rt", "test-util"] }
 wiremock = { workspace = true }
 

@@ -68,7 +68,8 @@ script = "/tmp/bwac-dev-rotate.sh"
 #
 # [targets.00000000-0000-0000-0000-000000000004]
 # db_engine      = "postgres"   # or "mysql", "mariadb"
-# db_host        = "db01.corp.example"
+# db_host        = "db01.corp.example"   # no port; use db_port
+# db_port        = 5432                  # optional; a number or a string
 # db_admin_user  = "bwac_rotator"
 # ca_certificate = "/etc/bwac/db-ca.pem"
 

@@ -499,7 +499,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "144e573728da132683b9488acd528274c790e07fc06ff81ee29f9d8f8b1041e0"
 dependencies = [
  "blowfish",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "sha2 0.11.1",
 ]
 
@@ -551,10 +551,12 @@ dependencies = [
  "bitwarden-commercial-marker",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-crypto-primitives",
  "bitwarden-encoding",
  "bitwarden-generators",
  "bitwarden-pam",
  "bitwarden-pam-sealed",
+ "bitwarden-random",
  "bitwarden-sensitive-value",
  "bitwarden-state",
  "bitwarden-test",
@@ -564,13 +566,17 @@ dependencies = [
  "clap",
  "http",
  "ldap3",
+ "libc",
+ "log",
  "mysql_async",
+ "rand 0.10.3",
  "reqwest",
  "reqwest-middleware",
  "rustls",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "stringprep",
  "tempfile",
  "thiserror",
  "tokio",
@@ -578,6 +584,7 @@ dependencies = [
  "tokio-postgres-rustls",
  "toml",
  "tracing",
+ "tracing-log",
  "tracing-subscriber",
  "url",
  "uuid",
@@ -908,7 +915,7 @@ dependencies = [
  "cbc",
  "chacha20poly1305 0.11.0",
  "curve25519-dalek 5.1.0",
- "ed25519-dalek",
+ "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
  "hex",
  "hkdf 0.13.0",
@@ -917,7 +924,7 @@ dependencies = [
  "p256 0.14.0",
  "p384",
  "p521",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "rand 0.10.3",
  "rsa",
  "sec1 0.8.1",
@@ -1666,7 +1673,7 @@ dependencies = [
  "bitwarden-ffi",
  "bitwarden-random",
  "block-padding",
- "ed25519",
+ "ed25519 3.0.0",
  "p384",
  "p521",
  "pem-rfc7468 1.0.0",
@@ -2880,9 +2887,11 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "curve25519-dalek-derive",
+ "digest 0.10.7",
  "fiat-crypto 0.2.9",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -3299,6 +3308,16 @@ dependencies = [
 
 [[package]]
 name = "ed25519"
+version = "2.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
+dependencies = [
+ "pkcs8 0.10.2",
+ "signature 2.2.0",
+]
+
+[[package]]
+name = "ed25519"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
@@ -3309,12 +3328,27 @@ dependencies = [
 
 [[package]]
 name = "ed25519-dalek"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+dependencies = [
+ "curve25519-dalek 4.1.3",
+ "ed25519 2.2.3",
+ "rand_core 0.6.4",
+ "serde",
+ "sha2 0.10.9",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "ed25519-dalek"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
  "curve25519-dalek 5.1.0",
- "ed25519",
+ "ed25519 3.0.0",
  "rand_core 0.10.1",
  "serde",
  "sha2 0.11.1",
@@ -4932,11 +4966,15 @@ dependencies = [
  "byteorder",
  "bytes",
  "crc32fast",
+ "curve25519-dalek 4.1.3",
+ "ed25519-dalek 2.2.0",
  "flate2",
  "getrandom 0.3.4",
  "mysql-common-derive",
  "num-bigint",
  "num-traits",
+ "pbkdf2 0.12.2",
+ "rand 0.9.5",
  "regex",
  "saturating",
  "serde",
@@ -5237,7 +5275,7 @@ version = "0.1.2"
 source = "git+https://github.com/bitwarden/passkey-rs?rev=4f28cf8b07882e426d7b501d394261be3fa2afc0#4f28cf8b07882e426d7b501d394261be3fa2afc0"
 dependencies = [
  "coset",
- "ed25519-dalek",
+ "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
  "hmac 0.13.0",
  "log",
@@ -5301,6 +5339,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05ef02f6342ac01d8a93b65f96db53fe68a92a15f41144f97fb00a9e669633c3"
 dependencies = [
  "std_prelude",
+]
+
+[[package]]
+name = "pbkdf2"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
+dependencies = [
+ "digest 0.10.7",
+ "hmac 0.12.1",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -5392,7 +5441,7 @@ dependencies = [
  "aes-gcm 0.11.1",
  "cbc",
  "der 0.8.3",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "rand_core 0.10.1",
  "scrypt",
  "sha2 0.11.1",
@@ -5798,6 +5847,16 @@ dependencies = [
 
 [[package]]
 name = "rand"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
+dependencies = [
+ "rand_chacha 0.9.0",
+ "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
@@ -5819,6 +5878,16 @@ dependencies = [
 
 [[package]]
 name = "rand_chacha"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand_chacha"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb"
@@ -5834,6 +5903,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
 dependencies = [
  "getrandom 0.2.17",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
+dependencies = [
+ "getrandom 0.3.4",
 ]
 
 [[package]]
@@ -6359,7 +6437,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d87af57419b594aa23fa95f09f0e06d80d84ba01c26148c43844cad6ff4485f0"
 dependencies = [
  "cfg-if",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "salsa20",
  "sha2 0.11.1",
 ]
@@ -6920,7 +6998,7 @@ dependencies = [
  "bcrypt-pbkdf",
  "ctutils",
  "curve25519-dalek 5.1.0",
- "ed25519-dalek",
+ "ed25519-dalek 3.0.0",
  "ml-dsa",
  "p256 0.14.0",
  "p384",

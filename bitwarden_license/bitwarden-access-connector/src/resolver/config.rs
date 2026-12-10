@@ -41,11 +41,12 @@ pub(crate) struct TargetEntry {
     pub(crate) base_dn: Option<String>,
     /// PEM file of extra TLS trust anchors (`CA_CERTIFICATE` suffix); a path, so not env-only.
     pub(crate) ca_certificate: Option<String>,
-    /// Database engine, `postgres` or `mysql` (`DB_ENGINE` suffix).
+    /// Database engine: `postgres` (or `postgresql`), `mysql` or `mariadb` (`DB_ENGINE` suffix).
     pub(crate) db_engine: Option<String>,
     /// Host name of the database server (`DB_HOST` suffix).
     pub(crate) db_host: Option<String>,
-    /// TCP port of the database server (`DB_PORT` suffix).
+    /// TCP port of the database server (`DB_PORT` suffix), as a TOML number or string.
+    #[serde(default, deserialize_with = "number_or_string")]
     pub(crate) db_port: Option<String>,
     /// Database to open (`DB_NAME` suffix).
     pub(crate) db_name: Option<String>,
@@ -63,6 +64,37 @@ pub(crate) struct TargetEntry {
     pub(crate) ssh_private_key_file: Option<String>,
     /// Operating system family of the host (`HOST_OS` suffix).
     pub(crate) host_os: Option<String>,
+}
+
+/// Reads a TOML integer or string as the string the env var would hold, so `db_port = 5433` works
+/// as well as `db_port = "5433"`. The error names the key, which serde's default message doesn't.
+fn number_or_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Visitor;
+
+    impl serde::de::Visitor<'_> for Visitor {
+        type Value = Option<String>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("db_port as a number from 1 to 65535, or a string")
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_owned()))
+        }
+    }
+
+    deserializer.deserialize_any(Visitor)
 }
 
 impl TargetEntry {

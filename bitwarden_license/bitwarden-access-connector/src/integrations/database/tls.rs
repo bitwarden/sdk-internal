@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{io::Read as _, sync::Arc};
 
 use rustls::{
     ClientConfig, RootCertStore,
@@ -8,13 +8,19 @@ use rustls_platform_verifier::Verifier;
 
 use super::failure::Failure;
 
+/// The largest CA file accepted. A bundle of trust anchors is a few tens of kilobytes.
+const MAX_CA_BYTES: u64 = 1024 * 1024;
+
 /// Verifies the server's certificate with the platform verifier, the same one the connector's
 /// HTTPS uses, plus the PEM file's anchors if given, never the file alone. Failing to load the
 /// file is fatal rather than a quiet fallback to platform trust.
 pub(super) fn client_config(ca_certificate: Option<&str>) -> Result<ClientConfig, Failure> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = match ca_certificate {
-        Some(path) => Verifier::new_with_extra_roots(read_anchors(path)?, provider.clone()),
+        Some(path) => {
+            let anchors = parse_anchors(&read_pem(path)?)?;
+            Verifier::new_with_extra_roots(anchors, provider.clone())
+        }
         None => Verifier::new(provider.clone()),
     }
     .map_err(|_| Failure::Config("TlsVerifierUnavailable"))?;
@@ -28,11 +34,40 @@ pub(super) fn client_config(ca_certificate: Option<&str>) -> Result<ClientConfig
         .with_no_client_auth())
 }
 
-/// Reads and checks the PEM file of extra trust anchors. The error carries a fixed kind, never
-/// the path.
-pub(super) fn read_anchors(path: &str) -> Result<Vec<CertificateDer<'static>>, Failure> {
-    let anchors: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(Path::new(path))
-        .map_err(|_| Failure::Config("CaCertificateUnreadable"))?
+/// Reads the PEM file of extra trust anchors. The file is opened once and every check is made on
+/// that handle, so the bytes that were checked are the bytes used. A FIFO or device is refused,
+/// not read, and the file is limited in size. The error carries a fixed kind, never the path.
+pub(super) fn read_pem(path: &str) -> Result<Vec<u8>, Failure> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    // Opening a FIFO that has no writer would otherwise wait for one forever.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options
+        .open(path)
+        .map_err(|_| Failure::Config("CaCertificateUnreadable"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| Failure::Config("CaCertificateUnreadable"))?;
+    if !metadata.is_file() {
+        return Err(Failure::Config("CaCertificateNotRegularFile"));
+    }
+    if metadata.len() > MAX_CA_BYTES {
+        return Err(Failure::Config("CaCertificateTooLarge"));
+    }
+    let mut pem = Vec::new();
+    file.take(MAX_CA_BYTES + 1)
+        .read_to_end(&mut pem)
+        .map_err(|_| Failure::Config("CaCertificateUnreadable"))?;
+    if pem.len() as u64 > MAX_CA_BYTES {
+        return Err(Failure::Config("CaCertificateTooLarge"));
+    }
+    Ok(pem)
+}
+
+/// Checks the PEM for at least one usable trust anchor and returns them.
+pub(super) fn parse_anchors(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, Failure> {
+    let anchors: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| Failure::Config("CaCertificateInvalid"))?;
     if anchors.is_empty() {
@@ -113,5 +148,60 @@ D2kYx4ka5O/dEuqcrMf/qd6GW5H2PJcrdc4PtRJeIBDR0TgweD2xjJ0=\n\
         let f = write_temp("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n");
         let err = client_config(f.path().to_str()).expect_err("bad anchor");
         assert_eq!(err, Failure::Config("CaCertificateInvalid"));
+    }
+
+    #[test]
+    fn the_file_read_is_the_file_that_is_parsed() {
+        let f = write_temp(TEST_CA_PEM);
+        let pem = read_pem(f.path().to_str().unwrap()).unwrap();
+        assert_eq!(pem, TEST_CA_PEM.as_bytes());
+        assert_eq!(parse_anchors(&pem).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_oversized_ca_file_is_refused() {
+        let f = write_temp(&"#".repeat(MAX_CA_BYTES as usize + 1));
+        assert_eq!(
+            read_pem(f.path().to_str().unwrap()),
+            Err(Failure::Config("CaCertificateTooLarge"))
+        );
+    }
+
+    #[test]
+    fn a_directory_is_not_a_ca_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            read_pem(dir.path().to_str().unwrap()),
+            Err(Failure::Config("CaCertificateNotRegularFile"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_that_never_ends_is_refused_not_read() {
+        assert_eq!(
+            read_pem("/dev/zero"),
+            Err(Failure::Config("CaCertificateNotRegularFile"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_without_a_writer_is_refused_instead_of_blocking() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ca.pem");
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = path.to_str().unwrap().to_owned();
+        std::thread::spawn(move || tx.send(read_pem(&path)));
+        let outcome = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("read_pem blocked on a FIFO");
+        assert_eq!(outcome, Err(Failure::Config("CaCertificateNotRegularFile")));
     }
 }
