@@ -1,6 +1,7 @@
 // The commercial-only half of the server emulator: every service that only the commercial SDK build
 // talks to. `ServerEmulator` cannot import these, so a commercial test gets them from
-// `commercialTestHarness`, which adds their routes to the emulator's.
+// `commercialTestHarness`, which adds their routes to the emulator's and the services themselves to
+// `harness.server`.
 
 import type { Database } from "../../server-emulator/database";
 import type { Routes } from "../../server-emulator/http-mock";
@@ -27,3 +28,6 @@ export class CommercialServerEmulator {
     };
   }
 }
+
+/** The services alone, without `routes()`: what `commercialTestHarness` adds to `harness.server`. */
+export type CommercialServices = Omit<CommercialServerEmulator, "routes">;

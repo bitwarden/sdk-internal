@@ -57,7 +57,7 @@ when a counterpart can be skipped, and how to document it.
 | `tests/type-assertion-helpers.ts`                | `asUserId`, `asEncString`, `asKeyId`… — branded-type casts                                                                                                                         |
 | `bitwarden_license/tests/**`                     | Commercial-only tests; collected only when `E2E_SDK_LICENSE=commercial`, which `npm run test:commercial` sets                                                                      |
 | `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only services (`admin-auth-request`) and their `dto/`; each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`); `ServerEmulator` can't import them |
-| `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → `CommercialTestHarness`: the `testHarness()` harness plus `commercial` (the `CommercialServerEmulator`), its routes added (see Rules)                  |
+| `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → `CommercialTestHarness`: the `testHarness()` harness with the commercial services on `server` and their routes added (see Rules)                       |
 | `sdk-license.ts`                                 | `SDK_LICENSE`, `SDK_PACKAGE` from `E2E_SDK_LICENSE` (`gpl` or `commercial`): which SDK build the run loads                                                                         |
 | `perf/*.perf.ts`                                 | Benchmarks (`npm run perf`), not tests                                                                                                                                             |
 
@@ -145,8 +145,9 @@ describe("feature", () => {
   and `.except(name)`. Document why a vector is excluded. TDE and key-connector accounts log in with
   `LoginMethod.Unimplemented`; password login isn't implemented for them.
 - **Commercial tests use `commercialTestHarness()`** in place of `testHarness()`, typed as
-  `CommercialTestHarness`. `harness.commercial` runs over the same `db` as `harness.server`: seed
-  through `harness.server`, assert on `harness.commercial`. Only this harness calls `mount`, and
+  `CommercialTestHarness`. Its `harness.server` has the commercial services as extra fields
+  (`harness.server.adminAuthRequests`), over the same `db`, so a test seeds and asserts through
+  `harness.server` as usual. Only this harness calls `mount`, and
   `ClientEmulator.requestAdminApproval` needs the routes it mounts.
 - **Vectors are permanent.** Never edit or regenerate a committed vector to make a test pass — that
   is a backward-compat break. `unlock/test-vector-stability.test.ts` pins the set; adding a vector

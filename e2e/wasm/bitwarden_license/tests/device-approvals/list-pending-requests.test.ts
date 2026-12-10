@@ -76,7 +76,7 @@ describe("device approvals client", () => {
       const membership = harness.server
         .getOrganization(org.organizationId)
         .members.find((candidate) => candidate.userId === org.members[MEMBER].userId);
-      const stored = harness.commercial.adminAuthRequests.authRequests.get(request.id);
+      const stored = harness.server.adminAuthRequests.authRequests.get(request.id);
       expect(pending).toEqual([
         {
           id: request.id,
