@@ -360,6 +360,7 @@ impl UnsignedSharedKey {
 
 /// Content namespace of an [UnsignedSharedKey].
 #[derive(Debug, Copy, Clone, PartialEq)]
+#[bitwarden_ffi::wasm_object]
 pub enum UnsignedSharedKeyNamespace {
     /// An organization key shared with an organization member.
     OrganizationKey = 1,
@@ -371,12 +372,8 @@ pub enum UnsignedSharedKeyNamespace {
     PasskeyPrf = 4,
     /// A user key shared with a trusted device key pair.
     TrustedDeviceEncryption = 5,
-    #[cfg(test)]
-    /// Example namespace for testing purposes.
-    ExampleNamespace = -3,
-    #[cfg(test)]
-    /// Another example namespace for testing purposes.
-    ExampleNamespace2 = -4,
+    /// A user key shared with a device that requested login.
+    AuthRequest = 6,
 }
 
 impl TryFrom<i128> for UnsignedSharedKeyNamespace {
@@ -389,10 +386,7 @@ impl TryFrom<i128> for UnsignedSharedKeyNamespace {
             3 => Ok(UnsignedSharedKeyNamespace::AccountRecovery),
             4 => Ok(UnsignedSharedKeyNamespace::PasskeyPrf),
             5 => Ok(UnsignedSharedKeyNamespace::TrustedDeviceEncryption),
-            #[cfg(test)]
-            -3 => Ok(UnsignedSharedKeyNamespace::ExampleNamespace),
-            #[cfg(test)]
-            -4 => Ok(UnsignedSharedKeyNamespace::ExampleNamespace2),
+            6 => Ok(UnsignedSharedKeyNamespace::AuthRequest),
             _ => Err(()),
         }
     }
@@ -547,7 +541,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
             traits::tests::{TestIds, TestPrivateKey, TestSymmKey},
         };
 
-        const NAMESPACE: UnsignedSharedKeyNamespace = UnsignedSharedKeyNamespace::ExampleNamespace;
+        const NAMESPACE: UnsignedSharedKeyNamespace = UnsignedSharedKeyNamespace::OrganizationKey;
 
         struct Fixture {
             store: KeyStore<TestIds>,
@@ -733,7 +727,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
                     .decapsulate(
                         &shared_key,
                         TestPrivateKey::A(0),
-                        UnsignedSharedKeyNamespace::ExampleNamespace2
+                        UnsignedSharedKeyNamespace::EmergencyAccess
                     )
                     .is_err()
             );
@@ -787,7 +781,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
             let fixture = Fixture::new();
             let shared_key = fixture.encapsulate(TestSymmKey::A(0));
 
-            let other_namespace = UnsignedSharedKeyNamespace::ExampleNamespace2 as i64;
+            let other_namespace = UnsignedSharedKeyNamespace::EmergencyAccess as i64;
             let tampered = [
                 // Content ciphertext
                 mutate(&shared_key, |c| c.ciphertext.as_mut().unwrap()[0] ^= 1),
@@ -811,7 +805,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
 
             for tampered in tampered {
                 let parsed: UnsignedSharedKey = tampered.parse().unwrap();
-                for namespace in [NAMESPACE, UnsignedSharedKeyNamespace::ExampleNamespace2] {
+                for namespace in [NAMESPACE, UnsignedSharedKeyNamespace::EmergencyAccess] {
                     assert!(
                         fixture
                             .decapsulate(&parsed, TestPrivateKey::A(0), namespace)

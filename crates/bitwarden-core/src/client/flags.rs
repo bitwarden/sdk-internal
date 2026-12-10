@@ -28,6 +28,9 @@ pub struct Flags {
 
     /// Allow creating ES384 (P-384) passkeys. Signing with existing P-384 passkeys is not gated.
     pub p384_passkeys: bool,
+
+    /// Generate composite ML-KEM key pairs instead of RSA key pairs for auth requests.
+    pub post_quantum_e2e_crypto_m1: bool,
 }
 
 impl Flags {
@@ -74,6 +77,14 @@ mod tests {
         map.insert("pm-34429-invite-link-auto-confirm".into(), true);
         let flags = Flags::load_from_map(map);
         assert!(flags.invite_link_auto_confirm);
+    }
+
+    #[test]
+    fn test_load_post_quantum_e2e_crypto_m1() {
+        let mut map = std::collections::HashMap::new();
+        map.insert("post-quantum-e2e-crypto-m1".into(), true);
+        let flags = Flags::load_from_map(map);
+        assert!(flags.post_quantum_e2e_crypto_m1);
     }
 
     #[test]

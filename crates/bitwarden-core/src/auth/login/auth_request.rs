@@ -8,7 +8,7 @@ use crate::{
     Client,
     auth::{
         api::{request::AuthRequestTokenRequest, response::IdentityTokenResponse},
-        auth_request::new_auth_request,
+        auth_request::{auth_request_algorithm, new_auth_request},
     },
     key_management::{
         UserDecryptionData,
@@ -35,7 +35,7 @@ pub(crate) async fn send_new_auth_request(
 ) -> Result<NewAuthRequestResponse, LoginError> {
     let config = client.internal.get_api_configurations();
 
-    let auth = new_auth_request(&email)?;
+    let auth = new_auth_request(&email, auth_request_algorithm(client).await)?;
 
     let req = AuthRequestCreateRequestModel {
         email: email.clone(),

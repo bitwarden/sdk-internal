@@ -3,6 +3,8 @@ import {
   PureCrypto,
   reset_test_encrypted_migrator_scheduler,
   set_test_encrypted_migrator_scheduler,
+  type UnsignedSharedKey,
+  UnsignedSharedKeyNamespace,
 } from "@bitwarden/sdk-internal";
 
 import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-emulator";
@@ -180,14 +182,15 @@ describe("account recovery V2 upgrade migration", () => {
         String(ORGANIZATION_VECTOR.wrappedPrivateKey),
         Buffer.from(String(ORGANIZATION_VECTOR.organizationKey), "base64"),
       );
-      expect(
-        Buffer.from(
-          PureCrypto.decapsulate_key_unsigned(
-            membership().accountRecoveryKey!,
-            organizationPrivateKey,
-          ),
-        ),
-      ).toEqual(Buffer.from(userKey));
+      const recoveredUserKey = PureCrypto.decapsulate_key_unsigned(
+        membership().accountRecoveryKey! as unknown as UnsignedSharedKey,
+        organizationPrivateKey,
+        UnsignedSharedKeyNamespace.AccountRecovery,
+      );
+      // `SymmetricKey` is exposed across the FFI as a base64-encoded `Tagged<string>`.
+      expect(Buffer.from(recoveredUserKey as unknown as string, "base64")).toEqual(
+        Buffer.from(userKey),
+      );
     },
     TIMEOUT,
   );

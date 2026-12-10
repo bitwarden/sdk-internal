@@ -1,4 +1,9 @@
-import { PublicKeyEncryptionAlgorithm, PureCrypto } from "@bitwarden/sdk-internal";
+import {
+  type PublicKey,
+  PublicKeyEncryptionAlgorithm,
+  PureCrypto,
+  UnsignedSharedKeyNamespace,
+} from "@bitwarden/sdk-internal";
 
 // `PureCrypto` lives in `bitwarden-wasm-internal` and is exported to WASM only, so the Swift and
 // Kotlin suites have no counterpart to these tests.
@@ -28,11 +33,22 @@ describe("PureCrypto.make_public_key_encryption_private_key", () => {
     const decapsulationKey = PureCrypto.make_public_key_encryption_private_key(
       PublicKeyEncryptionAlgorithm.RsaOaepSha1,
     );
-    const encapsulationKey = PureCrypto.derive_public_key_encryption_public_key(decapsulationKey);
-    const sharedKey = PureCrypto.make_user_key_aes256_cbc_hmac();
+    // `PublicKey` is exposed across the FFI as a base64-encoded `Tagged<string>`.
+    const encapsulationKey = Buffer.from(
+      PureCrypto.derive_public_key_encryption_public_key(decapsulationKey),
+    ).toString("base64") as unknown as PublicKey;
+    const sharedKey = PureCrypto.make_aes256_cbc_hmac_key();
 
-    const encapsulated = PureCrypto.encapsulate_key_unsigned(sharedKey, encapsulationKey);
-    const decapsulated = PureCrypto.decapsulate_key_unsigned(encapsulated, decapsulationKey);
+    const encapsulated = PureCrypto.encapsulate_key_unsigned(
+      sharedKey,
+      encapsulationKey,
+      UnsignedSharedKeyNamespace.OrganizationKey,
+    );
+    const decapsulated = PureCrypto.decapsulate_key_unsigned(
+      encapsulated,
+      decapsulationKey,
+      UnsignedSharedKeyNamespace.OrganizationKey,
+    );
 
     expect(decapsulated).toEqual(sharedKey);
   });
