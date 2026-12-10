@@ -2,7 +2,7 @@
 //!
 //! A member enrolled in account recovery left the organization a copy of their user key,
 //! encapsulated to the organization's public key (see
-//! [`OrganizationUsersManagementClient::enroll_in_account_recovery`]). An owner or admin opens it
+//! [`AccountRecoveryMemberClient::enroll_in_account_recovery`](crate::AccountRecoveryMemberClient::enroll_in_account_recovery)). An owner or admin opens it
 //! to set the member a new master password:
 //!
 //! ```text
@@ -23,21 +23,55 @@ use bitwarden_api_api::models::{
     OrganizationUserResetPasswordDetailsResponseModel, OrganizationUserResetPasswordRequestModel,
 };
 use bitwarden_core::{
-    MissingFieldError, OrganizationId,
+    ApiError, MissingFieldError, OrganizationId,
     key_management::{
-        MasterPasswordAuthenticationData, MasterPasswordUnlockData, SymmetricKeySlotId,
-        kdf_from_api_parts,
+        MasterPasswordAuthenticationData, MasterPasswordError, MasterPasswordUnlockData,
+        SymmetricKeySlotId, kdf_from_api_parts,
     },
     require,
 };
 use bitwarden_crypto::{EncString, Kdf};
+use bitwarden_error::bitwarden_error;
 use bitwarden_organization_crypto::{
-    account_recovery::AccountRecovery, organization_private_key::OrganizationPrivateKey,
+    account_recovery::{AccountRecovery, AccountRecoveryParseError, AccountRecoveryUnsealError},
+    organization_private_key::{OrganizationPrivateKey, OrganizationPrivateKeyUnwrapError},
 };
 use bitwarden_organizations::OrganizationUserId;
+use thiserror::Error;
 use uuid::Uuid;
 
-use crate::{OrganizationUsersManagementClient, OrganizationUsersManagementError};
+use crate::AccountRecoveryAdministratorClient;
+
+/// Errors returned when recovering a member's account.
+#[bitwarden_error(flat)]
+#[derive(Debug, Error)]
+pub enum RecoverAccountError {
+    /// The request failed as a whole.
+    #[error(transparent)]
+    Api(#[from] ApiError),
+    /// A required field was missing from the server response, such as the account recovery key
+    /// of a member who is not enrolled.
+    #[error(transparent)]
+    MissingField(#[from] MissingFieldError),
+    /// The organization key is not in the key store, so the organization's private key cannot be
+    /// unwrapped.
+    #[error("The organization key is not available")]
+    OrganizationKeyMissing,
+    /// The organization's private key from the server could not be unwrapped with the
+    /// organization key, because it is corrupt or was wrapped with a different organization key.
+    #[error(transparent)]
+    OrganizationPrivateKeyUnwrap(#[from] OrganizationPrivateKeyUnwrapError),
+    /// The member's account recovery key from the server is in no known format.
+    #[error(transparent)]
+    AccountRecoveryParse(#[from] AccountRecoveryParseError),
+    /// The member's account recovery key could not be opened with the organization's private key,
+    /// because it is corrupt or was encapsulated to a different organization key pair.
+    #[error(transparent)]
+    AccountRecoveryUnseal(#[from] AccountRecoveryUnsealError),
+    /// The member's KDF settings are malformed, or deriving the new master password data failed.
+    #[error(transparent)]
+    MasterPassword(#[from] MasterPasswordError),
+}
 
 /// The new master password an admin sets on a member's account.
 ///
@@ -102,7 +136,7 @@ struct AccountRecoveryDetails {
 }
 
 impl TryFrom<OrganizationUserResetPasswordDetailsResponseModel> for AccountRecoveryDetails {
-    type Error = OrganizationUsersManagementError;
+    type Error = RecoverAccountError;
 
     fn try_from(
         response: OrganizationUserResetPasswordDetailsResponseModel,
@@ -133,7 +167,7 @@ impl TryFrom<OrganizationUserResetPasswordDetailsResponseModel> for AccountRecov
 }
 
 #[bitwarden_ffi::wasm_export]
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryAdministratorClient {
     /// Recovers a member's account, as an owner or admin of their organization.
     ///
     /// When `action` sets a new master password, the member's user key is opened from their
@@ -148,7 +182,7 @@ impl OrganizationUsersManagementClient {
         organization_id: OrganizationId,
         organization_user_id: OrganizationUserId,
         action: AccountRecoveryAction,
-    ) -> Result<(), OrganizationUsersManagementError> {
+    ) -> Result<(), RecoverAccountError> {
         let api = self.api_configurations.api_client.organization_users_api();
 
         let mut request = OrganizationUserResetPasswordRequestModel {
@@ -169,7 +203,7 @@ impl OrganizationUsersManagementClient {
                 .context()
                 .has_symmetric_key(SymmetricKeySlotId::Organization(organization_id))
             {
-                return Err(OrganizationUsersManagementError::OrganizationKeyMissing);
+                return Err(RecoverAccountError::OrganizationKeyMissing);
             }
 
             let response = api
@@ -248,8 +282,7 @@ mod tests {
         Client, UserId,
         client::ApiConfigurations,
         key_management::{
-            KeySlotIds, MasterPasswordError, create_test_crypto_with_user_and_org_key,
-            create_test_crypto_with_user_key,
+            KeySlotIds, create_test_crypto_with_user_and_org_key, create_test_crypto_with_user_key,
         },
     };
     use bitwarden_crypto::{
@@ -257,13 +290,12 @@ mod tests {
         SymmetricKeyAlgorithm,
     };
     use bitwarden_encoding::B64;
-    use bitwarden_organization_crypto::{
-        account_recovery::{AccountRecoveryParseError, AccountRecoveryUnsealError},
-        organization_private_key::OrganizationPrivateKeyUnwrapError,
-    };
 
     use super::*;
-    use crate::{AccountRecoveryEnrollmentTrust, AccountRecoveryEnrollmentVerification};
+    use crate::{
+        AccountRecoveryEnrollmentTrust, AccountRecoveryEnrollmentVerification,
+        AccountRecoveryMemberClient,
+    };
 
     const NEW_PASSWORD: &str = "new master password";
     const MEMBER_EMAIL: &str = " Member@Example.com ";
@@ -313,7 +345,7 @@ mod tests {
         fn admin(
             &self,
             configure: impl FnOnce(&mut ApiClientMock),
-        ) -> OrganizationUsersManagementClient {
+        ) -> AccountRecoveryAdministratorClient {
             client(
                 admin_key_store(self.organization_id, &self.organization_key),
                 configure,
@@ -345,7 +377,8 @@ mod tests {
                 master_password_salt: Some(SERVER_SALT.to_string()),
                 reset_password_key: account_recovery_key,
                 encrypted_private_key: Some(self.wrapped_private_key.clone()),
-                is_sole_owner_of_other_organization: None,
+                is_member_of_other_organizations: None,
+                v2_upgrade_token: None,
             }
         }
     }
@@ -371,9 +404,8 @@ mod tests {
     fn client(
         key_store: KeyStore<KeySlotIds>,
         configure: impl FnOnce(&mut ApiClientMock),
-    ) -> OrganizationUsersManagementClient {
-        OrganizationUsersManagementClient {
-            client: Client::new_test(None),
+    ) -> AccountRecoveryAdministratorClient {
+        AccountRecoveryAdministratorClient {
             key_store,
             api_configurations: Arc::new(ApiConfigurations::from_api_client(
                 ApiClient::new_mocked(configure),
@@ -677,7 +709,7 @@ mod tests {
         admin_key_store: KeyStore<KeySlotIds>,
         organization_id: OrganizationId,
         details: Option<OrganizationUserResetPasswordDetailsResponseModel>,
-    ) -> OrganizationUsersManagementError {
+    ) -> RecoverAccountError {
         let admin = client(admin_key_store, move |mock| {
             match details {
                 Some(details) => {
@@ -712,10 +744,7 @@ mod tests {
         let error =
             recover_expecting_failure(member_key_store(), organization.organization_id, None).await;
 
-        assert!(matches!(
-            error,
-            OrganizationUsersManagementError::OrganizationKeyMissing
-        ));
+        assert!(matches!(error, RecoverAccountError::OrganizationKeyMissing));
     }
 
     #[tokio::test]
@@ -736,7 +765,7 @@ mod tests {
 
         assert!(matches!(
             error,
-            OrganizationUsersManagementError::OrganizationPrivateKeyUnwrap(
+            RecoverAccountError::OrganizationPrivateKeyUnwrap(
                 OrganizationPrivateKeyUnwrapError::UnwrapFailed
             )
         ));
@@ -757,7 +786,7 @@ mod tests {
 
         assert!(matches!(
             error,
-            OrganizationUsersManagementError::AccountRecoveryUnseal(
+            RecoverAccountError::AccountRecoveryUnseal(
                 AccountRecoveryUnsealError::DecapsulationFailed
             )
         ));
@@ -777,9 +806,7 @@ mod tests {
 
         assert!(matches!(
             error,
-            OrganizationUsersManagementError::AccountRecoveryParse(
-                AccountRecoveryParseError::Malformed
-            )
+            RecoverAccountError::AccountRecoveryParse(AccountRecoveryParseError::Malformed)
         ));
     }
 
@@ -794,10 +821,7 @@ mod tests {
         )
         .await;
 
-        assert!(matches!(
-            error,
-            OrganizationUsersManagementError::MissingField(_)
-        ));
+        assert!(matches!(error, RecoverAccountError::MissingField(_)));
     }
 
     #[tokio::test]
@@ -817,7 +841,7 @@ mod tests {
 
         assert!(matches!(
             error,
-            OrganizationUsersManagementError::MasterPassword(MasterPasswordError::KdfMalformed)
+            RecoverAccountError::MasterPassword(MasterPasswordError::KdfMalformed)
         ));
     }
 
@@ -825,27 +849,33 @@ mod tests {
     async fn member_client(
         organization: &TestOrganization,
         enrolled: Arc<Mutex<Vec<Option<String>>>>,
-    ) -> OrganizationUsersManagementClient {
+    ) -> AccountRecoveryMemberClient {
         let public_key = B64::from(organization.public_key.to_der().unwrap().as_ref()).to_string();
-        let member = client(member_key_store(), move |mock| {
-            mock.organizations_api
-                .expect_get_public_key()
-                .returning(move |_| {
-                    Ok(OrganizationPublicKeyResponseModel {
-                        object: None,
-                        public_key: Some(public_key.clone()),
-                    })
-                });
-            mock.organization_users_api
-                .expect_put_reset_password_enrollment()
-                .returning(move |_, _, body| {
-                    enrolled
-                        .lock()
-                        .unwrap()
-                        .push(body.and_then(|body| body.reset_password_key));
-                    Ok(())
-                });
-        });
+        let member = AccountRecoveryMemberClient {
+            client: Client::new_test(None),
+            key_store: member_key_store(),
+            api_configurations: Arc::new(ApiConfigurations::from_api_client(
+                ApiClient::new_mocked(move |mock| {
+                    mock.organizations_api
+                        .expect_get_public_key()
+                        .returning(move |_| {
+                            Ok(OrganizationPublicKeyResponseModel {
+                                object: None,
+                                public_key: Some(public_key.clone()),
+                            })
+                        });
+                    mock.organization_users_api
+                        .expect_put_reset_password_enrollment()
+                        .returning(move |_, _, body| {
+                            enrolled
+                                .lock()
+                                .unwrap()
+                                .push(body.and_then(|body| body.reset_password_key));
+                            Ok(())
+                        });
+                }),
+            )),
+        };
         member
             .client
             .internal
@@ -938,9 +968,6 @@ mod tests {
         )
         .await;
 
-        assert!(matches!(
-            error,
-            OrganizationUsersManagementError::MissingField(_)
-        ));
+        assert!(matches!(error, RecoverAccountError::MissingField(_)));
     }
 }

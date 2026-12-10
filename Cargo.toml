@@ -60,6 +60,7 @@ bitwarden-logging-macro = { path = "crates/bitwarden-logging-macro", version = "
 bitwarden-managed-settings = { path = "crates/bitwarden-managed-settings", version = "=4.0.0" }
 bitwarden-managed-settings-types = { path = "crates/bitwarden-managed-settings-types", version = "=4.0.0" }
 bitwarden-member-administration = { path = "crates/bitwarden-member-administration", version = "=4.0.0" }
+bitwarden-organization-account-recovery = { path = "crates/bitwarden-organization-account-recovery", version = "=4.0.0" }
 bitwarden-organization-crypto = { path = "crates/bitwarden-organization-crypto", version = "=4.0.0" }
 bitwarden-organization-crypto-management = { path = "crates/bitwarden-organization-crypto-management", version = "=4.0.0" }
 bitwarden-organization-device-approvals = { path = "bitwarden_license/bitwarden-organization-device-approvals", version = "=4.0.0" }

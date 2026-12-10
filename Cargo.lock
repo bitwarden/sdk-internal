@@ -990,7 +990,7 @@ dependencies = [
  "bitwarden-api-api",
  "bitwarden-core",
  "bitwarden-crypto",
- "bitwarden-member-administration",
+ "bitwarden-organization-account-recovery",
  "bitwarden-organizations",
  "bitwarden-sensitive-value",
  "bitwarden-state",
@@ -1269,6 +1269,23 @@ version = "4.0.0"
 dependencies = [
  "bitwarden-api-api",
  "bitwarden-core",
+ "bitwarden-error",
+ "bitwarden-ffi",
+ "bitwarden-organizations",
+ "serde",
+ "thiserror",
+ "tsify",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "bitwarden-organization-account-recovery"
+version = "4.0.0"
+dependencies = [
+ "bitwarden-api-api",
+ "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-encoding",
  "bitwarden-error",
@@ -1457,6 +1474,7 @@ dependencies = [
  "bitwarden-importers",
  "bitwarden-managed-settings",
  "bitwarden-member-administration",
+ "bitwarden-organization-account-recovery",
  "bitwarden-organization-crypto-management",
  "bitwarden-organization-device-approvals",
  "bitwarden-organization-domains",
@@ -1956,6 +1974,7 @@ dependencies = [
  "bitwarden-logging",
  "bitwarden-managed-settings",
  "bitwarden-member-administration",
+ "bitwarden-organization-account-recovery",
  "bitwarden-organization-crypto",
  "bitwarden-organization-invite-link",
  "bitwarden-organizations",

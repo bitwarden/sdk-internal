@@ -1,7 +1,8 @@
 // No Kotlin or Swift counterpart: account recovery enrollment and recovery are only exported to
 // WASM, and these tests need the server and client emulators, which only `e2e/wasm` has.
 import {
-  isOrganizationUsersManagementError,
+  isAccountRecoveryMemberError,
+  isRecoverAccountError,
   type OrganizationUserId,
   OrganizationUserType,
 } from "@bitwarden/sdk-internal";
@@ -89,7 +90,7 @@ describe("account recovery", () => {
     async () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // 1. Read the fingerprint the member would be shown and asked to confirm.
       const phrase = await sdk.get_organization_public_key_fingerprint(organizationId);
@@ -113,7 +114,7 @@ describe("account recovery", () => {
     async () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // 1. Enroll against a phrase the organization's key does not derive. The phrase is
       //    well-formed, so this fails the trust check rather than failing to parse — which is
@@ -124,7 +125,7 @@ describe("account recovery", () => {
           { masterPassword: MEMBER_PASSWORD },
           { manuallyTrustedFingerprint: { fingerprintPhrase: "not-this-organizations-phrase" } },
         ),
-        isOrganizationUsersManagementError,
+        isAccountRecoveryMemberError,
       );
 
       expect(error.variant).toBe("AccountRecoveryMake");
@@ -140,7 +141,7 @@ describe("account recovery", () => {
     async () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // Auto-enrollment shows the member no prompt, so it has nothing to trust against.
       await sdk.enroll_in_account_recovery(
@@ -160,7 +161,7 @@ describe("account recovery", () => {
       const { seeded, client, userId } = await signedInMember();
       const organizationId = seeded.organizationId;
       const organization = organizationId as unknown as string;
-      const sdk = client.getPasswordManagerClient().organization_users_management();
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
 
       // 1. Enroll, so there is a key to remove.
       await sdk.enroll_in_account_recovery(
@@ -188,7 +189,7 @@ describe("account recovery", () => {
 
       await client
         .getPasswordManagerClient()
-        .organization_users_management()
+        .account_recovery_member()
         .withdraw_from_account_recovery(organizationId);
 
       expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
@@ -298,7 +299,7 @@ describe("account recovery", () => {
 
         // 1. The member enrolls, trusting the fingerprint it was shown.
         const memberClient = await unlocked(member.email, MEMBER_PASSWORD);
-        const memberSdk = memberClient.getPasswordManagerClient().organization_users_management();
+        const memberSdk = memberClient.getPasswordManagerClient().account_recovery_member();
         const phrase = await memberSdk.get_organization_public_key_fingerprint(organizationId);
         await memberSdk.enroll_in_account_recovery(
           organizationId,
@@ -310,7 +311,7 @@ describe("account recovery", () => {
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
         await admin
           .getPasswordManagerClient()
-          .organization_users_management()
+          .account_recovery_administrator()
           .recover_account(organizationId, organizationUserId(organization, userId), {
             resetMasterPassword: { newMasterPassword: NEW_PASSWORD, email: member.email },
           });
@@ -333,7 +334,7 @@ describe("account recovery", () => {
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
         await admin
           .getPasswordManagerClient()
-          .organization_users_management()
+          .account_recovery_administrator()
           .recover_account(
             organizationId,
             organizationUserId(organization, member.userId as unknown as string),
@@ -374,7 +375,7 @@ describe("account recovery", () => {
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
         await admin
           .getPasswordManagerClient()
-          .organization_users_management()
+          .account_recovery_administrator()
           .recover_account(
             organizationId,
             organizationUserId(organization, member.userId as unknown as string),
@@ -406,7 +407,7 @@ describe("account recovery", () => {
 
         // 1. The member enrolls, then withdraws.
         const memberClient = await unlocked(member.email, MEMBER_PASSWORD);
-        const memberSdk = memberClient.getPasswordManagerClient().organization_users_management();
+        const memberSdk = memberClient.getPasswordManagerClient().account_recovery_member();
         await memberSdk.enroll_in_account_recovery(
           organizationId,
           { masterPassword: MEMBER_PASSWORD },
@@ -420,11 +421,11 @@ describe("account recovery", () => {
         const error = await rejection(
           admin
             .getPasswordManagerClient()
-            .organization_users_management()
+            .account_recovery_administrator()
             .recover_account(organizationId, organizationUserId(organization, userId), {
               resetMasterPassword: { newMasterPassword: NEW_PASSWORD, email: member.email },
             }),
-          isOrganizationUsersManagementError,
+          isRecoverAccountError,
         );
         expect(error.variant).toBe("MissingField");
 

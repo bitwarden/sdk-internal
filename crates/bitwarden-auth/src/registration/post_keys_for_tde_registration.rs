@@ -190,6 +190,7 @@ async fn legacy_post_keys_for_tde_registration(
                         .to_string(),
                 ),
                 master_password_hash: None,
+                reset_password_key_contained_key_id: None,
             }),
         )
         .await
