@@ -42,7 +42,7 @@ when a counterpart can be skipped, and how to document it.
 
 | Path                                             | Role                                                                                                                                                                               |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test-harness.ts`                                | `testHarness()` → `{ server, newClientEmulator(), requests, mount(service, origin?), restore() }`; installs the fetch hook                                                         |
+| `test-harness.ts`                                | `testHarness()` → `{ server, newClientEmulator(), requests, mount(routes), restore() }`; installs the fetch hook                                                                   |
 | `server-emulator/server-emulator.ts`             | `seedUserTestVector`, `seedOrganization(seed, options?)`, `seedOrganizationTestVector`, `seedEmergencyAccessTestVector`, `getUser`, `getOrganization`, `setOrganizationPlan`, `db` |
 | `server-emulator/api-server.ts`                  | Route model (`/sync`, kdf, rotation, ciphers, folders…) with real server rules (409, 400)                                                                                          |
 | `server-emulator/*-server.ts`                    | One service per file (`api`, `emergency-access`, `identity`, `key-connector`, `organization-invite-link`); `routes()` bound to its origin in `installFetchHook`                    |
@@ -56,7 +56,8 @@ when a counterpart can be skipped, and how to document it.
 | `tests/utils.ts`                                 | `makeStateBridge`, `rejection`, IPC transport/biometrics mocks                                                                                                                     |
 | `tests/type-assertion-helpers.ts`                | `asUserId`, `asEncString`, `asKeyId`… — branded-type casts                                                                                                                         |
 | `bitwarden_license/tests/**`                     | Commercial-only tests; collected only when `E2E_SDK_LICENSE=commercial`, which `npm run test:commercial` sets                                                                      |
-| `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only emulator services (`admin-auth-request`); a test adds one with `harness.mount(service)`, since `ServerEmulator` cannot import it                                   |
+| `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only emulator services (`admin-auth-request`), each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`), since `ServerEmulator` cannot import them  |
+| `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → the `testHarness()` harness plus `commercial` (the `CommercialServerEmulator`), its routes added; commercial tests use it in place of `testHarness()`  |
 | `sdk-license.ts`                                 | `SDK_LICENSE`, `SDK_PACKAGE` from `E2E_SDK_LICENSE` (`gpl` or `commercial`): which SDK build the run loads                                                                         |
 | `perf/*.perf.ts`                                 | Benchmarks (`npm run perf`), not tests                                                                                                                                             |
 

@@ -9,13 +9,10 @@ import {
   LoginMethod,
 } from "../../../client-emulator/client-emulator";
 import type { SeededOrganization } from "../../../server-emulator/server-emulator";
-import { testHarness, type TestHarness } from "../../../test-harness";
 import { rejection } from "../../../tests/utils";
 import { testVectors } from "../../../vectors/test-vectors";
-import {
-  AdminAuthRequestServer,
-  REQUEST_IP_ADDRESS,
-} from "../../server-emulator/admin-auth-request-server";
+import { REQUEST_IP_ADDRESS } from "../../server-emulator/admin-auth-request-server";
+import { commercialTestHarness, type CommercialTestHarness } from "../../test-harness";
 
 const TIMEOUT = 120_000; // KDF + wasm is slow
 
@@ -29,14 +26,11 @@ const ADMIN = "v1-pbkdf2-password";
 const MEMBER = "v1-argon2id-tde";
 
 describe("device approvals client", () => {
-  let harness: TestHarness;
-  let authRequests: AdminAuthRequestServer;
+  let harness: CommercialTestHarness;
   let org: SeededOrganization;
 
   beforeEach(() => {
-    harness = testHarness();
-    authRequests = new AdminAuthRequestServer(harness.server.db);
-    harness.mount(authRequests);
+    harness = commercialTestHarness();
     org = harness.server.seedOrganizationTestVector(testVectors.organizations.get(ORGANIZATION), {
       roles: { [ADMIN]: OrganizationUserType.Owner },
     });
@@ -82,7 +76,7 @@ describe("device approvals client", () => {
       const membership = harness.server
         .getOrganization(org.organizationId)
         .members.find((candidate) => candidate.userId === org.members[MEMBER].userId);
-      const stored = authRequests.authRequests.get(request.id);
+      const stored = harness.commercial.adminAuthRequests.authRequests.get(request.id);
       expect(pending).toEqual([
         {
           id: request.id,

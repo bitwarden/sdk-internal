@@ -6,8 +6,8 @@
 // the fingerprint phrase worked out from the member's email and that key with the phrase the device
 // shows, then shares the member's user key with the device.
 //
-// Only commercial tests use this, so it lives under `bitwarden_license/` and a test mounts it with
-// `TestHarness.mount`.
+// Only commercial tests use this, so it lives under `bitwarden_license/`. `CommercialServerEmulator`
+// holds it, and `commercialTestHarness` adds its routes to the emulator.
 
 import { randomUUID } from "node:crypto";
 

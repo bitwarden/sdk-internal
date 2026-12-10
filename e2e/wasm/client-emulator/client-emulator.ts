@@ -217,8 +217,8 @@ export class ClientEmulator {
    * The SDK generates the key pair, fingerprint phrase and access code; sending the request is the
    * client's job, as it is in the real clients.
    *
-   * Against the emulator this needs `AdminAuthRequestServer` mounted, which only the commercial
-   * tests do; without it the route is unmatched.
+   * Against the emulator this needs the commercial services mounted, which only the commercial
+   * test harness does; without them the route is unmatched.
    */
   async requestAdminApproval(): Promise<AdminApprovalRequest> {
     const { device } = this.loginRequest;
