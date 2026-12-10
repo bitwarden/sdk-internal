@@ -616,6 +616,16 @@ async fn trace_logs_hold_no_secrets() {
         )
         .try_init()
         .expect("no other subscriber is installed");
+    // A clean PostgreSQL run over TLS logs nothing at all once the clients are capped, so the
+    // capture is proven live with probes rather than by being non-empty.
+    tracing::trace!("tracing capture probe");
+    log::logger().log(
+        &log::Record::builder()
+            .target(module_path!())
+            .level(log::Level::Trace)
+            .args(format_args!("log bridge capture probe"))
+            .build(),
+    );
 
     let live = Live::from_env();
     live.create_account(ACCOUNT).await;
@@ -651,7 +661,8 @@ async fn trace_logs_hold_no_secrets() {
 
     let logs = String::from_utf8(CAPTURED_LOGS.lock().unwrap().clone()).expect("utf-8 logs");
     println!("captured {} bytes of trace logs", logs.len());
-    assert!(!logs.is_empty(), "the capture saw nothing");
+    assert!(logs.contains("tracing capture probe"), "{logs}");
+    assert!(logs.contains("log bridge capture probe"), "{logs}");
     for secret in [
         new_password,
         admin_password.as_str(),
