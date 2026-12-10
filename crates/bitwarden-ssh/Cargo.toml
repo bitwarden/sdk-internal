@@ -37,14 +37,16 @@ pem-rfc7468 = "1.0.0"
 pkcs8 = { version = "0.11.0", features = ["encryption"] }
 rand = { workspace = true }
 serde.workspace = true
-ssh-cipher = "0.3.0"
-ssh-key = { version = "0.7.0-rc.12", features = [
+ssh-cipher = "0.4.0-rc.0"
+ssh-key = { version = "0.7.0", features = [
     "ed25519",
     "encryption",
     "p256",
     "p384",
     "p521",
     "rsa",
+    "mldsa44-ed25519",
+    "mldsa87-p384",
 ], default-features = false }
 thiserror = { workspace = true }
 tsify = { workspace = true, optional = true }
@@ -53,6 +55,7 @@ wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 rand_chacha = { workspace = true }
+signature = "3"
 
 [lints]
 workspace = true

@@ -3,17 +3,14 @@
 //! This implements the lowest layer of the signature module, verifying signatures on raw byte
 //! arrays.
 
-use bitwarden_crypto_primitives::{ed25519, ml_dsa_44};
+use bitwarden_crypto_primitives::ml_dsa_44;
 use ciborium::{Value, value::Integer};
 use coset::{
     CborSerializable, MlDsaVariant, RegisteredLabel, RegisteredLabelWithPrivate,
-    iana::{
-        AkpKeyParameter, Algorithm, EllipticCurve, EnumI64, KeyOperation, KeyParameter, KeyType,
-        OkpKeyParameter,
-    },
+    iana::{AkpKeyParameter, Algorithm, EnumI64, KeyOperation, KeyParameter, KeyType},
 };
 
-use super::{SignatureAlgorithm, ed25519_verifying_key, key_id, mldsa44_verifying_key};
+use super::{SignatureAlgorithm, key_id, mldsa44_verifying_key};
 use crate::{
     CoseKeyBytes, CoseKeyThumbprint, CryptoError,
     content_format::CoseKeyContentFormat,
@@ -26,7 +23,6 @@ use crate::{
 /// A `VerifyingKey` without the key id. This enum contains a variant for each supported signature
 /// scheme.
 pub(super) enum RawVerifyingKey {
-    Ed25519(ed25519::VerifyingKey),
     MlDsa44(Box<ml_dsa_44::VerifyingKey>),
 }
 
@@ -41,7 +37,6 @@ pub struct VerifyingKey {
 impl std::fmt::Debug for VerifyingKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let key_suffix = match &self.inner {
-            RawVerifyingKey::Ed25519(_) => "Ed25519",
             RawVerifyingKey::MlDsa44(_) => "MlDsa44",
         };
         let mut debug_struct = f.debug_struct(format!("VerifyingKey::{}", key_suffix).as_str());
@@ -54,7 +49,6 @@ impl VerifyingKey {
     /// Returns the signature scheme used by the verifying key.
     pub fn algorithm(&self) -> SignatureAlgorithm {
         match &self.inner {
-            RawVerifyingKey::Ed25519(_) => SignatureAlgorithm::Ed25519,
             RawVerifyingKey::MlDsa44(_) => SignatureAlgorithm::MlDsa44,
         }
     }
@@ -64,13 +58,6 @@ impl VerifyingKey {
     /// strong domain separation of the signatures.
     pub(super) fn verify_raw(&self, signature: &[u8], data: &[u8]) -> Result<(), CryptoError> {
         match &self.inner {
-            RawVerifyingKey::Ed25519(key) => {
-                let sig = signature
-                    .try_into()
-                    .map_err(|_| SignatureError::InvalidSignature)?;
-                key.verify(data, sig)
-                    .map_err(|_| SignatureError::InvalidSignature.into())
-            }
             RawVerifyingKey::MlDsa44(key) => {
                 let _span = SlowCryptoSpan::start(SlowCryptoOp::MlDsaVerify);
                 key.verify(data, signature)
@@ -83,26 +70,6 @@ impl VerifyingKey {
 impl CoseSerializable<CoseKeyContentFormat> for VerifyingKey {
     fn to_cose(&self) -> CoseKeyBytes {
         match &self.inner {
-            RawVerifyingKey::Ed25519(key) => coset::CoseKeyBuilder::new_okp_key()
-                .key_id((&self.id).into())
-                .algorithm(Algorithm::EdDSA)
-                .param(
-                    OkpKeyParameter::Crv.to_i64(), // Elliptic curve identifier
-                    Value::Integer(Integer::from(EllipticCurve::Ed25519.to_i64())),
-                )
-                // Note: X does not refer to the X coordinate of the public key curve point, but
-                // to the verifying key (signature public key), as represented by the curve spec. In
-                // the case of Ed25519, this is the compressed Y coordinate. This
-                // was ill-defined in earlier drafts of the standard. https://www.rfc-editor.org/rfc/rfc9053.html#name-octet-key-pair
-                .param(
-                    OkpKeyParameter::X.to_i64(), // Verifying key (digital signature public key)
-                    Value::Bytes(key.to_bytes().to_vec()),
-                )
-                .add_key_op(KeyOperation::Verify)
-                .build()
-                .to_vec()
-                .expect("Verifying key is always serializable")
-                .into(),
             RawVerifyingKey::MlDsa44(key) => {
                 coset::CoseKeyBuilder::new_mldsa_pub_key(MlDsaVariant::MlDsa44, key.to_bytes())
                     .key_id((&self.id).into())
@@ -128,13 +95,6 @@ impl CoseSerializable<CoseKeyContentFormat> for VerifyingKey {
             .ok_or(EncodingError::MissingValue("COSE key algorithm"))?;
         match (&cose_key.kty, algorithm) {
             (
-                RegisteredLabel::Assigned(KeyType::OKP),
-                RegisteredLabelWithPrivate::Assigned(Algorithm::EdDSA),
-            ) => Ok(VerifyingKey {
-                id: key_id(&cose_key)?,
-                inner: RawVerifyingKey::Ed25519(ed25519_verifying_key(&cose_key)?),
-            }),
-            (
                 RegisteredLabel::Assigned(KeyType::AKP),
                 RegisteredLabelWithPrivate::Assigned(Algorithm::ML_DSA_44),
             ) => Ok(VerifyingKey {
@@ -151,22 +111,6 @@ impl CoseSerializable<CoseKeyContentFormat> for VerifyingKey {
 impl CoseKeyThumbprintExt for VerifyingKey {
     fn thumbprint(&self) -> Result<CoseKeyThumbprint, CryptoError> {
         let params = match &self.inner {
-            // https://datatracker.ietf.org/doc/rfc9679/
-            RawVerifyingKey::Ed25519(key) => vec![
-                (
-                    KeyParameter::Kty.to_i64(),
-                    Value::Integer(Integer::from(KeyType::OKP.to_i64())),
-                ),
-                (
-                    OkpKeyParameter::Crv.to_i64(),
-                    Value::Integer(Integer::from(EllipticCurve::Ed25519.to_i64())),
-                ),
-                // `x` is the compressed Ed25519 public key (see the note in `to_cose`).
-                (
-                    OkpKeyParameter::X.to_i64(),
-                    Value::Bytes(key.to_bytes().to_vec()),
-                ),
-            ],
             // https://datatracker.ietf.org/doc/rfc9964/
             RawVerifyingKey::MlDsa44(key) => vec![
                 (
@@ -188,17 +132,12 @@ impl CoseKeyThumbprintExt for VerifyingKey {
 mod tests {
     use super::*;
 
-    const VERIFYING_KEY: &[u8] = &[
+    // COSE-encoded Ed25519 verifying key. Ed25519 is no longer supported.
+    const ED25519_VERIFYING_KEY: &[u8] = &[
         166, 1, 1, 2, 80, 55, 131, 40, 191, 230, 137, 76, 182, 184, 139, 94, 152, 45, 63, 13, 71,
         3, 39, 4, 129, 2, 32, 6, 33, 88, 32, 93, 213, 35, 177, 81, 219, 226, 241, 147, 140, 238,
         32, 34, 183, 213, 107, 227, 92, 75, 84, 208, 47, 198, 80, 18, 188, 172, 145, 184, 154, 26,
         170,
-    ];
-    const SIGNED_DATA_RAW: &[u8] = &[
-        247, 239, 74, 181, 75, 54, 137, 225, 2, 158, 14, 0, 61, 210, 254, 208, 255, 16, 8, 81, 173,
-        33, 59, 67, 204, 31, 45, 38, 147, 118, 228, 84, 235, 252, 104, 38, 194, 173, 62, 52, 9,
-        184, 1, 22, 113, 134, 154, 108, 24, 83, 78, 2, 23, 235, 80, 22, 57, 110, 100, 24, 151, 33,
-        186, 12,
     ];
     // Same key as `MLDSA44_VERIFYING_KEY` in `signing_key.rs`'s tests, kept in sync so both
     // modules pin the same underlying key.
@@ -206,43 +145,22 @@ mod tests {
 
     #[test]
     fn test_cose_roundtrip_encode_verifying() {
-        let verifying_key = VerifyingKey::from_cose(&CoseKeyBytes::from(VERIFYING_KEY)).unwrap();
+        let verifying_key = VerifyingKey::from_cose(&CoseKeyBytes::from(
+            hex::decode(MLDSA44_VERIFYING_KEY).unwrap(),
+        ))
+        .unwrap();
         let cose = verifying_key.to_cose();
         let parsed_key = VerifyingKey::from_cose(&cose).unwrap();
 
+        assert_eq!(verifying_key.algorithm(), SignatureAlgorithm::MlDsa44);
         assert_eq!(verifying_key.to_cose(), parsed_key.to_cose());
     }
 
     #[test]
-    fn test_testvector() {
-        let verifying_key = VerifyingKey::from_cose(&CoseKeyBytes::from(VERIFYING_KEY)).unwrap();
-        assert_eq!(verifying_key.algorithm(), SignatureAlgorithm::Ed25519);
+    fn test_ed25519_verifying_key_rejected() {
+        let result = VerifyingKey::from_cose(&CoseKeyBytes::from(ED25519_VERIFYING_KEY));
 
-        verifying_key
-            .verify_raw(SIGNED_DATA_RAW, b"Test message")
-            .unwrap();
-    }
-
-    #[test]
-    fn test_invalid_testvector() {
-        let verifying_key = VerifyingKey::from_cose(&CoseKeyBytes::from(VERIFYING_KEY)).unwrap();
-        assert_eq!(verifying_key.algorithm(), SignatureAlgorithm::Ed25519);
-
-        // This should fail, as the signed object is not valid for the given verifying key.
-        assert!(
-            verifying_key
-                .verify_raw(SIGNED_DATA_RAW, b"Invalid message")
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn test_thumbprint_ed25519_vector() {
-        let verifying_key = VerifyingKey::from_cose(&CoseKeyBytes::from(VERIFYING_KEY)).unwrap();
-        assert_eq!(
-            verifying_key.thumbprint().unwrap().to_hex(),
-            "ea38af8eb96812daa5217a342946814921f0ebc74edaa1e9832cbc4daf9ba803"
-        );
+        assert!(matches!(result, Err(EncodingError::UnsupportedValue(_))));
     }
 
     #[test]

@@ -60,8 +60,10 @@ bitwarden-logging-macro = { path = "crates/bitwarden-logging-macro", version = "
 bitwarden-managed-settings = { path = "crates/bitwarden-managed-settings", version = "=4.0.0" }
 bitwarden-managed-settings-types = { path = "crates/bitwarden-managed-settings-types", version = "=4.0.0" }
 bitwarden-member-administration = { path = "crates/bitwarden-member-administration", version = "=4.0.0" }
+bitwarden-organization-account-recovery = { path = "crates/bitwarden-organization-account-recovery", version = "=4.0.0" }
 bitwarden-organization-crypto = { path = "crates/bitwarden-organization-crypto", version = "=4.0.0" }
 bitwarden-organization-crypto-management = { path = "crates/bitwarden-organization-crypto-management", version = "=4.0.0" }
+bitwarden-organization-device-approvals = { path = "bitwarden_license/bitwarden-organization-device-approvals", version = "=4.0.0" }
 bitwarden-organization-domains = { path = "crates/bitwarden-organization-domains", version = "=4.0.0" }
 bitwarden-organization-invite-link = { path = "crates/bitwarden-organization-invite-link", version = "=4.0.0" }
 bitwarden-organizations = { path = "crates/bitwarden-organizations", version = "=4.0.0" }
@@ -206,7 +208,7 @@ libraries = [{ path = "support/lints" }]
 # Install the runner once with `cargo install cargo-run-bin --locked`, then
 # invoke any tool via `cargo bin <tool> <args>`. See README for details.
 [workspace.metadata.bin]
-cargo-deny = { version = "0.20.0", locked = true }
+cargo-deny = { version = "0.22.0", locked = true }
 cargo-sort = { version = "2.0.2", locked = true }
 cargo-udeps = { version = "0.1.57", locked = true }
 cargo-hack = { version = "0.6.33", locked = true }

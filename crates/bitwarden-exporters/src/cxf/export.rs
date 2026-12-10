@@ -54,7 +54,14 @@ impl TryFrom<Cipher> for Item {
     type Error = CxfError;
 
     fn try_from(value: Cipher) -> Result<Self, Self::Error> {
-        let mut credentials: Vec<Credential> = value.r#type.clone().into();
+        let mut credentials: Vec<Credential> = match value.r#type.clone() {
+            // Keys without a PKCS#8 form (e.g. post-quantum keys) cannot be carried by CXF. Failing
+            // here makes `build_cxf` skip the item instead of exporting it without its key.
+            CipherType::SshKey(ssh) => (*ssh)
+                .try_into()
+                .map_err(|_| CxfError::Internal("Unsupported SSH key type".into()))?,
+            other => other.into(),
+        };
 
         if let Some(note) = value.notes {
             credentials.push(Credential::Note(Box::new(NoteCredential {
@@ -162,8 +169,54 @@ fn convert_totp(totp: Totp) -> TotpCredential {
 #[cfg(test)]
 mod tests {
 
+    use bitwarden_ssh::generator::{KeyAlgorithm, generate_sshkey};
+
     use super::*;
-    use crate::{Fido2Credential, Field, LoginUri};
+    use crate::{Fido2Credential, Field, LoginUri, SshKey};
+
+    fn ssh_cipher(name: &str, algorithm: KeyAlgorithm) -> Cipher {
+        let key = generate_sshkey(algorithm).unwrap();
+
+        Cipher {
+            id: Uuid::new_v4(),
+            folder_id: None,
+            name: name.to_string(),
+            notes: None,
+            r#type: CipherType::SshKey(Box::new(SshKey {
+                private_key: key.private_key,
+                public_key: key.public_key,
+                fingerprint: key.fingerprint,
+            })),
+            favorite: false,
+            reprompt: 0,
+            fields: vec![],
+            password_history: None,
+            revision_date: "2024-01-30T14:09:33.753Z".parse().unwrap(),
+            creation_date: "2024-01-30T11:23:54.416Z".parse().unwrap(),
+            deleted_date: None,
+        }
+    }
+
+    #[test]
+    fn test_build_cxf_skips_unsupported_ssh_keys() {
+        let account = Account {
+            id: Uuid::new_v4(),
+            email: "test@bitwarden.com".to_string(),
+            name: None,
+        };
+        let ciphers = vec![
+            ssh_cipher("ed25519", KeyAlgorithm::Ed25519),
+            ssh_cipher("mldsa44-ed25519", KeyAlgorithm::MlDsa44Ed25519),
+            ssh_cipher("mldsa87-p384", KeyAlgorithm::MlDsa87P384),
+        ];
+
+        let cxf = build_cxf(account, ciphers).unwrap();
+
+        let cxf: serde_json::Value = serde_json::from_str(&cxf).unwrap();
+        let items = cxf["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], "ed25519");
+    }
 
     #[test]
     fn test_convert_totp() {

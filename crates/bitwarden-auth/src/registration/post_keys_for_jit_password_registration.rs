@@ -246,6 +246,7 @@ async fn enroll_in_account_recovery(
                         .master_password_authentication_hash
                         .to_string(),
                 ),
+                reset_password_key_contained_key_id: None,
             }),
         )
         .await
