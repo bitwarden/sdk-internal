@@ -565,7 +565,7 @@ Follow this setup exactly. Use the version pinned below, and don't use kache in 
 cache.
 
 1. Make sure Aikido Device Protection is active.
-2. Install the approved version from crates.io source. Don't use prebuilt binaries.
+2. Install the pinned version from crates.io source. Don't use prebuilt binaries.
 
    ```
    cargo install kache --version =2.1.1 --locked
