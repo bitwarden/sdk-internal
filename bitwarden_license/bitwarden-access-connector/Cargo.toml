@@ -48,6 +48,7 @@ rustls-platform-verifier = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 stringprep = ">=0.1.5, <0.2"
+tempfile = ">=3.27.0, <4"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
 tokio-postgres = { workspace = true }
@@ -64,7 +65,6 @@ libc = { workspace = true }
 [dev-dependencies]
 bitwarden-test = { workspace = true }
 log = ">=0.4, <0.5"
-tempfile = ">=3.27.0, <4"
 tracing-log = ">=0.2, <0.3"
 tokio = { workspace = true, features = ["rt", "test-util"] }
 wiremock = { workspace = true }

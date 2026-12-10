@@ -22,6 +22,7 @@ For the security model and hardening advice, see [SECURITY.md](SECURITY.md).
 - [Microsoft Entra ID](#microsoft-entra-id)
 - [Active Directory](#active-directory)
 - [Databases](#databases)
+- [Linux and Unix host accounts](#linux-and-unix-host-accounts)
 - [Custom scripts](#custom-scripts)
 - [PowerShell scripts](#powershell-scripts)
 - [Running in production](#running-in-production)
@@ -89,7 +90,7 @@ The connector needs outbound access to:
 | Your Bitwarden API URL      | Fetching and claiming jobs, the vault item, reporting |
 | `login.microsoftonline.com` | Getting Graph tokens (Entra targets only)             |
 | `graph.microsoft.com`       | Resetting passwords and ending sessions (Entra only)  |
-| Your target systems         | Whatever your scripts connect to                      |
+| Your target systems         | Whatever your scripts connect to, or SSH (host targets) |
 
 ## Getting started
 
@@ -233,9 +234,9 @@ Each target system needs credentials the connector can use to reset passwords on
 by the target system's UUID, which is shown in the Admin Console.
 
 The connector supports Microsoft Entra ID, on-premises Active Directory, PostgreSQL, MySQL and
-MariaDB databases, and custom script targets. Other target kinds aren't available in this build and
-fail with `unsupported_kind`. Microsoft SQL Server isn't supported by the database target; use a
-[custom script](#custom-scripts) for it.
+MariaDB databases, local accounts on Linux and Unix hosts, and custom script targets. Other target
+kinds aren't available in this build and fail with `unsupported_kind`. Microsoft SQL Server isn't
+supported by the database target; use a [custom script](#custom-scripts) for it.
 
 ### Environment variables
 
@@ -248,26 +249,33 @@ BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_API_URL=https://appliance.internal/api
 BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
 ```
 
-| Target kind      | Suffix              | Required | `[targets]` key  |
-| ---------------- | ------------------- | -------- | ---------------- |
-| Entra            | `TENANT_ID`         | Yes      | `tenant_id`      |
-| Entra            | `CLIENT_ID`         | Yes      | `client_id`      |
-| Entra            | `CLIENT_SECRET`     | Yes      | Environment only |
-| Active Directory | `LDAP_HOST`         | Yes      | `ldap_host`      |
-| Active Directory | `BIND_DN`           | Yes      | `bind_dn`        |
-| Active Directory | `BASE_DN`           | Yes      | `base_dn`        |
-| Active Directory | `BIND_PASSWORD`     | Yes      | Environment only |
-| Active Directory | `CA_CERTIFICATE`    | No       | `ca_certificate` |
-| Database         | `DB_ENGINE`         | Yes      | `db_engine`      |
-| Database         | `DB_HOST`           | Yes      | `db_host`        |
-| Database         | `DB_PORT`           | No       | `db_port`        |
-| Database         | `DB_NAME`           | No       | `db_name`        |
-| Database         | `DB_ADMIN_USER`     | Yes      | `db_admin_user`  |
-| Database         | `DB_ADMIN_PASSWORD` | Yes      | Environment only |
-| Database         | `DB_TLS`            | No       | `db_tls`         |
-| Database         | `CA_CERTIFICATE`    | No       | `ca_certificate` |
-| Custom script    | `SCRIPT`            | Yes      | `script`         |
-| Custom script    | `SCRIPT_TYPE`       | No       | `script_type`    |
+| Target kind      | Suffix                 | Required     | `[targets]` key        |
+| ---------------- | ---------------------- | ------------ | ---------------------- |
+| Entra            | `TENANT_ID`            | Yes          | `tenant_id`            |
+| Entra            | `CLIENT_ID`            | Yes          | `client_id`            |
+| Entra            | `CLIENT_SECRET`        | Yes          | Environment only       |
+| Active Directory | `LDAP_HOST`            | Yes          | `ldap_host`            |
+| Active Directory | `BIND_DN`              | Yes          | `bind_dn`              |
+| Active Directory | `BASE_DN`              | Yes          | `base_dn`              |
+| Active Directory | `BIND_PASSWORD`        | Yes          | Environment only       |
+| Active Directory | `CA_CERTIFICATE`       | No           | `ca_certificate`       |
+| Database         | `DB_ENGINE`            | Yes          | `db_engine`            |
+| Database         | `DB_HOST`              | Yes          | `db_host`              |
+| Database         | `DB_PORT`              | No           | `db_port`              |
+| Database         | `DB_NAME`              | No           | `db_name`              |
+| Database         | `DB_ADMIN_USER`        | Yes          | `db_admin_user`        |
+| Database         | `DB_ADMIN_PASSWORD`    | Yes          | Environment only       |
+| Database         | `DB_TLS`               | No           | `db_tls`               |
+| Database         | `CA_CERTIFICATE`       | No           | `ca_certificate`       |
+| Host             | `SSH_HOST`             | Yes          | `ssh_host`             |
+| Host             | `SSH_USER`             | Yes          | `ssh_user`             |
+| Host             | `SSH_HOST_KEY`         | Yes          | `ssh_host_key`         |
+| Host             | `SSH_PRIVATE_KEY_FILE` | One of these | `ssh_private_key_file` |
+| Host             | `SSH_PASSWORD`         | One of these | Environment only       |
+| Host             | `SSH_PASSWORD_COMMAND` | No           | `ssh_password_command` |
+| Host             | `HOST_OS`              | No           | `host_os`              |
+| Custom script    | `SCRIPT`               | Yes          | `script`               |
+| Custom script    | `SCRIPT_TYPE`          | No           | `script_type`          |
 
 Any other variable with the same prefix is passed to the integration. That's how a script gets its
 own settings: `…_API_URL` above reaches the script as `credentials.API_URL`.
@@ -296,6 +304,13 @@ base_dn   = "OU=Managed Accounts,DC=corp,DC=example"
 db_engine     = "postgres"
 db_host       = "db01.corp.example"
 db_admin_user = "bwac_rotator"
+
+[targets.00000000-0000-0000-0000-000000000005]
+ssh_host             = "web01.corp.example"
+ssh_user             = "svc-rotate"
+# An example key. Replace it with the key of your host, see "Pin the host key".
+ssh_host_key         = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODcO0E9nctMAEf50aqlzesofpwFtYzk8NdBIQvJvOZX"
+ssh_private_key_file = "/etc/bwac/rotate_ed25519"
 ```
 
 The keys accepted here are in the last column of the table under
@@ -883,9 +898,338 @@ block.
 Only a fixed kind, an SQLSTATE or a numeric MySQL error code reaches the failure report. The
 server's message is never read, because it can echo role names and statement text.
 
+## Linux and Unix host accounts
+
+The connector resets the password of a local account on a Linux or Unix host over SSH, then checks
+it by logging in as that account. It logs in to the host as a privileged account and runs
+`chpasswd`. The target system's account identity is the name of the local account to rotate, such as
+`jane` or `svc-app`. Only accounts in the host's local `/etc/passwd` and `/etc/shadow` are
+supported. A directory account (LDAP, SSSD, `libnss-extrausers`) fails with nothing changed and is
+reported as `AccountNotLocal`.
+
+The connector refuses to rotate some accounts, before anything changes:
+
+- `root` and any other account with uid 0, such as `toor` (`RootAccountNotRotatable`).
+- `SSH_USER` itself and any other account with its uid (`AdminAccountNotRotatable`). Resetting the
+  login the connector uses would cut off every later rotation.
+- A locked account, whose password field starts with `!` or `*` (`passwd -l`, `usermod -L`, `*`,
+  `!!`), is refused with `AccountLocked`: a reset would unlock it. An account with an empty
+  password field is refused with `AccountHasNoPassword`. Unlock the account or set a password on
+  the host first if it should be rotated.
+- An account past its expiry date (`usermod -e`, `chage -E`) is refused with `AccountExpired`,
+  since it couldn't log in with any password. That includes an expiry of day 0 (`chage -E 0`,
+  `usermod -e 1970-01-01`), which `pam_unix` treats as expired; only an empty field or `-1` means
+  no expiry. An expired password (`chage -d 0`) is no obstacle:
+  the reset replaces it.
+- An all-digit name such as `1000`, which the host's tools would read as a uid, is refused before
+  connecting.
+
+### Not included
+
+Two things are not supported, and each is a follow-up ticket rather than a gap in this release:
+
+- **Bastion or jump host (PAM-635).** The connector connects straight to `SSH_HOST` and ignores any
+  `ProxyJump` or `ProxyCommand`. There is no setting for a jump host. A host that is reachable only
+  through a bastion fails with `HostUnreachable` and nothing changed. Run a connector that can
+  reach the host directly (see [Which host runs it](#which-host-runs-it)).
+- **PAM check for hosts that don't allow password login over SSH (PAM-633).** `verify` only
+  checks the new password with an SSH login as the account, and has no fallback such as `pamtester`
+  or `su`. On a host whose `sshd` has password authentication off for the account, `rotate`
+  succeeds and changes the password, then `verify` fails with `verification_failed`
+  (`PasswordLoginNotOffered`). The sync state then says the password changed, so the vault holds
+  the new password. Don't seal such a host for rotation until the fallback exists, or allow
+  password login for the account with a `Match User` block in `sshd_config`.
+
+The connector uses the system `ssh` client rather than an SSH library of its own. It needs OpenSSH
+8.4 or later, and the connector has to run on Linux or macOS. The client is looked up in
+`/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`, in that order, never through the
+connector's `PATH`, and it runs with a fixed `PATH` of its own. The host's `sshd` has to offer a
+host key of a type you pin: `ssh-ed25519` needs OpenSSH 6.5 or later, `ecdsa-sha2-*` 5.7, and
+`ssh-rsa` pins need 7.2 or later, because the connector accepts only the SHA-2 signatures for RSA
+(`rsa-sha2-256` or `rsa-sha2-512`). A host older than that fails with `HostKeyTypeNotOffered`
+or `SshNegotiationFailed` and nothing changed. An older client, which ignores the
+askpass helper, fails with `internal` (`error kind: SshClientTooOld`) before any password is sent. Every
+connection ignores the user's SSH configuration and agent, forwards nothing, and trusts only the
+host key you pin.
+
+### Pin the host key
+
+The connector never trusts a host on first use. `SSH_HOST_KEY` is required, and a host that presents
+a different key fails the connection with `target_rejected`, with nothing changed. Take the key from
+the host or from a console you trust, not from the network path the connector uses:
+
+```sh
+ssh-keyscan -t ed25519 web01.corp.example
+# web01.corp.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA…
+```
+
+Set `SSH_HOST_KEY` to the key type and base64 blob only (`ssh-ed25519 AAAAC3…`), without the host
+name. The key types `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp384`,
+`ecdsa-sha2-nistp521` and `ssh-rsa` (used with the SHA-2 signatures) are accepted. To accept more
+than one key, for example during a host key rollover, put one entry per line or separate them with
+`;`. An entry with a host pattern, marker or option is refused. When the host's key changes
+legitimately, update the pin before the next rotation.
+
+### Credentials
+
+| Suffix                 | Required     | Meaning                                                              |
+| ---------------------- | ------------ | -------------------------------------------------------------------- |
+| `SSH_HOST`             | Yes          | Host name, IPv4 address or IPv6 address (`[::1]:2222` with a port), with an optional `:port` (default 22). A port is plain decimal digits without a sign or leading zero |
+| `SSH_USER`             | Yes          | The privileged account the connector logs in as                      |
+| `SSH_HOST_KEY`         | Yes          | The pinned host public key or keys                                   |
+| `SSH_PRIVATE_KEY_FILE` | One of these | Path to the privileged account's private key, with no passphrase     |
+| `SSH_PASSWORD`         | One of these | The privileged account's password, environment only                  |
+| `HOST_OS`              | No           | `linux` or `unix` (the default), ignoring case and surrounding whitespace. `windows` is not supported, see below |
+
+If both a key file and a password are set, the key file is used. An empty or blank
+`SSH_PRIVATE_KEY_FILE` counts as unset, so it doesn't hide a password. A password with a line break
+or longer than 1023 bytes is refused before connecting, because `ssh` would read it back changed. Keep the key file readable only by
+the connector's user. A password login passes the password to `ssh` through a temporary askpass
+helper and the environment variable `BWAC_SSH_SECRET` of that `ssh` process. That covers the
+administrator's password when `SSH_PASSWORD` is used, and also the **new password of every rotated
+account**, because `verify` always logs in with it. The variable is visible for the length of the
+connection to the connector's own user and to root (`ps -E` or `/proc/<pid>/environ`, depending on
+the platform), and it never reaches a command line or the host. Run the connector under a
+dedicated user on a host nobody else logs in to, and prefer a key for the administrator.
+
+The helper runs from the connector's temporary directory. If that directory is mounted `noexec`,
+every password login fails with `internal` (`error kind: SshAskpassNotExecutable`) before it
+connects. That affects the administrator only when `SSH_PASSWORD` is used. With a key, `rotate`
+doesn't need the helper and changes the password; `verify`, which always logs in with a password,
+then fails, and the sync state says the password changed. Mount the temporary directory
+executable (see [Docker image](#docker-image)) before sealing a host for rotation.
+
+The key file has to be readable by the connector's user and not readable by anyone else, as `ssh`
+requires. A key file that can't be read, or that `ssh` refuses for its permissions, fails with
+`credentials_unresolved` before or instead of a login. For a mounted secret that means the file is
+owned by the connector's user with mode `0400` or `0600`; a root-owned file the connector can't read
+is not usable. Paths with spaces, `%` or `${` work.
+
+The connector's temporary directory has to be private to it: a directory that other users can write
+to without the sticky bit is refused with `internal` (`error kind: SshTempDirUnsafe`). The
+per-call working directory inside it is always created with mode `0700`.
+
+`SSH_USER` is a dedicated account with only the rights below, not `root`. If it is `root`, the
+connector runs `chpasswd` directly instead of through `sudo`.
+
+`SSH_PASSWORD_COMMAND` replaces `chpasswd` with an allowlisting wrapper, see
+[Using a wrapper instead of `chpasswd`](#using-a-wrapper-instead-of-chpasswd). It must be an
+absolute path with no arguments. An empty value counts as unset, and a relative path or one with a
+control character fails with `credentials_unresolved` before connecting.
+
+### Privileges on the host
+
+For a non-root `SSH_USER`, the connector runs `sudo -n chpasswd`, `sudo -n getent -s files shadow`
+and, only when a target is sealed with session termination, `sudo -n loginctl terminate-session`
+and `sudo -n pkill`. `-n` makes `sudo` fail instead of asking for a password, so each needs a
+`NOPASSWD` entry. The shadow read is pinned to the accounts you rotate; the session-termination
+entries can't be pinned as tightly (see below):
+
+```
+svc-rotate ALL=(root) NOPASSWD: /usr/sbin/chpasswd, /usr/bin/getent -s files shadow jane
+```
+
+Add these only for targets sealed with session termination (one `pkill` pair per account):
+
+```
+svc-rotate ALL=(root) NOPASSWD: /usr/bin/loginctl terminate-session *, /usr/bin/pkill -KILL -u jane -x sshd|sshd-session, /usr/bin/pkill -KILL -u jane -s *
+```
+
+These entries are not pinned to `jane`. A `*` in sudoers matches any further arguments, spaces
+included, so `pkill -KILL -u jane -s *` also allows `pkill -KILL -u jane -s 1 -u root` and lets
+the key kill any process on the host, root's included. `loginctl terminate-session *` lets it end
+any user's login session, root's included. Grant them only if a stolen key ending processes and
+sessions is acceptable; the wrapper below, which leaves session termination out, is the tighter
+option.
+
+`getent` reads the account's `/etc/shadow` entry to check that it is neither locked nor expired
+before the reset, and which scheme the new password was stored with after it. Only a one-word state
+leaves the host's `awk`, never the hash. The host needs a `getent` that reads `shadow` from local
+files, as glibc's does; on a musl or BusyBox host such as Alpine every rotation fails with
+`AccountStateUnknown` and nothing changed.
+
+`sudo` can record a command's input. With `Defaults log_input` (or `iolog`/`log_output`, which keep
+the terminal stream), the `account:newpassword` line sent to `chpasswd` lands in `sudo`'s I/O log on
+the host, in clear text. Exclude the reset from it:
+
+```
+Defaults!/usr/sbin/chpasswd !log_input, !log_output
+```
+
+(for a wrapper, name its path instead), and keep `sudo`'s I/O logs and any session recorder away
+from this command.
+
+`sudo` must not require a terminal: a `Defaults requiretty` that applies to the account makes every
+command fail with `SudoDenied`. A refusal from `sudo-rs` or a `doas` shim is reported the same way.
+The paths vary by distribution (`command -v chpasswd getent loginctl pkill`). `sudo` finds the
+commands through its `secure_path`, so the connector doesn't need them on the login `PATH`. Drop the
+`loginctl` and `pkill` entries if no target is sealed with session termination.
+
+A `chpasswd` entry lets the account reset the password of any local account, `root` included, so it
+is as powerful as `root`. The session-termination entries already let the key kill any process.
+Don't widen the `getent` entry: `getent -s files shadow *` reads every password hash. Protect the key accordingly, limit where it can log in from with `from=` in
+`authorized_keys`, and prefer the wrapper below, which keeps the account to a list.
+
+The host decides what counts as an acceptable password, not the connector. The connector runs
+`chpasswd` as root, and a PAM password-quality module such as `pam_pwquality` skips its checks for
+root unless it has `enforce_for_root`: on Debian and Ubuntu, a weak password is stored and both
+`rotate` and `verify` succeed. Add `enforce_for_root` to the `pam_pwquality.so` line in
+`/etc/pam.d/common-password` (or `/etc/pam.d/system-auth` on the RHEL family) to make the host
+reject it, and rotation then reports `PasswordPolicyRejected` with nothing changed. On the RHEL
+family `chpasswd` doesn't run the PAM quality checks at all, so a policy there is not enforced for
+a connector reset whatever the setting. Generate passwords that satisfy the host's policy in the
+rotation role instead of relying on the host to refuse them.
+
+### Using a wrapper instead of `chpasswd`
+
+Set `SSH_PASSWORD_COMMAND` (`ssh_password_command`) to the absolute path of a script on the host.
+The connector then runs `sudo -n '<path>' <account>` where it would run `sudo -n chpasswd`. The
+account name is the only argument, and the script reads the same `account:newpassword` line on its
+standard input as `chpasswd` does. The checks before and after the reset are unchanged. The path is
+quoted as one word, so spaces and quotes in it are safe. The default stays `sudo -n chpasswd`.
+
+`sudo` can pin the argument but cannot see standard input, so the script has to refuse a line whose
+account differs from its argument. Without that check, an entry for `bwac-chpasswd jane` still
+lets the account change `root` by writing `root:...` on stdin. A sample
+`/usr/local/sbin/bwac-chpasswd`, owned by root and not writable by anyone else:
+
+```sh
+#!/bin/sh
+set -eu
+account=${1:?usage: bwac-chpasswd ACCOUNT}
+case "$account" in
+  jane|svc-app) ;;
+  *) echo "account not allowed" >&2; exit 1 ;;
+esac
+IFS= read -r line
+[ "${line%%:*}" = "$account" ] || { echo "stdin account differs" >&2; exit 1; }
+printf '%s\n' "$line" | exec /usr/sbin/chpasswd
+```
+
+The matching sudoers entry names the wrapper once per account, and reads the shadow entry of those
+accounts only. It grants no `pkill`, no `loginctl` and no `chpasswd`:
+
+```
+Defaults:svc-rotate secure_path="/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+svc-rotate ALL=(root) NOPASSWD: /usr/local/sbin/bwac-chpasswd jane, /usr/local/sbin/bwac-chpasswd svc-app, /usr/bin/getent -s files shadow jane, /usr/bin/getent -s files shadow svc-app
+```
+
+The `secure_path` line is for hosts that don't set one, because `sudo` then finds `getent` through
+the invoking user's `PATH`; without it a bare `getent` can fail with `command not found`. A rotation
+of an account that isn't in the sudoers entry fails with `SudoDenied` and nothing changed.
+
+Session termination is not covered by the wrapper. It still runs `sudo -n loginctl
+terminate-session` and `sudo -n pkill`. Leave those entries out and don't seal targets with session
+termination if you want the account to hold no more than the above. If you do need it, grant
+`/usr/bin/pkill -KILL -u jane -x sshd|sshd-session`, which has no wildcard and so stays pinned to
+one account and one match. `loginctl terminate-session *` and `pkill -KILL -u jane -s *` can't be
+pinned: their `*` lets the key end any user's session and kill any process, root's included (see
+above). Without the `pkill -s` entry, the step that ends processes in an `sshd` session fails on a
+host without `logind` and the failure is reported.
+
+Verification logs in to the host as the rotated account with its new password, so `sshd` has to
+allow password authentication for that account (`PasswordAuthentication yes`, which can be limited
+with a `Match User` or `Match Address` block). A host that only offers keys can't be verified, and
+the rotation fails with `verification_failed` after the password has changed (`PasswordLoginNotOffered`,
+see [Not included](#not-included)).
+
+The verification login is never retried once it may have reached authentication, since a failed
+login counts towards lockouts such as `pam_faillock`. Only a connection that failed before the host
+saw any credentials (refused, unresolvable, no SSH banner) is tried again. An account that `sshd` or
+PAM won't let log in at all (`DenyUsers`, `AllowGroups`, `pam_access`) still costs one failed login
+per rotation, which can lock it under `pam_faillock`, so don't rotate such accounts with
+verification by login. An expired account is refused before the reset instead.
+
+### How rotation works
+
+1. `rotate` checks the account on the host as listed above, then runs `chpasswd`, writing
+   `account:newpassword` to its standard input. The password never appears in a command line, an
+   environment variable on the host, or the connector's logs. A password that contains a line break
+   is refused before connecting with `UnsupportedPasswordCharacters`, and one longer than 1023 bytes
+   with `PasswordTooLong`, since verification couldn't log in with it (see the askpass limit above). `chpasswd` hashes the password the way the host's PAM password
+   stack or `login.defs` says; the connector doesn't pass `-c`, which would bypass PAM and its
+   password policy. If the new password ends up stored as DES, which keeps only its first 8
+   characters, or MD5, the rotation fails with `WeakPasswordHash` and the sync state says the
+   password changed. A login can't tell a truncated password from the full one, so verification
+   alone would pass. Configure the host to hash with yescrypt or SHA-512 (`pam_unix.so yescrypt`
+   or `sha512`, `ENCRYPT_METHOD` in `login.defs`) before rotating its accounts.
+2. `verify` opens a new connection as the account and authenticates with the new password. Reaching
+   the shell isn't required: a login that succeeds and then runs into a `nologin` shell still
+   counts, since the password was accepted.
+3. `terminate_sessions` ends the account's login sessions and nothing else. It runs
+   `loginctl terminate-session` for each `logind` session of the account that has a user class and
+   is remote or on a terminal or seat. Then, for hosts without `logind`, it kills the account's
+   processes in the Unix sessions its `sshd` processes started, and those `sshd` processes. The
+   account's system services (`User=`), lingering `systemd --user` units, cron jobs and other
+   processes outside a login are left running; a process started with `nohup` inside a login is
+   part of it and ends with it. It refuses `root`, the account the connector is logged in as, any
+   other name that resolves to the uid of either, and system accounts below `UID_MIN` in
+   `/etc/login.defs` (1000 if unset), which the host checks before ending anything. Finding no
+   session is a success; a missing `pkill` or any `sudo` message other than its warning that the
+   host name doesn't resolve is a failure. A failure doesn't fail the rotation.
+
+A reset needs no current password, so a retry sends the same new password again.
+
+### Windows hosts
+
+Local accounts on Windows aren't supported. A target with `HOST_OS=windows` fails before any
+connection with `unsupported_kind`. WinRM over HTTPS would need an HTTP client with NTLM or Kerberos
+authentication, and nothing like that is already vetted in this workspace. Until then, rotate
+Windows local accounts with a [PowerShell script](#powershell-scripts).
+
+### Error classification
+
+| Condition                                                                 | Retry     | Sync state                                     | Failure code             |
+| ------------------------------------------------------------------------- | --------- | ---------------------------------------------- | ------------------------ |
+| Missing or malformed credential, key file not found                       | Permanent | unchanged                                      | `credentials_unresolved` |
+| Account name or password that can't be sent safely                        | Permanent | unchanged                                      | `target_rejected`        |
+| Key file unreadable or refused for its permissions                        | Permanent | unchanged                                      | `credentials_unresolved` |
+| Host unreachable, connection refused, DNS failure                         | Transient | unchanged                                      | `target_unreachable`     |
+| Host key differs from the pin (`HostKeyMismatch`)                         | Permanent | unchanged                                      | `target_rejected`        |
+| Host offers no pinned key type (`HostKeyTypeNotOffered`)                  | Permanent | unchanged                                      | `target_rejected`        |
+| No common key exchange, cipher or MAC (`SshNegotiationFailed`)            | Permanent | unchanged                                      | `target_rejected`        |
+| The privileged login is rejected                                          | Permanent | unchanged                                      | `target_rejected`        |
+| The host closes the connection during the login (`LoginConnectionClosed`) | Permanent | unchanged                                      | `target_rejected`        |
+| `sudo` refuses (no entry, password required, `requiretty`)                | Permanent | unchanged                                      | `target_rejected`        |
+| Password policy rejects the password (only if the host enforces it for root, see [Privileges](#privileges-on-the-host)) | Permanent | unchanged | `target_rejected` |
+| PAM fails the change without a policy message (`PasswordChangeFailed`)    | Permanent | unchanged                                      | `target_rejected`        |
+| The password files are locked (`PasswordFileLocked`)                      | Transient | unchanged                                      | `target_rejected`        |
+| Account or command not found on the host                                  | Permanent | unchanged                                      | `target_rejected`        |
+| Account refused before the reset (see the list above)                     | Permanent | unchanged                                      | `target_rejected`        |
+| The account's shadow entry can't be read (`AccountStateUnknown`)          | Permanent | unchanged                                      | `target_rejected`        |
+| The new password is stored as DES or MD5 (`WeakPasswordHash`)             | Permanent | updated                                        | `target_rejected`        |
+| Connection lost, or timeout, after the command started                    | Transient | **indeterminate**                              | `target_unreachable`     |
+| `chpasswd` exits with a status that explains nothing                      | Permanent | **indeterminate**, unchanged for exit 1 and 10 | `target_rejected`        |
+| The host refuses the new password at login (`PasswordLoginRefused`)       | Permanent | updated                                        | `verification_failed`    |
+| The host closes the verification login (`LoginConnectionClosed`)          | Permanent | updated                                        | `verification_failed`    |
+| Verification connection lost or timed out                                 | Permanent | updated                                        | `target_unreachable`     |
+| `ssh` missing or misconfigured on the connector                           | Permanent | unchanged for `rotate`, updated for `verify`   | `internal`               |
+| The temporary directory is `noexec` (`SshAskpassNotExecutable`)           | Permanent | unchanged with a password administrator; with a key administrator `rotate` succeeds and `verify` fails with it, updated | `internal` |
+
+"Unchanged" describes `rotate`. A failure of `verify` always reports the password as updated,
+because the reset has already happened.
+
+The report names the condition only, such as `HostKeyMismatch`, `SudoDenied` or
+`PasswordPolicyRejected`, plus an exit status or a timeout. What the host or the `ssh` client
+printed is matched against known phrases and then dropped, since it can name accounts and
+addresses. `ssh` messages are matched in the `C` locale, which the connector sets.
+
+The exit status decides first. A `chpasswd` run that ends with a status other than 1 or 10 is
+indeterminate whatever was printed, since the administrator's shell startup files and the host's
+login banner can print anything. The one exception is status 3 from the hash check that runs after
+a successful `chpasswd`, together with its own message, which reports the password as changed.
+Within those statuses, only lines in the form `ssh`, `sudo`, `chpasswd` or the connector's own
+checks print them name the reason. `PasswordLoginRefused` covers a wrong password and an account
+that `sshd` refuses by policy (`DenyUsers`, `AllowGroups`): `sshd` answers both the same way.
+`PasswordChangeFailed` is what PAM reports for a read-only, immutable or full password store, as
+well as other failures of its password stack.
+
+After a send that gets no answer, a later try in the same attempt that fails before sending is also
+reported as indeterminate, since the earlier send may have landed.
+
 ## Custom scripts
 
-For anything else, such as Linux and Windows servers, network appliances, databases or SaaS admin
+For anything else, such as Windows servers, network appliances, databases or SaaS admin
 APIs, write a script.
 
 The connector runs the script once per operation. It passes the operation name as the only argument,
@@ -1436,26 +1780,35 @@ run:
 docker build -f bitwarden_license/bitwarden-access-connector/Dockerfile -t bwac dist
 ```
 
-Start it with the environment file, and with the config file and scripts mounted read-only:
+Start it with the environment file, and with the config file, any key files it names and the
+scripts mounted read-only:
 
 ```sh
 docker run -d --name bwac --restart unless-stopped \
   --env-file /etc/bwac/env \
   -e BWAC_CONFIG=/etc/bwac/config.toml \
   -v /etc/bwac/config.toml:/etc/bwac/config.toml:ro \
+  -v /etc/bwac/rotate_ed25519:/etc/bwac/rotate_ed25519:ro \
   -v /opt/bwac/scripts:/opt/bwac/scripts:ro \
-  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --tmpfs /tmp:rw,exec,nosuid --cap-drop ALL --security-opt no-new-privileges \
   bwac
 ```
 
 The container uses these paths:
 
-| Path                | Holds                                            | Mount                                            |
-| ------------------- | ------------------------------------------------ | ------------------------------------------------ |
-| `/etc/bwac`         | `config.toml` and any files it names             | Read-only. UID `10001` must be able to read them |
-| `/opt/bwac/scripts` | Rotation scripts. Set `script_root` to this path | Read-only. UID `10001` must be able to run them  |
-| `/tmp`              | Scratch files for scripts                        | `--tmpfs /tmp`                                   |
+| Path                | Holds                                                | Mount                                            |
+| ------------------- | ---------------------------------------------------- | ------------------------------------------------ |
+| `/etc/bwac`         | `config.toml` and any files it names, such as the host `ssh_private_key_file` | Read-only. UID `10001` must be able to read them |
+| `/opt/bwac/scripts` | Rotation scripts. Set `script_root` to this path     | Read-only. UID `10001` must be able to run them  |
+| `/tmp`              | Scratch files for scripts and the SSH askpass helper | `--tmpfs /tmp:rw,exec,nosuid`                    |
+
+The mount of the SSH key is only for host targets that use `ssh_private_key_file`; without it the
+target fails with `credentials_unresolved`. The key file has to belong to UID `10001` with mode
+`0400` or `0600` (`chown 10001 /etc/bwac/rotate_ed25519 && chmod 0400 /etc/bwac/rotate_ed25519`).
+A root-owned `0600` file is unreadable inside the container, so the administrator login fails
+and nothing changes.
 
 `docker run` reads the environment file on the host, which is why it isn't mounted. The connector
-writes nothing to disk, so the root filesystem can be read-only, and scripts can write only to
-`/tmp`. `docker logs bwac` shows the log.
+writes only to `/tmp`, so the root filesystem can be read-only. `/tmp` must allow execution, because
+host rotation runs its askpass helper from there; Docker mounts a bare `--tmpfs` as `noexec`.
+`docker logs bwac` shows the log.

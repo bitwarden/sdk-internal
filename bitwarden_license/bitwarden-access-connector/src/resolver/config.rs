@@ -13,14 +13,17 @@ use crate::{
     resolver::env::{
         BASE_DN_SUFFIX, BIND_DN_SUFFIX, CA_CERTIFICATE_SUFFIX, DB_ADMIN_USER_SUFFIX,
         DB_ENGINE_SUFFIX, DB_HOST_SUFFIX, DB_NAME_SUFFIX, DB_PORT_SUFFIX, DB_TLS_SUFFIX,
-        LDAP_HOST_SUFFIX, prefix_for, required_suffixes,
+        HOST_OS_SUFFIX, LDAP_HOST_SUFFIX, SSH_HOST_KEY_SUFFIX, SSH_HOST_SUFFIX,
+        SSH_PASSWORD_COMMAND_SUFFIX, SSH_PRIVATE_KEY_FILE_SUFFIX, SSH_USER_SUFFIX, prefix_for,
+        required_suffixes,
     },
     sys::EnvSource,
 };
 
 /// Per-target overrides from the `[targets]` TOML section; each `Some` field shadows its env var.
-/// No `client_secret`, `bind_password` or `db_admin_password` field, so secrets stay env-only.
-#[derive(Debug, Clone, serde::Deserialize)]
+/// No `client_secret`, `bind_password`, `db_admin_password` or `ssh_password` field, so secrets stay
+/// env-only.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetEntry {
     /// Path to the custom-script executable (`SCRIPT` suffix).
@@ -52,6 +55,19 @@ pub(crate) struct TargetEntry {
     pub(crate) db_admin_user: Option<String>,
     /// `required` or `disabled` (`DB_TLS` suffix).
     pub(crate) db_tls: Option<String>,
+    /// Host name or address of the host to rotate, with an optional `:port` (`SSH_HOST` suffix).
+    pub(crate) ssh_host: Option<String>,
+    /// Privileged account the connector logs in as (`SSH_USER` suffix).
+    pub(crate) ssh_user: Option<String>,
+    /// The host's pinned public key or keys (`SSH_HOST_KEY` suffix).
+    pub(crate) ssh_host_key: Option<String>,
+    /// Path to the privileged account's private key (`SSH_PRIVATE_KEY_FILE` suffix).
+    pub(crate) ssh_private_key_file: Option<String>,
+    /// Absolute path of the command that resets the password in place of `chpasswd`
+    /// (`SSH_PASSWORD_COMMAND` suffix).
+    pub(crate) ssh_password_command: Option<String>,
+    /// Operating system family of the host (`HOST_OS` suffix).
+    pub(crate) host_os: Option<String>,
 }
 
 /// Reads a TOML integer or string as the string the env var would hold, so `db_port = 5433` works
@@ -102,6 +118,18 @@ impl TargetEntry {
             (DB_NAME_SUFFIX, self.db_name.as_deref()),
             (DB_ADMIN_USER_SUFFIX, self.db_admin_user.as_deref()),
             (DB_TLS_SUFFIX, self.db_tls.as_deref()),
+            (SSH_HOST_SUFFIX, self.ssh_host.as_deref()),
+            (SSH_USER_SUFFIX, self.ssh_user.as_deref()),
+            (SSH_HOST_KEY_SUFFIX, self.ssh_host_key.as_deref()),
+            (
+                SSH_PRIVATE_KEY_FILE_SUFFIX,
+                self.ssh_private_key_file.as_deref(),
+            ),
+            (
+                SSH_PASSWORD_COMMAND_SUFFIX,
+                self.ssh_password_command.as_deref(),
+            ),
+            (HOST_OS_SUFFIX, self.host_os.as_deref()),
         ]
         .into_iter()
         .filter_map(|(suffix, opt)| opt.map(|v| (suffix, v)))
@@ -203,12 +231,7 @@ mod tests {
                 bind_dn: None,
                 base_dn: None,
                 ca_certificate: None,
-                db_engine: None,
-                db_host: None,
-                db_port: None,
-                db_name: None,
-                db_admin_user: None,
-                db_tls: None,
+                ..Default::default()
             },
         );
         let creds = run_resolver_with_env(
@@ -243,12 +266,7 @@ mod tests {
                 bind_dn: None,
                 base_dn: None,
                 ca_certificate: None,
-                db_engine: None,
-                db_host: None,
-                db_port: None,
-                db_name: None,
-                db_admin_user: None,
-                db_tls: None,
+                ..Default::default()
             },
         );
 
@@ -287,12 +305,7 @@ mod tests {
                 bind_dn: Some("CN=svc-rotate,OU=Service Accounts,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: None,
-                db_engine: None,
-                db_host: None,
-                db_port: None,
-                db_name: None,
-                db_admin_user: None,
-                db_tls: None,
+                ..Default::default()
             },
         );
 
@@ -332,12 +345,7 @@ mod tests {
                 bind_dn: Some("CN=svc-rotate,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: None,
-                db_engine: None,
-                db_host: None,
-                db_port: None,
-                db_name: None,
-                db_admin_user: None,
-                db_tls: None,
+                ..Default::default()
             },
         );
 
@@ -387,12 +395,7 @@ bind_password = "should-not-be-accepted"
                 bind_dn: Some("CN=svc-rotate,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: Some("/etc/pki/from-config.pem".to_string()),
-                db_engine: None,
-                db_host: None,
-                db_port: None,
-                db_name: None,
-                db_admin_user: None,
-                db_tls: None,
+                ..Default::default()
             },
         );
 
@@ -432,12 +435,7 @@ bind_password = "should-not-be-accepted"
                 bind_dn: Some("CN=svc-rotate,DC=corp,DC=example".to_string()),
                 base_dn: Some("DC=corp,DC=example".to_string()),
                 ca_certificate: None,
-                db_engine: None,
-                db_host: None,
-                db_port: None,
-                db_name: None,
-                db_admin_user: None,
-                db_tls: None,
+                ..Default::default()
             },
         );
 
@@ -524,12 +522,7 @@ bind_password = "should-not-be-accepted"
                 bind_dn: None,
                 base_dn: None,
                 ca_certificate: None,
-                db_engine: None,
-                db_host: None,
-                db_port: None,
-                db_name: None,
-                db_admin_user: None,
-                db_tls: None,
+                ..Default::default()
             },
         );
 
@@ -721,20 +714,13 @@ bind_password = "should-not-be-accepted"
         targets.insert(
             id,
             TargetEntry {
-                script: None,
-                script_type: None,
-                tenant_id: None,
-                client_id: None,
-                ldap_host: None,
-                bind_dn: None,
-                base_dn: None,
-                ca_certificate: None,
                 db_engine: Some("postgres".to_string()),
                 db_host: Some("db.corp.example".to_string()),
                 db_port: Some("5433".to_string()),
                 db_name: None,
                 db_admin_user: Some("rotator".to_string()),
                 db_tls: Some("required".to_string()),
+                ..Default::default()
             },
         );
         let mut vars = HashMap::new();
@@ -771,5 +757,57 @@ bind_password = "should-not-be-accepted"
                 .expect_err("the password is required");
         let ResolveError::Missing(names) = err;
         assert_eq!(names, vec![format!("{prefix}DB_ADMIN_PASSWORD")]);
+    }
+
+    #[test]
+    fn host_local_admin_requires_the_connection_and_pin() {
+        let id = Uuid::new_v4();
+        let err = run_resolver_with_env(
+            id,
+            SealedTargetSystemKind::HostLocalAdmin,
+            HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap_err();
+        let prefix = prefix_for(id);
+        match err {
+            ResolveError::Missing(names) => {
+                for suffix in ["SSH_HOST", "SSH_USER", "SSH_HOST_KEY"] {
+                    assert!(names.contains(&format!("{prefix}{suffix}")), "{suffix}");
+                }
+                assert_eq!(names.len(), 3, "the login is checked by the driver");
+            }
+        }
+    }
+
+    #[test]
+    fn host_local_admin_config_shadows_env_but_the_password_stays_env_only() {
+        let id = Uuid::new_v4();
+        let prefix = prefix_for(id);
+        let mut targets = HashMap::new();
+        targets.insert(
+            id,
+            TargetEntry {
+                ssh_host: Some("from-config.example".to_string()),
+                ssh_user: Some("svc".to_string()),
+                ssh_host_key: Some("ssh-ed25519 AAAA".to_string()),
+                ..Default::default()
+            },
+        );
+        let vars = HashMap::from([
+            (format!("{prefix}SSH_HOST"), "from-env.example".to_string()),
+            (format!("{prefix}SSH_PASSWORD"), "env-secret".to_string()),
+        ]);
+
+        let creds =
+            run_resolver_with_env(id, SealedTargetSystemKind::HostLocalAdmin, targets, &vars)
+                .expect("resolves");
+
+        use bitwarden_sensitive_value::ExposeSensitive as _;
+        assert_eq!(
+            *creds.get("SSH_HOST").unwrap().expose(),
+            "from-config.example"
+        );
+        assert_eq!(*creds.get("SSH_PASSWORD").unwrap().expose(), "env-secret");
     }
 }

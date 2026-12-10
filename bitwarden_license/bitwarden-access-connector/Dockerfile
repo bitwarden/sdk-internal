@@ -8,7 +8,7 @@ ARG TARGETPLATFORM
 
 LABEL com.bitwarden.product="bitwarden"
 
-RUN apk add --no-cache bash tini \
+RUN apk add --no-cache bash openssh-client tini \
     && addgroup -S -g 10001 bwac \
     && adduser -S -D -H -u 10001 -G bwac -s /sbin/nologin bwac \
     && install -d -m 0755 /etc/bwac /opt/bwac/scripts
