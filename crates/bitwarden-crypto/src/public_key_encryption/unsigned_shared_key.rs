@@ -9,7 +9,7 @@ use crate::{
     BitwardenLegacyKeyBytes, KeySlotIds, KeyStoreContext, PrivateKey, PublicKey, RawPrivateKey,
     RawPublicKey, SymmetricCryptoKey,
     enc_string::{from_b64_vec, split_enc_string},
-    error::{CryptoError, EncStringParseError, Result},
+    error::{CryptoError, EncStringParseError, Result, UnsupportedOperationError},
     rsa::encrypt_rsa2048_oaep_sha1,
     slow_crypto_span::{SlowCryptoOp, measure},
 };
@@ -195,6 +195,9 @@ impl UnsignedSharedKey {
                     )?,
                 })
             }
+            RawPublicKey::MlKem1024EcdhP384 { .. } => Err(CryptoError::OperationNotSupported(
+                UnsupportedOperationError::EncryptionNotImplementedForKey,
+            )),
         }
     }
 
@@ -274,6 +277,9 @@ impl UnsignedSharedKey {
                 .map_err(|_| CryptoError::KeyDecrypt)?;
                 SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(key_data.as_slice()))
             }
+            RawPrivateKey::MlKem1024EcdhP384 { .. } => Err(CryptoError::OperationNotSupported(
+                UnsupportedOperationError::DecryptionNotImplementedForKey,
+            )),
         }
     }
 }
