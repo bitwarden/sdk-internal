@@ -901,7 +901,12 @@ server's message is never read, because it can echo role names and statement tex
 The connector resets the password of a local account on a Linux or Unix host over SSH, then checks
 it by logging in as that account. It logs in to the host as a privileged account and runs
 `chpasswd`. The target system's account identity is the name of the local account to rotate, such as
-`jane` or `svc-app`.
+`jane` or `svc-app`. Only accounts in the host's local `/etc/passwd` and `/etc/shadow` are
+supported. A directory account (LDAP, SSSD, `libnss-extrausers`) fails with nothing changed and is
+reported as `PasswordChangeFailed`.
+
+Not included: checking the new password through PAM instead of an SSH login (PAM-633), and reaching
+hosts through a bastion or jump host (PAM-635). Both are left to follow-up work.
 
 The connector uses the system `ssh` client rather than an SSH library of its own. It needs OpenSSH
 8.4 or later on the connector's `PATH`, and the connector has to run on Linux or macOS. Every
@@ -943,6 +948,10 @@ environment variable of the `ssh` process; prefer a key. The helper runs from th
 temporary directory, so a password login fails with an internal error, before connecting, if that
 directory is mounted `noexec`.
 
+The key file has to be readable by the connector's user and not readable by anyone else, as `ssh`
+requires. A key file that can't be read, or that `ssh` refuses for its permissions, fails with
+`credentials_unresolved` before or instead of a login.
+
 `SSH_USER` is a dedicated account with only the rights below, not `root`. If it is `root`, the
 connector runs `chpasswd` directly instead of through `sudo`.
 
@@ -956,6 +965,8 @@ and `sudo -n pkill`. `-n` makes `sudo` fail instead of asking for a password, so
 svc-rotate ALL=(root) NOPASSWD: /usr/sbin/chpasswd, /usr/bin/loginctl terminate-user *, /usr/bin/pkill
 ```
 
+`sudo` must not require a terminal: a `Defaults requiretty` that applies to the account makes every
+command fail with `SudoDenied`. A refusal from `sudo-rs` or a `doas` shim is reported the same way.
 The paths vary by distribution (`command -v chpasswd loginctl pkill`). `sudo` finds the commands
 through its `secure_path`, so the connector doesn't need them on the login `PATH`. Drop the
 `loginctl` and `pkill` entries if no target is sealed with session termination.
@@ -969,6 +980,13 @@ allow password authentication for that account (`PasswordAuthentication yes`, wh
 with a `Match User` or `Match Address` block). A host that only offers keys can't be verified, and
 the rotation fails with `verification_failed` after the password has changed.
 
+The verification login is never retried once it may have reached authentication, since a failed
+login counts towards lockouts such as `pam_faillock`. Only a connection that failed before the host
+saw any credentials (refused, unresolvable, no SSH banner) is tried again. An account that `sshd` or
+PAM won't let log in at all (`DenyUsers`, `AllowGroups`, `pam_access`, an expiry date) still costs
+one failed login per rotation, which can lock it under `pam_faillock`, so don't rotate such accounts
+with verification by login.
+
 ### How rotation works
 
 1. `rotate` runs `chpasswd` on the host, writing `account:newpassword` to its standard input. The
@@ -979,8 +997,8 @@ the rotation fails with `verification_failed` after the password has changed.
    counts, since the password was accepted.
 3. `terminate_sessions` runs `loginctl terminate-user` for the account, then `pkill -KILL -u` for
    whatever is left. It refuses `root`, the account the connector is logged in as, and any other name that resolves to the uid of either, which the host checks before ending anything. A `pkill` that
-   finds no process, and so prints nothing, is a success; a missing `pkill` or any `sudo` message is
-   a failure. Numeric account names are refused, since both tools read them as uids. A failure doesn't fail the rotation.
+   finds no process is a success; a missing `pkill` or any `sudo` message other than its warning
+   that the host name doesn't resolve is a failure. Numeric account names are refused, since both tools read them as uids. A failure doesn't fail the rotation.
 
 A reset needs no current password, so a retry sends the same new password again.
 
@@ -993,25 +1011,41 @@ Windows local accounts with a [PowerShell script](#powershell-scripts).
 
 ### Error classification
 
-| Condition                                               | Retry     | Sync state                                      | Failure code             |
-| ------------------------------------------------------- | --------- | ----------------------------------------------- | ------------------------ |
-| Missing or malformed credential, key file not found     | Permanent | unchanged                                       | `credentials_unresolved` |
-| Account name or password that can't be sent safely      | Permanent | unchanged                                       | `target_rejected`        |
-| Host unreachable, connection refused, DNS failure       | Transient | unchanged                                       | `target_unreachable`     |
-| Host key differs from the pin                           | Permanent | unchanged                                       | `target_rejected`        |
-| The privileged login is rejected                        | Permanent | unchanged                                       | `target_rejected`        |
-| `sudo` refuses (no entry, password required)           | Permanent | unchanged                                       | `target_rejected`        |
-| Password policy rejects the password                    | Permanent | unchanged                                       | `target_rejected`        |
-| Account or command not found on the host                | Permanent | unchanged                                       | `target_rejected`        |
-| Connection lost, or timeout, after the command started  | Transient | **indeterminate**                               | `target_unreachable`     |
-| `chpasswd` exits with a status that explains nothing    | Permanent | **indeterminate**, unchanged for exit 1 and 10  | `target_rejected`        |
-| The new password is rejected at login                   | Permanent | updated                                         | `verification_failed`    |
-| `ssh` missing on the connector                          | Permanent | unchanged                                       | `internal`               |
+| Condition                                                                 | Retry     | Sync state                                     | Failure code             |
+| ------------------------------------------------------------------------- | --------- | ---------------------------------------------- | ------------------------ |
+| Missing or malformed credential, key file not found                       | Permanent | unchanged                                      | `credentials_unresolved` |
+| Account name or password that can't be sent safely                        | Permanent | unchanged                                      | `target_rejected`        |
+| Key file unreadable or refused for its permissions                        | Permanent | unchanged                                      | `credentials_unresolved` |
+| Host unreachable, connection refused, DNS failure                         | Transient | unchanged                                      | `target_unreachable`     |
+| Host key differs from the pin (`HostKeyMismatch`)                         | Permanent | unchanged                                      | `target_rejected`        |
+| Host offers no pinned key type (`HostKeyTypeNotOffered`)                  | Permanent | unchanged                                      | `target_rejected`        |
+| No common key exchange, cipher or MAC (`SshNegotiationFailed`)            | Permanent | unchanged                                      | `target_rejected`        |
+| The privileged login is rejected                                          | Permanent | unchanged                                      | `target_rejected`        |
+| The host closes the connection during the login (`LoginConnectionClosed`) | Permanent | unchanged                                      | `target_rejected`        |
+| `sudo` refuses (no entry, password required, `requiretty`)                | Permanent | unchanged                                      | `target_rejected`        |
+| Password policy rejects the password                                      | Permanent | unchanged                                      | `target_rejected`        |
+| PAM fails the change without a policy message (`PasswordChangeFailed`)    | Permanent | unchanged                                      | `target_rejected`        |
+| The password files are locked (`PasswordFileLocked`)                      | Transient | unchanged                                      | `target_rejected`        |
+| Account or command not found on the host                                  | Permanent | unchanged                                      | `target_rejected`        |
+| Connection lost, or timeout, after the command started                    | Transient | **indeterminate**                              | `target_unreachable`     |
+| `chpasswd` exits with a status that explains nothing                      | Permanent | **indeterminate**, unchanged for exit 1 and 10 | `target_rejected`        |
+| The host refuses the new password at login (`PasswordLoginRefused`)       | Permanent | updated                                        | `verification_failed`    |
+| The host closes the verification login (`LoginConnectionClosed`)          | Permanent | updated                                        | `verification_failed`    |
+| Verification connection lost or timed out                                 | Permanent | updated                                        | `target_unreachable`     |
+| `ssh` missing or misconfigured on the connector                           | Permanent | unchanged                                      | `internal`               |
 
 The report names the condition only, such as `HostKeyMismatch`, `SudoDenied` or
 `PasswordPolicyRejected`, plus an exit status or a timeout. What the host or the `ssh` client
 printed is matched against known phrases and then dropped, since it can name accounts and
 addresses. `ssh` messages are matched in the `C` locale, which the connector sets.
+
+The exit status decides first. A `chpasswd` run that ends with a status other than 1 or 10 is
+indeterminate whatever was printed, since the administrator's shell startup files and the host's
+login banner can print anything. Within those statuses, only lines in the form `ssh`, `sudo` or
+`chpasswd` print them name the reason. `PasswordLoginRefused` covers a wrong password and an
+account that `sshd` refuses by policy (`DenyUsers`, `AllowGroups`): `sshd` answers both the same
+way. `PasswordChangeFailed` is what PAM reports for a read-only, immutable or full password store and
+for an account outside the local files, as well as other failures of its password stack.
 
 After a send that gets no answer, a later try in the same attempt that fails before sending is also
 reported as indeterminate, since the earlier send may have landed.

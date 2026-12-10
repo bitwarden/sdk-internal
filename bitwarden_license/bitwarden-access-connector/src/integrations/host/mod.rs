@@ -618,6 +618,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unanswered_write_for_one_account_survives_another_accounts_rotation() {
+        let runner = FakeRunner::replying(vec![
+            Err(SshInvokeError::Timeout),
+            ok(),
+            exit(
+                255,
+                "ssh: connect to host web01 port 2222: Connection refused",
+            ),
+        ]);
+        let host = HostIntegration::with_runner(runner);
+        let jane = ctx();
+        let svc = ctx_with(creds("svc-rotate"), "svc-app", "Other-New-Pw-2");
+
+        host.rotate(&jane).await.unwrap_err();
+        host.rotate(&svc).await.unwrap();
+        let retry = host.rotate(&jane).await.unwrap_err();
+
+        assert_eq!(retry.effect, TargetEffect::Unknown);
+    }
+
+    #[tokio::test]
+    async fn a_handshake_that_never_logged_in_does_not_taint_the_retry() {
+        let runner = FakeRunner::replying(vec![
+            exit(
+                255,
+                "Unable to negotiate with 10.0.0.1 port 22: no matching key exchange method found. \
+                 Their offer: diffie-hellman-group1-sha1",
+            ),
+            exit(
+                255,
+                "ssh: connect to host web01 port 2222: Connection refused",
+            ),
+        ]);
+        let host = HostIntegration::with_runner(runner);
+        let ctx = ctx();
+
+        let first = host.rotate(&ctx).await.unwrap_err();
+        assert_eq!(first.effect, TargetEffect::NotApplied);
+        let retry = host.rotate(&ctx).await.unwrap_err();
+        assert_eq!(retry.effect, TargetEffect::NotApplied);
+    }
+
+    #[tokio::test]
+    async fn the_executor_never_repeats_a_verify_login() {
+        use crate::executor::retry::{RetryCfg, with_retries};
+
+        for first in [
+            Err(SshInvokeError::Timeout),
+            exit(255, ""),
+            exit(255, "client_loop: send disconnect: Broken pipe"),
+            exit(255, "Connection closed by 10.0.0.1 port 22"),
+        ] {
+            let runner = FakeRunner::replying(vec![first, exit(255, ""), exit(255, ""), ok()]);
+            let host = HostIntegration::with_runner(runner.clone());
+            let ctx = ctx();
+            let cfg = RetryCfg {
+                max_retry_attempts: 5,
+                retry_base_delay: Duration::from_millis(1),
+            };
+
+            let result = with_retries(&cfg, None, || async {
+                host.verify(&ctx).await.map_err(|e| (e.retry, e))
+            })
+            .await;
+
+            assert_eq!(result.unwrap_err().effect, TargetEffect::Applied);
+            assert_eq!(runner.calls().len(), 1, "each try sends the password again");
+        }
+    }
+
+    #[tokio::test]
     async fn failures_never_carry_the_passwords() {
         let runner = FakeRunner::replying(vec![exit(
             1,
@@ -684,7 +755,7 @@ mod tests {
         };
         let err = host.verify(&stale).await.expect_err("a wrong password");
         assert_eq!(err.code, RotationFailureCode::VerificationFailed);
-        assert_eq!(err.detail.as_str(), "error kind: PasswordRejected");
+        assert_eq!(err.detail.as_str(), "error kind: PasswordLoginRefused");
 
         let mut wrong_pin = ResolvedCredentials::new();
         for (k, v) in new.creds.iter() {
@@ -722,5 +793,75 @@ mod tests {
             .expect_err("an account with no sudoers entry");
         assert_eq!(err.detail.as_str(), "error kind: SudoDenied");
         assert_eq!(err.effect, TargetEffect::NotApplied);
+    }
+
+    /// Runs the failures that end before the command against a real `sshd`, with the variables of
+    /// [`live_rotate_verify_and_terminate`] plus:
+    ///
+    /// - `BWAC_HOST_LIVE_UNOFFERED_HOST_KEY`: a pin (`type blob`) of a key type the host doesn't
+    ///   offer
+    /// - `BWAC_HOST_LIVE_DENIED_ACCOUNT`: an account whose password `sshd` accepts and PAM's
+    ///   account stage then refuses, for example through `pam_access` or an expiry date
+    #[tokio::test]
+    #[ignore = "needs a live sshd; see the doc comment for the variables"]
+    async fn live_failures_before_the_command() {
+        use crate::{
+            executor::retry::{RetryCfg, with_retries},
+            resolver::env::SSH_PRIVATE_KEY_FILE_SUFFIX,
+        };
+
+        let var = |name: &str| std::env::var(format!("BWAC_HOST_LIVE_{name}")).expect(name);
+        let pin = var("HOST_KEY")
+            .split_whitespace()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let creds_with_pin = |pin: &str| {
+            let mut creds = ResolvedCredentials::new();
+            creds.insert(SSH_HOST_SUFFIX.to_string(), var("HOST"));
+            creds.insert(SSH_USER_SUFFIX.to_string(), var("ADMIN_USER"));
+            creds.insert(SSH_HOST_KEY_SUFFIX.to_string(), pin.to_string());
+            creds.insert(
+                SSH_PRIVATE_KEY_FILE_SUFFIX.to_string(),
+                var("ADMIN_KEY_FILE"),
+            );
+            creds
+        };
+        let host = HostIntegration::new();
+
+        let unoffered = ctx_with(
+            creds_with_pin(&var("UNOFFERED_HOST_KEY")),
+            &var("ACCOUNT"),
+            "Live-Rotated-Pw-10!",
+        );
+        let err = host
+            .rotate(&unoffered)
+            .await
+            .expect_err("no pinned key type");
+        assert_eq!(err.detail.as_str(), "error kind: HostKeyTypeNotOffered");
+        assert_eq!(err.effect, TargetEffect::NotApplied);
+        assert_eq!(err.retry, Retry::Permanent);
+
+        let denied = ctx_with(
+            creds_with_pin(&pin),
+            &var("DENIED_ACCOUNT"),
+            "Live-Rotated-Pw-11!",
+        );
+        host.rotate(&denied).await.expect("rotate");
+        let cfg = RetryCfg {
+            max_retry_attempts: 5,
+            retry_base_delay: Duration::from_millis(1),
+        };
+        let mut tries = 0;
+        let err = with_retries(&cfg, None, || {
+            tries += 1;
+            async { host.verify(&denied).await.map_err(|e| (e.retry, e)) }
+        })
+        .await
+        .expect_err("PAM refuses the account");
+        assert_eq!(tries, 1, "a verify login is never repeated");
+        assert_eq!(err.detail.as_str(), "error kind: LoginConnectionClosed");
+        assert_eq!(err.code, RotationFailureCode::VerificationFailed);
+        assert_eq!(err.effect, TargetEffect::Applied);
     }
 }

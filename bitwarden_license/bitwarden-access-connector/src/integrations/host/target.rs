@@ -88,7 +88,8 @@ impl<'a> HostCredentials<'a> {
 
         let admin_login = if let Some(path) = optional(creds, SSH_PRIVATE_KEY_FILE_SUFFIX) {
             let path = PathBuf::from(path);
-            if !path.is_file() {
+            // `ssh` reports a key it can't read as a refused login, which would blame the host.
+            if !path.is_file() || std::fs::File::open(&path).is_err() {
                 return Err(unresolved(SSH_PRIVATE_KEY_FILE_SUFFIX));
             }
             Login::KeyFile(path)
@@ -404,6 +405,32 @@ mod tests {
         missing_file.push((SSH_PRIVATE_KEY_FILE_SUFFIX, "/nonexistent/key"));
         let missing_file = creds(&missing_file);
         let err = HostCredentials::resolve(&missing_file).err().unwrap();
+        assert_eq!(err.detail.as_str(), "error kind: SSH_PRIVATE_KEY_FILE");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_key_file_is_unresolved() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("id");
+        std::fs::write(&key, "k").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&key).is_ok() {
+            // Running as root, which reads any file.
+            return;
+        }
+        let resolved_creds = creds(&[
+            (SSH_HOST_SUFFIX, "h"),
+            (SSH_USER_SUFFIX, "admin"),
+            (SSH_HOST_KEY_SUFFIX, &key_line()),
+            (SSH_PRIVATE_KEY_FILE_SUFFIX, key.to_str().unwrap()),
+        ]);
+
+        let err = HostCredentials::resolve(&resolved_creds).err().unwrap();
+
+        assert_eq!(err.code, RotationFailureCode::CredentialsUnresolved);
         assert_eq!(err.detail.as_str(), "error kind: SSH_PRIVATE_KEY_FILE");
     }
 

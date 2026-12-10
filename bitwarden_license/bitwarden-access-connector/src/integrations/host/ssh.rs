@@ -15,7 +15,8 @@ use tokio::{
 
 use super::target::{Endpoint, Login};
 
-/// Longest `ssh` stderr kept for classification.
+/// Longest `ssh` stderr kept for classification. The end is kept, since the client's own message
+/// comes last, after anything the host's banner or the remote command printed.
 const STDERR_LIMIT: usize = 16 * 1024;
 
 /// Seconds `ssh` waits for the TCP connection and the handshake.
@@ -134,15 +135,24 @@ impl SshRunner for ProcessSshRunner {
                 let _ = pipe.write_all(stdin_payload).await;
                 let _ = pipe.shutdown().await;
             }
-            // Only the head is kept, but the rest is read and dropped so the client never blocks
-            // on a full pipe.
+            // All of it is read so the client never blocks on a full pipe, but only the tail is
+            // kept.
             let mut stderr = Vec::new();
             if let Some(mut pipe) = child.stderr.take() {
-                (&mut pipe)
-                    .take(STDERR_LIMIT as u64)
-                    .read_to_end(&mut stderr)
-                    .await?;
-                tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await?;
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let read = pipe.read(&mut chunk).await?;
+                    if read == 0 {
+                        break;
+                    }
+                    stderr.extend_from_slice(chunk.get(..read).unwrap_or_default());
+                    if stderr.len() > 2 * STDERR_LIMIT {
+                        stderr.drain(..stderr.len() - STDERR_LIMIT);
+                    }
+                }
+                if stderr.len() > STDERR_LIMIT {
+                    stderr.drain(..stderr.len() - STDERR_LIMIT);
+                }
             }
             child.wait().await.map(|status| (status, stderr))
         };
@@ -225,7 +235,11 @@ fn ssh_args(request: &SshRequest<'_>, known_hosts: &Path) -> Vec<String> {
     option("ConnectTimeout", &CONNECT_TIMEOUT_SECS.to_string());
     option("ServerAliveInterval", "10");
     option("ServerAliveCountMax", "3");
-    option("LogLevel", "ERROR");
+    // `INFO` is the lowest level at which the client says why a handshake or login ended, such as a
+    // host offering no pinned key type or closing the connection after PAM refused the account.
+    // At `ERROR` those runs exit 255 with nothing printed, which can't be told from a session lost
+    // after the command started.
+    option("LogLevel", "INFO");
     option("ProxyCommand", "none");
     option("ControlMaster", "no");
     option("ControlPath", "none");
@@ -328,6 +342,7 @@ mod tests {
         assert_eq!(option_value(&args, "ForwardAgent"), Some("no"));
         assert_eq!(option_value(&args, "IdentityAgent"), Some("none"));
         assert_eq!(option_value(&args, "ProxyCommand"), Some("none"));
+        assert_eq!(option_value(&args, "LogLevel"), Some("INFO"));
         let tail: Vec<_> = args
             .iter()
             .rev()
@@ -492,6 +507,32 @@ mod tests {
 
             assert_eq!(out.exit, SshExit::Code(255));
             assert_eq!(out.stderr.len(), STDERR_LIMIT);
+        }
+
+        #[tokio::test]
+        async fn the_end_of_a_long_stderr_is_kept() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("ssh");
+            std::fs::write(
+                &script,
+                "#!/bin/sh\ncat >/dev/null\nhead -c 100000 /dev/zero | tr '\\0' x >&2\n\
+                 printf '\\nConnection closed by 10.0.0.1 port 22\\n' >&2\nexit 255\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let runner = ProcessSshRunner::with_program(script);
+            let endpoint = endpoint();
+
+            let out = runner
+                .run(request(&endpoint, Login::KeyFile("/keys/id".into())))
+                .await
+                .unwrap();
+
+            assert_eq!(out.stderr.len(), STDERR_LIMIT);
+            assert!(
+                out.stderr
+                    .ends_with("Connection closed by 10.0.0.1 port 22\n")
+            );
         }
 
         #[tokio::test]

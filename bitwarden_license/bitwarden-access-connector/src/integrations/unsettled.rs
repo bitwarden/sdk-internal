@@ -11,30 +11,37 @@ use uuid::Uuid;
 
 use super::{IntegrationError, RotateContext, TargetEffect};
 
-/// Targets whose last write got no answer, mapped to the start of the attempt that sent it, so a
-/// later attempt doesn't inherit the entry.
+/// Accounts whose last write got no answer, keyed by target and account and mapped to the start of
+/// the attempt that sent it, so a later attempt doesn't inherit the entry. One target can hold
+/// several accounts, and a rotation of one says nothing about a write to another.
 #[derive(Debug, Default)]
-pub(crate) struct UnsettledWrites(Mutex<HashMap<Uuid, DateTime<Utc>>>);
+pub(crate) struct UnsettledWrites(Mutex<HashMap<WriteKey, DateTime<Utc>>>);
+
+type WriteKey = (Uuid, String);
+
+fn key(ctx: &RotateContext) -> WriteKey {
+    (ctx.target_system_id, ctx.account_identity.clone())
+}
 
 impl UnsettledWrites {
     /// Whether an earlier write in this attempt may have landed without an answer.
     pub(crate) fn contains(&self, ctx: &RotateContext) -> bool {
-        self.lock().get(&ctx.target_system_id) == Some(&ctx.rotation_started_at)
+        self.lock().get(&key(ctx)) == Some(&ctx.rotation_started_at)
     }
 
     pub(crate) fn record(&self, ctx: &RotateContext, outcome: &Result<(), IntegrationError>) {
         let mut writes = self.lock();
         match outcome {
             Err(err) if err.effect == TargetEffect::Unknown => {
-                writes.insert(ctx.target_system_id, ctx.rotation_started_at);
+                writes.insert(key(ctx), ctx.rotation_started_at);
             }
             _ => {
-                writes.remove(&ctx.target_system_id);
+                writes.remove(&key(ctx));
             }
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, DateTime<Utc>>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<WriteKey, DateTime<Utc>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -50,9 +57,17 @@ mod tests {
     };
 
     fn attempt(target_system_id: Uuid, rotation_started_at: DateTime<Utc>) -> RotateContext {
+        attempt_for(target_system_id, "svc-app", rotation_started_at)
+    }
+
+    fn attempt_for(
+        target_system_id: Uuid,
+        account: &str,
+        rotation_started_at: DateTime<Utc>,
+    ) -> RotateContext {
         RotateContext::new(
             target_system_id,
-            "svc-app".to_string(),
+            account.to_string(),
             "pw".to_string(),
             ResolvedCredentials::new(),
             rotation_started_at,
@@ -102,6 +117,25 @@ mod tests {
             writes.record(&ctx, &settled);
 
             assert!(!writes.contains(&ctx), "{settled:?}");
+        }
+    }
+
+    #[test]
+    fn another_account_on_the_same_target_leaves_the_entry_alone() {
+        for other_outcome in [Ok(()), failure(TargetEffect::Unknown)] {
+            let writes = UnsettledWrites::default();
+            let target = Uuid::new_v4();
+            let jane = attempt_for(target, "jane", Utc::now());
+            let svc = attempt_for(
+                target,
+                "svc-app",
+                jane.rotation_started_at + chrono::Duration::seconds(5),
+            );
+
+            writes.record(&jane, &failure(TargetEffect::Unknown));
+            writes.record(&svc, &other_outcome);
+
+            assert!(writes.contains(&jane), "{other_outcome:?}");
         }
     }
 }
