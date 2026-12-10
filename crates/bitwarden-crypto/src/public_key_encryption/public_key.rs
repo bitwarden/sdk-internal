@@ -3,13 +3,18 @@ use std::{fmt::Display, str::FromStr};
 use bitwarden_crypto_primitives::rsa::PublicKey as RsaPublicKey;
 use bitwarden_encoding::{B64, FromStrVisitor};
 use ciborium::{Value, value::Integer};
-use coset::iana::{EnumI64, KeyParameter, KeyType, RsaKeyParameter};
+use coset::iana::{AkpKeyParameter, EnumI64, KeyParameter, KeyType, RsaKeyParameter};
 use serde::{Deserialize, Serialize};
 
+use super::KeyEncoding;
 use crate::{
-    CoseKeyThumbprint, SpkiPublicKeyBytes,
-    cose::{CoseKeyThumbprintExt, thumbprint_from_required_params},
+    CoseKeyThumbprint, KeyId, SpkiPublicKeyBytes,
+    cose::{
+        ALG_MLKEM1024_P384, CoseKeyThumbprintExt, composite_kem_key::CompositeKemCosePublicKey,
+        thumbprint_from_required_params,
+    },
     error::{CryptoError, Result},
+    hazmat::composite_kem::{CompositeEncapsulationKey, MlKem1024EcdhP384},
 };
 
 #[cfg(feature = "wasm")]
@@ -25,13 +30,17 @@ bitwarden_ffi::impl_wire_string!(
             .parse::<bitwarden_encoding::B64>()
             .map_err(|err| err.to_string())?
             .into();
-        PublicKey::from_der(&SpkiPublicKeyBytes::from(bytes)).map_err(|err| err.to_string())
+        PublicKey::from_encoded(&bytes).map_err(|err| err.to_string())
     },
 );
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum RawPublicKey {
     RsaOaepSha1(RsaPublicKey),
+    MlKem1024EcdhP384 {
+        key: Box<CompositeEncapsulationKey<MlKem1024EcdhP384>>,
+        key_id: KeyId,
+    },
 }
 
 /// Public key of a key pair used in a public key encryption scheme. It is used for
@@ -45,14 +54,11 @@ impl std::fmt::Debug for PublicKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let key_suffix = match &self.inner {
             RawPublicKey::RsaOaepSha1(_) => "RsaOaepSha1",
+            RawPublicKey::MlKem1024EcdhP384 { .. } => "MlKem1024EcdhP384",
         };
         let mut debug_struct = f.debug_struct(format!("PublicKey::{}", key_suffix).as_str());
-        match &self.inner {
-            RawPublicKey::RsaOaepSha1(_) => {
-                if let Ok(der) = self.to_der() {
-                    debug_struct.field("key", &hex::encode(der.as_ref()));
-                }
-            }
+        if let Ok(encoded) = self.to_encoded() {
+            debug_struct.field("key", &hex::encode(encoded));
         }
         debug_struct.finish()
     }
@@ -81,6 +87,47 @@ impl PublicKey {
                 .to_spki_der()
                 .map_err(|_| CryptoError::InvalidKey)?
                 .into()),
+            RawPublicKey::MlKem1024EcdhP384 { .. } => Err(CryptoError::InvalidKey),
+        }
+    }
+
+    /// Parses a public key from a DER or a COSE_Key. Which key type it is, is decided based on
+    /// the first byte(s).
+    #[bitwarden_logging::instrument(err)]
+    pub fn from_encoded(bytes: &[u8]) -> Result<Self> {
+        match KeyEncoding::detect(bytes)? {
+            KeyEncoding::Der => Self::from_der(&SpkiPublicKeyBytes::from(bytes)),
+            KeyEncoding::CoseKey => {
+                let cose_key = CompositeKemCosePublicKey::decode(bytes)?;
+                let key = CompositeEncapsulationKey::from_bytes(&cose_key.public)?;
+                Ok(PublicKey {
+                    inner: RawPublicKey::MlKem1024EcdhP384 {
+                        key: Box::new(key),
+                        key_id: cose_key.key_id,
+                    },
+                })
+            }
+        }
+    }
+
+    /// Serializes the public key: SubjectPublicKeyInfo DER for RSA, COSE_Key for composite
+    /// ML-KEM.
+    pub fn to_encoded(&self) -> Result<Vec<u8>> {
+        match &self.inner {
+            RawPublicKey::RsaOaepSha1(_) => Ok(self.to_der()?.to_vec()),
+            RawPublicKey::MlKem1024EcdhP384 { key, key_id } => Ok(CompositeKemCosePublicKey {
+                key_id: key_id.clone(),
+                public: key.to_bytes().to_vec(),
+            }
+            .encode()),
+        }
+    }
+
+    /// Returns the key ID. RSA keys have none.
+    pub fn key_id(&self) -> Option<KeyId> {
+        match &self.inner {
+            RawPublicKey::RsaOaepSha1(_) => None,
+            RawPublicKey::MlKem1024EcdhP384 { key_id, .. } => Some(key_id.clone()),
         }
     }
 }
@@ -98,6 +145,18 @@ impl CoseKeyThumbprintExt for PublicKey {
                 (RsaKeyParameter::N.to_i64(), Value::Bytes(key.modulus())),
                 (RsaKeyParameter::E.to_i64(), Value::Bytes(key.exponent())),
             ],
+            // https://datatracker.ietf.org/doc/rfc9964/
+            RawPublicKey::MlKem1024EcdhP384 { key, .. } => vec![
+                (
+                    KeyParameter::Kty.to_i64(),
+                    Value::Integer(Integer::from(KeyType::AKP.to_i64())),
+                ),
+                (
+                    KeyParameter::Alg.to_i64(),
+                    Value::Integer(Integer::from(ALG_MLKEM1024_P384)),
+                ),
+                (AkpKeyParameter::Pub.to_i64(), Value::Bytes(key.to_bytes())),
+            ],
         };
         Ok(thumbprint_from_required_params(params))
     }
@@ -108,14 +167,14 @@ impl FromStr for PublicKey {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let bytes: Vec<u8> = s.parse::<B64>().map_err(|_| ())?.into();
-        Self::from_der(&SpkiPublicKeyBytes::from(bytes)).map_err(|_| ())
+        Self::from_encoded(&bytes).map_err(|_| ())
     }
 }
 
 impl Display for PublicKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.to_der() {
-            Ok(der) => write!(f, "{}", B64::from(der.as_ref())),
+        match self.to_encoded() {
+            Ok(encoded) => write!(f, "{}", B64::from(encoded.as_slice())),
             Err(_) => write!(f, "[INVALID PUBLIC KEY]"),
         }
     }
@@ -135,8 +194,8 @@ impl Serialize for PublicKey {
     where
         S: serde::Serializer,
     {
-        let der = self.to_der().map_err(serde::ser::Error::custom)?;
-        serializer.serialize_str(&B64::from(der.as_ref()).to_string())
+        let encoded = self.to_encoded().map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&B64::from(encoded.as_slice()).to_string())
     }
 }
 
