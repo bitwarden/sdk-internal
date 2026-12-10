@@ -8,10 +8,11 @@ import {
   LOGIN_REQUEST,
   LoginMethod,
 } from "../../../client-emulator/client-emulator";
+import { REQUEST_IP_ADDRESS } from "../../../server-emulator/auth-request-server";
 import type { SeededOrganization } from "../../../server-emulator/server-emulator";
 import { rejection } from "../../../tests/utils";
 import { testVectors } from "../../../vectors/test-vectors";
-import { REQUEST_IP_ADDRESS } from "../../server-emulator/admin-auth-request-server";
+
 import { commercialTestHarness, type CommercialTestHarness } from "../../test-harness";
 
 const TIMEOUT = 120_000; // KDF + wasm is slow
@@ -76,7 +77,7 @@ describe("device approvals client", () => {
       const membership = harness.server
         .getOrganization(org.organizationId)
         .members.find((candidate) => candidate.userId === org.members[MEMBER].userId);
-      const stored = harness.server.adminAuthRequests.authRequests.get(request.id);
+      const stored = harness.server.db.authRequests.get(request.id);
       expect(pending).toEqual([
         {
           id: request.id,

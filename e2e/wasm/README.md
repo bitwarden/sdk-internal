@@ -49,12 +49,15 @@ When writing tests:
 - Commercial-only tests go in `bitwarden_license/tests/<area>/`, along with any emulator code or
   fixtures only they use. Everything in a directory named `bitwarden_license` is under the Bitwarden
   SDK license only.
-- An emulator service only commercial tests use lives in `bitwarden_license/server-emulator/`, and
-  is a field of `CommercialServerEmulator` there. `ServerEmulator` cannot import it, so
-  `CommercialServerEmulator` is a subclass that adds the commercial services and their routes. A
-  commercial test calls `commercialTestHarness()` from `bitwarden_license/test-harness.ts` instead
-  of `testHarness()`, and reaches the commercial services on `harness.server`
-  (`harness.server.adminAuthRequests`), next to the GPL ones.
+- An emulator service that models routes only the commercial SDK build calls lives in
+  `bitwarden_license/server-emulator/`, and is a field of `CommercialServerEmulator` there.
+  `ServerEmulator` cannot import it, so `CommercialServerEmulator` is a subclass that adds the
+  commercial services and their routes. A commercial test calls `commercialTestHarness()` from
+  `bitwarden_license/test-harness.ts` instead of `testHarness()`, and reaches the commercial
+  services on `harness.server` (`harness.server.adminAuthRequests`), next to the GPL ones.
+- Routes a GPL client calls stay in `server-emulator/`, even when only commercial tests use them so
+  far. A member asks for device approval through the GPL `AuthRequestServer`; an admin lists the
+  requests through the commercial `AdminAuthRequestServer`, which reads them from the shared `db`.
 - Nothing outside `bitwarden_license/` may import from it. The GPL typecheck catches an import that
   brings in a commercial API, but not every import, so this is a rule to follow.
 - A file that Node loads without vitest, such as a worker thread, does not see the redirect. It has

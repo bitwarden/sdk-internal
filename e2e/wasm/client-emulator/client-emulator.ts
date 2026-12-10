@@ -12,6 +12,7 @@ import type {
 } from "@bitwarden/sdk-internal";
 
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
+import { AUTH_REQUEST_TYPE_ADMIN_APPROVAL } from "../server-emulator/dto/auth-requests";
 import { toKdf } from "../server-emulator/dto/kdf";
 import { ProfileOrganizationResponse, type SyncResponse } from "../server-emulator/dto/sync";
 import { CipherResponse, FolderResponse } from "../server-emulator/dto/vault";
@@ -41,9 +42,6 @@ export const LOGIN_REQUEST: LoginRequest = {
     devicePushToken: undefined,
   },
 };
-
-/** `AuthRequestType.AdminApproval`, the type of request an organization's admins answer. */
-const AUTH_REQUEST_TYPE_ADMIN_APPROVAL = 2;
 
 /** The number the server knows the `SDK` device type by, which a client sends as `Device-Type`. */
 const SDK_DEVICE_TYPE = 21;
@@ -216,9 +214,6 @@ export class ClientEmulator {
    *
    * The SDK generates the key pair, fingerprint phrase and access code; sending the request is the
    * client's job, as it is in the real clients.
-   *
-   * Against the emulator this needs the commercial server emulator, which only the commercial
-   * test harness uses; without it the route is unmatched.
    */
   async requestAdminApproval(): Promise<AdminApprovalRequest> {
     const { device } = this.loginRequest;

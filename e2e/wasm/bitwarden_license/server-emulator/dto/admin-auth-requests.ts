@@ -1,6 +1,6 @@
-// Wire models for the admin auth request routes.
+// Wire models for the routes an organization's admins answer auth requests with.
 
-import type { AdminAuthRequestEntity } from "../admin-auth-request-server";
+import type { AuthRequestEntity } from "../../../server-emulator/entities";
 
 /** `PendingOrganizationAuthRequestResponseModel`. */
 export class PendingOrganizationAuthRequestResponse {
@@ -17,7 +17,7 @@ export class PendingOrganizationAuthRequestResponse {
   creationDate!: string;
 
   static from(
-    request: AdminAuthRequestEntity,
+    request: AuthRequestEntity,
     email: string,
     organizationUserId: string,
   ): PendingOrganizationAuthRequestResponse {
@@ -33,57 +33,6 @@ export class PendingOrganizationAuthRequestResponse {
       requestIpAddress: request.requestIpAddress,
       requestCountryName: request.requestCountryName,
       creationDate: request.creationDate,
-    };
-  }
-}
-
-/** `AuthRequestType.AdminApproval`, the only type the admin request route accepts. */
-export const AUTH_REQUEST_TYPE_ADMIN_APPROVAL = 2;
-
-/** `AuthRequestCreateRequestModel`. */
-export class AuthRequestCreateRequest {
-  email!: string;
-  /** The requesting device's public key: base64, SPKI DER. */
-  publicKey!: string;
-  deviceIdentifier!: string;
-  accessCode!: string;
-  /** `AuthRequestType`, as its number. */
-  type!: number;
-}
-
-/** `AuthRequestResponseModel`, for a request that no one has answered yet. */
-export class AuthRequestResponse {
-  object!: "auth-request";
-  id!: string;
-  publicKey!: string;
-  requestDeviceIdentifier!: string;
-  requestDeviceTypeValue!: number;
-  requestDeviceType!: string;
-  requestIpAddress!: string;
-  requestCountryName!: string | null;
-  key!: null;
-  masterPasswordHash!: null;
-  creationDate!: string;
-  responseDate!: null;
-  requestApproved!: false;
-  origin!: string;
-
-  static from(request: AdminAuthRequestEntity): AuthRequestResponse {
-    return {
-      object: "auth-request",
-      id: request.id,
-      publicKey: request.publicKey,
-      requestDeviceIdentifier: request.requestDeviceIdentifier,
-      requestDeviceTypeValue: request.requestDeviceTypeValue,
-      requestDeviceType: request.requestDeviceType,
-      requestIpAddress: request.requestIpAddress,
-      requestCountryName: request.requestCountryName,
-      key: null,
-      masterPasswordHash: null,
-      creationDate: request.creationDate,
-      responseDate: null,
-      requestApproved: false,
-      origin: "localhost",
     };
   }
 }

@@ -45,10 +45,10 @@ when a counterpart can be skipped, and how to document it.
 | `test-harness.ts`                                | `testHarness()` → `{ server, newClientEmulator(), requests, restore() }`; installs the fetch hook                                                                                  |
 | `server-emulator/server-emulator.ts`             | `seedUserTestVector`, `seedOrganization(seed, options?)`, `seedOrganizationTestVector`, `seedEmergencyAccessTestVector`, `getUser`, `getOrganization`, `setOrganizationPlan`, `db` |
 | `server-emulator/api-server.ts`                  | Route model (`/sync`, kdf, rotation, ciphers, folders…) with real server rules (409, 400)                                                                                          |
-| `server-emulator/*-server.ts`                    | One service per file (`api`, `emergency-access`, `identity`, `key-connector`, `organization-invite-link`); `routes()` bound to its origin in `installFetchHook`                    |
+| `server-emulator/*-server.ts`                    | One service per file (`api`, `auth-request`, `emergency-access`, `identity`, `key-connector`, `organization-invite-link`); `routes()` bound to its origin in `installFetchHook`    |
 | `server-emulator/dto/*.ts`                       | Server wire DTOs + converters, one file per feature (`sync.ts` → `SyncResponse.forUser`, `vault.ts` → `CipherRequest.toCipher`…)                                                   |
 | `server-emulator/http-mock.ts`                   | Fetch hook; records `requests`, `unmatched`, `bodyFor`, `called`                                                                                                                   |
-| `client-emulator/client-emulator.ts`             | `ClientEmulator` (`login(email, LoginMethod, password?)`, `sync`, `unlock`, `unlockWith`, `lock`, `restart`, `reinit`, `requestAdminApproval` — commercial harness only)           |
+| `client-emulator/client-emulator.ts`             | `ClientEmulator` (`login(email, LoginMethod, password?)`, `sync`, `unlock`, `unlockWith`, `lock`, `restart`, `reinit`, `requestAdminApproval`)                                     |
 | `client-emulator/local-state.ts`                 | `LocalState`: state bridge + repositories; `locked()`, `unlock(method)`, `clearEphemeral`                                                                                          |
 | `client-emulator/validate.ts`                    | `validateVault(client, seed, ignore)`, `validateCiphers`, `expectPlaintextEqual`                                                                                                   |
 | `vectors/test-vectors.ts`                        | `testVectors.users` / `.emergencyAccess` / `.organizations` selectors; `.each`, `.eachUnlockMethod`                                                                                |
@@ -148,7 +148,9 @@ describe("feature", () => {
   `CommercialTestHarness`. Its `harness.server` is a `CommercialServerEmulator`, a subclass of
   `ServerEmulator` with the commercial services as extra fields
   (`harness.server.adminAuthRequests`), so a test seeds and asserts through `harness.server` as
-  usual. `ClientEmulator.requestAdminApproval` needs its routes.
+  usual. A service goes there only when its routes are ones only the commercial SDK build calls: the
+  admin's side of device approval is commercial (`AdminAuthRequestServer`), the member's side is GPL
+  (`AuthRequestServer`, `db.authRequests`).
 - **Vectors are permanent.** Never edit or regenerate a committed vector to make a test pass — that
   is a backward-compat break. `unlock/test-vector-stability.test.ts` pins the set; adding a vector
   means updating that list.
