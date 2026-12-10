@@ -101,7 +101,7 @@ const SSH_DIRS: &[&str] = &["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew
 const CHILD_PATH: &str = "/usr/bin:/bin";
 
 /// The longest password askpass can return: `ssh` reads the reply into a 1024-byte buffer.
-const MAX_ASKPASS_BYTES: usize = 1023;
+pub(super) const MAX_ASKPASS_BYTES: usize = 1023;
 
 fn resolve_ssh() -> std::path::PathBuf {
     SSH_DIRS
@@ -173,7 +173,7 @@ fn version_supported(output: &str) -> bool {
 }
 
 /// A password `ssh` reads back from askpass unchanged: one line that fits its reply buffer.
-fn askpass_safe(password: &str) -> bool {
+pub(super) fn askpass_safe(password: &str) -> bool {
     password.len() <= MAX_ASKPASS_BYTES && !password.contains(['\n', '\r', '\0'])
 }
 

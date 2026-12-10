@@ -113,6 +113,11 @@ impl HostIntegration {
         if !is_line_safe(&ctx.new_password) {
             return Err(rejected("UnsupportedPasswordCharacters"));
         }
+        // `verify` logs in with the new password through askpass, which can't return a longer one,
+        // so the reset would leave a password nothing can check.
+        if !ssh::askpass_safe(&ctx.new_password) {
+            return Err(rejected("PasswordTooLong"));
+        }
 
         // `chpasswd` takes `name:password` lines, and the password may itself hold colons.
         let stdin = format!("{account}:{}\n", ctx.new_password);
@@ -127,6 +132,16 @@ impl HostIntegration {
         .await
     }
 }
+
+/// Reads an `/etc/shadow` line and prints `none`, `locked`, `expired` or `usable`, given today's
+/// day number as `t`.
+///
+/// An expiry day of 0 (`chage -E 0`, `usermod -e 1970-01-01`) is a date, not "never": `pam_unix`
+/// only treats an empty field or -1 as no expiry, and refuses every login from day 0 on.
+const SHADOW_STATE_AWK: &str = "{ \
+    if ($2 == \"\") s = \"none\"; else if ($2 ~ /^[!*]/) s = \"locked\"; \
+    else if ($8 != \"\" && $8 >= 0 && t >= $8) s = \"expired\"; else s = \"usable\" } \
+    END { print s }";
 
 /// The reset, wrapped in checks that each refuse with a line [`classify`] knows.
 ///
@@ -159,10 +174,7 @@ fn reset_command(admin_user: &str, account: &str, password_command: Option<&str>
          if [ \"$uid\" = 0 ]; then echo 'account is root' >&2; exit 1; fi; \
          if [ \"$uid\" = \"$(id -u)\" ]; then echo 'account is the administrator' >&2; exit 1; fi; \
          today=$(( $(date +%s) / 86400 )); \
-         state=$({shadow} | awk -F: -v t=\"$today\" '{{ \
-         if ($2 == \"\") s = \"none\"; else if ($2 ~ /^[!*]/) s = \"locked\"; \
-         else if ($8 != \"\" && $8 > 0 && t >= $8) s = \"expired\"; else s = \"usable\" }} \
-         END {{ print s }}'); \
+         state=$({shadow} | awk -F: -v t=\"$today\" '{SHADOW_STATE_AWK}'); \
          case \"$state\" in usable) ;; \
          locked) echo 'account is locked' >&2; exit 1;; \
          none) echo 'account has no password' >&2; exit 1;; \
@@ -174,7 +186,8 @@ fn reset_command(admin_user: &str, account: &str, password_command: Option<&str>
          case \"$hash\" in strong) ;; \
          weak) echo 'password hash is weak' >&2; exit 3;; \
          *) echo 'password hash unreadable' >&2; exit 3;; esac",
-            privileged(admin_user, &change)
+            privileged(admin_user, &change),
+            SHADOW_STATE_AWK = SHADOW_STATE_AWK,
         ),
         account,
     )
@@ -564,6 +577,63 @@ mod tests {
             "error kind: UnsupportedPasswordCharacters"
         );
         assert!(runner.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_password_askpass_cannot_return_never_reaches_the_host() {
+        let runner = FakeRunner::replying(vec![]);
+        let host = HostIntegration::with_runner(runner.clone());
+        let long = "a".repeat(ssh::MAX_ASKPASS_BYTES + 1);
+
+        let err = host
+            .rotate(&ctx_with(creds("svc"), "jane", &long))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.effect, TargetEffect::NotApplied);
+        assert_eq!(err.retry, Retry::Permanent);
+        assert_eq!(err.detail.as_str(), "error kind: PasswordTooLong");
+        assert!(runner.calls().is_empty());
+
+        let longest = "a".repeat(ssh::MAX_ASKPASS_BYTES);
+        let host = HostIntegration::with_runner(FakeRunner::replying(vec![]));
+        host.rotate(&ctx_with(creds("svc"), "jane", &longest))
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn shadow_state_counts_expiry_day_zero_as_expired() {
+        let today = "20000";
+        for (line, expected) in [
+            ("jane:$y$j9T$h:19000:0:99999:7:::", "usable"),
+            ("jane:$y$j9T$h:19000:0:99999:7::-1:", "usable"),
+            ("jane:$y$j9T$h:19000:0:99999:7::0:", "expired"),
+            ("jane:$y$j9T$h:19000:0:99999:7::1:", "expired"),
+            ("jane:$y$j9T$h:19000:0:99999:7::20000:", "expired"),
+            ("jane:$y$j9T$h:19000:0:99999:7::20001:", "usable"),
+            ("jane:!$y$j9T$h:19000:0:99999:7:::", "locked"),
+            ("jane:*:19000:0:99999:7:::", "locked"),
+            ("jane::19000:0:99999:7:::", "none"),
+        ] {
+            let mut child = std::process::Command::new("awk")
+                .args(["-F:", "-v", &format!("t={today}"), SHADOW_STATE_AWK])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(
+                child.stdin.as_mut().unwrap(),
+                format!("{line}\n").as_bytes(),
+            )
+            .unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                expected,
+                "{line}"
+            );
+        }
     }
 
     #[tokio::test]

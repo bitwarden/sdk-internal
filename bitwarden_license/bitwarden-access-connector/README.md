@@ -917,7 +917,9 @@ The connector refuses to rotate some accounts, before anything changes:
   password field is refused with `AccountHasNoPassword`. Unlock the account or set a password on
   the host first if it should be rotated.
 - An account past its expiry date (`usermod -e`, `chage -E`) is refused with `AccountExpired`,
-  since it couldn't log in with any password. An expired password (`chage -d 0`) is no obstacle:
+  since it couldn't log in with any password. That includes an expiry of day 0 (`chage -E 0`,
+  `usermod -e 1970-01-01`), which `pam_unix` treats as expired; only an empty field or `-1` means
+  no expiry. An expired password (`chage -d 0`) is no obstacle:
   the reset replaces it.
 - An all-digit name such as `1000`, which the host's tools would read as a uid, is refused before
   connecting.
@@ -1020,8 +1022,8 @@ control character fails with `credentials_unresolved` before connecting.
 For a non-root `SSH_USER`, the connector runs `sudo -n chpasswd`, `sudo -n getent -s files shadow`
 and, only when a target is sealed with session termination, `sudo -n loginctl terminate-session`
 and `sudo -n pkill`. `-n` makes `sudo` fail instead of asking for a password, so each needs a
-`NOPASSWD` entry. The shadow read is pinned to the accounts you rotate, and session termination is
-pinned to one account and to the session-ending forms the connector runs:
+`NOPASSWD` entry. The shadow read is pinned to the accounts you rotate; the session-termination
+entries can't be pinned as tightly (see below):
 
 ```
 svc-rotate ALL=(root) NOPASSWD: /usr/sbin/chpasswd, /usr/bin/getent -s files shadow jane
@@ -1033,10 +1035,12 @@ Add these only for targets sealed with session termination (one `pkill` pair per
 svc-rotate ALL=(root) NOPASSWD: /usr/bin/loginctl terminate-session *, /usr/bin/pkill -KILL -u jane -x sshd|sshd-session, /usr/bin/pkill -KILL -u jane -s *
 ```
 
-There is no unrestricted `pkill` and no `loginctl terminate-user` here, since either would let a
-stolen key kill any process or end any user's login, root's included. The `-s *` entry can't be
-pinned further, because `sudo` can't bound a wildcard to one value, so the wrapper below, which
-leaves session termination out, is the tighter option.
+These entries are not pinned to `jane`. A `*` in sudoers matches any further arguments, spaces
+included, so `pkill -KILL -u jane -s *` also allows `pkill -KILL -u jane -s 1 -u root` and lets
+the key kill any process on the host, root's included. `loginctl terminate-session *` lets it end
+any user's login session, root's included. Grant them only if a stolen key ending processes and
+sessions is acceptable; the wrapper below, which leaves session termination out, is the tighter
+option.
 
 `getent` reads the account's `/etc/shadow` entry to check that it is neither locked nor expired
 before the reset, and which scheme the new password was stored with after it. Only a one-word state
@@ -1062,9 +1066,8 @@ commands through its `secure_path`, so the connector doesn't need them on the lo
 `loginctl` and `pkill` entries if no target is sealed with session termination.
 
 A `chpasswd` entry lets the account reset the password of any local account, `root` included, so it
-is as powerful as `root`. Don't widen the entries above: an unrestricted `pkill` or `loginctl
-terminate-user` can end any process or session, and `getent -s files shadow *` reads every password
-hash. Protect the key accordingly, limit where it can log in from with `from=` in
+is as powerful as `root`. The session-termination entries already let the key kill any process.
+Don't widen the `getent` entry: `getent -s files shadow *` reads every password hash. Protect the key accordingly, limit where it can log in from with `from=` in
 `authorized_keys`, and prefer the wrapper below, which keeps the account to a list.
 
 The host decides what counts as an acceptable password, not the connector. The connector runs
@@ -1118,10 +1121,11 @@ of an account that isn't in the sudoers entry fails with `SudoDenied` and nothin
 Session termination is not covered by the wrapper. It still runs `sudo -n loginctl
 terminate-session` and `sudo -n pkill`. Leave those entries out and don't seal targets with session
 termination if you want the account to hold no more than the above. If you do need it, grant
-`loginctl terminate-session *` (it names a session and can't read or change an account) and pin
-`pkill` to one account and one match, for example `/usr/bin/pkill -KILL -u jane -x sshd|sshd-session`.
-The `pkill -s` form can't be pinned to an account in sudoers, so on a host without `logind` the
-step that ends processes in an `sshd` session fails and the failure is reported.
+`/usr/bin/pkill -KILL -u jane -x sshd|sshd-session`, which has no wildcard and so stays pinned to
+one account and one match. `loginctl terminate-session *` and `pkill -KILL -u jane -s *` can't be
+pinned: their `*` lets the key end any user's session and kill any process, root's included (see
+above). Without the `pkill -s` entry, the step that ends processes in an `sshd` session fails on a
+host without `logind` and the failure is reported.
 
 Verification logs in to the host as the rotated account with its new password, so `sshd` has to
 allow password authentication for that account (`PasswordAuthentication yes`, which can be limited
@@ -1141,7 +1145,8 @@ verification by login. An expired account is refused before the reset instead.
 1. `rotate` checks the account on the host as listed above, then runs `chpasswd`, writing
    `account:newpassword` to its standard input. The password never appears in a command line, an
    environment variable on the host, or the connector's logs. A password that contains a line break
-   is refused before connecting. `chpasswd` hashes the password the way the host's PAM password
+   is refused before connecting with `UnsupportedPasswordCharacters`, and one longer than 1023 bytes
+   with `PasswordTooLong`, since verification couldn't log in with it (see the askpass limit above). `chpasswd` hashes the password the way the host's PAM password
    stack or `login.defs` says; the connector doesn't pass `-c`, which would bypass PAM and its
    password policy. If the new password ends up stored as DES, which keeps only its first 8
    characters, or MD5, the rotation fails with `WeakPasswordHash` and the sync state says the
