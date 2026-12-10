@@ -1,3 +1,10 @@
+# Personal cargo settings that should not be committed, such as the kache wrapper described in the
+# README. The file is git-ignored and is skipped when it does not exist.
+#
+# Optional includes need cargo 1.94 or later: cargo 1.92 and older can't parse this file, and 1.93
+# ignores the include. This is why the workspace `rust-version` is at least 1.94.
+include = [{ path = "config.local.toml", optional = true }]
+
 [resolver]
 incompatible-rust-versions = "fallback"
 

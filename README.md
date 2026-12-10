@@ -555,6 +555,64 @@ The list of developer tools is:
   much nicer output compared to `cargo test`. This tool needs to be installed separately by running
   `cargo install cargo-nextest --locked`. It can be manually run using
   `cargo nextest run --all-features`
+- `kache`: A build cache that wraps `rustc`. It shares compiled output between checkouts and
+  worktrees on your machine, which makes the first build of a new worktree much faster. It is
+  opt-in, for local development only, and never used in CI. It needs the setup in [kache](#kache).
+
+### kache
+
+AppSec approved kache for local-only use on developer machines. Follow this setup exactly. Using it
+in CI or with a remote cache needs a new AppSec request.
+
+1. Make sure Aikido Device Protection is active.
+2. Install the approved version from crates.io source. Don't use prebuilt binaries.
+
+   ```
+   cargo install kache --version =2.1.1 --locked
+   ```
+
+3. Create `.cargo/config.local.toml` in your sdk checkout. The file is git-ignored and only applies
+   to this repository. Worktrees created inside the checkout (e.g. under `.worktrees/`) use it too.
+
+   ```toml
+   [build]
+   rustc-wrapper = "kache"
+   ```
+
+4. Create `~/.config/kache/config.toml`:
+
+   ```toml
+   [cache]
+   local_only = true
+   ```
+
+5. Add to your shell profile:
+
+   ```
+   export KACHE_CONFIG=~/.config/kache/config.toml
+   export KACHE_LOCAL_ONLY=1
+   ```
+
+Don't run `kache init` (it installs a login service, changes your shell setup and adds C/C++
+compiler shims) or `kache login`, and don't configure a remote cache.
+
+By default the kache daemon changes target directories in the background. Each behaviour can be
+turned off in the `[cache]` section of `~/.config/kache/config.toml`:
+
+- It deletes target directories of workspaces that no longer exist. Turn off with
+  `auto_clean_orphaned_targets = false`.
+- It removes build units that no build has used for 30 days. Turn off with
+  `auto_clean_unused_units_days = 0`.
+- It replaces files in target directories with clones of the cached files. Turn off with
+  `auto_share_target_files = false`.
+- It fills a new target directory with registry crates built in another checkout. Turn off with
+  `seed_new_targets = false`.
+
+To bump the pinned version, check that the release was published with Trusted Publishing from the
+`kunobi-ninja/kache` repository, is at least 7 days old, and that `cargo audit` on its `Cargo.lock`
+shows no new advisory reachable in local-only mode. Go back to AppSec if a check fails, the crate
+changes owner, kache adds default network behaviour or changes how `local_only` or config precedence
+works.
 
 ## Formatting & Linting
 
