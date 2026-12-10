@@ -42,13 +42,13 @@ when a counterpart can be skipped, and how to document it.
 
 | Path                                             | Role                                                                                                                                                                               |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test-harness.ts`                                | `testHarness()` → `{ server, newClientEmulator(), requests, mount(routes), restore() }`; installs the fetch hook                                                                   |
+| `test-harness.ts`                                | `testHarness()` → `{ server, newClientEmulator(), requests, mount(routes), restore() }`; installs the fetch hook; `mount` is for commercial services only (see Rules)              |
 | `server-emulator/server-emulator.ts`             | `seedUserTestVector`, `seedOrganization(seed, options?)`, `seedOrganizationTestVector`, `seedEmergencyAccessTestVector`, `getUser`, `getOrganization`, `setOrganizationPlan`, `db` |
 | `server-emulator/api-server.ts`                  | Route model (`/sync`, kdf, rotation, ciphers, folders…) with real server rules (409, 400)                                                                                          |
 | `server-emulator/*-server.ts`                    | One service per file (`api`, `emergency-access`, `identity`, `key-connector`, `organization-invite-link`); `routes()` bound to its origin in `installFetchHook`                    |
 | `server-emulator/dto/*.ts`                       | Server wire DTOs + converters, one file per feature (`sync.ts` → `SyncResponse.forUser`, `vault.ts` → `CipherRequest.toCipher`…)                                                   |
-| `server-emulator/http-mock.ts`                   | Fetch hook; records `requests`, `unmatched`, `bodyFor`, `called`; `mount` adds routes after install                                                                                |
-| `client-emulator/client-emulator.ts`             | `ClientEmulator` (`login(email, LoginMethod, password?)`, `sync`, `unlock`, `unlockWith`, `lock`, `restart`, `reinit`, `requestAdminApproval`)                                     |
+| `server-emulator/http-mock.ts`                   | Fetch hook; records `requests`, `unmatched`, `bodyFor`, `called`; `mount` adds routes after install, and its patterns are tried after the installed ones                           |
+| `client-emulator/client-emulator.ts`             | `ClientEmulator` (`login(email, LoginMethod, password?)`, `sync`, `unlock`, `unlockWith`, `lock`, `restart`, `reinit`, `requestAdminApproval` — commercial harness only)           |
 | `client-emulator/local-state.ts`                 | `LocalState`: state bridge + repositories; `locked()`, `unlock(method)`, `clearEphemeral`                                                                                          |
 | `client-emulator/validate.ts`                    | `validateVault(client, seed, ignore)`, `validateCiphers`, `expectPlaintextEqual`                                                                                                   |
 | `vectors/test-vectors.ts`                        | `testVectors.users` / `.emergencyAccess` / `.organizations` selectors; `.each`, `.eachUnlockMethod`                                                                                |
@@ -56,8 +56,8 @@ when a counterpart can be skipped, and how to document it.
 | `tests/utils.ts`                                 | `makeStateBridge`, `rejection`, IPC transport/biometrics mocks                                                                                                                     |
 | `tests/type-assertion-helpers.ts`                | `asUserId`, `asEncString`, `asKeyId`… — branded-type casts                                                                                                                         |
 | `bitwarden_license/tests/**`                     | Commercial-only tests; collected only when `E2E_SDK_LICENSE=commercial`, which `npm run test:commercial` sets                                                                      |
-| `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only emulator services (`admin-auth-request`), each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`), since `ServerEmulator` cannot import them  |
-| `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → the `testHarness()` harness plus `commercial` (the `CommercialServerEmulator`), its routes added; commercial tests use it in place of `testHarness()`  |
+| `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only services (`admin-auth-request`) and their `dto/`; each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`); `ServerEmulator` can't import them |
+| `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → `CommercialTestHarness`: the `testHarness()` harness plus `commercial` (the `CommercialServerEmulator`), its routes added (see Rules)                  |
 | `sdk-license.ts`                                 | `SDK_LICENSE`, `SDK_PACKAGE` from `E2E_SDK_LICENSE` (`gpl` or `commercial`): which SDK build the run loads                                                                         |
 | `perf/*.perf.ts`                                 | Benchmarks (`npm run perf`), not tests                                                                                                                                             |
 
@@ -111,14 +111,14 @@ describe("feature", () => {
 
 ### Rules
 
-- **Raw route mocks are discouraged.** Don't call `installHttpMock({ [ROUTE]: … })` from a test, and
-  don't hand-build initialized clients from fixtures (`make*Client`). A test that imports
-  `testHarness` follows the pattern. One that imports `installHttpMock`, or a `make*Client` helper
-  from `tests/utils.ts`, predates the harness; don't copy it. Reference:
-  `tests/user-crypto-management/change-kdf.test.ts`, `rotate-user-keys.test.ts`, and
-  `tests/emergency-access/emergency-access.test.ts` for multi-party flows. Missing route → model it
-  in `ApiServer` (or the right service) like the real server, refusals included. Missing state → add
-  a seeding helper to the emulator.
+- **Raw route mocks are discouraged.** Don't call `installHttpMock({ [ROUTE]: … })` or
+  `harness.mount({ [ROUTE]: … })` from a test, and don't hand-build initialized clients from
+  fixtures (`make*Client`). A test that imports `testHarness` follows the pattern. One that imports
+  `installHttpMock`, or a `make*Client` helper from `tests/utils.ts`, predates the harness; don't
+  copy it. Reference: `tests/user-crypto-management/change-kdf.test.ts`, `rotate-user-keys.test.ts`,
+  and `tests/emergency-access/emergency-access.test.ts` for multi-party flows. Missing route → model
+  it in `ApiServer` (or the right service) like the real server, refusals included. Missing state →
+  add a seeding helper to the emulator.
 - **Never mutate crypto state directly via the state bridge.** Crypto state reaches the client only
   via `sync()` → crypto sync handler → state bridge. The password is the only secret a test
   supplies.
@@ -144,6 +144,10 @@ describe("feature", () => {
 - **Run over all vectors** with `.each` / `.eachUnlockMethod`; narrow with `.withMasterPassword()`
   and `.except(name)`. Document why a vector is excluded. TDE and key-connector accounts log in with
   `LoginMethod.Unimplemented`; password login isn't implemented for them.
+- **Commercial tests use `commercialTestHarness()`** in place of `testHarness()`, typed as
+  `CommercialTestHarness`. `harness.commercial` runs over the same `db` as `harness.server`: seed
+  through `harness.server`, assert on `harness.commercial`. Only this harness calls `mount`, and
+  `ClientEmulator.requestAdminApproval` needs the routes it mounts.
 - **Vectors are permanent.** Never edit or regenerate a committed vector to make a test pass — that
   is a backward-compat break. `unlock/test-vector-stability.test.ts` pins the set; adding a vector
   means updating that list.
