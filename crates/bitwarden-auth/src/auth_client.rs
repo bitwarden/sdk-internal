@@ -1,4 +1,5 @@
-use bitwarden_core::Client;
+use bitwarden_core::{Client, auth::AuthRequestResponse};
+use bitwarden_crypto::CryptoError;
 
 use crate::{login::LoginClient, registration::RegistrationClient, send_access::SendAccessClient};
 
@@ -35,6 +36,14 @@ impl AuthClient {
     pub fn registration(&self) -> RegistrationClient {
         RegistrationClient::new(self.client.clone())
     }
+
+    /// Generates the key pair, fingerprint phrase and access code for a new auth request.
+    ///
+    /// The caller posts the public key to the server and keeps the private key to open the user
+    /// key an approver shares back.
+    pub fn new_auth_request(&self, email: String) -> Result<AuthRequestResponse, CryptoError> {
+        self.client.auth().new_auth_request(&email)
+    }
 }
 
 /// Extension trait for `Client` to provide access to the `AuthClient`.
@@ -55,6 +64,8 @@ impl AuthClientExt for Client {
 mod tests {
     use std::sync::Arc;
 
+    use bitwarden_crypto::SpkiPublicKeyBytes;
+
     use super::*;
 
     #[test]
@@ -70,5 +81,22 @@ mod tests {
              from, otherwise login requests can target a different server than the rest of the \
              SDK"
         );
+    }
+
+    #[test]
+    fn new_auth_request_returns_a_fingerprint_for_its_own_public_key() {
+        let auth_client = AuthClient::new(Client::new(None));
+
+        let request = auth_client
+            .new_auth_request("test@bitwarden.com".to_string())
+            .unwrap();
+
+        let expected = bitwarden_crypto::fingerprint(
+            "test@bitwarden.com",
+            &SpkiPublicKeyBytes::from(&request.public_key),
+        )
+        .unwrap();
+        assert_eq!(request.fingerprint, expected);
+        assert_eq!(request.access_code.len(), 25);
     }
 }

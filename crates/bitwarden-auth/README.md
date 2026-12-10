@@ -18,6 +18,6 @@ Contains the implementation of the auth functionality for the Bitwarden Password
 
 ### Auth Requests
 
-- [crate::login::LoginClient::new_auth_request] generates the key pair, fingerprint phrase and
-  access code for a login-with-device or admin approval request. The SDK does not send the request;
-  the caller posts the public key to the server itself.
+- [crate::AuthClient::new_auth_request] generates the key pair, fingerprint phrase and access code
+  for a login-with-device or admin approval request. The SDK does not send the request; the caller
+  posts the public key to the server itself.
