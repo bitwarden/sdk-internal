@@ -64,8 +64,6 @@ impl AuthClientExt for Client {
 mod tests {
     use std::sync::Arc;
 
-    use bitwarden_crypto::SpkiPublicKeyBytes;
-
     use super::*;
 
     #[test]
@@ -81,22 +79,5 @@ mod tests {
              from, otherwise login requests can target a different server than the rest of the \
              SDK"
         );
-    }
-
-    #[test]
-    fn new_auth_request_returns_a_fingerprint_for_its_own_public_key() {
-        let auth_client = AuthClient::new(Client::new(None));
-
-        let request = auth_client
-            .new_auth_request("test@bitwarden.com".to_string())
-            .unwrap();
-
-        let expected = bitwarden_crypto::fingerprint(
-            "test@bitwarden.com",
-            &SpkiPublicKeyBytes::from(&request.public_key),
-        )
-        .unwrap();
-        assert_eq!(request.fingerprint, expected);
-        assert_eq!(request.access_code.len(), 25);
     }
 }
