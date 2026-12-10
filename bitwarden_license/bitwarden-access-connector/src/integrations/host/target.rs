@@ -44,7 +44,7 @@ impl HostOs {
         let Some(value) = creds.get(HOST_OS_SUFFIX) else {
             return Ok(Self::Unix);
         };
-        match value.expose().to_ascii_lowercase().as_str() {
+        match value.expose().trim().to_ascii_lowercase().as_str() {
             "linux" | "unix" => Ok(Self::Unix),
             "windows" => Ok(Self::Windows),
             _ => Err(unresolved(HOST_OS_SUFFIX)),
@@ -86,7 +86,10 @@ impl<'a> HostCredentials<'a> {
             return Err(unresolved(SSH_USER_SUFFIX));
         }
 
-        let admin_login = if let Some(path) = optional(creds, SSH_PRIVATE_KEY_FILE_SUFFIX) {
+        // An empty value is an unset one, so it can't hide a password that is set.
+        let key_file =
+            optional(creds, SSH_PRIVATE_KEY_FILE_SUFFIX).filter(|p| !p.trim().is_empty());
+        let admin_login = if let Some(path) = key_file {
             let path = PathBuf::from(path);
             // `ssh` reports a key it can't read as a refused login, which would blame the host.
             if !path.is_file() || std::fs::File::open(&path).is_err() {
@@ -94,6 +97,10 @@ impl<'a> HostCredentials<'a> {
             }
             Login::KeyFile(path)
         } else if let Some(password) = optional(creds, SSH_PASSWORD_SUFFIX) {
+            // `ssh` takes one line from askpass, so a multi-line password would log in as another.
+            if password.contains(['\n', '\r', '\0']) {
+                return Err(unresolved(SSH_PASSWORD_SUFFIX));
+            }
             Login::Password(password)
         } else {
             return Err(unresolved(SSH_PRIVATE_KEY_FILE_SUFFIX));
@@ -179,23 +186,45 @@ fn parse_host(value: &str) -> Option<(String, u16)> {
         let (host, after) = rest.split_once(']')?;
         let port = match after {
             "" => DEFAULT_PORT,
-            _ => after.strip_prefix(':')?.parse().ok()?,
+            _ => parse_port(after.strip_prefix(':')?)?,
         };
         (host, port)
     } else if value.matches(':').count() > 1 {
         // A bare IPv6 address has no port.
         (value, DEFAULT_PORT)
     } else if let Some((host, port)) = value.split_once(':') {
-        (host, port.parse().ok()?)
+        (host, parse_port(port)?)
     } else {
         (value, DEFAULT_PORT)
     };
-    let valid = !host.is_empty()
-        && !host.starts_with('-')
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'));
-    (valid && port != 0).then(|| (host.to_ascii_lowercase(), port))
+    let valid = if host.contains(':') {
+        host.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        is_dns_name(host)
+    };
+    valid.then(|| (host.to_ascii_lowercase(), port))
+}
+
+/// A decimal port without a sign or leading zeros, which `ssh` and the pin must agree on.
+fn parse_port(value: &str) -> Option<u16> {
+    if value.is_empty() || value.starts_with('0') || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+/// A host name or IPv4 address: dot-separated labels of at most 63 characters, 253 in all, none of
+/// which starts with `-`, so the name can't be read as a client option.
+fn is_dns_name(host: &str) -> bool {
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        })
 }
 
 /// Parses `known_hosts`-style `<type> <base64>` entries, one per line or separated by `;`. A
@@ -313,6 +342,16 @@ mod tests {
         assert_eq!(parse_host("fe80::1"), Some(("fe80::1".into(), 22)));
         for bad in [
             "",
+            ":::",
+            "web01:22:x",
+            "web01::22",
+            "h:+22",
+            "h:022",
+            "h:",
+            "[::1]:+22",
+            ".h",
+            "h..x",
+            "h.",
             "-oProxyCommand=x",
             "a b",
             "h:0",
@@ -322,6 +361,58 @@ mod tests {
             "h;x",
         ] {
             assert_eq!(parse_host(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn host_labels_and_total_length_are_bounded() {
+        let label = "a".repeat(63);
+        assert!(parse_host(&format!("{label}.example")).is_some());
+        assert_eq!(parse_host(&format!("{}.example", "a".repeat(64))), None);
+        assert_eq!(parse_host(&"a".repeat(300)), None);
+        let long = [label.as_str(); 4].join(".");
+        assert_eq!(parse_host(&long), None);
+    }
+
+    #[test]
+    fn host_os_ignores_surrounding_whitespace() {
+        for (value, os) in [
+            (" windows ", HostOs::Windows),
+            ("linux\n", HostOs::Unix),
+            ("\tUnix", HostOs::Unix),
+        ] {
+            let c = creds(&[(HOST_OS_SUFFIX, value)]);
+            assert_eq!(HostOs::resolve(&c).unwrap(), os, "{value:?}");
+        }
+        assert!(HostOs::resolve(&creds(&[(HOST_OS_SUFFIX, "win dows")])).is_err());
+    }
+
+    #[test]
+    fn an_empty_key_file_does_not_hide_a_password() {
+        for empty in ["", "  "] {
+            let c = creds(&[
+                (SSH_HOST_SUFFIX, "h"),
+                (SSH_USER_SUFFIX, "admin"),
+                (SSH_HOST_KEY_SUFFIX, &key_line()),
+                (SSH_PRIVATE_KEY_FILE_SUFFIX, empty),
+                (SSH_PASSWORD_SUFFIX, "hunter2"),
+            ]);
+            let resolved = HostCredentials::resolve(&c).unwrap();
+            assert!(matches!(resolved.admin_login, Login::Password("hunter2")));
+        }
+    }
+
+    #[test]
+    fn an_admin_password_with_a_line_break_is_refused() {
+        for password in ["first\nsecond", "a\rb"] {
+            let c = creds(&[
+                (SSH_HOST_SUFFIX, "h"),
+                (SSH_USER_SUFFIX, "admin"),
+                (SSH_HOST_KEY_SUFFIX, &key_line()),
+                (SSH_PASSWORD_SUFFIX, password),
+            ]);
+            let err = HostCredentials::resolve(&c).err().unwrap();
+            assert_eq!(err.detail.as_str(), "error kind: SSH_PASSWORD");
         }
     }
 

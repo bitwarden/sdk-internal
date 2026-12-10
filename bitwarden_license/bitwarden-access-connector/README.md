@@ -924,7 +924,10 @@ Not included: checking the new password through PAM instead of an SSH login (PAM
 hosts through a bastion or jump host (PAM-635). Both are left to follow-up work.
 
 The connector uses the system `ssh` client rather than an SSH library of its own. It needs OpenSSH
-8.4 or later on the connector's `PATH`, and the connector has to run on Linux or macOS. Every
+8.4 or later, and the connector has to run on Linux or macOS. The client is looked up in
+`/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`, in that order, never through the
+connector's `PATH`, and it runs with a fixed `PATH` of its own. An older client, which ignores the
+askpass helper, fails with `internal` (`error kind: SshClientTooOld`) before any password is sent. Every
 connection ignores the user's SSH configuration and agent, forwards nothing, and trusts only the
 host key you pin.
 
@@ -950,14 +953,16 @@ legitimately, update the pin before the next rotation.
 
 | Suffix                 | Required     | Meaning                                                              |
 | ---------------------- | ------------ | -------------------------------------------------------------------- |
-| `SSH_HOST`             | Yes          | Host name or address, with an optional `:port` (default 22)          |
+| `SSH_HOST`             | Yes          | Host name, IPv4 address or IPv6 address (`[::1]:2222` with a port), with an optional `:port` (default 22). A port is plain decimal digits without a sign or leading zero |
 | `SSH_USER`             | Yes          | The privileged account the connector logs in as                      |
 | `SSH_HOST_KEY`         | Yes          | The pinned host public key or keys                                   |
 | `SSH_PRIVATE_KEY_FILE` | One of these | Path to the privileged account's private key, with no passphrase     |
 | `SSH_PASSWORD`         | One of these | The privileged account's password, environment only                  |
-| `HOST_OS`              | No           | `linux` or `unix` (the default). `windows` is not supported, see below |
+| `HOST_OS`              | No           | `linux` or `unix` (the default), ignoring case and surrounding whitespace. `windows` is not supported, see below |
 
-If both a key file and a password are set, the key file is used. Keep the key file readable only by
+If both a key file and a password are set, the key file is used. An empty or blank
+`SSH_PRIVATE_KEY_FILE` counts as unset, so it doesn't hide a password. A password with a line break
+or longer than 1023 bytes is refused before connecting, because `ssh` would read it back changed. Keep the key file readable only by
 the connector's user. The password is passed to `ssh` through a temporary askpass helper and an
 environment variable of the `ssh` process; prefer a key. The helper runs from the connector's
 temporary directory, so a password login fails with an internal error, before connecting, if that
@@ -965,7 +970,13 @@ directory is mounted `noexec`.
 
 The key file has to be readable by the connector's user and not readable by anyone else, as `ssh`
 requires. A key file that can't be read, or that `ssh` refuses for its permissions, fails with
-`credentials_unresolved` before or instead of a login.
+`credentials_unresolved` before or instead of a login. For a mounted secret that means the file is
+owned by the connector's user with mode `0400` or `0600`; a root-owned file the connector can't read
+is not usable. Paths with spaces, `%` or `${` work.
+
+The connector's temporary directory has to be private to it: a directory that other users can write
+to without the sticky bit is refused with `internal` (`error kind: SshTempDirUnsafe`). The
+per-call working directory inside it is always created with mode `0700`.
 
 `SSH_USER` is a dedicated account with only the rights below, not `root`. If it is `root`, the
 connector runs `chpasswd` directly instead of through `sudo`.

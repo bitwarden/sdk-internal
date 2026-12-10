@@ -63,6 +63,17 @@ pub(super) enum SshInvokeError {
     #[cfg(not(unix))]
     #[error("ssh password login is unsupported on this platform")]
     UnsupportedPlatform,
+    /// The client is older than OpenSSH 8.4, which ignores `SSH_ASKPASS_REQUIRE`, or its version
+    /// could not be read.
+    #[error("ssh client is not OpenSSH 8.4 or newer")]
+    UnsupportedClient,
+    /// The temporary directory can be renamed or replaced by other local users.
+    #[cfg(unix)]
+    #[error("temporary directory is writable by other users without the sticky bit")]
+    UnsafeTempDir,
+    /// The password cannot be handed to `ssh` unchanged through askpass.
+    #[error("password cannot be passed through ssh askpass")]
+    UnusablePassword,
     #[error("waiting for ssh failed")]
     Wait(#[source] std::io::Error),
     #[error("ssh timed out")]
@@ -76,41 +87,154 @@ pub(super) trait SshRunner: Send + Sync {
 
 pub(super) struct ProcessSshRunner {
     program: std::ffi::OsString,
+    /// Whether to require OpenSSH 8.4 or newer, checked once per runner.
+    check_version: bool,
+    version_ok: tokio::sync::OnceCell<bool>,
+}
+
+/// Where the client is looked up. The connector's inherited `PATH` is never consulted, so a
+/// planted `ssh` in a writable or relative `PATH` entry can't receive the secrets.
+const SSH_DIRS: &[&str] = &["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"];
+
+/// The `PATH` the client itself gets. It needs none of it: the askpass helper only uses shell
+/// builtins.
+const CHILD_PATH: &str = "/usr/bin:/bin";
+
+/// The longest password askpass can return: `ssh` reads the reply into a 1024-byte buffer.
+const MAX_ASKPASS_BYTES: usize = 1023;
+
+fn resolve_ssh() -> std::path::PathBuf {
+    SSH_DIRS
+        .iter()
+        .map(|dir| Path::new(dir).join("ssh"))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| Path::new(SSH_DIRS[0]).join("ssh"))
 }
 
 impl ProcessSshRunner {
     pub(super) fn new() -> Self {
-        Self::with_program("ssh")
+        Self {
+            program: resolve_ssh().into_os_string(),
+            check_version: true,
+            version_ok: tokio::sync::OnceCell::new(),
+        }
     }
 
+    /// Uses `program` as given, without the version check.
+    #[cfg(test)]
     pub(super) fn with_program(program: impl Into<std::ffi::OsString>) -> Self {
         Self {
             program: program.into(),
+            check_version: false,
+            version_ok: tokio::sync::OnceCell::new(),
         }
     }
+
+    async fn ensure_supported(&self) -> Result<(), SshInvokeError> {
+        if !self.check_version {
+            return Ok(());
+        }
+        let ok = *self
+            .version_ok
+            .get_or_try_init(|| async {
+                let out = Command::new(&self.program)
+                    .arg("-V")
+                    .env_clear()
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true)
+                    .output();
+                let out = time::timeout(Duration::from_secs(10), out)
+                    .await
+                    .map_err(|_| SshInvokeError::Timeout)?
+                    .map_err(SshInvokeError::Unavailable)?;
+                Ok::<_, SshInvokeError>(version_supported(&String::from_utf8_lossy(&out.stderr)))
+            })
+            .await?;
+        if ok {
+            Ok(())
+        } else {
+            Err(SshInvokeError::UnsupportedClient)
+        }
+    }
+}
+
+/// Whether `ssh -V` output names OpenSSH 8.4 or newer, which is the first to honour
+/// `SSH_ASKPASS_REQUIRE`.
+fn version_supported(output: &str) -> bool {
+    let Some(rest) = output.trim_start().strip_prefix("OpenSSH_") else {
+        return false;
+    };
+    let mut parts = rest.split(|c: char| !c.is_ascii_digit());
+    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    (major, minor) >= (8, 4)
+}
+
+/// A password `ssh` reads back from askpass unchanged: one line that fits its reply buffer.
+fn askpass_safe(password: &str) -> bool {
+    password.len() <= MAX_ASKPASS_BYTES && !password.contains(['\n', '\r', '\0'])
+}
+
+/// Refuses a directory other users could rename or replace before `ssh` runs the helper in it.
+#[cfg(unix)]
+fn check_temp_dir(dir: &Path) -> Result<(), SshInvokeError> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mode = std::fs::metadata(dir)
+        .map_err(SshInvokeError::Unavailable)?
+        .permissions()
+        .mode();
+    if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+        return Err(SshInvokeError::UnsafeTempDir);
+    }
+    Ok(())
 }
 
 #[async_trait]
 impl SshRunner for ProcessSshRunner {
     async fn run(&self, request: SshRequest<'_>) -> Result<SshOutput, SshInvokeError> {
-        // Holds the pinned `known_hosts` and the askpass helper, and is removed on drop.
-        let workdir = tempfile::Builder::new()
-            .prefix("bwac-ssh-")
-            .tempdir()
-            .map_err(SshInvokeError::Unavailable)?;
-        let known_hosts = workdir.path().join("known_hosts");
-        std::fs::write(&known_hosts, request.endpoint.known_hosts())
-            .map_err(SshInvokeError::Unavailable)?;
+        if let Login::Password(password) = request.login
+            && !askpass_safe(password)
+        {
+            return Err(SshInvokeError::UnusablePassword);
+        }
+        self.ensure_supported().await?;
+        #[cfg(unix)]
+        check_temp_dir(&std::env::temp_dir())?;
+
+        // Holds the pinned `known_hosts` and the askpass helper, and is removed on drop. The client
+        // runs in it and names its files relatively: an absolute path in an option or `-i` is
+        // split at spaces and has `%` and `${` expanded, which breaks the pin for some temporary
+        // directories.
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("bwac-ssh-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let workdir = builder.tempdir().map_err(SshInvokeError::Unavailable)?;
+        std::fs::write(
+            workdir.path().join(KNOWN_HOSTS_FILE),
+            request.endpoint.known_hosts(),
+        )
+        .map_err(SshInvokeError::Unavailable)?;
+        #[cfg(unix)]
+        if let Login::KeyFile(path) = &request.login {
+            std::os::unix::fs::symlink(path, workdir.path().join(IDENTITY_FILE))
+                .map_err(SshInvokeError::Unavailable)?;
+        }
 
         let mut command = Command::new(&self.program);
         command
-            .args(ssh_args(&request, &known_hosts))
+            .args(ssh_args(&request))
+            .current_dir(workdir.path())
             .env_clear()
             .env("LC_ALL", "C")
-            .env("LANG", "C");
-        if let Some(path) = std::env::var_os("PATH") {
-            command.env("PATH", path);
-        }
+            .env("LANG", "C")
+            .env("PATH", CHILD_PATH);
         if let Login::Password(password) = request.login {
             let askpass = write_askpass(workdir.path()).await?;
             command
@@ -128,32 +252,42 @@ impl SshRunner for ProcessSshRunner {
             .map_err(SshInvokeError::Unavailable)?;
 
         let mut stdin = child.stdin.take();
+        let mut stderr_pipe = child.stderr.take();
         let stdin_payload = request.stdin;
         let run = async {
-            if let Some(mut pipe) = stdin.take() {
-                // A client that already exited closes the pipe; its exit status says why.
-                let _ = pipe.write_all(stdin_payload).await;
-                let _ = pipe.shutdown().await;
-            }
+            // Written and read at once: a client that fills its stderr before reading all of stdin
+            // would otherwise stall both sides.
+            let write = async {
+                if let Some(mut pipe) = stdin.take() {
+                    // A client that already exited closes the pipe; its exit status says why.
+                    let _ = pipe.write_all(stdin_payload).await;
+                    let _ = pipe.shutdown().await;
+                }
+            };
             // All of it is read so the client never blocks on a full pipe, but only the tail is
             // kept.
-            let mut stderr = Vec::new();
-            if let Some(mut pipe) = child.stderr.take() {
-                let mut chunk = [0u8; 4096];
-                loop {
-                    let read = pipe.read(&mut chunk).await?;
-                    if read == 0 {
-                        break;
+            let read = async {
+                let mut stderr = Vec::new();
+                if let Some(pipe) = stderr_pipe.as_mut() {
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        let read = pipe.read(&mut chunk).await?;
+                        if read == 0 {
+                            break;
+                        }
+                        stderr.extend_from_slice(chunk.get(..read).unwrap_or_default());
+                        if stderr.len() > 2 * STDERR_LIMIT {
+                            stderr.drain(..stderr.len() - STDERR_LIMIT);
+                        }
                     }
-                    stderr.extend_from_slice(chunk.get(..read).unwrap_or_default());
-                    if stderr.len() > 2 * STDERR_LIMIT {
+                    if stderr.len() > STDERR_LIMIT {
                         stderr.drain(..stderr.len() - STDERR_LIMIT);
                     }
                 }
-                if stderr.len() > STDERR_LIMIT {
-                    stderr.drain(..stderr.len() - STDERR_LIMIT);
-                }
-            }
+                Ok::<_, std::io::Error>(stderr)
+            };
+            let ((), stderr) = tokio::join!(write, read);
+            let stderr = stderr?;
             child.wait().await.map(|status| (status, stderr))
         };
 
@@ -214,9 +348,26 @@ async fn write_askpass(_dir: &Path) -> Result<std::path::PathBuf, SshInvokeError
     Err(SshInvokeError::UnsupportedPlatform)
 }
 
+/// The `known_hosts` file name inside the work directory the client runs in.
+const KNOWN_HOSTS_FILE: &str = "known_hosts";
+
+/// The private key, linked into the work directory so its own path never reaches the client's
+/// option parsing.
+const IDENTITY_FILE: &str = "identity";
+
+#[cfg(unix)]
+fn identity_arg(_path: &Path) -> String {
+    IDENTITY_FILE.to_string()
+}
+
+#[cfg(not(unix))]
+fn identity_arg(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
 /// The complete argument list. Nothing from the host's or the user's SSH configuration applies,
 /// and nothing secret appears in it.
-fn ssh_args(request: &SshRequest<'_>, known_hosts: &Path) -> Vec<String> {
+fn ssh_args(request: &SshRequest<'_>) -> Vec<String> {
     let endpoint = request.endpoint;
     let mut args: Vec<String> = vec!["-F".into(), "/dev/null".into(), "-T".into()];
 
@@ -225,7 +376,7 @@ fn ssh_args(request: &SshRequest<'_>, known_hosts: &Path) -> Vec<String> {
         args.push(format!("{name}={value}"));
     };
     option("StrictHostKeyChecking", "yes");
-    option("UserKnownHostsFile", &known_hosts.to_string_lossy());
+    option("UserKnownHostsFile", KNOWN_HOSTS_FILE);
     option("GlobalKnownHostsFile", "/dev/null");
     option("HostKeyAlgorithms", &endpoint.host_key_algorithms());
     option("HashKnownHosts", "no");
@@ -247,7 +398,6 @@ fn ssh_args(request: &SshRequest<'_>, known_hosts: &Path) -> Vec<String> {
     option("ForwardX11", "no");
     option("ClearAllForwardings", "yes");
     option("PermitLocalCommand", "no");
-    option("GSSAPIAuthentication", "no");
     option("KbdInteractiveAuthentication", "no");
     option("NumberOfPasswordPrompts", "1");
     option("IdentityAgent", "none");
@@ -272,7 +422,7 @@ fn ssh_args(request: &SshRequest<'_>, known_hosts: &Path) -> Vec<String> {
 
     if let Some(path) = identity {
         args.push("-i".into());
-        args.push(path.to_string_lossy().into_owned());
+        args.push(identity_arg(path));
     }
     args.push("-p".into());
     args.push(endpoint.port.to_string());
@@ -319,16 +469,13 @@ mod tests {
     #[test]
     fn args_pin_the_host_and_ignore_ambient_configuration() {
         let endpoint = endpoint();
-        let args = ssh_args(
-            &request(&endpoint, Login::Password("sentinel-pw")),
-            Path::new("/work/known_hosts"),
-        );
+        let args = ssh_args(&request(&endpoint, Login::Password("sentinel-pw")));
 
         assert_eq!(&args[..3], ["-F", "/dev/null", "-T"]);
         assert_eq!(option_value(&args, "StrictHostKeyChecking"), Some("yes"));
         assert_eq!(
             option_value(&args, "UserKnownHostsFile"),
-            Some("/work/known_hosts")
+            Some("known_hosts")
         );
         assert_eq!(
             option_value(&args, "GlobalKnownHostsFile"),
@@ -367,10 +514,7 @@ mod tests {
     #[test]
     fn args_carry_no_secret() {
         let endpoint = endpoint();
-        let args = ssh_args(
-            &request(&endpoint, Login::Password("sentinel-pw")),
-            Path::new("/work/known_hosts"),
-        );
+        let args = ssh_args(&request(&endpoint, Login::Password("sentinel-pw")));
         let joined = args.join(" ");
         assert!(!joined.contains("sentinel-pw"), "{joined}");
         assert!(!joined.contains("never-in-argv"), "{joined}");
@@ -379,7 +523,7 @@ mod tests {
     #[test]
     fn password_login_offers_only_the_password() {
         let endpoint = endpoint();
-        let args = ssh_args(&request(&endpoint, Login::Password("p")), Path::new("/k"));
+        let args = ssh_args(&request(&endpoint, Login::Password("p")));
         assert_eq!(
             option_value(&args, "PreferredAuthentications"),
             Some("password")
@@ -392,10 +536,7 @@ mod tests {
     #[test]
     fn key_login_offers_only_the_named_key() {
         let endpoint = endpoint();
-        let args = ssh_args(
-            &request(&endpoint, Login::KeyFile("/keys/id".into())),
-            Path::new("/k"),
-        );
+        let args = ssh_args(&request(&endpoint, Login::KeyFile("/keys/id".into())));
         assert_eq!(
             option_value(&args, "PreferredAuthentications"),
             Some("publickey")
@@ -404,7 +545,51 @@ mod tests {
         assert_eq!(option_value(&args, "IdentitiesOnly"), Some("yes"));
         assert_eq!(option_value(&args, "BatchMode"), Some("yes"));
         let at = args.iter().position(|a| a == "-i").unwrap();
-        assert_eq!(args[at + 1], "/keys/id");
+        assert_eq!(args[at + 1], IDENTITY_FILE);
+    }
+
+    #[test]
+    fn no_path_reaches_an_option_and_gssapi_is_not_named() {
+        let endpoint = endpoint();
+        let args = ssh_args(&request(
+            &endpoint,
+            Login::KeyFile("/k %p/${X} y/id".into()),
+        ));
+        let joined = args.join(" ");
+        assert!(
+            !joined.contains("%p") && !joined.contains("${X}"),
+            "{joined}"
+        );
+        assert!(!joined.to_lowercase().contains("gssapi"), "{joined}");
+    }
+
+    #[test]
+    fn only_openssh_8_4_or_newer_is_supported() {
+        for ok in [
+            "OpenSSH_8.4p1 Debian-5, OpenSSL 1.1.1",
+            "OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13",
+            "OpenSSH_10.0p2, OpenSSL 3.5.0",
+            "OpenSSH_8.10p1",
+        ] {
+            assert!(version_supported(ok), "{ok}");
+        }
+        for bad in [
+            "OpenSSH_8.2p1 Ubuntu-4ubuntu0.11, OpenSSL 1.1.1f",
+            "OpenSSH_7.9p1",
+            "OpenSSH_8.3",
+            "Dropbear v2022.83",
+            "",
+        ] {
+            assert!(!version_supported(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn askpass_refuses_passwords_it_would_change() {
+        assert!(askpass_safe(&"a".repeat(MAX_ASKPASS_BYTES)));
+        assert!(!askpass_safe(&"a".repeat(MAX_ASKPASS_BYTES + 1)));
+        assert!(!askpass_safe("first\nsecond"));
+        assert!(!askpass_safe("first\rsecond"));
     }
 
     #[cfg(unix)]
@@ -562,6 +747,162 @@ mod tests {
 
             std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
             probe_executable(&helper).await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn the_work_directory_is_private_whatever_the_umask() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("ssh");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\ncat >/dev/null\nls -ld . | cut -c1-10 > '{}/mode'\n",
+                    dir.path().display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let runner = ProcessSshRunner::with_program(script);
+            let endpoint = endpoint();
+            let mut req = request(&endpoint, Login::KeyFile("/keys/id".into()));
+            req.stdin = b"";
+
+            // The mask is process-wide, so it is held for the one run only.
+            let previous = unsafe { libc::umask(0) };
+            let out = runner.run(req).await;
+            unsafe { libc::umask(previous) };
+            out.unwrap();
+
+            let mode = std::fs::read_to_string(dir.path().join("mode")).unwrap();
+            assert_eq!(mode.trim(), "drwx------");
+        }
+
+        #[tokio::test]
+        async fn paths_with_spaces_and_expansion_tokens_never_reach_the_client() {
+            let dir = tempfile::tempdir().unwrap();
+            let keys = dir.path().join("k %p ${X}");
+            std::fs::create_dir(&keys).unwrap();
+            let key = keys.join("id");
+            std::fs::write(&key, "k").unwrap();
+            let runner = ProcessSshRunner::with_program(fake_ssh(dir.path(), 0, ""));
+            let endpoint = endpoint();
+
+            runner
+                .run(request(&endpoint, Login::KeyFile(key.clone())))
+                .await
+                .unwrap();
+
+            let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
+            assert!(argv.lines().any(|l| l == "UserKnownHostsFile=known_hosts"));
+            assert!(!argv.contains("%p") && !argv.contains("${X}"), "{argv}");
+        }
+
+        #[tokio::test]
+        async fn a_client_that_fills_stderr_before_reading_stdin_does_not_stall() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("ssh");
+            std::fs::write(
+                &script,
+                "#!/bin/sh\nhead -c 1048576 /dev/zero | tr '\\0' x >&2\ncat >/dev/null\nexit 255\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let runner = ProcessSshRunner::with_program(script);
+            let endpoint = endpoint();
+            let mut req = request(&endpoint, Login::KeyFile("/keys/id".into()));
+            let payload = vec![b'y'; 1024 * 1024];
+            req.stdin = &payload;
+            req.timeout = Duration::from_secs(20);
+
+            let out = runner.run(req).await.unwrap();
+
+            assert_eq!(out.exit, SshExit::Code(255));
+            assert_eq!(out.stderr.len(), STDERR_LIMIT);
+        }
+
+        #[tokio::test]
+        async fn passwords_askpass_would_alter_are_refused_before_spawning() {
+            let dir = tempfile::tempdir().unwrap();
+            let runner = ProcessSshRunner::with_program(fake_ssh(dir.path(), 0, ""));
+            let endpoint = endpoint();
+            for password in ["a\nb".to_string(), "x".repeat(MAX_ASKPASS_BYTES + 1)] {
+                let err = runner
+                    .run(request(&endpoint, Login::Password(&password)))
+                    .await
+                    .err()
+                    .unwrap();
+                assert!(matches!(err, SshInvokeError::UnusablePassword));
+            }
+            assert!(!dir.path().join("argv").exists());
+        }
+
+        #[tokio::test]
+        async fn an_old_client_is_refused_before_any_secret_is_sent() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("ssh");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = -V ]; then echo 'OpenSSH_8.2p1 Ubuntu' >&2; exit 0; fi\n\
+                     touch '{}/connected'\n",
+                    dir.path().display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let runner = ProcessSshRunner {
+                check_version: true,
+                ..ProcessSshRunner::with_program(script)
+            };
+            let endpoint = endpoint();
+
+            let err = runner
+                .run(request(&endpoint, Login::Password("pw")))
+                .await
+                .err()
+                .unwrap();
+
+            assert!(matches!(err, SshInvokeError::UnsupportedClient));
+            assert!(!dir.path().join("connected").exists());
+        }
+
+        #[tokio::test]
+        async fn a_supported_client_passes_the_check() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("ssh");
+            std::fs::write(
+                &script,
+                "#!/bin/sh\nif [ \"$1\" = -V ]; then echo 'OpenSSH_9.6p1' >&2; exit 0; fi\ncat >/dev/null\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let runner = ProcessSshRunner {
+                check_version: true,
+                ..ProcessSshRunner::with_program(script)
+            };
+            let endpoint = endpoint();
+            let out = runner
+                .run(request(&endpoint, Login::KeyFile("/keys/id".into())))
+                .await
+                .unwrap();
+            assert_eq!(out.exit, SshExit::Code(0));
+        }
+
+        #[test]
+        fn a_shared_temp_dir_without_the_sticky_bit_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let set = |mode| {
+                std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+            };
+            set(0o777);
+            assert!(matches!(
+                check_temp_dir(dir.path()),
+                Err(SshInvokeError::UnsafeTempDir)
+            ));
+            set(0o1777);
+            check_temp_dir(dir.path()).unwrap();
+            set(0o700);
+            check_temp_dir(dir.path()).unwrap();
         }
 
         #[tokio::test]

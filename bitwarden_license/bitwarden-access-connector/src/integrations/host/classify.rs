@@ -132,6 +132,25 @@ pub(super) fn classify_invoke_error(
             RotationFailureCode::UnsupportedKind,
             "SshPasswordLoginUnsupportedPlatform",
         ),
+        SshInvokeError::UnsupportedClient => failure(
+            Retry::Permanent,
+            not_started,
+            RotationFailureCode::Internal,
+            "SshClientTooOld",
+        ),
+        #[cfg(unix)]
+        SshInvokeError::UnsafeTempDir => failure(
+            Retry::Permanent,
+            not_started,
+            RotationFailureCode::Internal,
+            "SshTempDirUnsafe",
+        ),
+        SshInvokeError::UnusablePassword => failure(
+            Retry::Permanent,
+            not_started,
+            RotationFailureCode::CredentialsUnresolved,
+            "SshPasswordUnusable",
+        ),
         SshInvokeError::Wait(_) => failure(
             op.retry_if_interrupted(),
             op.effect_if_interrupted(),
@@ -809,6 +828,13 @@ mod tests {
         }
     }
 
+    fn clone_invoke(err: &SshInvokeError) -> SshInvokeError {
+        match err {
+            SshInvokeError::UnsupportedClient => SshInvokeError::UnsupportedClient,
+            _ => SshInvokeError::UnusablePassword,
+        }
+    }
+
     #[test]
     fn invoke_errors_map_by_operation() {
         let timeout = Duration::from_secs(60);
@@ -828,6 +854,18 @@ mod tests {
         );
         assert_eq!(unavailable.effect, TargetEffect::NotApplied);
         assert_eq!(unavailable.retry, Retry::Permanent);
+
+        for (err, kind) in [
+            (SshInvokeError::UnsupportedClient, "SshClientTooOld"),
+            (SshInvokeError::UnusablePassword, "SshPasswordUnusable"),
+        ] {
+            for op in [Operation::Rotate, Operation::Verify, Operation::Terminate] {
+                let mapped = classify_invoke_error(op, clone_invoke(&err), timeout);
+                assert_eq!(mapped.effect, op.effect_if_not_started());
+                assert_eq!(mapped.retry, Retry::Permanent);
+                assert_eq!(mapped.detail.as_str(), format!("error kind: {kind}"));
+            }
+        }
 
         #[cfg(unix)]
         for op in [Operation::Rotate, Operation::Terminate] {
