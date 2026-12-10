@@ -12,6 +12,7 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::{
     Decryptable, EncString, KeyStoreContext, PrimitiveEncryptable, PublicKey, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
 };
 
 use crate::key_rotation::KeyRotationDataParseError;
@@ -89,8 +90,13 @@ impl PartialRotateableKeyset {
                 pubkey_bytes,
             );
         let pubkey = PublicKey::from_der(&pubkey_der).map_err(|_| ())?;
-        let reencrypted_user_key =
-            UnsignedSharedKey::encapsulate(new_user_key_id, &pubkey, ctx).map_err(|_| ())?;
+        let reencrypted_user_key = UnsignedSharedKey::encapsulate(
+            new_user_key_id,
+            &pubkey,
+            UnsignedSharedKeyNamespace::RotateableKeySet,
+            ctx,
+        )
+        .map_err(|_| ())?;
         let reencrypted_public_key = pubkey_der.encrypt(ctx, new_user_key_id).map_err(|_| ())?;
         Ok(PartialRotateableKeyset {
             id: self.id,
@@ -114,6 +120,7 @@ impl PartialRotateableKeyset {
         let encrypted_user_key = UnsignedSharedKey::encapsulate(
             downstream_key_id,
             &ctx.get_public_key(private_key).unwrap(),
+            UnsignedSharedKeyNamespace::RotateableKeySet,
             ctx,
         )
         .unwrap();
@@ -164,7 +171,11 @@ mod tests {
         let decapsulated = {
             let decapsulated = reencrypted
                 .encrypted_user_key
-                .decapsulate(private_key, &mut ctx)
+                .decapsulate(
+                    private_key,
+                    UnsignedSharedKeyNamespace::RotateableKeySet,
+                    &mut ctx,
+                )
                 .expect("decapsulation should succeed");
             #[expect(deprecated)]
             ctx.dangerous_get_symmetric_key(decapsulated)

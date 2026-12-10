@@ -3,7 +3,7 @@ use bitwarden_crypto::KeyStore;
 #[cfg(feature = "secrets")]
 use bitwarden_crypto::SymmetricCryptoKey;
 #[cfg(feature = "internal")]
-use bitwarden_crypto::UnsignedSharedKey;
+use bitwarden_crypto::{UnsignedSharedKey, UnsignedSharedKeyNamespace};
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
 #[cfg(feature = "internal")]
@@ -118,7 +118,11 @@ impl EncryptionSettings {
             let _span =
                 tracing::span!(tracing::Level::INFO, "decapsulate_org_key", org_id = %org_id)
                     .entered();
-            match org_enc_key.decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx) {
+            match org_enc_key.decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::OrganizationKey,
+                &mut ctx,
+            ) {
                 Err(e) => {
                     tracing::error!("Failed to decapsulate organization key: {}", e);
                     return Err(e.into());

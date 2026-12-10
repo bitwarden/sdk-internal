@@ -9,7 +9,7 @@
 mod asymmetric;
 mod symmetric;
 
-pub use asymmetric::UnsignedSharedKey;
+pub use asymmetric::{UnsignedSharedKey, UnsignedSharedKeyNamespace};
 use bitwarden_encoding::B64;
 pub use symmetric::EncString;
 
