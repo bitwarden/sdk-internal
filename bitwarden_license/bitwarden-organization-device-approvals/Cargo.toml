@@ -1,0 +1,27 @@
+[package]
+name = "bitwarden-organization-device-approvals"
+description = """
+Internal commercial crate for the bitwarden crate. Do not use.
+"""
+
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license-file = "../../LICENSE_SDK.txt"
+keywords.workspace = true
+
+[features]
+wasm = ["bitwarden-ffi/wasm", "dep:wasm-bindgen"]
+
+[dependencies]
+bitwarden-commercial-marker = { workspace = true }
+bitwarden-core = { workspace = true }
+bitwarden-ffi = { workspace = true }
+wasm-bindgen = { workspace = true, optional = true }
+
+[lints]
+workspace = true

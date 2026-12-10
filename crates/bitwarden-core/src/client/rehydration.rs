@@ -146,7 +146,7 @@ mod tests {
         let mut ctx = store.context_mut();
         let user_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let private_key_id = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-        let signing_key_id = ctx.make_signing_key(SignatureAlgorithm::Ed25519);
+        let signing_key_id = ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
         let signed_public_key = ctx
             .make_signed_public_key(private_key_id, signing_key_id)
             .unwrap();

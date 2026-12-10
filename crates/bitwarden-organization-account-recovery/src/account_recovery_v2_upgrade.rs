@@ -15,7 +15,7 @@
 //! ```
 //!
 //! An owner or admin runs
-//! [`OrganizationUsersManagementClient::upgrade_pending_account_recovery_keys`]
+//! [`AccountRecoveryAdministratorClient::upgrade_pending_account_recovery_keys`]
 //! for each organization whose key it holds. The server returns the pending memberships one page
 //! at a time. The client sends the upgrades of each page to the server before it reads the next
 //! page. For each membership, the client:
@@ -60,7 +60,7 @@ use thiserror::Error;
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::OrganizationUsersManagementClient;
+use crate::AccountRecoveryAdministratorClient;
 
 /// Errors returned when upgrading members' account recovery keys.
 #[bitwarden_error(flat)]
@@ -141,7 +141,7 @@ fn has_account_recovery_permissions(user_type: &OrganizationUserType) -> bool {
     )
 }
 
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryAdministratorClient {
     /// Whether the account can update the account recovery keys of this organization's members.
     ///
     /// The account must be an owner or an admin. It must also hold the organization key, which
@@ -339,7 +339,7 @@ async fn fetch_pending(
 }
 
 #[bitwarden_ffi::wasm_export]
-impl OrganizationUsersManagementClient {
+impl AccountRecoveryAdministratorClient {
     /// Re-encapsulates the account recovery keys of members who have upgraded to a V2 user key.
     ///
     /// A membership whose account recovery key or upgrade token is malformed or fails to decrypt
@@ -448,7 +448,7 @@ mod tests {
         },
     };
     use bitwarden_core::{
-        Client, client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
+        client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
     };
     use bitwarden_crypto::{
         PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
@@ -461,7 +461,7 @@ mod tests {
 
     /// An organization with its key in the key store and its wrapped private key.
     struct TestOrganization {
-        client: OrganizationUsersManagementClient,
+        client: AccountRecoveryAdministratorClient,
         organization_id: OrganizationId,
         wrapped_private_key: String,
     }
@@ -487,8 +487,7 @@ mod tests {
             };
 
             Self {
-                client: OrganizationUsersManagementClient {
-                    client: Client::new_test(None),
+                client: AccountRecoveryAdministratorClient {
                     key_store,
                     api_configurations: Arc::new(ApiConfigurations::from_api_client(
                         ApiClient::new_mocked(|_| {}),
@@ -503,8 +502,7 @@ mod tests {
         /// organization's key pair.
         fn with_api(self, configure: impl FnOnce(&mut ApiClientMock)) -> Self {
             Self {
-                client: OrganizationUsersManagementClient {
-                    client: self.client.client,
+                client: AccountRecoveryAdministratorClient {
                     key_store: self.client.key_store,
                     api_configurations: Arc::new(ApiConfigurations::from_api_client(
                         ApiClient::new_mocked(configure),

@@ -52,6 +52,17 @@ pub struct ProfileResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub premium_from_organization: Option<bool>,
+    /// When the user's reverse Premium trial ends or ended. Null unless the reverse Premium trial
+    /// feature flag is on, the user was given the trial, and the user has neither paid personal
+    /// Premium nor Premium from an organization. A trial grants premium access only while this
+    /// date is in the future. Whenever this is non-null,
+    /// Bit.Api.Models.Response.ProfileResponseModel.Premium is false.
+    #[serde(
+        rename = "premiumTrialEndDate",
+        alias = "PremiumTrialEndDate",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub premium_trial_end_date: Option<String>,
     #[serde(
         rename = "culture",
         alias = "Culture",
@@ -153,6 +164,7 @@ impl ProfileResponseModel {
             email_verified: None,
             premium: None,
             premium_from_organization: None,
+            premium_trial_end_date: None,
             culture: None,
             two_factor_enabled: None,
             key: None,
