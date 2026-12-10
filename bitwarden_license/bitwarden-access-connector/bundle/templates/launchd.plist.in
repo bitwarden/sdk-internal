@@ -4,10 +4,11 @@
   launchd job for bwac. Mode 0600 because EnvironmentVariables holds the access connector token.
 
   Per-target credentials go in that dict, keyed by target system UUID: uppercase the
-  UUID, replace hyphens with underscores, append the suffix (TENANT_ID, CLIENT_ID and
-  CLIENT_SECRET for Entra; SCRIPT for a custom script). For example:
+  UUID, replace hyphens with underscores, put BWAC_ in front, append the suffix
+  (TENANT_ID, CLIENT_ID and CLIENT_SECRET for Entra; SCRIPT for a custom script).
+  For example:
 
-    <key>85808642_BABA_4B8E_8C34_B48000D60A0A_CLIENT_SECRET</key>
+    <key>BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_CLIENT_SECRET</key>
     <string>...</string>
 
   Apply an edit with:

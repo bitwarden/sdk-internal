@@ -37,10 +37,22 @@ import {
   UnlockMethod,
   UserKeyIdRequest,
   type ChangeKdfRequest,
+  type OrganizationAccountRecoveryRequest,
 } from "./dto/key-rotation";
 import { MasterPasswordUnlockDataModel } from "./dto/master-password";
-import type { OrganizationKeyIdRequest } from "./dto/organization-keys";
-import { KeysResponse, ProfileOrganizationResponse, SyncResponse } from "./dto/sync";
+import { ListResponse } from "./dto/common";
+import type {
+  OrganizationKeyIdRequest,
+  OrganizationUserPendingV2UpgradeResponse,
+  OrganizationUserV2UpgradesRequest,
+  ResetPasswordEnrollmentRequest,
+} from "./dto/organization-keys";
+import {
+  KeysResponse,
+  ProfileOrganizationResponse,
+  SyncResponse,
+  type V2UpgradeTokenResponse,
+} from "./dto/sync";
 import {
   type CipherCreateRequest,
   CipherRequest,
@@ -48,7 +60,14 @@ import {
   FolderRequest,
   FolderResponse,
 } from "./dto/vault";
-import type { CipherEntity, ConfirmedMember, FolderEntity, UserEntity } from "./entities";
+import type {
+  CipherEntity,
+  ConfirmedMember,
+  FolderEntity,
+  OrganizationEntity,
+  OrganizationMember,
+  UserEntity,
+} from "./entities";
 import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND } from "./replies";
 
 /** The items a rotation re-encrypts, each paired with what is stored for it. */
@@ -82,8 +101,8 @@ export class ApiServer {
         (user, request) => this.regenerateKeys(user, request.json<KeyRegenerationRequest>()),
       ),
 
-      "GET /accounts/key-management/key-rotation-data": authenticatedRoute(this.db, () => ({
-        json: KeyRotationDataResponse.empty(),
+      "GET /accounts/key-management/key-rotation-data": authenticatedRoute(this.db, (user) => ({
+        json: KeyRotationDataResponse.forOrganizations(this.enrolledOrganizations(user)),
       })),
 
       "POST /accounts/key-management/rotate-user-keys": authenticatedRoute(
@@ -98,6 +117,31 @@ export class ApiServer {
             user,
             request.params.orgId,
             request.json<OrganizationKeyIdRequest>(),
+          ),
+      ),
+
+      "PUT /organizations/:orgId/users/:userId/reset-password-enrollment": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.setResetPasswordEnrollment(
+            user,
+            request.params.orgId,
+            request.params.userId,
+            request.json<ResetPasswordEnrollmentRequest>(),
+          ),
+      ),
+
+      "GET /organizations/:orgId/users/keys/pending-v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) => this.pendingV2Upgrades(user, request.params.orgId),
+      ),
+      "POST /organizations/:orgId/users/keys/v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.applyV2Upgrades(
+            user,
+            request.params.orgId,
+            request.json<OrganizationUserV2UpgradesRequest>(),
           ),
       ),
 
@@ -324,7 +368,148 @@ export class ApiServer {
       };
     }
 
+    this.storeAccountRecoveryKeys(
+      user,
+      posted.unlockData.organizationAccountRecoveryUnlockData ?? [],
+      token,
+    );
+
     this.writeAccountData(accountData);
+
+    return {};
+  }
+
+  /**
+   * Stores the account recovery keys that a rotation sends for the memberships of `user`.
+   *
+   * A key replaces the stored one. An entry without a key, from a V1 to V2 rotation, keeps the stored
+   * key, which wraps the old user key, and stores `token` on the membership. An admin then upgrades
+   * the key.
+   */
+  private storeAccountRecoveryKeys(
+    user: UserEntity,
+    posted: OrganizationAccountRecoveryRequest[],
+    token: V2UpgradeTokenResponse | undefined,
+  ): void {
+    for (const entry of posted) {
+      const member = this.db.organizations
+        .get(entry.organizationId)
+        ?.members.find((candidate) => candidate.userId === user.userId);
+      if (member === undefined) {
+        continue;
+      }
+
+      if (entry.resetPasswordKey !== null && entry.resetPasswordKey !== undefined) {
+        member.accountRecoveryKey = entry.resetPasswordKey;
+        delete member.v2UpgradeToken;
+      } else if (token !== undefined && member.accountRecoveryKey !== undefined) {
+        member.v2UpgradeToken = {
+          wrapped_user_key_1: asEncString(token.wrappedUserKey1),
+          wrapped_user_key_2: asEncString(token.wrappedUserKey2),
+        };
+      }
+    }
+  }
+
+  /** The organizations in which `user` is enrolled in account recovery. */
+  private enrolledOrganizations(user: UserEntity): OrganizationEntity[] {
+    return this.db.organizations.filter((organization) =>
+      organization.members.some(
+        (member) => member.userId === user.userId && member.accountRecoveryKey !== undefined,
+      ),
+    );
+  }
+
+  /** The confirmed Owner or Admin membership of `user` in `organization`, which may upgrade keys. */
+  private accountRecoveryAdministrator(
+    user: UserEntity,
+    organization: OrganizationEntity,
+  ): OrganizationMember | undefined {
+    const member = organization.members.find((candidate) => candidate.userId === user.userId);
+    if (
+      member?.status !== OrganizationUserStatusType.Confirmed ||
+      (member.type !== OrganizationUserType.Owner && member.type !== OrganizationUserType.Admin)
+    ) {
+      return undefined;
+    }
+
+    return member;
+  }
+
+  /** The memberships whose account recovery key still wraps the member's V1 user key. */
+  private pendingV2Upgrades(user: UserEntity, organizationId: string): MockReply {
+    const organization = this.db.organizations.get(organizationId);
+    if (
+      organization === undefined ||
+      this.accountRecoveryAdministrator(user, organization) === undefined
+    ) {
+      return error(HTTP_FORBIDDEN, `not an owner or admin of organization ${organizationId}`);
+    }
+
+    const pending: OrganizationUserPendingV2UpgradeResponse[] = [];
+    for (const member of organization.members) {
+      const userKeyId = this.db.users.get(member.userId)?.userKeyId;
+      if (
+        member.v2UpgradeToken === undefined ||
+        member.accountRecoveryKey === undefined ||
+        userKeyId === undefined
+      ) {
+        continue;
+      }
+
+      pending.push({
+        object: "organizationUserPendingV2Upgrade",
+        organizationUserId: member.organizationUserId,
+        userKeyId,
+        accountRecoveryKey: member.accountRecoveryKey,
+        v2UpgradeToken: {
+          wrappedUserKey1: String(member.v2UpgradeToken.wrapped_user_key_1),
+          wrappedUserKey2: String(member.v2UpgradeToken.wrapped_user_key_2),
+        },
+      });
+    }
+
+    return { json: ListResponse.of(pending) };
+  }
+
+  /**
+   * Stores the upgraded account recovery keys, and removes the upgrade tokens.
+   *
+   * An upgrade applies only while `userKeyId` names the member's current user key, so a member who
+   * rotated again stays pending. An upgrade without a key unenrolls the member.
+   */
+  private applyV2Upgrades(
+    user: UserEntity,
+    organizationId: string,
+    posted: OrganizationUserV2UpgradesRequest,
+  ): MockReply {
+    const organization = this.db.organizations.get(organizationId);
+    if (
+      organization === undefined ||
+      this.accountRecoveryAdministrator(user, organization) === undefined
+    ) {
+      return error(HTTP_FORBIDDEN, `not an owner or admin of organization ${organizationId}`);
+    }
+
+    for (const upgrade of posted.upgrades) {
+      const member = organization.members.find(
+        (candidate) => candidate.organizationUserId === upgrade.organizationUserId,
+      );
+      if (
+        member?.v2UpgradeToken === undefined ||
+        this.db.users.get(member.userId)?.userKeyId !== upgrade.userKeyId
+      ) {
+        continue;
+      }
+
+      if (upgrade.accountRecoveryKey === null || upgrade.accountRecoveryKey === undefined) {
+        delete member.accountRecoveryKey;
+      } else {
+        member.accountRecoveryKey = upgrade.accountRecoveryKey;
+      }
+      delete member.v2UpgradeToken;
+    }
+    this.db.revisions.next();
 
     return {};
   }
@@ -518,6 +703,58 @@ export class ApiServer {
     organization.organizationKeyId = posted.organizationKeyId;
     this.db.revisions.next();
 
+    return {};
+  }
+
+  /**
+   * Enrolls the member in account recovery, or withdraws it.
+   *
+   * The single endpoint does both: a request carrying a key stores it, and a request with none
+   * clears it. That is the server's own shape, so the emulator keeps it rather than splitting it
+   * into two routes the SDK would never call.
+   *
+   * A member may only change its own enrollment through this route, which is what makes the
+   * SDK's use of the signed-in user's id rather than a caller-supplied one observable here.
+   */
+  private setResetPasswordEnrollment(
+    user: UserEntity,
+    organizationId: string,
+    userId: string,
+    posted: ResetPasswordEnrollmentRequest,
+  ): MockReply {
+    if (userId !== user.userId) {
+      return error(HTTP_FORBIDDEN, "cannot change another member's account recovery enrollment");
+    }
+
+    const organization = this.db.organizations.get(organizationId);
+    const member = organization?.members.find((candidate) => candidate.userId === user.userId);
+    if (organization === undefined || member === undefined) {
+      return error(HTTP_NOT_FOUND, `not a member of organization ${organizationId}`);
+    }
+
+    // An absent key is a withdrawal; the stored key is removed rather than set to an empty one.
+    if (posted.resetPasswordKey === undefined || posted.resetPasswordKey === null) {
+      delete member.accountRecoveryKey;
+      return {};
+    }
+
+    // The real server rejects an empty key rather than storing one a recovery could never use.
+    if (posted.resetPasswordKey === "") {
+      return error(HTTP_BAD_REQUEST, "resetPasswordKey must not be empty");
+    }
+
+    // Proof of possession: enrolling shares the member's user key, so the server checks the
+    // member proved who they are before storing it. The same field carries a one-time code for
+    // a member with no master password, which this emulator does not model — so the check is
+    // scoped to accounts that have a hash to compare against, as `changeKdf` does.
+    if (
+      user.masterPasswordAuthenticationHash !== null &&
+      posted.masterPasswordHash !== user.masterPasswordAuthenticationHash
+    ) {
+      return error(HTTP_BAD_REQUEST, "invalid master password hash");
+    }
+
+    member.accountRecoveryKey = posted.resetPasswordKey;
     return {};
   }
 

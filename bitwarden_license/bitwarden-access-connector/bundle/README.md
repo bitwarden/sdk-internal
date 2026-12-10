@@ -18,6 +18,10 @@ You need:
 - Outbound HTTPS from the host to your Bitwarden server and to the systems you rotate. Entra ID
   targets also need `login.microsoftonline.com` and `graph.microsoft.com`. The connector doesn't
   listen on any port.
+- On Linux, glibc 2.34 or later on x86-64, such as RHEL 9, Debian 12, Ubuntu 22.04 or Amazon Linux
+  2023, and glibc 2.39 or later on ARM64, such as RHEL 10, Debian 13 or Ubuntu 24.04.
+  `ldd --version` shows the version. On an older host, `bwac` stops at once with
+  ``version `GLIBC_…' not found``.
 
 The connector reads its token only from the `BWAC_TOKEN` environment variable. Keep the token out of
 command lines and shell history. The steps below put it in a file that only administrators and the
@@ -285,12 +289,12 @@ so restart between rotations where you can.
 
 Each target system needs credentials that the connector uses to reset passwords on it. They are
 keyed by the target system's ID, which is shown in the Admin Console. Make the ID uppercase, replace
-the hyphens with underscores, and add `_` and a suffix:
+the hyphens with underscores, put `BWAC_` in front, and add `_` and a suffix:
 
 ```
-85808642_BABA_4B8E_8C34_B48000D60A0A_TENANT_ID=…
-85808642_BABA_4B8E_8C34_B48000D60A0A_CLIENT_ID=…
-85808642_BABA_4B8E_8C34_B48000D60A0A_CLIENT_SECRET=…
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_TENANT_ID=…
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_CLIENT_ID=…
+BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_CLIENT_SECRET=…
 ```
 
 Entra ID targets need the suffixes `TENANT_ID`, `CLIENT_ID` and `CLIENT_SECRET`. Custom script

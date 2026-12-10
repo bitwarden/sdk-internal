@@ -1,7 +1,7 @@
 //! Schedules the background migrations of each user.
 
 use std::{
-    sync::{Arc, LazyLock, Weak},
+    sync::{Arc, RwLock, Weak},
     time::Duration,
 };
 
@@ -9,6 +9,7 @@ use bitwarden_core::{
     Client, UserId, client::internal::InternalClient, key_management::SymmetricKeySlotId,
 };
 use bitwarden_threading::cancellation_token::CancellationToken;
+use tracing::error;
 
 use crate::{
     migrations,
@@ -21,31 +22,85 @@ const TRIGGER_DELAY: Duration = Duration::from_secs(5);
 
 /// Global to the process, not per [`Client`], so that a user's runs do not overlap when the host
 /// has more than one client for the user, for example after it replaces the client.
-static SCHEDULER: LazyLock<Arc<Scheduler>> =
-    LazyLock::new(|| Arc::new(Scheduler::new(migrations::all)));
+///
+/// `None` until the first client is set up.
+static SCHEDULER: RwLock<Option<Arc<Scheduler>>> = RwLock::new(None);
+
+/// Builds the default process-wide scheduler, unless a client or a test set one up before.
+pub(crate) fn set_up_default() {
+    SCHEDULER
+        .write()
+        .expect("RwLock is not poisoned")
+        .get_or_insert_with(|| SchedulerBuilder::default().build());
+}
+
+/// Replaces the process-wide scheduler. With `None`, the next client that is set up builds the
+/// default scheduler again.
+pub(crate) fn replace(scheduler: Option<Arc<Scheduler>>) {
+    *SCHEDULER.write().expect("RwLock is not poisoned") = scheduler;
+}
 
 /// Schedules the background migrations of the client's user on the process-wide scheduler.
+/// Before a client is set up, logs an error and schedules nothing.
 pub(crate) fn trigger(client: &Client) {
-    SCHEDULER.trigger(client);
+    let scheduler = SCHEDULER.read().expect("RwLock is not poisoned").clone();
+    match scheduler {
+        Some(scheduler) => scheduler.trigger(client),
+        None => error!(
+            "The encrypted migrations could not be scheduled, because no client set up the encrypted migrator"
+        ),
+    }
 }
 
 type MakeMigrations = dyn Fn(&Client) -> Vec<Box<dyn DynEncryptedMigration>> + Send + Sync;
 
-struct Scheduler {
+/// Builds a [`Scheduler`]. The default runs every migration, [`TRIGGER_DELAY`] after the last
+/// trigger.
+pub(crate) struct SchedulerBuilder {
+    make_migrations: Box<MakeMigrations>,
+    trigger_delay: Duration,
+}
+
+impl Default for SchedulerBuilder {
+    fn default() -> Self {
+        Self {
+            make_migrations: Box::new(migrations::all),
+            trigger_delay: TRIGGER_DELAY,
+        }
+    }
+}
+
+impl SchedulerBuilder {
+    /// Creates the migrations of each run from the client of the run.
+    pub(crate) fn migrations(
+        mut self,
+        make_migrations: impl Fn(&Client) -> Vec<Box<dyn DynEncryptedMigration>> + Send + Sync + 'static,
+    ) -> Self {
+        self.make_migrations = Box::new(make_migrations);
+        self
+    }
+
+    pub(crate) fn trigger_delay(mut self, trigger_delay: Duration) -> Self {
+        self.trigger_delay = trigger_delay;
+        self
+    }
+
+    pub(crate) fn build(self) -> Arc<Scheduler> {
+        Arc::new(Scheduler {
+            user_run_states: UserRunStates::default(),
+            make_migrations: self.make_migrations,
+            trigger_delay: self.trigger_delay,
+        })
+    }
+}
+
+pub(crate) struct Scheduler {
     user_run_states: UserRunStates,
     make_migrations: Box<MakeMigrations>,
+    trigger_delay: Duration,
 }
 
 impl Scheduler {
-    fn new(
-        make_migrations: impl Fn(&Client) -> Vec<Box<dyn DynEncryptedMigration>> + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            user_run_states: UserRunStates::default(),
-            make_migrations: Box::new(make_migrations),
-        }
-    }
-
     fn trigger(self: &Arc<Self>, client: &Client) {
         let Some(user_id) = client.internal.get_user_id() else {
             return;
@@ -56,7 +111,7 @@ impl Scheduler {
         }
     }
 
-    /// Spawns a task that runs the migrations after [`TRIGGER_DELAY`].
+    /// Spawns a task that runs the migrations after the trigger delay.
     ///
     /// The task holds only a weak reference while it waits, so it does not keep a dropped client
     /// and its keys in memory.
@@ -68,7 +123,7 @@ impl Scheduler {
     ) {
         let scheduler = Arc::clone(self);
         bitwarden_threading::spawn(async move {
-            if !wait_unless_replaced(&token, TRIGGER_DELAY).await {
+            if !wait_unless_replaced(&token, scheduler.trigger_delay).await {
                 return;
             }
             let Some(client) = upgrade_if_unlocked(&client).await else {
@@ -158,7 +213,10 @@ async fn is_unlocked(client: &Client) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     use bitwarden_crypto::{SymmetricCryptoKey, SymmetricKeyAlgorithm};
 
@@ -190,9 +248,33 @@ pub(crate) mod tests {
         (client, user_id)
     }
 
+    /// Serializes the tests that read or replace the process-wide scheduler, because the tests of
+    /// the crate run in parallel.
+    static PROCESS_WIDE_SCHEDULER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Locks the process-wide scheduler for the test, and starts the test without one.
+    pub(crate) async fn lock_process_wide_scheduler() -> tokio::sync::MutexGuard<'static, ()> {
+        let guard = PROCESS_WIDE_SCHEDULER.lock().await;
+        replace(None);
+        guard
+    }
+
+    pub(crate) fn process_wide_scheduler() -> Option<Arc<Scheduler>> {
+        SCHEDULER.read().expect("RwLock is not poisoned").clone()
+    }
+
+    /// The names of the migrations that `scheduler` runs for `client`.
+    pub(crate) fn migration_names(scheduler: &Scheduler, client: &Client) -> Vec<&'static str> {
+        (scheduler.make_migrations)(client)
+            .iter()
+            .map(|migration| migration.name())
+            .collect()
+    }
+
     /// Returns whether the process-wide scheduler has a scheduled or running run of the user.
     pub(crate) fn is_scheduled(user_id: UserId) -> bool {
-        SCHEDULER.user_run_states.contains(user_id)
+        process_wide_scheduler()
+            .is_some_and(|scheduler| scheduler.user_run_states.contains(user_id))
     }
 
     /// A scheduler with one fake migration, and the number of its runs.
@@ -202,13 +284,15 @@ pub(crate) mod tests {
         let run: FakeRun = Arc::new(move |_| {
             runs_in_migration.fetch_add(1, Ordering::SeqCst);
         });
-        let scheduler = Scheduler::new(move |_| {
-            vec![Box::new(FakeMigration {
-                need: MigrationNeed::Needed,
-                run: Arc::clone(&run),
-            })]
-        });
-        (Arc::new(scheduler), runs)
+        let scheduler = SchedulerBuilder::default()
+            .migrations(move |_| {
+                vec![Box::new(FakeMigration {
+                    need: MigrationNeed::Needed,
+                    run: Arc::clone(&run),
+                })]
+            })
+            .build();
+        (scheduler, runs)
     }
 
     /// Paused time advances only when every task is idle, so the tasks that wake within `delay`
@@ -286,16 +370,18 @@ pub(crate) mod tests {
         let runs = Arc::new(AtomicUsize::new(0));
         let runs_in_migration = Arc::clone(&runs);
         // The first run triggers the scheduler that runs it.
-        let scheduler = Arc::new_cyclic(|scheduler: &Weak<Scheduler>| {
-            let scheduler = Weak::clone(scheduler);
-            Scheduler::new(move |client| {
-                let scheduler = Weak::clone(&scheduler);
+        let this_scheduler = Arc::new(OnceLock::<Weak<Scheduler>>::new());
+        let this_scheduler_in_migrations = Arc::clone(&this_scheduler);
+        let scheduler = SchedulerBuilder::default()
+            .migrations(move |client| {
+                let this_scheduler = Arc::clone(&this_scheduler_in_migrations);
                 let client = client.clone();
                 let runs = Arc::clone(&runs_in_migration);
                 let run: FakeRun = Arc::new(move |_| {
                     if runs.fetch_add(1, Ordering::SeqCst) == 0 {
-                        scheduler
-                            .upgrade()
+                        this_scheduler
+                            .get()
+                            .and_then(Weak::upgrade)
                             .expect("the test holds the scheduler")
                             .trigger(&client);
                     }
@@ -305,7 +391,10 @@ pub(crate) mod tests {
                     run,
                 })]
             })
-        });
+            .build();
+        this_scheduler
+            .set(Arc::downgrade(&scheduler))
+            .expect("the cell is empty");
 
         scheduler.trigger(&client);
         wait_past(TRIGGER_DELAY).await;
@@ -340,12 +429,14 @@ pub(crate) mod tests {
                 panic!("the first run panics");
             }
         });
-        let scheduler = Arc::new(Scheduler::new(move |_| {
-            vec![Box::new(FakeMigration {
-                need: MigrationNeed::Needed,
-                run: Arc::clone(&run),
-            })]
-        }));
+        let scheduler = SchedulerBuilder::default()
+            .migrations(move |_| {
+                vec![Box::new(FakeMigration {
+                    need: MigrationNeed::Needed,
+                    run: Arc::clone(&run),
+                })]
+            })
+            .build();
 
         scheduler.trigger(&client);
         wait_past(TRIGGER_DELAY).await;
@@ -354,5 +445,72 @@ pub(crate) mod tests {
 
         assert_eq!(runs.load(Ordering::SeqCst), 2);
         assert!(!scheduler.user_run_states.contains(user_id));
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_trigger_runs_after_the_trigger_delay_of_the_builder() {
+        let (client, _) = unlocked_client().await;
+        let runs = Arc::new(AtomicUsize::new(0));
+        let runs_in_migration = Arc::clone(&runs);
+        let run: FakeRun = Arc::new(move |_| {
+            runs_in_migration.fetch_add(1, Ordering::SeqCst);
+        });
+        let scheduler = SchedulerBuilder::default()
+            .migrations(move |_| {
+                vec![Box::new(FakeMigration {
+                    need: MigrationNeed::Needed,
+                    run: Arc::clone(&run),
+                })]
+            })
+            .trigger_delay(Duration::from_secs(1))
+            .build();
+
+        scheduler.trigger(&client);
+        wait_past(Duration::from_secs(1)).await;
+
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_trigger_before_a_client_is_set_up_schedules_nothing() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, user_id) = unlocked_client().await;
+
+        trigger(&client);
+
+        assert!(!is_scheduled(user_id));
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_trigger_after_set_up_default_schedules_on_the_process_wide_scheduler() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, user_id) = unlocked_client().await;
+        set_up_default();
+
+        trigger(&client);
+
+        assert!(is_scheduled(user_id));
+    }
+
+    #[tokio::test]
+    async fn test_set_up_default_keeps_a_scheduler_that_was_set_up_before() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (scheduler, _) = fake_scheduler();
+        replace(Some(Arc::clone(&scheduler)));
+
+        set_up_default();
+
+        let process_wide = process_wide_scheduler().expect("a scheduler is set up");
+        assert!(Arc::ptr_eq(&process_wide, &scheduler));
+    }
+
+    #[tokio::test]
+    async fn test_replace_with_none_removes_the_process_wide_scheduler() {
+        let _lock = lock_process_wide_scheduler().await;
+        set_up_default();
+
+        replace(None);
+
+        assert!(process_wide_scheduler().is_none());
     }
 }

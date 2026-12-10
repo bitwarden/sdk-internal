@@ -25,6 +25,9 @@ pub struct Flags {
     /// Upgrade V1 user keys to V2 on key rotation. While off, a V1 user key rotates to a new V1
     /// user key, so older devices that cannot read V2 data keep working.
     pub force_upgrade_v2_encryption: bool,
+
+    /// Allow creating ES384 (P-384) passkeys. Signing with existing P-384 passkeys is not gated.
+    pub p384_passkeys: bool,
 }
 
 impl Flags {

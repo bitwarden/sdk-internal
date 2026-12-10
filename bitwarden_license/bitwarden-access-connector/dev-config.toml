@@ -48,7 +48,7 @@ script = "/tmp/bwac-dev-rotate.sh"
 # ldap_host is a bare host name (optionally host:port), never a URL.
 # bind_dn is a delegated service account with Reset Password on the target OU,
 # not a Domain Admin. Its password is env-only:
-#   00000000_0000_0000_0000_000000000003_BIND_PASSWORD=<secret>
+#   BWAC_00000000_0000_0000_0000_000000000003_BIND_PASSWORD=<secret>
 #
 # ca_certificate is optional: a PEM of extra trust anchors, ADDED to the platform
 # roots, for a DC whose LDAPS certificate is self-signed or issued by an internal
