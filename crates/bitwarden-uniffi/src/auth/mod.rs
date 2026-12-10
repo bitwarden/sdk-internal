@@ -167,8 +167,8 @@ impl AuthClient {
     }
 
     /// Initialize a new auth request
-    pub fn new_auth_request(&self, email: String) -> Result<AuthRequestResponse> {
-        Ok(self.0.auth().new_auth_request(&email)?)
+    pub async fn new_auth_request(&self, email: String) -> Result<AuthRequestResponse> {
+        Ok(self.0.auth().new_auth_request(&email).await?)
     }
 
     /// Approve an auth request

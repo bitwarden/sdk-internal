@@ -1,15 +1,17 @@
 use bitwarden_crypto::{
     CryptoError, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, SpkiPublicKeyBytes,
-    UnsignedSharedKey, fingerprint, generate_random_alphanumeric,
+    UnsignedSharedKey, UnsignedSharedKeyNamespace, fingerprint, generate_random_alphanumeric,
 };
 #[cfg(feature = "internal")]
-use bitwarden_crypto::{EncString, SymmetricCryptoKey};
+use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey};
 #[cfg(feature = "internal")]
 use bitwarden_encoding::B64;
 use thiserror::Error;
 
 #[cfg(feature = "internal")]
 use crate::client::encryption_settings::EncryptionSettingsError;
+#[cfg(feature = "internal")]
+use crate::key_management::KeySlotIds;
 use crate::{Client, key_management::SymmetricKeySlotId};
 
 /// Response for `new_auth_request`.
@@ -26,21 +28,36 @@ pub struct AuthRequestResponse {
     pub access_code: String,
 }
 
+/// Returns the auth request key pair algorithm selected by the `post-quantum-e2e-crypto-m1` flag.
+pub(crate) async fn auth_request_algorithm(client: &Client) -> PublicKeyEncryptionAlgorithm {
+    if client.flags().get().await.post_quantum_e2e_crypto_m1 {
+        PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+    } else {
+        PublicKeyEncryptionAlgorithm::RsaOaepSha1
+    }
+}
+
 /// Initiate a new auth request.
 ///
 /// Generates a private key and access code. The pulic key is uploaded to the server and transmitted
 /// to another device. Where the user confirms the validity by confirming the fingerprint. The user
 /// key is then encrypted using the public key and returned to the initiating device.
-pub(crate) fn new_auth_request(email: &str) -> Result<AuthRequestResponse, CryptoError> {
-    let key = PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+///
+/// Keys are encoded as SPKI / PKCS#8 DER for RSA and as COSE_Keys for composite ML-KEM.
+pub(crate) fn new_auth_request(
+    email: &str,
+    algorithm: PublicKeyEncryptionAlgorithm,
+) -> Result<AuthRequestResponse, CryptoError> {
+    let key = PrivateKey::make(algorithm);
 
-    let spki = key.to_public_key().to_der()?;
+    let public_key = key.to_public_key().to_encoded()?;
 
-    let fingerprint = fingerprint(email, &spki)?;
+    // The fingerprint is computed over the encoded public key bytes.
+    let fingerprint = fingerprint(email, &SpkiPublicKeyBytes::from(public_key.as_slice()))?;
 
     Ok(AuthRequestResponse {
-        private_key: key.to_der()?.as_ref().into(),
-        public_key: spki.into(),
+        private_key: key.to_encoded()?.as_slice().into(),
+        public_key: public_key.as_slice().into(),
         fingerprint,
         access_code: generate_random_alphanumeric(25),
     })
@@ -52,10 +69,18 @@ pub(crate) fn auth_request_decrypt_user_key(
     private_key: B64,
     user_key: UnsignedSharedKey,
 ) -> Result<SymmetricCryptoKey, EncryptionSettingsError> {
-    let key = PrivateKey::from_der(&private_key.as_bytes().into())?;
-    #[expect(deprecated)]
-    let key: SymmetricCryptoKey = user_key.decapsulate_key_unsigned(&key)?;
-    Ok(key)
+    let key_store: KeyStore<KeySlotIds> = KeyStore::default();
+    let mut ctx = key_store.context_mut();
+
+    let private_key = ctx.add_local_private_key(PrivateKey::from_encoded(private_key.as_bytes())?);
+    let user_key = user_key.decapsulate(
+        private_key,
+        UnsignedSharedKeyNamespace::AuthRequest,
+        &mut ctx,
+    )?;
+
+    #[allow(deprecated)]
+    Ok(ctx.dangerous_get_symmetric_key(user_key)?.to_owned())
 }
 
 /// Decrypt the user key using the private key generated previously.
@@ -67,7 +92,7 @@ pub(crate) fn auth_request_decrypt_master_key(
 ) -> Result<SymmetricCryptoKey, EncryptionSettingsError> {
     use bitwarden_crypto::MasterKey;
 
-    let key = PrivateKey::from_der(&private_key.as_bytes().into())?;
+    let key = PrivateKey::from_encoded(private_key.as_bytes())?;
     #[expect(deprecated)]
     let master_key: SymmetricCryptoKey = master_key.decapsulate_key_unsigned(&key)?;
     let master_key = MasterKey::try_from(&master_key)?;
@@ -85,24 +110,21 @@ pub enum ApproveAuthRequestError {
 
 /// Approve an auth request.
 ///
-/// Encrypts the user key with a public key.
+/// Encapsulates the user key to the requesting device's public key (SPKI DER or COSE_Key).
 pub(crate) fn approve_auth_request(
     client: &Client,
     public_key: B64,
 ) -> Result<UnsignedSharedKey, ApproveAuthRequestError> {
-    let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))?;
+    let public_key = PublicKey::from_encoded(public_key.as_bytes())?;
 
     let key_store = client.internal.get_key_store();
     let ctx = key_store.context();
 
-    // FIXME: [PM-18110] This should be removed once the key store can handle public key encryption
-    #[allow(deprecated)]
-    let key = ctx.dangerous_get_symmetric_key(SymmetricKeySlotId::User)?;
-
-    #[expect(deprecated)]
-    Ok(UnsignedSharedKey::encapsulate_key_unsigned(
-        key,
+    Ok(UnsignedSharedKey::encapsulate(
+        SymmetricKeySlotId::User,
         &public_key,
+        UnsignedSharedKeyNamespace::AuthRequest,
+        &ctx,
     )?)
 }
 
@@ -124,7 +146,11 @@ mod tests {
 
     #[test]
     fn test_auth_request() {
-        let request = new_auth_request("test@bitwarden.com").unwrap();
+        let request = new_auth_request(
+            "test@bitwarden.com",
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+        )
+        .unwrap();
 
         let secret = vec![
             111, 32, 97, 169, 4, 241, 174, 74, 239, 206, 113, 86, 174, 68, 216, 238, 52, 85, 156,
@@ -219,7 +245,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_device_login() {
+    async fn test_algorithm_follows_flag() {
+        let client = Client::new(None);
+        assert!(matches!(
+            auth_request_algorithm(&client).await,
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1
+        ));
+
+        let flags = std::collections::HashMap::from([("post-quantum-e2e-crypto-m1".into(), true)]);
+        client.flags().load(flags).await;
+        assert!(matches!(
+            auth_request_algorithm(&client).await,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_device_login_rsa() {
+        device_login(PublicKeyEncryptionAlgorithm::RsaOaepSha1).await;
+    }
+
+    #[tokio::test]
+    async fn test_device_login_composite() {
+        device_login(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384).await;
+    }
+
+    #[tokio::test]
+    async fn test_composite_auth_request_is_cose() {
+        let request = new_auth_request(
+            "test@bitwarden.com",
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+        )
+        .unwrap();
+
+        let public_key = PublicKey::from_encoded(request.public_key.as_bytes()).unwrap();
+        assert!(public_key.key_id().is_some());
+        assert!(PrivateKey::from_encoded(request.private_key.as_bytes()).is_ok());
+    }
+
+    async fn device_login(algorithm: PublicKeyEncryptionAlgorithm) {
         let kdf = Kdf::PBKDF2 {
             iterations: NonZeroU32::new(600_000).unwrap(),
         };
@@ -251,7 +315,7 @@ mod tests {
         let new_device = Client::new_test(None);
 
         // Initialize an auth request, and approve it on the existing device
-        let auth_req = new_auth_request(email).unwrap();
+        let auth_req = new_auth_request(email, algorithm).unwrap();
         let approved_req = approve_auth_request(&existing_device, auth_req.public_key).unwrap();
 
         // Unlock the vault using the approved request

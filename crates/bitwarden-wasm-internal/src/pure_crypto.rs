@@ -255,36 +255,53 @@ impl PureCrypto {
         EncString::from_str(wrapped_key.as_str())?.decrypt(&mut context, wrapping_key)
     }
 
-    /// Encapsulates (encrypts) a symmetric key using an public-key/encapsulation-key
-    /// in SPKI format, returning the encapsulated key as a string. Note: This is unsigned, so
+    /// Encapsulates (encrypts) a symmetric key to an encapsulation (public) key in SPKI DER or
+    /// COSE_Key format, returning the encapsulated key as a string. Note: This is unsigned, so
     /// the sender's authenticity cannot be verified by the recipient.
     pub fn encapsulate_key_unsigned(
         shared_key: Vec<u8>,
         encapsulation_key: Vec<u8>,
+        namespace: UnsignedSharedKeyNamespace,
     ) -> Result<String, CryptoError> {
         let _span = tracing::info_span!("PureCrypto::encapsulate_key_unsigned").entered();
-        let encapsulation_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(encapsulation_key))?;
-        #[expect(deprecated)]
-        Ok(UnsignedSharedKey::encapsulate_key_unsigned(
-            &SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(shared_key))?,
+        let encapsulation_key = PublicKey::from_encoded(&encapsulation_key)?;
+
+        let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut context = tmp_store.context();
+        let shared_key = context.add_local_symmetric_key(SymmetricCryptoKey::try_from(
+            &BitwardenLegacyKeyBytes::from(shared_key),
+        )?);
+
+        Ok(UnsignedSharedKey::encapsulate(
+            shared_key,
             &encapsulation_key,
+            namespace.into(),
+            &context,
         )?
         .to_string())
     }
 
-    /// Decapsulates (decrypts) a symmetric key using an decapsulation-key/private-key in PKCS8
-    /// DER format. Note: This is unsigned, so the sender's authenticity cannot be verified by the
-    /// recipient.
+    /// Decapsulates (decrypts) a symmetric key using a decapsulation (private) key in PKCS8 DER
+    /// or COSE_Key format. Note: This is unsigned, so the sender's authenticity cannot be
+    /// verified by the recipient.
     pub fn decapsulate_key_unsigned(
         encapsulated_key: String,
         decapsulation_key: Vec<u8>,
+        namespace: UnsignedSharedKeyNamespace,
     ) -> Result<Vec<u8>, CryptoError> {
         let _span = tracing::info_span!("PureCrypto::decapsulate_key_unsigned").entered();
-        #[expect(deprecated)]
-        Ok(UnsignedSharedKey::from_str(encapsulated_key.as_str())?
-            .decapsulate_key_unsigned(&PrivateKey::from_der(&Pkcs8PrivateKeyBytes::from(
-                decapsulation_key,
-            ))?)?
+        let encapsulated_key = UnsignedSharedKey::from_str(encapsulated_key.as_str())?;
+
+        let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut context = tmp_store.context_mut();
+        let decapsulation_key =
+            context.add_local_private_key(PrivateKey::from_encoded(&decapsulation_key)?);
+
+        let shared_key =
+            encapsulated_key.decapsulate(decapsulation_key, namespace.into(), &mut context)?;
+        #[allow(deprecated)]
+        Ok(context
+            .dangerous_get_symmetric_key(shared_key)?
             .to_encoded()
             .to_vec())
     }
@@ -300,7 +317,8 @@ impl PureCrypto {
         dangerous_derive_kdf_material(password, salt, &kdf)
     }
 
-    /// Generates a key pair for `algorithm` and returns its private key in PKCS8 DER format.
+    /// Generates a key pair for `algorithm` and returns its private key in PKCS8 DER (RSA) or
+    /// COSE_Key (composite ML-KEM) format.
     /// Pair it with [`PureCrypto::derive_public_key_encryption_public_key`] to get the matching
     /// public key.
     /// HAZMAT WARNING: Do not use outside of implementing cryptofunctionservice
@@ -310,20 +328,19 @@ impl PureCrypto {
         let _span =
             tracing::info_span!("PureCrypto::make_public_key_encryption_private_key").entered();
         let decapsulation_key = PrivateKey::make(algorithm.into());
-        Ok(decapsulation_key.to_der()?.to_vec())
+        Ok(decapsulation_key.to_encoded()?.to_vec())
     }
 
-    /// Given a decapsulation (private) key in PKCS8 DER format, returns the matching
-    /// encapsulation (public) key in SPKI DER format.
+    /// Given a decapsulation (private) key in PKCS8 DER or COSE_Key format, returns the matching
+    /// encapsulation (public) key in SPKI DER or COSE_Key format.
     /// HAZMAT WARNING: Do not use outside of implementing cryptofunctionservice
     pub fn derive_public_key_encryption_public_key(
         decapsulation_key: Vec<u8>,
     ) -> Result<Vec<u8>, CryptoError> {
         let _span =
             tracing::info_span!("PureCrypto::derive_public_key_encryption_public_key").entered();
-        let decapsulation_key =
-            PrivateKey::from_der(&Pkcs8PrivateKeyBytes::from(decapsulation_key))?;
-        Ok(decapsulation_key.to_public_key().to_der()?.to_vec())
+        let decapsulation_key = PrivateKey::from_encoded(&decapsulation_key)?;
+        Ok(decapsulation_key.to_public_key().to_encoded()?.to_vec())
     }
 
     /// Decrypts data using RSAES-OAEP with SHA-1
@@ -381,12 +398,46 @@ impl PureCrypto {
 pub enum PublicKeyEncryptionAlgorithm {
     /// RSA-2048 with OAEP padding and SHA-1 hashing.
     RsaOaepSha1,
+    /// id-MLKEM1024-ECDH-P384-SHA3-256 composite KEM.
+    MlKem1024EcdhP384,
 }
 
 impl From<PublicKeyEncryptionAlgorithm> for bitwarden_crypto::PublicKeyEncryptionAlgorithm {
     fn from(algorithm: PublicKeyEncryptionAlgorithm) -> Self {
         match algorithm {
             PublicKeyEncryptionAlgorithm::RsaOaepSha1 => Self::RsaOaepSha1,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384 => Self::MlKem1024EcdhP384,
+        }
+    }
+}
+
+/// Purpose of an encapsulated (unsigned shared) key.
+#[bitwarden_ffi::wasm_object]
+#[derive(Debug)]
+pub enum UnsignedSharedKeyNamespace {
+    /// An organization key shared with an organization member.
+    OrganizationKey,
+    /// A user key shared with an emergency access grantee.
+    EmergencyAccess,
+    /// A user key shared with an organization for account recovery.
+    AccountRecovery,
+    /// A user key shared with a trusted device or passkey key pair.
+    RotateableKeySet,
+    /// A user key shared with a device that requested login.
+    AuthRequest,
+    /// A provider key shared with a provider member.
+    ProviderKey,
+}
+
+impl From<UnsignedSharedKeyNamespace> for bitwarden_crypto::UnsignedSharedKeyNamespace {
+    fn from(namespace: UnsignedSharedKeyNamespace) -> Self {
+        match namespace {
+            UnsignedSharedKeyNamespace::OrganizationKey => Self::OrganizationKey,
+            UnsignedSharedKeyNamespace::EmergencyAccess => Self::EmergencyAccess,
+            UnsignedSharedKeyNamespace::AccountRecovery => Self::AccountRecovery,
+            UnsignedSharedKeyNamespace::RotateableKeySet => Self::RotateableKeySet,
+            UnsignedSharedKeyNamespace::AuthRequest => Self::AuthRequest,
+            UnsignedSharedKeyNamespace::ProviderKey => Self::ProviderKey,
         }
     }
 }
@@ -606,11 +657,47 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         let encapsulated_key = PureCrypto::encapsulate_key_unsigned(
             shared_key.clone(),
             encapsulation_key.clone().to_vec(),
+            UnsignedSharedKeyNamespace::AuthRequest,
         )
         .unwrap();
         let unwrapped_key = PureCrypto::decapsulate_key_unsigned(
             encapsulated_key,
             decapsulation_key.to_der().unwrap().to_vec(),
+            UnsignedSharedKeyNamespace::AuthRequest,
+        )
+        .unwrap();
+        assert_eq!(shared_key, unwrapped_key);
+    }
+
+    #[test]
+    fn test_encapsulate_key_unsigned_composite() {
+        let shared_key = PureCrypto::make_user_key_aes256_cbc_hmac();
+        let decapsulation_key = PureCrypto::make_public_key_encryption_private_key(
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+        )
+        .unwrap();
+        let encapsulation_key =
+            PureCrypto::derive_public_key_encryption_public_key(decapsulation_key.clone()).unwrap();
+
+        let encapsulated_key = PureCrypto::encapsulate_key_unsigned(
+            shared_key.clone(),
+            encapsulation_key,
+            UnsignedSharedKeyNamespace::AuthRequest,
+        )
+        .unwrap();
+        assert!(!encapsulated_key.contains('.'));
+
+        let wrong_namespace = PureCrypto::decapsulate_key_unsigned(
+            encapsulated_key.clone(),
+            decapsulation_key.clone(),
+            UnsignedSharedKeyNamespace::EmergencyAccess,
+        );
+        assert!(wrong_namespace.is_err());
+
+        let unwrapped_key = PureCrypto::decapsulate_key_unsigned(
+            encapsulated_key,
+            decapsulation_key,
+            UnsignedSharedKeyNamespace::AuthRequest,
         )
         .unwrap();
         assert_eq!(shared_key, unwrapped_key);
