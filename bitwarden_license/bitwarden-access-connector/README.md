@@ -903,7 +903,22 @@ it by logging in as that account. It logs in to the host as a privileged account
 `chpasswd`. The target system's account identity is the name of the local account to rotate, such as
 `jane` or `svc-app`. Only accounts in the host's local `/etc/passwd` and `/etc/shadow` are
 supported. A directory account (LDAP, SSSD, `libnss-extrausers`) fails with nothing changed and is
-reported as `PasswordChangeFailed`.
+reported as `AccountNotLocal`.
+
+The connector refuses to rotate some accounts, before anything changes:
+
+- `root` and any other account with uid 0, such as `toor` (`RootAccountNotRotatable`).
+- `SSH_USER` itself and any other account with its uid (`AdminAccountNotRotatable`). Resetting the
+  login the connector uses would cut off every later rotation.
+- A locked account, whose password field starts with `!` or `*` (`passwd -l`, `usermod -L`, `*`,
+  `!!`), is refused with `AccountLocked`: a reset would unlock it. An account with an empty
+  password field is refused with `AccountHasNoPassword`. Unlock the account or set a password on
+  the host first if it should be rotated.
+- An account past its expiry date (`usermod -e`, `chage -E`) is refused with `AccountExpired`,
+  since it couldn't log in with any password. An expired password (`chage -d 0`) is no obstacle:
+  the reset replaces it.
+- An all-digit name such as `1000`, which the host's tools would read as a uid, is refused before
+  connecting.
 
 Not included: checking the new password through PAM instead of an SSH login (PAM-633), and reaching
 hosts through a bastion or jump host (PAM-635). Both are left to follow-up work.
@@ -957,18 +972,24 @@ connector runs `chpasswd` directly instead of through `sudo`.
 
 ### Privileges on the host
 
-For a non-root `SSH_USER`, the connector runs `sudo -n chpasswd`, `sudo -n loginctl terminate-user`
-and `sudo -n pkill`. `-n` makes `sudo` fail instead of asking for a password, so each needs a
-`NOPASSWD` entry:
+For a non-root `SSH_USER`, the connector runs `sudo -n chpasswd`, `sudo -n getent -s files shadow`,
+`sudo -n loginctl terminate-session` and `sudo -n pkill`. `-n` makes `sudo` fail instead of asking
+for a password, so each needs a `NOPASSWD` entry:
 
 ```
-svc-rotate ALL=(root) NOPASSWD: /usr/sbin/chpasswd, /usr/bin/loginctl terminate-user *, /usr/bin/pkill
+svc-rotate ALL=(root) NOPASSWD: /usr/sbin/chpasswd, /usr/bin/getent -s files shadow *, /usr/bin/loginctl terminate-session *, /usr/bin/pkill
 ```
+
+`getent` reads the account's `/etc/shadow` entry to check that it is neither locked nor expired
+before the reset, and which scheme the new password was stored with after it. Only a one-word state
+leaves the host's `awk`, never the hash. The host needs a `getent` that reads `shadow` from local
+files, as glibc's does; on a musl or BusyBox host such as Alpine every rotation fails with
+`AccountStateUnknown` and nothing changed.
 
 `sudo` must not require a terminal: a `Defaults requiretty` that applies to the account makes every
 command fail with `SudoDenied`. A refusal from `sudo-rs` or a `doas` shim is reported the same way.
-The paths vary by distribution (`command -v chpasswd loginctl pkill`). `sudo` finds the commands
-through its `secure_path`, so the connector doesn't need them on the login `PATH`. Drop the
+The paths vary by distribution (`command -v chpasswd getent loginctl pkill`). `sudo` finds the
+commands through its `secure_path`, so the connector doesn't need them on the login `PATH`. Drop the
 `loginctl` and `pkill` entries if no target is sealed with session termination.
 
 A `chpasswd` entry lets the account reset the password of any local account, `root` included, so it
@@ -983,22 +1004,36 @@ the rotation fails with `verification_failed` after the password has changed.
 The verification login is never retried once it may have reached authentication, since a failed
 login counts towards lockouts such as `pam_faillock`. Only a connection that failed before the host
 saw any credentials (refused, unresolvable, no SSH banner) is tried again. An account that `sshd` or
-PAM won't let log in at all (`DenyUsers`, `AllowGroups`, `pam_access`, an expiry date) still costs
-one failed login per rotation, which can lock it under `pam_faillock`, so don't rotate such accounts
-with verification by login.
+PAM won't let log in at all (`DenyUsers`, `AllowGroups`, `pam_access`) still costs one failed login
+per rotation, which can lock it under `pam_faillock`, so don't rotate such accounts with
+verification by login. An expired account is refused before the reset instead.
 
 ### How rotation works
 
-1. `rotate` runs `chpasswd` on the host, writing `account:newpassword` to its standard input. The
-   password never appears in a command line, an environment variable on the host, or the
-   connector's logs. A password that contains a line break is refused before connecting.
+1. `rotate` checks the account on the host as listed above, then runs `chpasswd`, writing
+   `account:newpassword` to its standard input. The password never appears in a command line, an
+   environment variable on the host, or the connector's logs. A password that contains a line break
+   is refused before connecting. `chpasswd` hashes the password the way the host's PAM password
+   stack or `login.defs` says; the connector doesn't pass `-c`, which would bypass PAM and its
+   password policy. If the new password ends up stored as DES, which keeps only its first 8
+   characters, or MD5, the rotation fails with `WeakPasswordHash` and the sync state says the
+   password changed. A login can't tell a truncated password from the full one, so verification
+   alone would pass. Configure the host to hash with yescrypt or SHA-512 (`pam_unix.so yescrypt`
+   or `sha512`, `ENCRYPT_METHOD` in `login.defs`) before rotating its accounts.
 2. `verify` opens a new connection as the account and authenticates with the new password. Reaching
    the shell isn't required: a login that succeeds and then runs into a `nologin` shell still
    counts, since the password was accepted.
-3. `terminate_sessions` runs `loginctl terminate-user` for the account, then `pkill -KILL -u` for
-   whatever is left. It refuses `root`, the account the connector is logged in as, and any other name that resolves to the uid of either, which the host checks before ending anything. A `pkill` that
-   finds no process is a success; a missing `pkill` or any `sudo` message other than its warning
-   that the host name doesn't resolve is a failure. Numeric account names are refused, since both tools read them as uids. A failure doesn't fail the rotation.
+3. `terminate_sessions` ends the account's login sessions and nothing else. It runs
+   `loginctl terminate-session` for each `logind` session of the account that has a user class and
+   is remote or on a terminal or seat. Then, for hosts without `logind`, it kills the account's
+   processes in the Unix sessions its `sshd` processes started, and those `sshd` processes. The
+   account's system services (`User=`), lingering `systemd --user` units, cron jobs and other
+   processes outside a login are left running; a process started with `nohup` inside a login is
+   part of it and ends with it. It refuses `root`, the account the connector is logged in as, any
+   other name that resolves to the uid of either, and system accounts below `UID_MIN` in
+   `/etc/login.defs` (1000 if unset), which the host checks before ending anything. Finding no
+   session is a success; a missing `pkill` or any `sudo` message other than its warning that the
+   host name doesn't resolve is a failure. A failure doesn't fail the rotation.
 
 A reset needs no current password, so a retry sends the same new password again.
 
@@ -1027,6 +1062,9 @@ Windows local accounts with a [PowerShell script](#powershell-scripts).
 | PAM fails the change without a policy message (`PasswordChangeFailed`)    | Permanent | unchanged                                      | `target_rejected`        |
 | The password files are locked (`PasswordFileLocked`)                      | Transient | unchanged                                      | `target_rejected`        |
 | Account or command not found on the host                                  | Permanent | unchanged                                      | `target_rejected`        |
+| Account refused before the reset (see the list above)                     | Permanent | unchanged                                      | `target_rejected`        |
+| The account's shadow entry can't be read (`AccountStateUnknown`)          | Permanent | unchanged                                      | `target_rejected`        |
+| The new password is stored as DES or MD5 (`WeakPasswordHash`)             | Permanent | updated                                        | `target_rejected`        |
 | Connection lost, or timeout, after the command started                    | Transient | **indeterminate**                              | `target_unreachable`     |
 | `chpasswd` exits with a status that explains nothing                      | Permanent | **indeterminate**, unchanged for exit 1 and 10 | `target_rejected`        |
 | The host refuses the new password at login (`PasswordLoginRefused`)       | Permanent | updated                                        | `verification_failed`    |
@@ -1041,11 +1079,13 @@ addresses. `ssh` messages are matched in the `C` locale, which the connector set
 
 The exit status decides first. A `chpasswd` run that ends with a status other than 1 or 10 is
 indeterminate whatever was printed, since the administrator's shell startup files and the host's
-login banner can print anything. Within those statuses, only lines in the form `ssh`, `sudo` or
-`chpasswd` print them name the reason. `PasswordLoginRefused` covers a wrong password and an
-account that `sshd` refuses by policy (`DenyUsers`, `AllowGroups`): `sshd` answers both the same
-way. `PasswordChangeFailed` is what PAM reports for a read-only, immutable or full password store and
-for an account outside the local files, as well as other failures of its password stack.
+login banner can print anything. The one exception is status 3 from the hash check that runs after
+a successful `chpasswd`, together with its own message, which reports the password as changed.
+Within those statuses, only lines in the form `ssh`, `sudo`, `chpasswd` or the connector's own
+checks print them name the reason. `PasswordLoginRefused` covers a wrong password and an account
+that `sshd` refuses by policy (`DenyUsers`, `AllowGroups`): `sshd` answers both the same way.
+`PasswordChangeFailed` is what PAM reports for a read-only, immutable or full password store, as
+well as other failures of its password stack.
 
 After a send that gets no answer, a later try in the same attempt that fails before sending is also
 reported as indeterminate, since the earlier send may have landed.

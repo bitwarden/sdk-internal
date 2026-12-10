@@ -152,12 +152,15 @@ impl Endpoint {
 
 /// Whether `name` is safe to use as a Unix account name and to interpolate into a remote command:
 /// a portable name, which never starts with `-` and holds no shell or `chpasswd` metacharacters.
+/// An all-digit name is refused: `id`, `pkill` and `loginctl` read it as a uid, so `0` would name
+/// root whatever the account is called.
 pub(super) fn is_account_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
     };
     name.len() <= 32
+        && !name.bytes().all(|b| b.is_ascii_digit())
         && (first.is_ascii_alphanumeric() || first == '_')
         && name
             .strip_suffix('$')
@@ -267,7 +270,9 @@ mod tests {
 
     #[test]
     fn account_names_are_portable_and_never_an_option() {
-        for good in ["root", "svc_app", "jane.doe", "a-b", "_x", "build$", "U1"] {
+        for good in [
+            "root", "svc_app", "jane.doe", "a-b", "_x", "build$", "U1", "1e3", "0x0",
+        ] {
             assert!(is_account_name(good), "{good}");
         }
         for bad in [
@@ -280,6 +285,8 @@ mod tests {
             "$",
             "a\nb",
             "a'b",
+            "0",
+            "1000",
             &"x".repeat(33),
         ] {
             assert!(!is_account_name(bad), "{bad:?}");

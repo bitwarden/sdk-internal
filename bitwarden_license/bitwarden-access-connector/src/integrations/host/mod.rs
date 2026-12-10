@@ -3,10 +3,13 @@
 //! `rotate` logs in as a privileged account (`SSH_USER`, with a key file or a password) and runs
 //! `chpasswd`, through `sudo -n` unless that account is `root`. The account name and the new
 //! password travel on the command's stdin, never in its arguments or the environment of either
-//! process. A reset doesn't need the current password, so a retry can resend the same one.
+//! process. A reset doesn't need the current password, so a retry can resend the same one. It
+//! refuses root, the administrator and their uid aliases, accounts outside `/etc/passwd`, and
+//! locked, password-less or expired accounts, all before the reset, and reports a weak stored
+//! hash after it (see [`reset_command`]).
 //! `verify` opens a new connection as the rotated account and authenticates with the new
-//! password. `terminate_sessions` ends the account's logins with `loginctl terminate-user` and
-//! then `pkill -KILL -u`.
+//! password. `terminate_sessions` ends the account's login sessions, never its services, user
+//! units or cron jobs (see [`terminate_command`]).
 //!
 //! The connection goes through the system `ssh` client rather than an SSH implementation linked
 //! into the connector, so the connector adds no SSH or cryptography code of its own to vet. See
@@ -90,34 +93,106 @@ impl HostIntegration {
 
     async fn try_rotate(&self, ctx: &RotateContext) -> Result<(), IntegrationError> {
         let creds = HostCredentials::resolve(&ctx.creds)?;
-        if !is_account_name(&ctx.account_identity) {
+        let account = ctx.account_identity.as_str();
+        if !is_account_name(account) {
             return Err(rejected("InvalidAccountName"));
+        }
+        // Resetting the login the connector uses would cut off every later rotation, and root is
+        // out of scope. The host repeats both checks by uid, which also catches aliases.
+        if account == creds.admin_user {
+            return Err(rejected("AdminAccountNotRotatable"));
+        }
+        if account == "root" {
+            return Err(rejected("RootAccountNotRotatable"));
         }
         if !is_line_safe(&ctx.new_password) {
             return Err(rejected("UnsupportedPasswordCharacters"));
         }
 
         // `chpasswd` takes `name:password` lines, and the password may itself hold colons.
-        let stdin = format!("{}:{}\n", ctx.account_identity, ctx.new_password);
+        let stdin = format!("{account}:{}\n", ctx.new_password);
         self.run(
             Operation::Rotate,
             &creds.endpoint,
             creds.admin_user,
             creds.admin_login,
-            &reset_command(creds.admin_user, &ctx.account_identity),
+            &reset_command(creds.admin_user, account),
             stdin.as_bytes(),
         )
         .await
     }
 }
 
-/// The reset, preceded by a lookup of the account. A PAM `chpasswd` reports an unknown account with
-/// the same `pam_chauthtok` failure as a rejected password, so only a lookup tells them apart.
-/// `account` has been vetted as an account name, which needs no quoting.
+/// The reset, wrapped in checks that each refuse with a line [`classify`] knows.
+///
+/// Before the reset, the account must be in the local `/etc/passwd`, since a PAM `chpasswd` would
+/// otherwise change a directory (LDAP, SSSD) password or report an unknown account like a rejected
+/// password. Its uid must be neither 0 nor the administrator's. Its `/etc/shadow` entry must hold
+/// a usable password: a reset would unlock an account locked with `!` or `*`, give one without a
+/// password a password, and can't make an expired account log in. After the reset, the stored
+/// hash must not be DES, which keeps only 8 characters, or MD5; `chpasswd` hashes as the host's
+/// PAM or `login.defs` says, and setting a method with `-c` would bypass PAM and its policy.
+///
+/// Only the state word computed from the shadow entry leaves `awk`, never the hash. `account` has
+/// been vetted as an account name, which needs no quoting.
 fn reset_command(admin_user: &str, account: &str) -> String {
+    let shadow = privileged(admin_user, &format!("getent -s files shadow {account}"));
     sh_c(&format!(
-        "id -u {account} >/dev/null 2>&1 || {{ echo 'account does not exist' >&2; exit 1; }}; {}",
+        "uid=$(awk -F: -v n={account} '$1 == n {{ print $3; exit }}' /etc/passwd); \
+         if [ -z \"$uid\" ]; then \
+         if id -u {account} >/dev/null 2>&1; then echo 'account is not local' >&2; \
+         else echo 'account does not exist' >&2; fi; exit 1; fi; \
+         if [ \"$uid\" = 0 ]; then echo 'account is root' >&2; exit 1; fi; \
+         if [ \"$uid\" = \"$(id -u)\" ]; then echo 'account is the administrator' >&2; exit 1; fi; \
+         today=$(( $(date +%s) / 86400 )); \
+         state=$({shadow} | awk -F: -v t=\"$today\" '{{ \
+         if ($2 == \"\") s = \"none\"; else if ($2 ~ /^[!*]/) s = \"locked\"; \
+         else if ($8 != \"\" && $8 > 0 && t >= $8) s = \"expired\"; else s = \"usable\" }} \
+         END {{ print s }}'); \
+         case \"$state\" in usable) ;; \
+         locked) echo 'account is locked' >&2; exit 1;; \
+         none) echo 'account has no password' >&2; exit 1;; \
+         expired) echo 'account has expired' >&2; exit 1;; \
+         *) echo 'account state unknown' >&2; exit 1;; esac; \
+         {} || exit; \
+         hash=$({shadow} | awk -F: '{{ \
+         if ($2 !~ /^[$]/ || $2 ~ /^[$](1|3|md5)[$,]/) print \"weak\"; else print \"strong\" }}'); \
+         case \"$hash\" in strong) ;; \
+         weak) echo 'password hash is weak' >&2; exit 3;; \
+         *) echo 'password hash unreadable' >&2; exit 3;; esac",
         privileged(admin_user, "chpasswd")
+    ))
+}
+
+/// Ends the account's login sessions and nothing else.
+///
+/// The names are no proof of a different account: `toor` and other aliases share a uid, so the
+/// host resolves it, and refuses root, the administrator and system accounts below `UID_MIN`.
+/// `loginctl terminate-user` and `pkill -u` would also kill the account's system services, its
+/// lingering user units and cron jobs, so only `logind` sessions of a user class that are remote
+/// or on a terminal or seat are ended. Then, for hosts without `logind`, the account's processes
+/// in the Unix sessions its `sshd` processes started are killed, and those `sshd` processes
+/// themselves. Every step may find nothing.
+fn terminate_command(admin_user: &str, account: &str) -> String {
+    let sshd = "-x 'sshd|sshd-session'";
+    sh_c(&format!(
+        "uid=$(id -u {account} 2>/dev/null) || {{ echo 'account does not exist' >&2; exit 1; }}; \
+         if [ \"$uid\" = 0 ] || [ \"$uid\" = \"$(id -u)\" ]; then \
+         echo 'session termination refused' >&2; exit 1; fi; \
+         uid_min=$(awk '$1 == \"UID_MIN\" {{ print $2 }}' /etc/login.defs 2>/dev/null); \
+         case \"$uid_min\" in ''|*[!0-9]*) uid_min=1000;; esac; \
+         if [ \"$uid\" -lt \"$uid_min\" ]; then echo 'session termination refused' >&2; exit 1; fi; \
+         for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk -v u=\"$uid\" '$2 == u {{ print $1 }}'); do \
+         p=$(loginctl show-session \"$s\" -p Class -p Remote -p TTY -p Seat 2>/dev/null); \
+         if printf '%s\\n' \"$p\" | grep -q '^Class=user' && \
+         printf '%s\\n' \"$p\" | grep -q -e '^Remote=yes$' -e '^TTY=.' -e '^Seat=.'; then \
+         {} >/dev/null 2>&1; fi; done; \
+         for d in $(pgrep -u {account} {sshd}); do for c in $(pgrep -P \"$d\"); do \
+         {}; done; done; \
+         {}",
+        privileged(admin_user, "loginctl terminate-session \"$s\""),
+        privileged(admin_user, &format!("pkill -KILL -u {account} -s \"$c\"")),
+        privileged(admin_user, &format!("pkill -KILL -u {account} {sshd}")),
     ))
 }
 
@@ -204,31 +279,12 @@ impl Integration for HostIntegration {
         if !is_account_name(account) {
             return Err(rejected("InvalidAccountName"));
         }
-        // `loginctl` and `pkill` read an all-digit argument as a uid, so "0" would name root and
-        // the administrator's uid would name the administrator, whatever the account is called.
-        if account.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(rejected("SessionTerminationRefused"));
-        }
         // Ending root's processes takes the host down, and ending the administrator's own would
         // cut the connection that is doing it.
         if account == "root" || account == creds.admin_user {
             return Err(rejected("SessionTerminationRefused"));
         }
-
-        // The names are no proof of a different account: `toor` and other aliases share a uid,
-        // so the host has to resolve it. The `loginctl` call is allowed to fail: it ends systemd
-        // logins, while `pkill` also covers hosts and processes that have none.
-        let admin = creds.admin_user;
-        let command = sh_c(&format!(
-            "uid=$(id -u {account} 2>/dev/null) || {{ echo 'account does not exist' >&2; exit 1; }}; \
-             if [ \"$uid\" = 0 ] || [ \"$uid\" = \"$(id -u {admin})\" ]; then \
-             echo 'session termination refused' >&2; exit 1; fi; {}; {}",
-            privileged(
-                admin,
-                &format!("loginctl terminate-user {account} >/dev/null 2>&1")
-            ),
-            privileged(admin, &format!("pkill -KILL -u {account}")),
-        ));
+        let command = terminate_command(creds.admin_user, account);
         self.run(
             Operation::Terminate,
             &creds.endpoint,
@@ -361,10 +417,12 @@ mod tests {
         assert_eq!(calls[0].port, 2222);
         assert_eq!(calls[0].user, "svc-rotate");
         assert_eq!(calls[0].password_login.as_deref(), Some(ADMIN_PASSWORD));
-        assert_eq!(
-            calls[0].command,
-            "sh -c 'id -u jane >/dev/null 2>&1 || { echo '\\''account does not exist'\\'' >&2; exit 1; }; \
-             LC_ALL=C sudo -n chpasswd'"
+        assert_eq!(calls[0].command, reset_command("svc-rotate", "jane"));
+        assert!(calls[0].command.starts_with("sh -c '"));
+        assert!(
+            calls[0]
+                .command
+                .contains("; LC_ALL=C sudo -n chpasswd || exit;")
         );
         assert_eq!(calls[0].stdin, format!("jane:{NEW_PASSWORD}\n").as_bytes());
         assert!(!calls[0].command.contains(NEW_PASSWORD));
@@ -379,10 +437,10 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            runner.calls()[0].command,
-            "sh -c 'id -u jane >/dev/null 2>&1 || { echo '\\''account does not exist'\\'' >&2; exit 1; }; chpasswd'"
-        );
+        let command = runner.calls()[0].command.clone();
+        assert!(command.contains("; chpasswd || exit;"));
+        assert!(command.contains("$(getent -s files shadow jane |"));
+        assert!(!command.contains("sudo"));
     }
 
     #[tokio::test]
@@ -423,6 +481,115 @@ mod tests {
             }
             assert!(runner.calls().is_empty(), "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn rotate_refuses_the_administrator_and_root_before_connecting() {
+        for (admin, account, kind) in [
+            ("svc-rotate", "svc-rotate", "AdminAccountNotRotatable"),
+            ("root", "root", "AdminAccountNotRotatable"),
+            ("svc-rotate", "root", "RootAccountNotRotatable"),
+        ] {
+            let runner = FakeRunner::replying(vec![]);
+            let host = HostIntegration::with_runner(runner.clone());
+
+            let err = host
+                .rotate(&ctx_with(creds(admin), account, NEW_PASSWORD))
+                .await
+                .unwrap_err();
+
+            assert_eq!(err.detail.as_str(), format!("error kind: {kind}"));
+            assert_eq!(err.effect, TargetEffect::NotApplied);
+            assert_eq!(err.retry, Retry::Permanent);
+            assert!(runner.calls().is_empty(), "{admin} rotating {account}");
+        }
+    }
+
+    #[tokio::test]
+    async fn all_digit_account_names_never_reach_the_host() {
+        for digits in ["0", "1000", "007"] {
+            let runner = FakeRunner::replying(vec![]);
+            let host = HostIntegration::with_runner(runner.clone());
+            let ctx = ctx_with(creds("svc-rotate"), digits, NEW_PASSWORD);
+
+            for err in [
+                host.rotate(&ctx).await.unwrap_err(),
+                host.verify(&ctx).await.unwrap_err(),
+                host.terminate_sessions(&ctx).await.unwrap_err(),
+            ] {
+                assert_eq!(err.detail.as_str(), "error kind: InvalidAccountName");
+            }
+            assert!(runner.calls().is_empty(), "{digits}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rotate_checks_the_account_on_the_host_before_the_reset() {
+        let runner = FakeRunner::replying(vec![]);
+        let host = HostIntegration::with_runner(runner.clone());
+
+        host.rotate(&ctx()).await.unwrap();
+
+        let command = runner.calls()[0].command.clone();
+        let reset = command.find("sudo -n chpasswd").unwrap();
+        for check in [
+            "/etc/passwd",
+            "account is not local",
+            "\"$uid\" = 0",
+            "\"$uid\" = \"$(id -u)\"",
+            "LC_ALL=C sudo -n getent -s files shadow jane",
+            "account is locked",
+            "account has no password",
+            "account has expired",
+            "account state unknown",
+        ] {
+            let at = command.find(check).unwrap_or_else(|| panic!("{check}"));
+            assert!(at < reset, "{check} runs after the reset");
+        }
+        let hash_check = command.rfind("getent -s files shadow jane").unwrap();
+        assert!(
+            hash_check > reset,
+            "the stored hash is checked after the reset"
+        );
+        assert!(command.contains("password hash is weak"));
+    }
+
+    #[tokio::test]
+    async fn an_account_the_host_refuses_is_left_unchanged() {
+        for (stderr, kind) in [
+            ("account is not local\n", "AccountNotLocal"),
+            ("account is root\n", "RootAccountNotRotatable"),
+            ("account is the administrator\n", "AdminAccountNotRotatable"),
+            ("account is locked\n", "AccountLocked"),
+            ("account has no password\n", "AccountHasNoPassword"),
+            ("account has expired\n", "AccountExpired"),
+            ("account state unknown\n", "AccountStateUnknown"),
+        ] {
+            let runner = FakeRunner::replying(vec![exit(1, stderr)]);
+            let host = HostIntegration::with_runner(runner);
+
+            let err = host
+                .rotate(&ctx_with(creds("svc-rotate"), "toor", NEW_PASSWORD))
+                .await
+                .unwrap_err();
+
+            assert_eq!(err.detail.as_str(), format!("error kind: {kind}"));
+            assert_eq!(err.effect, TargetEffect::NotApplied, "{kind}");
+            assert_eq!(err.retry, Retry::Permanent, "{kind}");
+            assert_eq!(err.code, RotationFailureCode::TargetRejected, "{kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_weakly_hashed_new_password_fails_as_applied() {
+        let runner = FakeRunner::replying(vec![exit(3, "password hash is weak\n")]);
+        let host = HostIntegration::with_runner(runner);
+
+        let err = host.rotate(&ctx()).await.unwrap_err();
+
+        assert_eq!(err.detail.as_str(), "error kind: WeakPasswordHash");
+        assert_eq!(err.effect, TargetEffect::Applied);
+        assert_eq!(err.retry, Retry::Permanent);
     }
 
     #[tokio::test]
@@ -516,7 +683,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn terminate_ends_logins_then_kills_the_rest() {
+    async fn terminate_checks_the_uid_before_ending_anything() {
         let runner = FakeRunner::replying(vec![]);
         let host = HostIntegration::with_runner(runner.clone());
 
@@ -526,18 +693,38 @@ mod tests {
         assert!(command.starts_with("sh -c '"));
         assert!(command.contains("uid=$(id -u jane 2>/dev/null)"));
         assert!(command.contains("\"$uid\" = 0"));
-        assert!(command.contains("\"$uid\" = \"$(id -u svc-rotate)\""));
-        assert!(command.ends_with(
-            "LC_ALL=C sudo -n loginctl terminate-user jane >/dev/null 2>&1; LC_ALL=C sudo -n pkill -KILL -u jane'"
-        ));
+        assert!(command.contains("\"$uid\" = \"$(id -u)\""));
         let check = command.find("session termination refused").unwrap();
+        assert!(check < command.find("loginctl").unwrap());
         assert!(check < command.find("pkill").unwrap());
         assert_eq!(runner.calls()[0].user, "svc-rotate");
     }
 
     #[tokio::test]
+    async fn terminate_ends_only_login_sessions() {
+        let runner = FakeRunner::replying(vec![]);
+        let host = HostIntegration::with_runner(runner.clone());
+
+        host.terminate_sessions(&ctx()).await.unwrap();
+
+        let command = runner.calls()[0].command.clone();
+        assert!(!command.contains("terminate-user"), "ends user units too");
+        assert!(
+            !command.contains("pkill -KILL -u jane'") && !command.contains("pkill -KILL -u jane;"),
+            "kills every process of the account"
+        );
+        assert!(command.contains("LC_ALL=C sudo -n loginctl terminate-session \"$s\""));
+        assert!(command.contains("^Class=user"));
+        assert!(command.contains("LC_ALL=C sudo -n pkill -KILL -u jane -s \"$c\""));
+        assert!(command.contains("LC_ALL=C sudo -n pkill -KILL -u jane -x"));
+        assert!(command.contains("sshd|sshd-session"));
+        let floor = command.find("UID_MIN").unwrap();
+        assert!(floor < command.find("terminate-session").unwrap());
+    }
+
+    #[tokio::test]
     async fn terminate_refuses_root_and_the_administrator() {
-        for account in ["root", "svc-rotate", "0", "1000"] {
+        for account in ["root", "svc-rotate"] {
             let runner = FakeRunner::replying(vec![]);
             let host = HostIntegration::with_runner(runner.clone());
 
@@ -795,13 +982,123 @@ mod tests {
         assert_eq!(err.effect, TargetEffect::NotApplied);
     }
 
+    /// The administrator login the live tests share, from the variables of
+    /// [`live_rotate_verify_and_terminate`].
+    fn live_admin_creds() -> ResolvedCredentials {
+        let var = |name: &str| std::env::var(format!("BWAC_HOST_LIVE_{name}")).expect(name);
+        let pin = var("HOST_KEY")
+            .split_whitespace()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut creds = ResolvedCredentials::new();
+        creds.insert(SSH_HOST_SUFFIX.to_string(), var("HOST"));
+        creds.insert(SSH_USER_SUFFIX.to_string(), var("ADMIN_USER"));
+        creds.insert(SSH_HOST_KEY_SUFFIX.to_string(), pin);
+        creds.insert(
+            crate::resolver::env::SSH_PRIVATE_KEY_FILE_SUFFIX.to_string(),
+            var("ADMIN_KEY_FILE"),
+        );
+        creds
+    }
+
+    /// Runs the account checks against a real `sshd`, with the variables of
+    /// [`live_rotate_verify_and_terminate`] (the sudoers entry also needs `getent -s files shadow`)
+    /// plus accounts in each refused state:
+    ///
+    /// - `BWAC_HOST_LIVE_ADMIN_ALIAS`: an account sharing the administrator's uid
+    /// - `BWAC_HOST_LIVE_ROOT_ALIAS`: an account with uid 0 other than `root`
+    /// - `BWAC_HOST_LIVE_LOCKED_ACCOUNTS`: space-separated accounts whose password field starts
+    ///   with `!` or `*`
+    /// - `BWAC_HOST_LIVE_NO_PASSWORD_ACCOUNT`: an account with an empty password field
+    /// - `BWAC_HOST_LIVE_EXPIRED_ACCOUNT`: an account past its expiry date
+    /// - `BWAC_HOST_LIVE_NON_LOCAL_ACCOUNT`, optional: an account that resolves through NSS but
+    ///   isn't in `/etc/passwd`, for example from `libnss-extrausers`
+    /// - `BWAC_HOST_LIVE_SYSTEM_ACCOUNT`: an account with a uid below `UID_MIN`, whose sessions are
+    ///   never ended
+    #[tokio::test]
+    #[ignore = "needs a live sshd; see the doc comment for the variables"]
+    async fn live_refused_accounts_are_left_unchanged() {
+        let var = |name: &str| std::env::var(format!("BWAC_HOST_LIVE_{name}")).expect(name);
+        let host = HostIntegration::new();
+        let admin = var("ADMIN_USER");
+
+        let mut cases = vec![
+            (admin.clone(), "AdminAccountNotRotatable"),
+            (var("ADMIN_ALIAS"), "AdminAccountNotRotatable"),
+            ("root".to_string(), "RootAccountNotRotatable"),
+            (var("ROOT_ALIAS"), "RootAccountNotRotatable"),
+            (var("NO_PASSWORD_ACCOUNT"), "AccountHasNoPassword"),
+            (var("EXPIRED_ACCOUNT"), "AccountExpired"),
+            ("no-such-account".to_string(), "AccountNotFound"),
+        ];
+        for locked in var("LOCKED_ACCOUNTS").split_whitespace() {
+            cases.push((locked.to_string(), "AccountLocked"));
+        }
+        if let Ok(account) = std::env::var("BWAC_HOST_LIVE_NON_LOCAL_ACCOUNT") {
+            cases.push((account, "AccountNotLocal"));
+        }
+        for (account, kind) in cases {
+            let err = host
+                .rotate(&ctx_with(
+                    live_admin_creds(),
+                    &account,
+                    "Live-Refused-Pw-1!",
+                ))
+                .await
+                .expect_err(&account);
+            assert_eq!(
+                err.detail.as_str(),
+                format!("error kind: {kind}"),
+                "{account}"
+            );
+            assert_eq!(err.effect, TargetEffect::NotApplied, "{account}");
+            assert_eq!(err.retry, Retry::Permanent, "{account}");
+        }
+
+        for account in [var("ADMIN_ALIAS"), var("ROOT_ALIAS"), var("SYSTEM_ACCOUNT")] {
+            let err = host
+                .terminate_sessions(&ctx_with(live_admin_creds(), &account, "unused"))
+                .await
+                .expect_err(&account);
+            assert_eq!(
+                err.detail.as_str(),
+                "error kind: SessionTerminationRefused",
+                "{account}"
+            );
+        }
+    }
+
+    /// Runs a rotation on a host that stores new passwords with a weak scheme (for example
+    /// `pam_unix.so md5` in the password stack), with the variables of
+    /// [`live_rotate_verify_and_terminate`] plus `BWAC_HOST_LIVE_WEAK_HASH_ACCOUNT`.
+    #[tokio::test]
+    #[ignore = "needs a live sshd; see the doc comment for the variables"]
+    async fn live_a_weak_hash_is_reported_after_the_reset() {
+        let account = std::env::var("BWAC_HOST_LIVE_WEAK_HASH_ACCOUNT").expect("account");
+        let host = HostIntegration::new();
+
+        let err = host
+            .rotate(&ctx_with(
+                live_admin_creds(),
+                &account,
+                "Live-Weak-Hash-Pw-1!",
+            ))
+            .await
+            .expect_err("a weakly hashed password");
+
+        assert_eq!(err.detail.as_str(), "error kind: WeakPasswordHash");
+        assert_eq!(err.effect, TargetEffect::Applied);
+    }
+
     /// Runs the failures that end before the command against a real `sshd`, with the variables of
     /// [`live_rotate_verify_and_terminate`] plus:
     ///
     /// - `BWAC_HOST_LIVE_UNOFFERED_HOST_KEY`: a pin (`type blob`) of a key type the host doesn't
     ///   offer
     /// - `BWAC_HOST_LIVE_DENIED_ACCOUNT`: an account whose password `sshd` accepts and PAM's
-    ///   account stage then refuses, for example through `pam_access` or an expiry date
+    ///   account stage then refuses, for example through `pam_access` (an expired account is
+    ///   refused before the reset)
     #[tokio::test]
     #[ignore = "needs a live sshd; see the doc comment for the variables"]
     async fn live_failures_before_the_command() {

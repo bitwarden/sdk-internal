@@ -20,6 +20,26 @@ use crate::{
 
 /// Printed by the account lookup in front of `chpasswd` and the session-termination script.
 const ACCOUNT_MISSING: &str = "account does not exist";
+/// The lines the checks in front of `chpasswd` print when they refuse the account, each with the
+/// error kind it is reported as.
+const ACCOUNT_REFUSALS: &[(&str, &str)] = &[
+    ("account is not local", "AccountNotLocal"),
+    ("account is root", "RootAccountNotRotatable"),
+    ("account is the administrator", "AdminAccountNotRotatable"),
+];
+/// Refusals that need the account's `/etc/shadow` entry, read through `sudo`.
+const ACCOUNT_STATE_REFUSALS: &[(&str, &str)] = &[
+    ("account is locked", "AccountLocked"),
+    ("account has no password", "AccountHasNoPassword"),
+    ("account has expired", "AccountExpired"),
+    ("account state unknown", "AccountStateUnknown"),
+];
+/// The status the check after `chpasswd` exits with, once the password has changed.
+const HASH_CHECK_STATUS: i32 = 3;
+const HASH_REFUSALS: &[(&str, &str)] = &[
+    ("password hash is weak", "WeakPasswordHash"),
+    ("password hash unreadable", "PasswordHashUnreadable"),
+];
 /// Printed by the session-termination script when the account resolves to root or the
 /// administrator.
 const TERMINATION_REFUSED: &str = "session termination refused";
@@ -321,6 +341,16 @@ fn classify_remote_failure(
 }
 
 fn classify_reset_failure(status: i32, lines: &Lines) -> IntegrationError {
+    if status == HASH_CHECK_STATUS
+        && let Some(kind) = find_refusal(lines, HASH_REFUSALS)
+    {
+        return failure(
+            Retry::Permanent,
+            TargetEffect::Applied,
+            RotationFailureCode::TargetRejected,
+            kind,
+        );
+    }
     // `chpasswd` exits 1 for a bad line, a failed PAM change or a lock it couldn't take, and 10
     // when it cannot write the password files; `sudo` and the account lookup exit 1 when they
     // refuse. None of these has written anything. Any other status can come from anywhere and
@@ -348,11 +378,17 @@ fn classify_reset_failure(status: i32, lines: &Lines) -> IntegrationError {
     }) {
         return rejected("AccountNotFound");
     }
+    if let Some(kind) = find_refusal(lines, ACCOUNT_REFUSALS) {
+        return rejected(kind);
+    }
     if lines.any(is_missing_privileged_command) {
         return rejected("RemoteCommandNotFound");
     }
     if lines.any(is_sudo_refusal) {
         return rejected("SudoDenied");
+    }
+    if let Some(kind) = find_refusal(lines, ACCOUNT_STATE_REFUSALS) {
+        return rejected(kind);
     }
     if lines.any(is_lock_contention) {
         return failure(
@@ -376,6 +412,13 @@ fn classify_reset_failure(status: i32, lines: &Lines) -> IntegrationError {
         RotationFailureCode::TargetRejected,
         SafeDetail::from_exit_code(status),
     )
+}
+
+fn find_refusal(lines: &Lines, refusals: &[(&str, &'static str)]) -> Option<&'static str> {
+    refusals
+        .iter()
+        .find(|(line, _)| lines.any(|l| l == *line))
+        .map(|(_, kind)| *kind)
 }
 
 fn classify_terminate_failure(status: i32, lines: &Lines) -> Result<(), IntegrationError> {
@@ -600,6 +643,33 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_sudo_refusal_of_the_shadow_read_is_sudo_denied() {
+        let err = rotate_err(1, "sudo: a password is required\naccount state unknown\n");
+        assert_eq!(err.detail.as_str(), "error kind: SudoDenied");
+        assert_eq!(err.effect, TargetEffect::NotApplied);
+
+        let err = rotate_err(
+            1,
+            "sudo: getent: command not found\naccount state unknown\n",
+        );
+        assert_eq!(err.detail.as_str(), "error kind: RemoteCommandNotFound");
+    }
+
+    #[test]
+    fn only_the_hash_check_status_reports_the_password_as_changed() {
+        let err = rotate_err(3, "password hash unreadable\n");
+        assert_eq!(err.detail.as_str(), "error kind: PasswordHashUnreadable");
+        assert_eq!(err.effect, TargetEffect::Applied);
+
+        for (status, stderr) in [(3, ""), (2, "password hash is weak\n")] {
+            let err = rotate_err(status, stderr);
+            assert_eq!(err.effect, TargetEffect::Unknown, "{status} {stderr:?}");
+        }
+        let err = rotate_err(1, "password hash is weak\n");
+        assert_eq!(err.effect, TargetEffect::NotApplied);
     }
 
     #[test]
