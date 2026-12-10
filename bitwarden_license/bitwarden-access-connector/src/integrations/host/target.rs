@@ -13,8 +13,8 @@ use crate::{
     resolver::{
         ResolvedCredentials,
         env::{
-            HOST_OS_SUFFIX, SSH_HOST_KEY_SUFFIX, SSH_HOST_SUFFIX, SSH_PASSWORD_SUFFIX,
-            SSH_PRIVATE_KEY_FILE_SUFFIX, SSH_USER_SUFFIX,
+            HOST_OS_SUFFIX, SSH_HOST_KEY_SUFFIX, SSH_HOST_SUFFIX, SSH_PASSWORD_COMMAND_SUFFIX,
+            SSH_PASSWORD_SUFFIX, SSH_PRIVATE_KEY_FILE_SUFFIX, SSH_USER_SUFFIX,
         },
     },
 };
@@ -77,6 +77,8 @@ pub(super) struct HostCredentials<'a> {
     pub(super) endpoint: Endpoint,
     pub(super) admin_user: &'a str,
     pub(super) admin_login: Login<'a>,
+    /// The command that resets the password in place of `chpasswd`, when one is configured.
+    pub(super) password_command: Option<&'a str>,
 }
 
 impl<'a> HostCredentials<'a> {
@@ -106,10 +108,20 @@ impl<'a> HostCredentials<'a> {
             return Err(unresolved(SSH_PRIVATE_KEY_FILE_SUFFIX));
         };
 
+        // An empty value is an unset one, like the key file.
+        let password_command =
+            optional(creds, SSH_PASSWORD_COMMAND_SUFFIX).filter(|c| !c.trim().is_empty());
+        if let Some(command) = password_command
+            && !is_command_path(command)
+        {
+            return Err(unresolved(SSH_PASSWORD_COMMAND_SUFFIX));
+        }
+
         Ok(Self {
             endpoint: Endpoint::resolve(creds)?,
             admin_user,
             admin_login,
+            password_command,
         })
     }
 }
@@ -174,6 +186,13 @@ pub(super) fn is_account_name(name: &str) -> bool {
             .unwrap_or(name)
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Whether `path` can name the password-change command: an absolute path without control
+/// characters, so it is one `sudo` argument whatever it holds once quoted. Arguments are refused;
+/// the wrapper gets the account name only.
+pub(super) fn is_command_path(path: &str) -> bool {
+    path.starts_with('/') && path.len() <= 1024 && !path.chars().any(char::is_control)
 }
 
 /// A password `chpasswd` can take on one line.

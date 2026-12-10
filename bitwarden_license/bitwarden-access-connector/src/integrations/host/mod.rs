@@ -1,7 +1,8 @@
 //! Local administrator accounts on a host, rotated by an administrative reset over SSH.
 //!
 //! `rotate` logs in as a privileged account (`SSH_USER`, with a key file or a password) and runs
-//! `chpasswd`, through `sudo -n` unless that account is `root`. The account name and the new
+//! `chpasswd` (or the configured wrapper command), through `sudo -n` unless that account is
+//! `root`. The account name and the new
 //! password travel on the command's stdin, never in its arguments or the environment of either
 //! process. A reset doesn't need the current password, so a retry can resend the same one. It
 //! refuses root, the administrator and their uid aliases, accounts outside `/etc/passwd`, and
@@ -116,7 +117,7 @@ impl HostIntegration {
             &creds.endpoint,
             creds.admin_user,
             creds.admin_login,
-            &reset_command(creds.admin_user, account),
+            &reset_command(creds.admin_user, account, creds.password_command),
             stdin.as_bytes(),
         )
         .await
@@ -133,9 +134,17 @@ impl HostIntegration {
 /// hash must not be DES, which keeps only 8 characters, or MD5; `chpasswd` hashes as the host's
 /// PAM or `login.defs` says, and setting a method with `-c` would bypass PAM and its policy.
 ///
+/// With `password_command`, that command runs in place of `chpasswd`, quoted as one word and given
+/// the account name as its only argument. It reads the same `account:password` line on stdin and
+/// must refuse any other account than the one it is given, since sudoers can't see stdin.
+///
 /// Only the state word computed from the shadow entry leaves `awk`, never the hash. `account` has
 /// been vetted as an account name, which needs no quoting.
-fn reset_command(admin_user: &str, account: &str) -> String {
+fn reset_command(admin_user: &str, account: &str, password_command: Option<&str>) -> String {
+    let change = match password_command {
+        Some(path) => format!("{} {account}", shell_quote(path)),
+        None => "chpasswd".to_string(),
+    };
     let shadow = privileged(admin_user, &format!("getent -s files shadow {account}"));
     sh_c(&format!(
         "uid=$(awk -F: -v n={account} '$1 == n {{ print $3; exit }}' /etc/passwd); \
@@ -160,7 +169,7 @@ fn reset_command(admin_user: &str, account: &str) -> String {
          case \"$hash\" in strong) ;; \
          weak) echo 'password hash is weak' >&2; exit 3;; \
          *) echo 'password hash unreadable' >&2; exit 3;; esac",
-        privileged(admin_user, "chpasswd")
+        privileged(admin_user, &change)
     ))
 }
 
@@ -194,6 +203,11 @@ fn terminate_command(admin_user: &str, account: &str) -> String {
         privileged(admin_user, &format!("pkill -KILL -u {account} -s \"$c\"")),
         privileged(admin_user, &format!("pkill -KILL -u {account} {sshd}")),
     ))
+}
+
+/// Quotes `value` as one word for a POSIX shell.
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', r"'\''"))
 }
 
 /// Wraps `script` in `sh -c`, so POSIX syntax runs whatever login shell the administrator has.
@@ -310,8 +324,8 @@ mod tests {
         resolver::{
             ResolvedCredentials,
             env::{
-                HOST_OS_SUFFIX, SSH_HOST_KEY_SUFFIX, SSH_HOST_SUFFIX, SSH_PASSWORD_SUFFIX,
-                SSH_USER_SUFFIX,
+                HOST_OS_SUFFIX, SSH_HOST_KEY_SUFFIX, SSH_HOST_SUFFIX, SSH_PASSWORD_COMMAND_SUFFIX,
+                SSH_PASSWORD_SUFFIX, SSH_USER_SUFFIX,
             },
         },
     };
@@ -417,7 +431,7 @@ mod tests {
         assert_eq!(calls[0].port, 2222);
         assert_eq!(calls[0].user, "svc-rotate");
         assert_eq!(calls[0].password_login.as_deref(), Some(ADMIN_PASSWORD));
-        assert_eq!(calls[0].command, reset_command("svc-rotate", "jane"));
+        assert_eq!(calls[0].command, reset_command("svc-rotate", "jane", None));
         assert!(calls[0].command.starts_with("sh -c '"));
         assert!(
             calls[0]
@@ -426,6 +440,81 @@ mod tests {
         );
         assert_eq!(calls[0].stdin, format!("jane:{NEW_PASSWORD}\n").as_bytes());
         assert!(!calls[0].command.contains(NEW_PASSWORD));
+    }
+
+    #[tokio::test]
+    async fn a_configured_wrapper_replaces_chpasswd_and_gets_the_account() {
+        let runner = FakeRunner::replying(vec![]);
+        let host = HostIntegration::with_runner(runner.clone());
+        let mut creds = creds("svc-rotate");
+        creds.insert(
+            SSH_PASSWORD_COMMAND_SUFFIX.to_string(),
+            "/usr/local/sbin/bwac chpasswd".to_string(),
+        );
+
+        host.rotate(&ctx_with(creds, "jane", NEW_PASSWORD))
+            .await
+            .unwrap();
+
+        let calls = runner.calls();
+        assert_eq!(
+            calls[0].command,
+            reset_command("svc-rotate", "jane", Some("/usr/local/sbin/bwac chpasswd"))
+        );
+        assert!(
+            calls[0]
+                .command
+                .contains(r"LC_ALL=C sudo -n '\''/usr/local/sbin/bwac chpasswd'\'' jane || exit;")
+        );
+        assert!(!calls[0].command.contains("sudo -n chpasswd"));
+        assert_eq!(calls[0].stdin, format!("jane:{NEW_PASSWORD}\n").as_bytes());
+    }
+
+    #[test]
+    fn a_wrapper_path_with_a_quote_stays_one_word() {
+        for path in ["/opt/it's;rm -rf /", "/opt/$(id)`id`\\n", "/opt/a  b"] {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("printf %s {}", shell_quote(path)))
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), path);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wrapper_that_is_not_an_absolute_path_never_connects() {
+        for bad in ["chpasswd", "./bwac", "/opt/bwac\nrm", "/opt/a\0b"] {
+            let runner = FakeRunner::replying(vec![]);
+            let host = HostIntegration::with_runner(runner.clone());
+            let mut creds = creds("svc-rotate");
+            creds.insert(SSH_PASSWORD_COMMAND_SUFFIX.to_string(), bad.to_string());
+
+            let err = host
+                .rotate(&ctx_with(creds, "jane", NEW_PASSWORD))
+                .await
+                .unwrap_err();
+
+            assert_eq!(err.effect, TargetEffect::NotApplied, "{bad:?}");
+            assert!(runner.calls().is_empty(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_blank_wrapper_means_chpasswd() {
+        let runner = FakeRunner::replying(vec![]);
+        let host = HostIntegration::with_runner(runner.clone());
+        let mut creds = creds("svc-rotate");
+        creds.insert(SSH_PASSWORD_COMMAND_SUFFIX.to_string(), "  ".to_string());
+
+        host.rotate(&ctx_with(creds, "jane", NEW_PASSWORD))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            runner.calls()[0].command,
+            reset_command("svc-rotate", "jane", None)
+        );
     }
 
     #[tokio::test]
@@ -978,6 +1067,43 @@ mod tests {
             .rotate(&ctx_with(as_account, "svc-rotate", "Live-Rotated-Pw-9!"))
             .await
             .expect_err("an account with no sudoers entry");
+        assert_eq!(err.detail.as_str(), "error kind: SudoDenied");
+        assert_eq!(err.effect, TargetEffect::NotApplied);
+    }
+
+    /// Rotates through an allowlisting wrapper, with the variables of
+    /// [`live_rotate_verify_and_terminate`] (`BWAC_HOST_LIVE_ACCOUNT` is the account the sudoers
+    /// entry allows) plus:
+    ///
+    /// - `BWAC_HOST_LIVE_PASSWORD_COMMAND`: the wrapper's absolute path on the host
+    /// - `BWAC_HOST_LIVE_OTHER_ACCOUNT`: an existing account the sudoers entry doesn't allow
+    #[tokio::test]
+    #[ignore = "needs a live sshd; see the doc comment for the variables"]
+    async fn live_wrapper_changes_only_the_allowed_account() {
+        let var = |name: &str| std::env::var(format!("BWAC_HOST_LIVE_{name}")).expect(name);
+        let wrapped_creds = || {
+            let mut creds = live_admin_creds();
+            creds.insert(
+                SSH_PASSWORD_COMMAND_SUFFIX.to_string(),
+                var("PASSWORD_COMMAND"),
+            );
+            creds
+        };
+        let host = HostIntegration::new();
+
+        let allowed = ctx_with(wrapped_creds(), &var("ACCOUNT"), "Live-Wrapped-Pw-7!");
+        host.rotate(&allowed)
+            .await
+            .expect("rotate through the wrapper");
+        host.verify(&allowed)
+            .await
+            .expect("the new password logs in");
+
+        let other = ctx_with(wrapped_creds(), &var("OTHER_ACCOUNT"), "Live-Wrapped-Pw-8!");
+        let err = host
+            .rotate(&other)
+            .await
+            .expect_err("an account off the list");
         assert_eq!(err.detail.as_str(), "error kind: SudoDenied");
         assert_eq!(err.effect, TargetEffect::NotApplied);
     }

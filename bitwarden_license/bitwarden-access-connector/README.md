@@ -272,6 +272,7 @@ BWAC_85808642_BABA_4B8E_8C34_B48000D60A0A_ADMIN_TOKEN=…
 | Host             | `SSH_HOST_KEY`         | Yes          | `ssh_host_key`         |
 | Host             | `SSH_PRIVATE_KEY_FILE` | One of these | `ssh_private_key_file` |
 | Host             | `SSH_PASSWORD`         | One of these | Environment only       |
+| Host             | `SSH_PASSWORD_COMMAND` | No           | `ssh_password_command` |
 | Host             | `HOST_OS`              | No           | `host_os`              |
 | Custom script    | `SCRIPT`               | Yes          | `script`               |
 | Custom script    | `SCRIPT_TYPE`          | No           | `script_type`          |
@@ -920,8 +921,21 @@ The connector refuses to rotate some accounts, before anything changes:
 - An all-digit name such as `1000`, which the host's tools would read as a uid, is refused before
   connecting.
 
-Not included: checking the new password through PAM instead of an SSH login (PAM-633), and reaching
-hosts through a bastion or jump host (PAM-635). Both are left to follow-up work.
+### Not included
+
+Two things are not supported, and each is a follow-up ticket rather than a gap in this release:
+
+- **Bastion or jump host (PAM-635).** The connector connects straight to `SSH_HOST` and ignores any
+  `ProxyJump` or `ProxyCommand`. There is no setting for a jump host. A host that is reachable only
+  through a bastion fails with `HostUnreachable` and nothing changed. Run a connector that can
+  reach the host directly (see [Which host runs it](#which-host-runs-it)).
+- **PAM check for hosts that don't allow password login over SSH (PAM-633).** `verify` only
+  checks the new password with an SSH login as the account, and has no fallback such as `pamtester`
+  or `su`. On a host whose `sshd` has password authentication off for the account, `rotate`
+  succeeds and changes the password, then `verify` fails with `verification_failed`
+  (`PasswordLoginNotOffered`). The sync state then says the password changed, so the vault holds
+  the new password. Don't seal such a host for rotation until the fallback exists, or allow
+  password login for the account with a `Match User` block in `sshd_config`.
 
 The connector uses the system `ssh` client rather than an SSH library of its own. It needs OpenSSH
 8.4 or later, and the connector has to run on Linux or macOS. The client is looked up in
@@ -981,6 +995,11 @@ per-call working directory inside it is always created with mode `0700`.
 `SSH_USER` is a dedicated account with only the rights below, not `root`. If it is `root`, the
 connector runs `chpasswd` directly instead of through `sudo`.
 
+`SSH_PASSWORD_COMMAND` replaces `chpasswd` with an allowlisting wrapper, see
+[Using a wrapper instead of `chpasswd`](#using-a-wrapper-instead-of-chpasswd). It must be an
+absolute path with no arguments. An empty value counts as unset, and a relative path or one with a
+control character fails with `credentials_unresolved` before connecting.
+
 ### Privileges on the host
 
 For a non-root `SSH_USER`, the connector runs `sudo -n chpasswd`, `sudo -n getent -s files shadow`,
@@ -1004,13 +1023,62 @@ commands through its `secure_path`, so the connector doesn't need them on the lo
 `loginctl` and `pkill` entries if no target is sealed with session termination.
 
 A `chpasswd` entry lets the account reset the password of any local account, `root` included, so it
-is as powerful as `root`. Protect the key accordingly, and limit where the key can log in from with
-`from=` in `authorized_keys`.
+is as powerful as `root`. So are unrestricted `pkill` and `loginctl terminate-user`, which can end
+any process or session, and `getent -s files shadow *`, which reads every password hash. Protect
+the key accordingly, limit where the key can log in from with `from=` in `authorized_keys`, and
+prefer the wrapper below, which keeps the account to a list.
+
+### Using a wrapper instead of `chpasswd`
+
+Set `SSH_PASSWORD_COMMAND` (`ssh_password_command`) to the absolute path of a script on the host.
+The connector then runs `sudo -n '<path>' <account>` where it would run `sudo -n chpasswd`. The
+account name is the only argument, and the script reads the same `account:newpassword` line on its
+standard input as `chpasswd` does. The checks before and after the reset are unchanged. The path is
+quoted as one word, so spaces and quotes in it are safe. The default stays `sudo -n chpasswd`.
+
+`sudo` can pin the argument but cannot see standard input, so the script has to refuse a line whose
+account differs from its argument. Without that check, an entry for `bwac-chpasswd jane` still
+lets the account change `root` by writing `root:...` on stdin. A sample
+`/usr/local/sbin/bwac-chpasswd`, owned by root and not writable by anyone else:
+
+```sh
+#!/bin/sh
+set -eu
+account=${1:?usage: bwac-chpasswd ACCOUNT}
+case "$account" in
+  jane|svc-app) ;;
+  *) echo "account not allowed" >&2; exit 1 ;;
+esac
+IFS= read -r line
+[ "${line%%:*}" = "$account" ] || { echo "stdin account differs" >&2; exit 1; }
+printf '%s\n' "$line" | exec /usr/sbin/chpasswd
+```
+
+The matching sudoers entry names the wrapper once per account, and reads the shadow entry of those
+accounts only. It grants no `pkill`, no `loginctl` and no `chpasswd`:
+
+```
+Defaults:svc-rotate secure_path="/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+svc-rotate ALL=(root) NOPASSWD: /usr/local/sbin/bwac-chpasswd jane, /usr/local/sbin/bwac-chpasswd svc-app, /usr/bin/getent -s files shadow jane, /usr/bin/getent -s files shadow svc-app
+```
+
+The `secure_path` line is for hosts that don't set one, because `sudo` then finds `getent` through
+the invoking user's `PATH`; without it a bare `getent` can fail with `command not found`. A rotation
+of an account that isn't in the sudoers entry fails with `SudoDenied` and nothing changed.
+
+Session termination is not covered by the wrapper. It still runs `sudo -n loginctl
+terminate-session` and `sudo -n pkill`. Leave those entries out and don't seal targets with session
+termination if you want the account to hold no more than the above. If you do need it, grant
+`loginctl terminate-session *` (it names a session and can't read or change an account) and pin
+`pkill` to one account and one match, for example `/usr/bin/pkill -KILL -u jane -x sshd|sshd-session`.
+The `pkill -s` form can't be pinned to an account in sudoers, so on a host without `logind` the
+step that ends processes in an `sshd` session fails and the failure is reported.
 
 Verification logs in to the host as the rotated account with its new password, so `sshd` has to
 allow password authentication for that account (`PasswordAuthentication yes`, which can be limited
 with a `Match User` or `Match Address` block). A host that only offers keys can't be verified, and
-the rotation fails with `verification_failed` after the password has changed.
+the rotation fails with `verification_failed` after the password has changed (`PasswordLoginNotOffered`,
+see [Not included](#not-included)).
 
 The verification login is never retried once it may have reached authentication, since a failed
 login counts towards lockouts such as `pam_faillock`. Only a connection that failed before the host

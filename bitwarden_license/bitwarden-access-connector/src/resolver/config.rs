@@ -14,7 +14,8 @@ use crate::{
         BASE_DN_SUFFIX, BIND_DN_SUFFIX, CA_CERTIFICATE_SUFFIX, DB_ADMIN_USER_SUFFIX,
         DB_ENGINE_SUFFIX, DB_HOST_SUFFIX, DB_NAME_SUFFIX, DB_PORT_SUFFIX, DB_TLS_SUFFIX,
         HOST_OS_SUFFIX, LDAP_HOST_SUFFIX, SSH_HOST_KEY_SUFFIX, SSH_HOST_SUFFIX,
-        SSH_PRIVATE_KEY_FILE_SUFFIX, SSH_USER_SUFFIX, prefix_for, required_suffixes,
+        SSH_PASSWORD_COMMAND_SUFFIX, SSH_PRIVATE_KEY_FILE_SUFFIX, SSH_USER_SUFFIX, prefix_for,
+        required_suffixes,
     },
     sys::EnvSource,
 };
@@ -62,6 +63,9 @@ pub(crate) struct TargetEntry {
     pub(crate) ssh_host_key: Option<String>,
     /// Path to the privileged account's private key (`SSH_PRIVATE_KEY_FILE` suffix).
     pub(crate) ssh_private_key_file: Option<String>,
+    /// Absolute path of the command that resets the password in place of `chpasswd`
+    /// (`SSH_PASSWORD_COMMAND` suffix).
+    pub(crate) ssh_password_command: Option<String>,
     /// Operating system family of the host (`HOST_OS` suffix).
     pub(crate) host_os: Option<String>,
 }
@@ -120,6 +124,10 @@ impl TargetEntry {
             (
                 SSH_PRIVATE_KEY_FILE_SUFFIX,
                 self.ssh_private_key_file.as_deref(),
+            ),
+            (
+                SSH_PASSWORD_COMMAND_SUFFIX,
+                self.ssh_password_command.as_deref(),
             ),
             (HOST_OS_SUFFIX, self.host_os.as_deref()),
         ]
