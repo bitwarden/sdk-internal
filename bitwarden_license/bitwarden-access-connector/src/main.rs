@@ -8,24 +8,25 @@ use bitwarden_access_connector::{
     config::Config,
     executor::RunExit,
     instance_lock::{self, InstanceLockError},
+    logging,
 };
 use bitwarden_threading::cancellation_token::CancellationToken;
 use clap::Parser;
 use tracing_subscriber::{
-    EnvFilter, prelude::__tracing_subscriber_SubscriberExt as _, util::SubscriberInitExt as _,
+    Layer as _, prelude::__tracing_subscriber_SubscriberExt as _, util::SubscriberInitExt as _,
 };
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    // Unset or invalid `RUST_LOG` falls back to INFO.
-    let filter = EnvFilter::builder()
-        .with_default_directive(tracing_subscriber::filter::LevelFilter::INFO.into())
-        .from_env_lossy();
-
     tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
-        .with(filter)
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(logging::env_filter()),
+        )
         .init();
+
+    bitwarden_access_connector::install_default_crypto_provider();
 
     // Clap exits 2 on a usage error, which would read as credential refused.
     let cli = match Cli::try_parse() {

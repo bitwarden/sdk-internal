@@ -28,6 +28,7 @@
 //! # Drivers
 //!
 //! - [`active_directory`]: on-premises Active Directory, over LDAPS.
+//! - [`database`]: PostgreSQL, MySQL and MariaDB, over a privileged connection.
 //! - [`entra`]: Microsoft Entra ID, through Microsoft Graph.
 //! - [`scripting`]: an operator-supplied script, run directly or through a PowerShell host.
 //!
@@ -35,13 +36,14 @@
 //! documented in the crate README.
 
 pub(crate) mod active_directory;
+pub(crate) mod database;
 pub(crate) mod entra;
 pub(crate) mod scripting;
 
 use std::{
     collections::HashMap,
     error::Error,
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, atomic::AtomicBool},
 };
 
 use async_trait::async_trait;
@@ -129,6 +131,10 @@ pub(crate) struct RotateContext {
     /// Set once, by the first `rotate` call that reads the baseline. An empty lock means `rotate`
     /// hasn't reached the read yet.
     pub(crate) password_changed_before_rotate: OnceLock<PasswordChangeBaseline>,
+    /// Set while a password write sent by an earlier try of this attempt may have landed without
+    /// an answer. It lives exactly as long as the attempt and its `new_password`, so it can't leak
+    /// into another account's rotation or a later attempt.
+    pub(crate) write_unanswered: AtomicBool,
 }
 
 impl RotateContext {
@@ -147,6 +153,7 @@ impl RotateContext {
             creds,
             rotation_started_at,
             password_changed_before_rotate: OnceLock::new(),
+            write_unanswered: AtomicBool::new(false),
         }
     }
 }
@@ -174,6 +181,7 @@ impl std::fmt::Debug for RotateContext {
                 "password_changed_before_rotate",
                 &self.password_changed_before_rotate,
             )
+            .field("write_unanswered", &self.write_unanswered)
             .finish()
     }
 }

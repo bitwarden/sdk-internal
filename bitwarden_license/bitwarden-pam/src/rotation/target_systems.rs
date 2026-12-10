@@ -478,7 +478,10 @@ impl TargetSystemsClient {
     /// [`PendingSeal`](TargetSystemStatus::PendingSeal) row left by a failed [`Self::create`]
     /// becomes [`Active`](TargetSystemStatus::Active).
     ///
-    /// Rejects a `method` change, and a `kind` change when the existing blob is verified.
+    /// Rejects a `method` change, and a `kind` change when the existing blob is verified. Refuses
+    /// to replace a blob that is present on a non-[`PendingSeal`](TargetSystemStatus::PendingSeal)
+    /// row but cannot be verified (for example one sealed by a newer SDK with an unknown `kind`),
+    /// since the replacement would destroy data this SDK cannot read.
     pub async fn update(
         &self,
         organization_id: OrganizationId,
@@ -493,10 +496,15 @@ impl TargetSystemsClient {
             return Err(RotationValidationError::TargetSystemMethodMismatch.into());
         }
 
-        if let Some(existing_sealed) = &existing.sealed
-            && request.kind() != existing_sealed.kind
-        {
-            return Err(RotationValidationError::TargetSystemKindMismatch.into());
+        match &existing.sealed {
+            Some(existing_sealed) if request.kind() != existing_sealed.kind => {
+                return Err(RotationValidationError::TargetSystemKindMismatch.into());
+            }
+            Some(_) => {}
+            None if existing.status != TargetSystemStatus::PendingSeal => {
+                return Err(RotationValidationError::TargetSystemSealUnreadable.into());
+            }
+            None => {}
         }
 
         self.put_sealed(organization_id, id, &prepared).await
@@ -1553,6 +1561,95 @@ mod tests {
                 RotationValidationError::TargetSystemKindMismatch
             ))
         ));
+    }
+
+    /// Nothing is sealed or sent: the mock has no `put` expectation.
+    #[tokio::test]
+    async fn update_refuses_to_overwrite_an_unreadable_blob() {
+        let organization_key = organization_key();
+        let other_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
+
+        let unreadable = |organization_key: &SymmetricCryptoKey| {
+            let garbage = PamTargetSystemResponseModel {
+                sealed_data: Some("not a sealed blob".to_string()),
+                ..sample_response(organization_key)
+            };
+            let foreign = sample_response(&other_key);
+            [garbage, foreign]
+        };
+
+        for response in unreadable(&organization_key) {
+            for request in [
+                automatic_create_request(),
+                TargetSystemCreateRequest::Automatic {
+                    name: "Prod SQL".to_string(),
+                    kind: TargetSystemKind::Database,
+                    password_policy: policy(),
+                    supports_session_termination: true,
+                },
+            ] {
+                let response = response.clone();
+                let api_client = ApiClient::new_mocked(move |mock| {
+                    mock.pam_access_connector_rotation_target_systems_api
+                        .expect_get_all()
+                        .returning(move |_org_id| {
+                            Ok(PamTargetSystemResponseModelListResponseModel {
+                                data: Some(vec![response.clone()]),
+                                ..Default::default()
+                            })
+                        })
+                        .once();
+                });
+
+                let result = client_with_org_key(api_client, organization_key.clone())
+                    .update(organization_id(), target_system_id(), request)
+                    .await;
+
+                assert!(matches!(
+                    result,
+                    Err(RotationError::Validation(
+                        RotationValidationError::TargetSystemSealUnreadable
+                    ))
+                ));
+            }
+        }
+    }
+
+    /// The recovery path for a failed [`TargetSystemsClient::create`].
+    #[tokio::test]
+    async fn update_seals_a_pending_seal_target() {
+        let organization_key = organization_key();
+        let api_client = ApiClient::new_mocked(move |mock| {
+            mock.pam_access_connector_rotation_target_systems_api
+                .expect_get_all()
+                .returning(move |_org_id| {
+                    Ok(PamTargetSystemResponseModelListResponseModel {
+                        data: Some(vec![PamTargetSystemResponseModel {
+                            status: Some(ApiTargetSystemStatus::PendingSeal),
+                            sealed_data: None,
+                            wrapped_key: None,
+                            ..sample_response(&SymmetricCryptoKey::make(
+                                SymmetricKeyAlgorithm::Aes256CbcHmac,
+                            ))
+                        }]),
+                        ..Default::default()
+                    })
+                })
+                .once();
+            mock.pam_access_connector_rotation_target_systems_api
+                .expect_put()
+                .returning(move |_org_id, _id, _request| Ok(()))
+                .once();
+        });
+
+        client_with_org_key(api_client, organization_key)
+            .update(
+                organization_id(),
+                target_system_id(),
+                automatic_create_request(),
+            )
+            .await
+            .expect("a pending-seal target can be sealed by update");
     }
 
     #[tokio::test]

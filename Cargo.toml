@@ -111,11 +111,18 @@ icu_normalizer = { version = "2.2.0", features = [
     "utf8_iter",
 ], default-features = false }
 js-sys = { version = ">=0.3.72, <0.4" }
+libc = ">=0.2, <0.3"
 keepass = { version = ">=0.13.7, <0.18", default-features = false }
 ldap3 = { version = "=0.12.1", default-features = false, features = [
     "tls-rustls-ring",
 ] }
 mockall = { version = ">=0.13.1, <0.16" }
+mysql_async = { version = "0.37.1", default-features = false, features = [
+    "default-rustls-no-provider",
+    "ring",
+    "client_ed25519",
+    "client_parsec",
+] }
 password-rules-parser = ">=1.1.0, <2"
 pbkdf2 = { version = "0.13.0", default-features = false }
 proc-macro2 = ">=1.0.89, <2"
@@ -158,6 +165,8 @@ subtle = ">=2.5.0, <3.0"
 syn = ">=2.0.87, <3"
 thiserror = ">=1.0.40, <3"
 tokio = { version = "1.36.0", features = ["macros"] }
+tokio-postgres = "0.7.18"
+tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["ring"] }
 tracing = { version = "0.1.41" }
 tracing-subscriber = { version = "0.3.20", features = [
     "fmt",
