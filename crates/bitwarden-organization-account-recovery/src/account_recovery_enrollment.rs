@@ -613,18 +613,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_withdrawal_posts_neither_a_reset_password_key_nor_a_master_password_hash() {
+    async fn test_withdrawal_posts_an_empty_enrollment_request() {
         let client = test_client(None, |mock| {
             mock.organization_users_api
                 .expect_put_reset_password_enrollment()
                 .once()
                 .withf(|_, _, body| {
-                    let body = body.as_ref().unwrap();
                     // An absent key is what the server reads as a withdrawal. An empty string
-                    // would store an unusable key instead of removing it.
-                    assert_eq!(body.reset_password_key, None);
-                    // Removing the caller's own key needs no proof of identity.
-                    assert_eq!(body.master_password_hash, None);
+                    // would store an unusable key instead of removing it. Removing the caller's
+                    // own key needs no proof of identity, so no master password hash is posted.
+                    assert_eq!(
+                        *body,
+                        Some(OrganizationUserResetPasswordEnrollmentRequestModel {
+                            reset_password_key: None,
+                            reset_password_key_contained_key_id: None,
+                            master_password_hash: None,
+                        })
+                    );
                     true
                 })
                 .returning(|_, _, _| Ok(()));
