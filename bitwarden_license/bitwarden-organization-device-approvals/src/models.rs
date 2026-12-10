@@ -3,10 +3,13 @@ use bitwarden_core::{UserId, require};
 use bitwarden_crypto::{SpkiPublicKeyBytes, fingerprint};
 use bitwarden_encoding::B64;
 use bitwarden_organizations::OrganizationUserId;
+use bitwarden_uuid::uuid_newtype;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{AuthRequestId, OrganizationDeviceApprovalsError};
+use crate::OrganizationDeviceApprovalsError;
+
+uuid_newtype!(pub AuthRequestId);
 
 /// A pending admin device request awaiting approval by an organization admin.
 ///
