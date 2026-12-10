@@ -227,7 +227,11 @@ export class ClientEmulator {
     }
 
     const { email } = this.local.account;
-    const authRequest = this.loginClient().new_auth_request(email);
+    // The device is locked, so it has no client of its own yet. Generating the keys needs no
+    // account, so a fresh client on a bridge of its own does it.
+    const authRequest = makePasswordManagerClient(makeStateBridge(), this.settings)
+      .auth()
+      .new_auth_request(email);
 
     const response = await fetch(`${this.settings.apiUrl}/auth-requests/admin-request`, {
       method: "POST",
