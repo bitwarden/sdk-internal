@@ -7,7 +7,7 @@
 // shows, then shares the member's user key with the device.
 //
 // Only commercial tests use this, so it lives under `bitwarden_license/`. `CommercialServerEmulator`
-// holds it, and `commercialTestHarness` adds its routes to the emulator.
+// holds it, and a commercial test gets that from `commercialTestHarness`.
 
 import { randomUUID } from "node:crypto";
 

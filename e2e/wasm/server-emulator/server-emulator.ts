@@ -429,12 +429,20 @@ export class ServerEmulator {
    * on the result in `afterEach`, or the patch outlives the test.
    */
   installFetchHook(): HttpMock {
-    return installHttpMock({
+    return installHttpMock(this.routes());
+  }
+
+  /**
+   * Every service's routes, each bound to the origin its service answers on. A subclass that adds
+   * services overrides this to add their routes to these.
+   */
+  protected routes(): Routes {
+    return {
       ...bindToOrigin(this.api.routes(), API_URL),
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),
-    });
+    };
   }
 }
