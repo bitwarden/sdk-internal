@@ -12,7 +12,8 @@ use bitwarden_api_api::models::AccountKeysRequestModel;
 use bitwarden_crypto::{
     CryptoError, DeviceKey, EncString, Kdf, KeyConnectorKey, KeyDecryptable, KeyEncryptable,
     MasterKey, PrimitiveEncryptable, PublicKey, RotateableKeySet, SpkiPublicKeyBytes,
-    SymmetricCryptoKey, TrustDeviceResponse, UnsignedSharedKey, derive_symmetric_key_from_prf,
+    SymmetricCryptoKey, TrustDeviceResponse, UnsignedSharedKey, derive_salt_from_email,
+    derive_symmetric_key_from_prf,
     safe::{
         PasswordProtectedKeyEnvelope, PasswordProtectedKeyEnvelopeError,
         PasswordProtectedKeyEnvelopeNamespace,
@@ -948,13 +949,22 @@ async fn on_unlock_handler(
     Ok(())
 }
 
+/// Creates the master password salt for a new account.
+fn make_master_password_salt(email: &str) -> String {
+    // The server stores the salt as sent, so the salt must match the salt that key derivation
+    // derives from the email.
+    derive_salt_from_email(email)
+}
+
 /// Create the data needed to register for JIT master password
 pub(crate) fn make_user_jit_master_password_registration(
     client: &Client,
     master_password: String,
-    salt: String,
+    email: String,
     org_public_key: B64,
 ) -> Result<MakeJitMasterPasswordRegistrationResponse, MakeKeysError> {
+    let salt = make_master_password_salt(&email);
+
     let mut ctx = client.internal.get_key_store().context_mut();
     let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
         .map_err(MakeKeysError::AccountCryptographyInitialization)?;
@@ -1010,8 +1020,10 @@ pub struct MakeUserMasterPasswordRegistrationResponse {
 pub(crate) fn make_user_password_registration(
     client: &Client,
     master_password: String,
-    salt: String,
+    email: String,
 ) -> Result<MakeUserMasterPasswordRegistrationResponse, MakeKeysError> {
+    let salt = make_master_password_salt(&email);
+
     // make_user_v2_crypto_state() - Creates user key (XAES-256-GCM), RSA key pair, ML-DSA
     // signing key pair, and signed security state
     let mut ctx = client.internal.get_key_store().context_mut();
@@ -2446,5 +2458,79 @@ mod tests {
             .expect("should decrypt user key");
 
         assert_eq!(retrieved_symmetric_key, decrypted_user_key);
+    }
+
+    const TEST_PADDED_MIXED_CASE_USER_EMAIL: &str = " Test@Bitwarden.com ";
+
+    #[tokio::test]
+    async fn test_make_user_password_registration_returns_salt_derived_from_email() {
+        let response = Client::new(None)
+            .crypto()
+            .make_user_password_registration(
+                TEST_USER_PASSWORD.to_string(),
+                TEST_PADDED_MIXED_CASE_USER_EMAIL.to_string(),
+            )
+            .expect("user password registration should succeed");
+
+        assert_eq!(response.master_password_unlock_data.salt, TEST_USER_EMAIL);
+        assert_eq!(
+            response.master_password_authentication_data.salt,
+            TEST_USER_EMAIL
+        );
+
+        // A master key derived with the returned salt unwraps the user key.
+        let master_key = MasterKey::derive(
+            TEST_USER_PASSWORD,
+            &response.master_password_unlock_data.salt,
+            &response.master_password_unlock_data.kdf,
+        )
+        .expect("master key should derive");
+        let decrypted_user_key = master_key
+            .decrypt_user_key(
+                response
+                    .master_password_unlock_data
+                    .master_key_wrapped_user_key
+                    .clone(),
+            )
+            .expect("should decrypt user key");
+        assert_eq!(decrypted_user_key, response.user_key);
+    }
+
+    #[tokio::test]
+    async fn test_make_user_jit_master_password_registration_returns_salt_derived_from_email() {
+        let org_public_key: B64 = TEST_VECTOR_PUBLIC_KEY_V2
+            .parse()
+            .expect("org public key should parse");
+        let response = Client::new(None)
+            .crypto()
+            .make_user_jit_master_password_registration(
+                TEST_USER_PASSWORD.to_string(),
+                TEST_PADDED_MIXED_CASE_USER_EMAIL.to_string(),
+                org_public_key,
+            )
+            .expect("JIT master password registration should succeed");
+
+        assert_eq!(response.master_password_unlock_data.salt, TEST_USER_EMAIL);
+        assert_eq!(
+            response.master_password_authentication_data.salt,
+            TEST_USER_EMAIL
+        );
+
+        // A master key derived with the returned salt unwraps the user key.
+        let master_key = MasterKey::derive(
+            TEST_USER_PASSWORD,
+            &response.master_password_unlock_data.salt,
+            &response.master_password_unlock_data.kdf,
+        )
+        .expect("master key should derive");
+        let decrypted_user_key = master_key
+            .decrypt_user_key(
+                response
+                    .master_password_unlock_data
+                    .master_key_wrapped_user_key
+                    .clone(),
+            )
+            .expect("should decrypt user key");
+        assert_eq!(decrypted_user_key, response.user_key);
     }
 }

@@ -30,8 +30,8 @@ pub struct JitMasterPasswordRegistrationRequest {
     pub organization_sso_identifier: String,
     /// User ID for the account being initialized
     pub user_id: UserId,
-    /// Salt for master password hashing, usually email
-    pub salt: String,
+    /// Email for the account being initialized
+    pub email: String,
     /// Master password for the account
     pub master_password: String,
     /// Optional hint for the master password
@@ -91,7 +91,7 @@ async fn internal_post_keys_for_jit_password_registration(
             // Take the password out of the request instead of cloning it, so no second copy of
             // it is made.
             std::mem::take(&mut request.master_password),
-            request.salt.clone(),
+            request.email.clone(),
             request.org_public_key.clone(),
         )
         .map_err(|_| RegistrationError::Crypto)?;
@@ -400,7 +400,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some(expected_hint.to_string()),
             reset_password_enroll: true,
@@ -463,7 +463,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll: true,
@@ -510,7 +510,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll: true,
@@ -554,7 +554,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll: false,
@@ -571,6 +571,44 @@ mod tests {
         assert!(result.is_ok());
 
         // Assert that the mock expectations were met
+        if let ApiClient::Mock(mut mock) = api_client {
+            mock.accounts_api.checkpoint();
+            mock.organization_users_api.checkpoint();
+        }
+    }
+
+    #[tokio::test]
+    async fn test_post_keys_for_jit_password_registration_sends_salt_derived_from_email() {
+        let registration_client = RegistrationClient::new(Client::new(None));
+
+        let api_client = ApiClient::new_mocked(|mock| {
+            mock.accounts_api
+                .expect_post_set_password()
+                .once()
+                .withf(|body| {
+                    let req = body.as_ref().unwrap();
+                    req.master_password_unlock.as_ref().unwrap().salt == "test@example.com"
+                        && req.master_password_authentication.as_ref().unwrap().salt
+                            == "test@example.com"
+                })
+                .returning(move |_body| Ok(()));
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .never();
+        });
+
+        let mut request = sso_jit_password_request(false, Some(false));
+        request.email = "Test@Example.com".to_string();
+
+        let result = internal_post_keys_for_jit_password_registration(
+            &registration_client,
+            &api_client,
+            request,
+        )
+        .await
+        .expect("JIT password registration should succeed");
+        assert_eq!(result.master_password_unlock.salt, "test@example.com");
+
         if let ApiClient::Mock(mut mock) = api_client {
             mock.accounts_api.checkpoint();
             mock.organization_users_api.checkpoint();
@@ -598,7 +636,7 @@ mod tests {
             org_public_key: TEST_ORG_PUBLIC_KEY.into(),
             organization_sso_identifier: TEST_SSO_ORG_IDENTIFIER.to_string(),
             user_id: TEST_USER_ID.parse().unwrap(),
-            salt: "test@example.com".to_string(),
+            email: "test@example.com".to_string(),
             master_password: "test-password-123".to_string(),
             master_password_hint: Some("test hint".to_string()),
             reset_password_enroll,
