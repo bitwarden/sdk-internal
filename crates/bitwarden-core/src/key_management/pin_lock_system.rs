@@ -347,7 +347,8 @@ impl PinLockSystem<'_> {
             .await;
     }
 
-    /// Reseals a persistent XChaCha20-Poly1305 PIN envelope with AES-256-GCM.
+    /// Reseals a persistent PIN envelope whose content-encryption algorithm is no longer
+    /// supported, such as XChaCha20-Poly1305.
     ///
     /// Decrypting the encrypted PIN needs the user key, so this runs on unlock.
     async fn upgrade_persistent_envelope(&self, encrypted_pin: &EncString) {

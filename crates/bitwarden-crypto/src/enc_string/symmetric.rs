@@ -9,8 +9,8 @@ use super::{check_length, from_b64, from_b64_vec, split_enc_string};
 use crate::{
     Aes256CbcHmacKey, ContentFormat, CoseEncrypt0Bytes, KeyDecryptable, KeyEncryptable,
     KeyEncryptableWithContentType, SymmetricCryptoKey, SymmetricKeyAlgorithm, Utf8Bytes,
-    XAes256GcmKey, XChaCha20Poly1305Key,
-    cose::{XAES_256_GCM, XCHACHA20_POLY1305, symmetric::CoseContentEncryptionAlgorithm},
+    XAes256GcmKey,
+    cose::{XAES_256_GCM, symmetric::CoseContentEncryptionAlgorithm},
     error::{CryptoError, EncStringParseError, Result, UnsupportedOperationError},
     hazmat::symmetric_encryption::Aes256CbcHmacSha256,
     keys::KeyId,
@@ -187,9 +187,6 @@ impl EncString {
         let algorithm = match CoseContentEncryptionAlgorithm::try_from(algorithm).ok()? {
             CoseContentEncryptionAlgorithm::Aes256Gcm => SymmetricKeyAlgorithm::Aes256Gcm,
             CoseContentEncryptionAlgorithm::XAes256Gcm => SymmetricKeyAlgorithm::XAes256Gcm,
-            CoseContentEncryptionAlgorithm::XChaCha20Poly1305 => {
-                SymmetricKeyAlgorithm::XChaCha20Poly1305
-            }
             CoseContentEncryptionAlgorithm::Aes256CbcHmacSha256Aead => {
                 SymmetricKeyAlgorithm::Aes256CbcHmac
             }
@@ -344,9 +341,6 @@ impl std::fmt::Debug for EncString {
                     Ok(msg) => {
                         if let Some(ref alg) = msg.protected.header.alg {
                             let alg_name = match alg {
-                                coset::Algorithm::PrivateUse(XCHACHA20_POLY1305) => {
-                                    "XChaCha20-Poly1305"
-                                }
                                 coset::Algorithm::PrivateUse(XAES_256_GCM) => "XAES-256-GCM",
                                 other => return debug_struct.field("algorithm", other).finish(),
                             };
@@ -407,18 +401,6 @@ impl EncString {
         Ok(EncString::Aes256Cbc_HmacSha256_B64 { iv, mac, data })
     }
 
-    pub(crate) fn encrypt_xchacha20_poly1305(
-        data_dec: &[u8],
-        key: &XChaCha20Poly1305Key,
-        content_format: ContentFormat,
-    ) -> Result<EncString> {
-        let data =
-            crate::cose::symmetric::encrypt_xchacha20_poly1305(data_dec, key, content_format)?;
-        Ok(EncString::Cose_Encrypt0_B64 {
-            data: data.to_vec(),
-        })
-    }
-
     pub(crate) fn encrypt_xaes256_gcm(
         data_dec: &[u8],
         key: &XAes256GcmKey,
@@ -450,15 +432,6 @@ impl KeyEncryptableWithContentType<SymmetricCryptoKey, EncString> for &[u8] {
     ) -> Result<EncString> {
         match key {
             SymmetricCryptoKey::Aes256CbcHmacKey(key) => EncString::encrypt_aes256_hmac(self, key),
-            SymmetricCryptoKey::XChaCha20Poly1305Key(inner_key) => {
-                if !inner_key
-                    .supported_operations
-                    .contains(&KeyOperation::Encrypt)
-                {
-                    return Err(CryptoError::KeyOperationNotSupported(KeyOperation::Encrypt));
-                }
-                EncString::encrypt_xchacha20_poly1305(self, inner_key, content_format)
-            }
             SymmetricCryptoKey::XAes256GcmKey(key) => {
                 if !key.supported_operations.contains(&KeyOperation::Encrypt) {
                     return Err(CryptoError::KeyOperationNotSupported(KeyOperation::Encrypt));
@@ -488,16 +461,6 @@ impl KeyDecryptable<SymmetricCryptoKey, Vec<u8>> for EncString {
                 SymmetricCryptoKey::Aes256CbcHmacKey(key),
             ) => Aes256CbcHmacSha256::decrypt(iv, data, mac, key.as_composite_key())
                 .map_err(|_| CryptoError::Decrypt),
-            (
-                EncString::Cose_Encrypt0_B64 { data },
-                SymmetricCryptoKey::XChaCha20Poly1305Key(key),
-            ) => {
-                let (decrypted_message, _) = crate::cose::symmetric::decrypt_xchacha20_poly1305(
-                    &CoseEncrypt0Bytes::from(data.as_slice()),
-                    key,
-                )?;
-                Ok(decrypted_message)
-            }
             (EncString::Cose_Encrypt0_B64 { data }, SymmetricCryptoKey::XAes256GcmKey(key)) => {
                 let (decrypted, _) = crate::cose::symmetric::decrypt_xaes256_gcm(
                     &CoseEncrypt0Bytes::from(data.as_slice()),
@@ -595,23 +558,6 @@ mod tests {
             .expect("encryption works")
     }
 
-    fn encrypt_with_xchacha20(plaintext: &str) -> EncString {
-        let key_id = [0u8; KEY_ID_SIZE];
-        let enc_key = [0u8; 32];
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(crate::XChaCha20Poly1305Key {
-            key_id: key_id.into(),
-            enc_key: Box::pin(enc_key.into()),
-            supported_operations: vec![
-                coset::iana::KeyOperation::Decrypt,
-                coset::iana::KeyOperation::Encrypt,
-                coset::iana::KeyOperation::WrapKey,
-                coset::iana::KeyOperation::UnwrapKey,
-            ],
-        });
-
-        plaintext.encrypt_with_key(&key).expect("encryption works")
-    }
-
     #[test]
     fn test_key_id_of_cose_enc_string() {
         let enc_string = encrypt_with_xaes("Test key id");
@@ -626,10 +572,6 @@ mod tests {
             encrypt_with_xaes("Test").algorithm(),
             Some(SymmetricKeyAlgorithm::XAes256Gcm)
         );
-        assert_eq!(
-            encrypt_with_xchacha20("Test").algorithm(),
-            Some(SymmetricKeyAlgorithm::XChaCha20Poly1305)
-        );
     }
 
     #[test]
@@ -642,60 +584,12 @@ mod tests {
     #[test]
     #[ignore = "Manual test to verify debug format"]
     fn test_debug() {
-        let enc_string = encrypt_with_xchacha20("Test debug string");
+        let enc_string = encrypt_with_xaes("Test debug string");
         println!("{:?}", enc_string);
         let enc_string_aes =
             EncString::encrypt_aes256_hmac(b"Test debug string", &derive_symmetric_key("test"))
                 .unwrap();
         println!("{:?}", enc_string_aes);
-    }
-
-    /// XChaCha20Poly1305 encstrings should be padded in blocks of 32 bytes. This ensures that the
-    /// encstring length does not reveal more than the 32-byte range of lengths that the contained
-    /// string falls into.
-    #[test]
-    fn test_xchacha20_encstring_string_padding_block_sizes() {
-        let cases = [
-            ("", 32),              // empty string, padded to 32
-            (&"a".repeat(31), 32), // largest in first block
-            (&"a".repeat(32), 64), // smallest in second block
-            (&"a".repeat(63), 64), // largest in second block
-            (&"a".repeat(64), 96), // smallest in third block
-        ];
-
-        let ciphertext_lengths: Vec<_> = cases
-            .iter()
-            .map(|(plaintext, _)| encrypt_with_xchacha20(plaintext).to_string().len())
-            .collect();
-
-        // Block 1: 0-31 (same length)
-        assert_eq!(ciphertext_lengths[0], ciphertext_lengths[1]);
-        // Block 2: 32-63 (same length, different from block 1)
-        assert_ne!(ciphertext_lengths[1], ciphertext_lengths[2]);
-        assert_eq!(ciphertext_lengths[2], ciphertext_lengths[3]);
-        // Block 3: 64+ (different from block 2)
-        assert_ne!(ciphertext_lengths[3], ciphertext_lengths[4]);
-    }
-
-    #[test]
-    fn test_enc_roundtrip_xchacha20() {
-        let key_id = [0u8; KEY_ID_SIZE];
-        let enc_key = [0u8; 32];
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(crate::XChaCha20Poly1305Key {
-            key_id: key_id.into(),
-            enc_key: Box::pin(enc_key.into()),
-            supported_operations: vec![
-                coset::iana::KeyOperation::Decrypt,
-                coset::iana::KeyOperation::Encrypt,
-                coset::iana::KeyOperation::WrapKey,
-                coset::iana::KeyOperation::UnwrapKey,
-            ],
-        });
-
-        let test_string = "encrypted_test_string";
-        let cipher = test_string.to_owned().encrypt_with_key(&key).unwrap();
-        let decrypted_str: String = cipher.decrypt_with_key(&key).unwrap();
-        assert_eq!(decrypted_str, test_string);
     }
 
     #[test]
@@ -769,27 +663,6 @@ mod tests {
         let test_string = "encrypted_test_string";
         let cipher = test_string.to_string().encrypt_with_key(&key).unwrap();
 
-        let decrypted_str: String = cipher.decrypt_with_key(&key).unwrap();
-        assert_eq!(decrypted_str, test_string);
-    }
-
-    #[test]
-    fn test_enc_roundtrip_xchacha20_empty() {
-        let key_id = [0u8; KEY_ID_SIZE];
-        let enc_key = [0u8; 32];
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(crate::XChaCha20Poly1305Key {
-            key_id: key_id.into(),
-            enc_key: Box::pin(enc_key.into()),
-            supported_operations: vec![
-                coset::iana::KeyOperation::Decrypt,
-                coset::iana::KeyOperation::Encrypt,
-                coset::iana::KeyOperation::WrapKey,
-                coset::iana::KeyOperation::UnwrapKey,
-            ],
-        });
-
-        let test_string = "";
-        let cipher = test_string.to_owned().encrypt_with_key(&key).unwrap();
         let decrypted_str: String = cipher.decrypt_with_key(&key).unwrap();
         assert_eq!(decrypted_str, test_string);
     }
@@ -915,28 +788,6 @@ mod tests {
 
         let result: Result<String, CryptoError> = enc_string.decrypt_with_key(&key);
         assert!(matches!(result, Err(CryptoError::WrongKeyType)));
-    }
-
-    #[test]
-    fn test_encrypt_fails_when_operation_not_allowed() {
-        // Key with only Decrypt allowed
-        let key_id = [0u8; KEY_ID_SIZE];
-        let enc_key = [0u8; 32];
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(crate::XChaCha20Poly1305Key {
-            key_id: key_id.into(),
-            enc_key: Box::pin(enc_key.into()),
-            supported_operations: vec![KeyOperation::Decrypt],
-        });
-
-        let plaintext = "should fail";
-        let result = plaintext.encrypt_with_key(&key);
-        assert!(
-            matches!(
-                result,
-                Err(CryptoError::KeyOperationNotSupported(KeyOperation::Encrypt))
-            ),
-            "Expected encrypt to fail with KeyOperationNotSupported, got: {result:?}"
-        );
     }
 
     /// Malformed strings must not fail while parsing, so that the failure surfaces at decryption

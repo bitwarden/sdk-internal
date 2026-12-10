@@ -668,13 +668,12 @@ mod tests {
 
     /// The old and new user keys for a rotation: two distinct non-`User` slots (so the rotation
     /// must honor the explicit keys rather than the cipher's `key_identifier()`), with a change of
-    /// algorithm mirroring production, which rotates onto an XChaCha20-Poly1305 key.
+    /// algorithm mirroring production, which rotates onto an XAES-256-GCM key.
     fn make_rotation_keys(
         ctx: &mut bitwarden_crypto::KeyStoreContext<KeySlotIds>,
     ) -> (SymmetricKeySlotId, SymmetricKeySlotId) {
         let old = ctx.make_symmetric_key(bitwarden_crypto::SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let new =
-            ctx.make_symmetric_key(bitwarden_crypto::SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let new = ctx.make_symmetric_key(bitwarden_crypto::SymmetricKeyAlgorithm::XAes256Gcm);
         (old, new)
     }
 

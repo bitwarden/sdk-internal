@@ -241,23 +241,6 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
                 Aes256CbcHmacSha256::decrypt(iv, data, mac, key.as_composite_key())
                     .map_err(|_| CryptoError::Decrypt)?,
             ))?,
-            (
-                EncString::Cose_Encrypt0_B64 { data },
-                SymmetricCryptoKey::XChaCha20Poly1305Key(key),
-            ) => {
-                let (content_bytes, content_format) =
-                    crate::cose::symmetric::decrypt_xchacha20_poly1305(
-                        &CoseEncrypt0Bytes::from(data.clone()),
-                        key,
-                    )?;
-                match content_format {
-                    ContentFormat::BitwardenLegacyKey => {
-                        SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(content_bytes))?
-                    }
-                    ContentFormat::CoseKey => SymmetricCryptoKey::try_from_cose(&content_bytes)?,
-                    _ => return Err(CryptoError::InvalidKey),
-                }
-            }
             (EncString::Cose_Encrypt0_B64 { data }, SymmetricCryptoKey::XAes256GcmKey(key)) => {
                 let (content_bytes, content_format) = crate::cose::symmetric::decrypt_xaes256_gcm(
                     &CoseEncrypt0Bytes::from(data.clone()),
@@ -483,11 +466,7 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
         match (wrapping_key_instance, key_to_wrap_instance) {
             (
                 Aes256CbcHmacKey(_),
-                Aes256CbcHmacKey(_)
-                | Aes256CbcKey(_)
-                | XChaCha20Poly1305Key(_)
-                | Aes256GcmKey(_)
-                | XAes256GcmKey(_),
+                Aes256CbcHmacKey(_) | Aes256CbcKey(_) | Aes256GcmKey(_) | XAes256GcmKey(_),
             ) => self.encrypt_data_with_symmetric_key(
                 wrapping_key,
                 key_to_wrap_instance
@@ -497,7 +476,7 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
                     .as_slice(),
                 ContentFormat::BitwardenLegacyKey,
             ),
-            (XChaCha20Poly1305Key(_), _) | (XAes256GcmKey(_), _) => {
+            (XAes256GcmKey(_), _) => {
                 let encoded = key_to_wrap_instance.to_encoded_raw();
                 let content_format = encoded.content_format();
                 self.encrypt_data_with_symmetric_key(
@@ -713,9 +692,6 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
                 UnsupportedOperationError::EncryptionNotImplementedForKey,
             )),
             SymmetricCryptoKey::Aes256CbcHmacKey(_) => Ok(SymmetricKeyAlgorithm::Aes256CbcHmac),
-            SymmetricCryptoKey::XChaCha20Poly1305Key(_) => {
-                Ok(SymmetricKeyAlgorithm::XChaCha20Poly1305)
-            }
             SymmetricCryptoKey::Aes256GcmKey(_) => Ok(SymmetricKeyAlgorithm::Aes256Gcm),
             SymmetricCryptoKey::XAes256GcmKey(_) => Ok(SymmetricKeyAlgorithm::XAes256Gcm),
         }
@@ -791,16 +767,6 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
                 SymmetricCryptoKey::Aes256CbcHmacKey(key),
             ) => Aes256CbcHmacSha256::decrypt(iv, data, mac, key.as_composite_key())
                 .map_err(|_| CryptoError::Decrypt),
-            (
-                EncString::Cose_Encrypt0_B64 { data },
-                SymmetricCryptoKey::XChaCha20Poly1305Key(key),
-            ) => {
-                let (data, _) = crate::cose::symmetric::decrypt_xchacha20_poly1305(
-                    &CoseEncrypt0Bytes::from(data.clone()),
-                    key,
-                )?;
-                Ok(data)
-            }
             (EncString::Cose_Encrypt0_B64 { data }, SymmetricCryptoKey::XAes256GcmKey(key)) => {
                 let (data, _) = crate::cose::symmetric::decrypt_xaes256_gcm(
                     &CoseEncrypt0Bytes::from(data.clone()),
@@ -835,12 +801,6 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
                 UnsupportedOperationError::EncryptionNotImplementedForKey,
             )),
             SymmetricCryptoKey::Aes256CbcHmacKey(key) => EncString::encrypt_aes256_hmac(data, key),
-            SymmetricCryptoKey::XChaCha20Poly1305Key(key) => {
-                if !key.supported_operations.contains(&KeyOperation::Encrypt) {
-                    return Err(CryptoError::KeyOperationNotSupported(KeyOperation::Encrypt));
-                }
-                EncString::encrypt_xchacha20_poly1305(data, key, content_format)
-            }
             SymmetricCryptoKey::Aes256GcmKey(_) => Err(CryptoError::OperationNotSupported(
                 UnsupportedOperationError::EncryptionNotImplementedForKey,
             )),
@@ -1006,17 +966,12 @@ mod tests {
         let mut ctx = store.context_mut();
 
         let cbc = TestSymmKey::A(1);
-        let xchacha = TestSymmKey::A(2);
         let aes_gcm = TestSymmKey::A(3);
         let xaes = TestSymmKey::A(4);
         for (id, key) in [
             (
                 cbc,
                 SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
-            ),
-            (
-                xchacha,
-                SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XChaCha20Poly1305),
             ),
             (
                 aes_gcm,
@@ -1032,15 +987,10 @@ mod tests {
 
         for (wrapping_key, wrapped_key) in [
             (cbc, cbc),
-            (cbc, xchacha),
-            (xchacha, cbc),
-            (xchacha, xchacha),
             (xaes, cbc),
-            (xaes, xchacha),
             (xaes, aes_gcm),
             (xaes, xaes),
             (cbc, xaes),
-            (xchacha, xaes),
         ] {
             let encrypted = ctx.wrap_symmetric_key(wrapping_key, wrapped_key).unwrap();
             let unwrapped = ctx.unwrap_symmetric_key(wrapping_key, &encrypted).unwrap();
@@ -1106,7 +1056,7 @@ mod tests {
         let mut ctx = store.context_mut();
         let key_id = TestSymmKey::A(0);
         // Key with only Decrypt allowed
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(crate::XChaCha20Poly1305Key {
+        let key = SymmetricCryptoKey::XAes256GcmKey(crate::XAes256GcmKey {
             key_id: [0u8; 16].into(),
             enc_key: Box::pin([0u8; 32].into()),
             supported_operations: vec![KeyOperation::Decrypt],

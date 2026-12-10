@@ -80,7 +80,6 @@ mod tests {
         let mut ctx = key_store.context_mut();
 
         for algorithm in [
-            SymmetricKeyAlgorithm::XChaCha20Poly1305,
             SymmetricKeyAlgorithm::XAes256Gcm,
             SymmetricKeyAlgorithm::Aes256CbcHmac,
         ] {

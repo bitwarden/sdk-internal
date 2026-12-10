@@ -60,8 +60,6 @@ impl TryFrom<wasm_bindgen::JsValue> for SymmetricCryptoKey {
 pub enum SymmetricKeyAlgorithm {
     /// Used for V1 user keys and data encryption
     Aes256CbcHmac,
-    /// Used by old PIN PasswordProtectedKeyEnvelope
-    XChaCha20Poly1305,
     /// FIPS-approved AEAD.
     /// Used as content encryption key in:
     /// [`DataEnvelope`](crate::safe::DataEnvelope)s.
@@ -205,62 +203,13 @@ impl PartialEq for Aes256CbcHmacKey {
     }
 }
 
-/// [XChaCha20Poly1305Key] is a symmetric encryption key consisting
-/// of one 256-bit key, and contains a key id. In contrast to the
-/// [Aes256CbcKey] and [Aes256CbcHmacKey], this key type is used to create
-/// CoseEncrypt0 messages.
-#[derive(Zeroize, Clone)]
-pub struct XChaCha20Poly1305Key {
-    pub(crate) key_id: KeyId,
-    pub(crate) enc_key: Pin<Box<Array<u8, U32>>>,
-    /// Controls which key operations are allowed with this key. Note: Only checking decrypt is
-    /// implemented right now, and implementing is tracked here <https://bitwarden.atlassian.net/browse/PM-27513>.
-    /// Further, disabling decrypt will also disable unwrap. The only use-case so far is
-    /// `DataEnvelope`.
-    #[zeroize(skip)]
-    pub(crate) supported_operations: Vec<KeyOperation>,
-}
-
-impl XChaCha20Poly1305Key {
-    /// Creates a new XChaCha20Poly1305Key with a securely sampled cryptographic key and key id.
-    pub fn make() -> Self {
-        let mut rng = bitwarden_random::rng();
-        let mut enc_key = Box::pin(Array::<u8, U32>::default());
-        rng.fill(enc_key.as_mut_slice());
-        let key_id = KeyId::make();
-
-        Self {
-            enc_key,
-            key_id,
-            supported_operations: vec![
-                KeyOperation::Decrypt,
-                KeyOperation::Encrypt,
-                KeyOperation::WrapKey,
-                KeyOperation::UnwrapKey,
-            ],
-        }
-    }
-}
-
-impl ConstantTimeEq for XChaCha20Poly1305Key {
-    fn ct_eq(&self, other: &Self) -> Choice {
-        self.enc_key.ct_eq(&other.enc_key) & self.key_id.ct_eq(&other.key_id)
-    }
-}
-
-impl PartialEq for XChaCha20Poly1305Key {
-    fn eq(&self, other: &Self) -> bool {
-        self.ct_eq(other).into()
-    }
-}
-
 /// [Aes256GcmKey] is a symmetric AEAD key consisting of one 256-bit key
 #[derive(Zeroize, Clone)]
 pub struct Aes256GcmKey {
     pub(crate) key_id: KeyId,
     pub(crate) enc_key: Pin<Box<Array<u8, U32>>>,
     /// Controls which key operations are allowed with this key. See
-    /// [`XChaCha20Poly1305Key::supported_operations`].
+    /// [`XAes256GcmKey::supported_operations`].
     #[zeroize(skip)]
     pub(crate) supported_operations: Vec<KeyOperation>,
 }
@@ -347,7 +296,6 @@ impl PartialEq for XAes256GcmKey {
 /// A borrowed view over a symmetric key that can be used as a COSE content-encryption key.
 pub(crate) enum CoseKeyView<'a> {
     Aes256Gcm(&'a Aes256GcmKey),
-    XChaCha20Poly1305(&'a XChaCha20Poly1305Key),
     XAes256Gcm(&'a XAes256GcmKey),
     Aes256CbcHmac(&'a Aes256CbcHmacKey),
 }
@@ -361,7 +309,6 @@ impl CoseKeyView<'_> {
     pub(crate) fn key_id(&self) -> KeyId {
         match self {
             CoseKeyView::Aes256Gcm(k) => k.key_id.clone(),
-            CoseKeyView::XChaCha20Poly1305(k) => k.key_id.clone(),
             CoseKeyView::XAes256Gcm(k) => k.key_id.clone(),
             CoseKeyView::Aes256CbcHmac(k) => k.key_id(),
         }
@@ -372,7 +319,6 @@ impl CoseKeyView<'_> {
     pub(crate) fn key_bytes(&self) -> &[u8] {
         match self {
             CoseKeyView::Aes256Gcm(k) => k.enc_key.as_slice(),
-            CoseKeyView::XChaCha20Poly1305(k) => k.enc_key.as_slice(),
             CoseKeyView::XAes256Gcm(k) => k.enc_key.as_slice(),
             CoseKeyView::Aes256CbcHmac(k) => k.as_slice(),
         }
@@ -381,7 +327,6 @@ impl CoseKeyView<'_> {
     pub(crate) fn algorithm(&self) -> CoseContentEncryptionAlgorithm {
         match self {
             CoseKeyView::Aes256Gcm(_) => CoseContentEncryptionAlgorithm::Aes256Gcm,
-            CoseKeyView::XChaCha20Poly1305(_) => CoseContentEncryptionAlgorithm::XChaCha20Poly1305,
             CoseKeyView::XAes256Gcm(_) => CoseContentEncryptionAlgorithm::XAes256Gcm,
             CoseKeyView::Aes256CbcHmac(_) => {
                 CoseContentEncryptionAlgorithm::Aes256CbcHmacSha256Aead
@@ -397,9 +342,6 @@ pub enum SymmetricCryptoKey {
     Aes256CbcKey(Aes256CbcKey),
     #[allow(missing_docs)]
     Aes256CbcHmacKey(Aes256CbcHmacKey),
-    /// Data encrypted by XChaCha20Poly1305Key keys has type
-    /// [`Cose_Encrypt0_B64`](crate::EncString::Cose_Encrypt0_B64)
-    XChaCha20Poly1305Key(XChaCha20Poly1305Key),
     /// FIPS-approved AES-256-GCM key, used as the content-encryption key for FIPS
     /// [`DataEnvelope`](crate::safe::DataEnvelope)s. Encoded as a COSE key.
     Aes256GcmKey(Aes256GcmKey),
@@ -434,7 +376,6 @@ impl SymmetricCryptoKey {
     pub fn make(algorithm: SymmetricKeyAlgorithm) -> Self {
         match algorithm {
             SymmetricKeyAlgorithm::Aes256CbcHmac => Self::make_aes256_cbc_hmac_key(),
-            SymmetricKeyAlgorithm::XChaCha20Poly1305 => Self::make_xchacha20_poly1305_key(),
             SymmetricKeyAlgorithm::Aes256Gcm => Self::Aes256GcmKey(Aes256GcmKey::make()),
             SymmetricKeyAlgorithm::XAes256Gcm => Self::XAes256GcmKey(XAes256GcmKey::make()),
         }
@@ -444,23 +385,6 @@ impl SymmetricCryptoKey {
     pub(crate) fn make_aes256_cbc_hmac_key() -> Self {
         let rng = bitwarden_random::rng();
         Self::make_aes256_cbc_hmac_key_internal(rng)
-    }
-
-    /// Generate a new random XChaCha20Poly1305 [SymmetricCryptoKey]
-    pub(crate) fn make_xchacha20_poly1305_key() -> Self {
-        let mut rng = bitwarden_random::rng();
-        let mut enc_key = Box::pin(Array::<u8, U32>::default());
-        rng.fill(enc_key.as_mut_slice());
-        Self::XChaCha20Poly1305Key(XChaCha20Poly1305Key {
-            enc_key,
-            key_id: KeyId::make(),
-            supported_operations: vec![
-                KeyOperation::Decrypt,
-                KeyOperation::Encrypt,
-                KeyOperation::WrapKey,
-                KeyOperation::UnwrapKey,
-            ],
-        })
     }
 
     /// Encodes the key to a byte array representation, that is separated by size.
@@ -508,8 +432,8 @@ impl SymmetricCryptoKey {
     ///
     /// [SymmetricCryptoKey::Aes256CbcHmacKey] and
     /// [SymmetricCryptoKey::Aes256CbcKey] are encoded as 64 and 32 byte arrays
-    /// respectively, representing the key bytes directly. XChaCha20-Poly1305,
-    /// AES-256-GCM, and XAES-256-GCM keys are encoded as serialized COSE keys.
+    /// respectively, representing the key bytes directly. AES-256-GCM
+    /// and XAES-256-GCM keys are encoded as serialized COSE keys.
     /// A COSE key can be directly encrypted with a COSE key content format or
     /// represented as a byte array. When represented as a byte array, the array
     /// is padded to be larger than the byte array representation of the other
@@ -521,23 +445,6 @@ impl SymmetricCryptoKey {
             }
             Self::Aes256CbcHmacKey(key) => {
                 EncodedSymmetricKey::BitwardenLegacyKey(key.as_slice().to_vec().into())
-            }
-            Self::XChaCha20Poly1305Key(key) => {
-                let builder = coset::CoseKeyBuilder::new_symmetric_key(key.enc_key.to_vec());
-                let mut cose_key = builder.key_id((&key.key_id).into());
-                for op in &key.supported_operations {
-                    cose_key = cose_key.add_key_op(*op);
-                }
-                let mut cose_key = cose_key.build();
-                cose_key.alg = Some(RegisteredLabelWithPrivate::PrivateUse(
-                    cose::XCHACHA20_POLY1305,
-                ));
-                EncodedSymmetricKey::CoseKey(
-                    cose_key
-                        .to_vec()
-                        .expect("cose key serialization should not fail")
-                        .into(),
-                )
             }
             Self::XAes256GcmKey(key) => {
                 let builder = coset::CoseKeyBuilder::new_symmetric_key(key.enc_key.to_vec());
@@ -596,7 +503,6 @@ impl SymmetricCryptoKey {
         match self {
             Self::Aes256CbcKey(_) => None,
             Self::Aes256CbcHmacKey(key) => Some(key.key_id()),
-            Self::XChaCha20Poly1305Key(key) => Some(key.key_id.clone()),
             Self::Aes256GcmKey(key) => Some(key.key_id.clone()),
             Self::XAes256GcmKey(key) => Some(key.key_id.clone()),
         }
@@ -608,7 +514,6 @@ impl SymmetricCryptoKey {
     pub(crate) fn as_cose_key_view(&self) -> Option<CoseKeyView<'_>> {
         match self {
             Self::Aes256GcmKey(k) => Some(CoseKeyView::Aes256Gcm(k)),
-            Self::XChaCha20Poly1305Key(k) => Some(CoseKeyView::XChaCha20Poly1305(k)),
             Self::XAes256GcmKey(k) => Some(CoseKeyView::XAes256Gcm(k)),
             Self::Aes256CbcHmacKey(k) => Some(CoseKeyView::Aes256CbcHmac(k)),
             Self::Aes256CbcKey(_) => None,
@@ -643,9 +548,6 @@ impl ConstantTimeEq for SymmetricCryptoKey {
 
             (Aes256CbcHmacKey(a), Aes256CbcHmacKey(b)) => a.ct_eq(b),
             (Aes256CbcHmacKey(_), _) => Choice::from(0),
-
-            (XChaCha20Poly1305Key(a), XChaCha20Poly1305Key(b)) => a.ct_eq(b),
-            (XChaCha20Poly1305Key(_), _) => Choice::from(0),
 
             (Aes256GcmKey(a), Aes256GcmKey(b)) => a.ct_eq(b),
             (Aes256GcmKey(_), _) => Choice::from(0),
@@ -738,7 +640,6 @@ impl std::fmt::Debug for SymmetricCryptoKey {
         match self {
             SymmetricCryptoKey::Aes256CbcKey(key) => key.fmt(f),
             SymmetricCryptoKey::Aes256CbcHmacKey(key) => key.fmt(f),
-            SymmetricCryptoKey::XChaCha20Poly1305Key(key) => key.fmt(f),
             SymmetricCryptoKey::Aes256GcmKey(key) => key.fmt(f),
             SymmetricCryptoKey::XAes256GcmKey(key) => key.fmt(f),
         }
@@ -761,24 +662,6 @@ impl std::fmt::Debug for Aes256CbcHmacKey {
         debug_struct
             .field("enc_key", &hex::encode(self.enc_key()))
             .field("mac_key", &hex::encode(self.mac_key()));
-        debug_struct.finish()
-    }
-}
-
-impl std::fmt::Debug for XChaCha20Poly1305Key {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut debug_struct = f.debug_struct("SymmetricKey::XChaCha20Poly1305");
-        debug_struct.field("key_id", &self.key_id);
-        debug_struct.field(
-            "supported_operations",
-            &self
-                .supported_operations
-                .iter()
-                .map(|key_operation: &KeyOperation| cose::debug_key_operation(*key_operation))
-                .collect::<Vec<_>>(),
-        );
-        #[cfg(feature = "dangerous-crypto-debug")]
-        debug_struct.field("key", &hex::encode(self.enc_key.as_slice()));
         debug_struct.finish()
     }
 }
@@ -927,7 +810,7 @@ mod tests {
     };
     use crate::{
         Aes256CbcHmacKey, Aes256CbcKey, BitwardenLegacyKeyBytes, CoseKeyThumbprintExt,
-        SymmetricKeyAlgorithm, XAes256GcmKey, XChaCha20Poly1305Key,
+        SymmetricKeyAlgorithm, XAes256GcmKey,
         keys::{
             KeyId,
             symmetric_crypto_key::{pad_key, unpad_key},
@@ -939,8 +822,8 @@ mod tests {
     fn test_key_debug() {
         let aes_key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
         println!("{:?}", aes_key);
-        let xchacha_key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
-        println!("{:?}", xchacha_key);
+        let xaes_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+        println!("{:?}", xaes_key);
     }
 
     #[test]
@@ -972,23 +855,11 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_new_symmetric_crypto_key() {
+    fn test_decode_xchacha20_poly1305_key_fails() {
         let key: B64 = ("pQEEAlDib+JxbqMBlcd3KTUesbufAzoAARFvBIQDBAUGIFggt79surJXmqhPhYuuqi9ZyPfieebmtw2OsmN5SDrb4yUB").parse()
         .unwrap();
         let key = BitwardenLegacyKeyBytes::from(&key);
-        let key = SymmetricCryptoKey::try_from(&key).unwrap();
-        match key {
-            SymmetricCryptoKey::XChaCha20Poly1305Key(_) => (),
-            _ => panic!("Invalid key type"),
-        }
-    }
-
-    #[test]
-    fn test_encode_xchacha20_poly1305_key() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
-        let encoded = key.to_encoded();
-        let decoded = SymmetricCryptoKey::try_from(&encoded).unwrap();
-        assert_eq!(key, decoded);
+        assert!(SymmetricCryptoKey::try_from(&key).is_err());
     }
 
     #[test]
@@ -1049,20 +920,11 @@ mod tests {
     }
 
     #[test]
-    fn test_eq_xchacha20_poly1305() {
-        let key1 = SymmetricCryptoKey::make_xchacha20_poly1305_key();
-        let key2 = SymmetricCryptoKey::make_xchacha20_poly1305_key();
-        assert_ne!(key1, key2);
-        let key3 = SymmetricCryptoKey::try_from(key1.to_base64()).unwrap();
-        assert_eq!(key1, key3);
-    }
-
-    #[test]
     fn test_neq_different_key_types() {
         let key1 = SymmetricCryptoKey::Aes256CbcKey(Aes256CbcKey {
             enc_key: Box::pin(Array::<u8, U32>::default()),
         });
-        let key2 = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key {
+        let key2 = SymmetricCryptoKey::XAes256GcmKey(XAes256GcmKey {
             enc_key: Box::pin(Array::<u8, U32>::default()),
             key_id: KeyId::from([0; 16]),
             supported_operations: vec![
@@ -1095,42 +957,6 @@ mod tests {
         let key1 = Aes256CbcHmacKey::new(&[1u8; 32], &[2u8; 32]);
         let key2 = Aes256CbcHmacKey::new(&[1u8; 32], &[2u8; 32]);
         let key3 = Aes256CbcHmacKey::new(&[3u8; 32], &[4u8; 32]);
-        assert_eq!(key1, key2);
-        assert_ne!(key1, key3);
-    }
-
-    #[test]
-    fn test_eq_variant_xchacha20_poly1305() {
-        let key1 = XChaCha20Poly1305Key {
-            enc_key: Box::pin(Array::from([1u8; 32])),
-            key_id: KeyId::from([0; 16]),
-            supported_operations: vec![
-                KeyOperation::Decrypt,
-                KeyOperation::Encrypt,
-                KeyOperation::WrapKey,
-                KeyOperation::UnwrapKey,
-            ],
-        };
-        let key2 = XChaCha20Poly1305Key {
-            enc_key: Box::pin(Array::from([1u8; 32])),
-            key_id: KeyId::from([0; 16]),
-            supported_operations: vec![
-                KeyOperation::Decrypt,
-                KeyOperation::Encrypt,
-                KeyOperation::WrapKey,
-                KeyOperation::UnwrapKey,
-            ],
-        };
-        let key3 = XChaCha20Poly1305Key {
-            enc_key: Box::pin(Array::from([2u8; 32])),
-            key_id: KeyId::from([1; 16]),
-            supported_operations: vec![
-                KeyOperation::Decrypt,
-                KeyOperation::Encrypt,
-                KeyOperation::WrapKey,
-                KeyOperation::UnwrapKey,
-            ],
-        };
         assert_eq!(key1, key2);
         assert_ne!(key1, key3);
     }
@@ -1222,7 +1048,6 @@ mod tests {
             }),
             SymmetricCryptoKey::Aes256CbcHmacKey(Aes256CbcHmacKey::new(&[0u8; 32], &[0u8; 32])),
             SymmetricCryptoKey::Aes256GcmKey(crate::Aes256GcmKey::make()),
-            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make()),
         ] {
             assert_ne!(key, other);
         }
@@ -1230,7 +1055,7 @@ mod tests {
 
     #[test]
     fn test_neq_different_key_id() {
-        let key1 = XChaCha20Poly1305Key {
+        let key1 = XAes256GcmKey {
             enc_key: Box::pin(Array::<u8, U32>::default()),
             key_id: KeyId::from([0; 16]),
             supported_operations: vec![
@@ -1240,7 +1065,7 @@ mod tests {
                 KeyOperation::UnwrapKey,
             ],
         };
-        let key2 = XChaCha20Poly1305Key {
+        let key2 = XAes256GcmKey {
             enc_key: Box::pin(Array::<u8, U32>::default()),
             key_id: KeyId::from([1; 16]),
             supported_operations: vec![
@@ -1252,8 +1077,8 @@ mod tests {
         };
         assert_ne!(key1, key2);
 
-        let key1 = SymmetricCryptoKey::XChaCha20Poly1305Key(key1);
-        let key2 = SymmetricCryptoKey::XChaCha20Poly1305Key(key2);
+        let key1 = SymmetricCryptoKey::XAes256GcmKey(key1);
+        let key2 = SymmetricCryptoKey::XAes256GcmKey(key2);
         assert_ne!(key1, key2);
     }
 
@@ -1261,10 +1086,6 @@ mod tests {
         "pQEEAlACAgICAgICAgICAgICAgICAwMEhAMEBQYgWCABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
     const AES256_GCM_KEY_THUMBPRINT: &str =
         "3810c7275ee292caca13d938a057a94c75210087d960d3eb6868c0ffe99b5643";
-
-    const XCHACHA20_POLY1305_KEY: &str = "pQEEAlDib+JxbqMBlcd3KTUesbufAzoAARFvBIQDBAUGIFggt79surJXmqhPhYuuqi9ZyPfieebmtw2OsmN5SDrb4yUB";
-    const XCHACHA20_POLY1305_KEY_THUMBPRINT: &str =
-        "64aec2d09ef5ba8b310ef9a70346b03422443e295b6f045e38169ae97e579d85";
 
     #[test]
     fn test_decode_new_aes256_gcm_key() {
@@ -1288,19 +1109,8 @@ mod tests {
     }
 
     #[test]
-    fn test_thumbprint_xchacha20_poly1305_vector() {
-        // A fixed XChaCha20Poly1305 COSE key.
-        let key: B64 = XCHACHA20_POLY1305_KEY.parse().unwrap();
-        let key = SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(&key)).unwrap();
-        assert_eq!(
-            key.thumbprint().unwrap().to_hex(),
-            XCHACHA20_POLY1305_KEY_THUMBPRINT
-        );
-    }
-
-    #[test]
     fn test_thumbprint_is_deterministic() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         assert_eq!(key.thumbprint().unwrap(), key.thumbprint().unwrap());
     }
 
