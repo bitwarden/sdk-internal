@@ -19,6 +19,7 @@ pub use enc_string::EncString;
 mod public_key_encryption;
 pub use public_key_encryption::{
     PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
 };
 pub(crate) use public_key_encryption::{RawPrivateKey, RawPublicKey};
 mod error;
