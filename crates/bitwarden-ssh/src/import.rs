@@ -384,6 +384,14 @@ mod tests {
     }
 
     #[test]
+    fn import_ecdsa_p384_short_scalar_openssh_unencrypted() {
+        let private_key =
+            include_str!("../resources/import/ecdsa_p384_short_scalar_openssh_unencrypted");
+        let result = import_key(private_key.to_string(), None).unwrap();
+        assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
+    }
+
+    #[test]
     fn import_ecdsa_p521_short_scalar_openssh_unencrypted() {
         let private_key =
             include_str!("../resources/import/ecdsa_p521_short_scalar_openssh_unencrypted");
