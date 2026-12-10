@@ -76,6 +76,11 @@ export interface HttpMock {
    */
   bodyFor<T = Record<string, any>>(route: string): T;
   called(route: string): boolean;
+  /**
+   * Adds routes to the installed mock. Patterns added here are tried after the ones it was
+   * installed with.
+   */
+  mount(routes: Routes): void;
   /** Puts the original `fetch` back. */
   restore(): void;
 }
@@ -187,7 +192,9 @@ export interface HttpMockOptions {
 export function installHttpMock(routes: Routes, options: HttpMockOptions = {}): HttpMock {
   const requests: MockRequest[] = [];
   const unmatched: MockRequest[] = [];
-  const patterns = compilePatterns(routes);
+  // Copied so `mount` can add routes without touching the caller's object.
+  const table: Routes = { ...routes };
+  const patterns = compilePatterns(table);
 
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = input instanceof Request ? input.url : input.toString();
@@ -216,7 +223,7 @@ export function installHttpMock(routes: Routes, options: HttpMockOptions = {}): 
     requests.push(request);
     options.onRequest?.(request);
 
-    let handler = routes[`${method} ${parsed.origin}${path}`] ?? routes[request.route];
+    let handler = table[`${method} ${parsed.origin}${path}`] ?? table[request.route];
     if (handler === undefined) {
       for (const pattern of patterns) {
         const params = matchPattern(pattern, method, path, parsed.origin);
@@ -251,6 +258,10 @@ export function installHttpMock(routes: Routes, options: HttpMockOptions = {}): 
       return matching[0].json<T>();
     },
     called: (route) => requests.some((request) => request.route === route),
+    mount: (extra) => {
+      Object.assign(table, extra);
+      patterns.push(...compilePatterns(extra));
+    },
     restore: () => {
       globalThis.fetch = originalFetch;
     },

@@ -2,9 +2,10 @@ import type { ClientSettings, LoginRequest } from "@bitwarden/sdk-internal";
 
 import { ClientEmulator, LOGIN_REQUEST } from "./client-emulator/client-emulator";
 import { SETTINGS } from "./client-emulator/local-state";
-import { ServerEmulator } from "./server-emulator/server-emulator";
+import { bindToOrigin, ServerEmulator } from "./server-emulator/server-emulator";
+import { API_URL } from "./server-emulator/urls";
 
-import type { HttpMock, MockRequest } from "./server-emulator/http-mock";
+import type { HttpMock, MockRequest, Routes } from "./server-emulator/http-mock";
 
 /**
  * The backend a test runs against: either the emulator, or a real server over the network.
@@ -68,6 +69,21 @@ export class TestHarness {
     }
 
     return this.hook.requests;
+  }
+
+  /**
+   * Adds a service's routes to the emulator, bound to `origin`. For services that cannot live in
+   * `server-emulator/`: the commercial ones under `bitwarden_license/`, which nothing outside that
+   * directory may import.
+   *
+   * Throws in live mode: a real server already has its routes.
+   */
+  mount(service: { routes(): Routes }, origin: string = API_URL): void {
+    if (this.hook === undefined) {
+      throw new Error("no server emulator in live mode: a real server already has its routes");
+    }
+
+    this.hook.mount(bindToOrigin(service.routes(), origin));
   }
 
   /** Unpatches `fetch`. Call in `afterEach`, or the patch outlives the test. */

@@ -48,7 +48,7 @@ import type {
 import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
 /** Binds every route key in `routes` to `origin`. */
-function bindToOrigin(routes: Routes, origin: string): Routes {
+export function bindToOrigin(routes: Routes, origin: string): Routes {
   return Object.fromEntries(
     Object.entries(routes).map(([key, handler]) => {
       const separator = key.indexOf(" ");
