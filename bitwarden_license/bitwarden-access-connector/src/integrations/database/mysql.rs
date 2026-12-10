@@ -1,3 +1,10 @@
+use std::{
+    cell::Cell,
+    pin::Pin,
+    sync::Once,
+    task::{Context, Poll},
+};
+
 use async_trait::async_trait;
 use mysql_async::{Conn, Error, IoError, Opts, OptsBuilder, SslOpts, prelude::Queryable as _};
 use tokio::task::JoinHandle;
@@ -129,7 +136,7 @@ impl MySqlDriver {
             // long for the RSA exchange of a plaintext `caching_sha2_password` login, a malformed
             // public key. A separate task turns such a panic into an error, so it can't unwind
             // through the connector.
-            let mut task = AbortOnDrop(tokio::spawn(async move { Conn::new(opts).await }));
+            let mut task = AbortOnDrop(tokio::spawn(Contained::new(Conn::new(opts))));
             match (&mut task.0).await {
                 Ok(connected) => connected.map_err(|e| mysql_failure(&e)),
                 Err(e) if e.is_panic() => Err(Failure::Other(SafeDetail::from_kind("ClientPanic"))),
@@ -137,6 +144,55 @@ impl MySqlDriver {
             }
         })
         .await
+    }
+}
+
+thread_local! {
+    static POLLING_CONTAINED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs the client library's connection future so that a panic in it stays out of stderr. The
+/// panic is caught by the task and reported as `ClientPanic`, but the default panic hook would
+/// still print its message, unformatted and with whatever the library put in it, next to the
+/// connector's logs.
+struct Contained<F>(Pin<Box<F>>);
+
+impl<F: Future> Contained<F> {
+    fn new(inner: F) -> Self {
+        static INSTALL_HOOK: Once = Once::new();
+        INSTALL_HOOK.call_once(|| {
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                if POLLING_CONTAINED.get() {
+                    tracing::warn!(
+                        location = info
+                            .location()
+                            .map(|l| format!("{}:{}", l.file(), l.line())),
+                        "the MySQL client library panicked"
+                    );
+                } else {
+                    previous(info);
+                }
+            }));
+        });
+        Self(Box::pin(inner))
+    }
+}
+
+impl<F: Future> Future for Contained<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        // Restored on drop, so a worker thread that unwinds out of the poll doesn't keep other
+        // tasks' panics hidden.
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                POLLING_CONTAINED.set(self.0);
+            }
+        }
+        let _restore = Restore(POLLING_CONTAINED.replace(true));
+        self.0.as_mut().poll(cx)
     }
 }
 
@@ -724,7 +780,7 @@ async fn plan(
         let entry: Option<String> = conn
             .exec_first(MARIADB_AUTH_SQL, (&account.user, &account.host))
             .await
-            .map_err(|e| mysql_failure(&e))?;
+            .map_err(|e| account_read_failure(&e))?;
         let entry = entry.ok_or(Failure::AccountMissingOrRejected)?;
         mechanisms = mariadb_mechanisms(&entry)
             .ok_or_else(|| unsupported("UnsupportedAccountAuthentication"))?;
@@ -735,7 +791,7 @@ async fn plan(
         let plugin: Option<String> = conn
             .exec_first(MYSQL_AUTH_SQL, (&account.user, &account.host))
             .await
-            .map_err(|e| mysql_failure(&e))?;
+            .map_err(|e| account_read_failure(&e))?;
         let plugin = plugin.ok_or(Failure::AccountMissingOrRejected)?;
         if !MYSQL_PASSWORD_PLUGINS.contains(&plugin.as_str()) {
             return Err(unsupported("UnsupportedAccountAuthentication"));
@@ -769,6 +825,16 @@ struct Planned {
 fn write_failure(err: &Error, flavor: &Flavor) -> Failure {
     match mysql_failure(err) {
         Failure::AccountMissingOrRejected if *flavor == Flavor::MariaDb => Failure::PasswordPolicy,
+        other => other,
+    }
+}
+
+/// The server's answer to reading the account's authentication. A refusal there means the admin
+/// lacks `SELECT` on `mysql.user` or `mysql.global_priv`, which `CREATE USER` alone doesn't give,
+/// so it is named apart from the write being refused.
+fn account_read_failure(err: &Error) -> Failure {
+    match mysql_failure(err) {
+        Failure::PermissionDenied => unsupported("AdminCannotReadAccounts"),
         other => other,
     }
 }
@@ -1270,6 +1336,34 @@ mod tests {
             write_failure(&refused, &Flavor::MySql),
             Failure::AccountMissingOrRejected
         );
+    }
+
+    #[test]
+    fn a_refused_account_read_names_the_missing_select() {
+        let refused = Error::Server(mysql_async::ServerError {
+            code: 1142,
+            message: String::new(),
+            state: "42000".into(),
+        });
+        assert_eq!(
+            account_read_failure(&refused),
+            unsupported("AdminCannotReadAccounts")
+        );
+        assert_eq!(mysql_failure(&refused), Failure::PermissionDenied);
+    }
+
+    #[tokio::test]
+    async fn a_contained_panic_is_caught_and_leaves_the_hook_armed_for_other_tasks() {
+        let task = tokio::spawn(Contained::new(async {
+            assert!(POLLING_CONTAINED.get());
+            panic!("contained");
+        }));
+        assert!(task.await.expect_err("panicked").is_panic());
+        assert!(!POLLING_CONTAINED.get());
+
+        let ok = tokio::spawn(Contained::new(async { POLLING_CONTAINED.get() }));
+        assert!(ok.await.expect("no panic"));
+        assert!(!POLLING_CONTAINED.get());
     }
 
     #[test]

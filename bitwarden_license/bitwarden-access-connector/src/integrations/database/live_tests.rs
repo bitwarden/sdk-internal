@@ -1192,6 +1192,17 @@ async fn long_passwords_over_plaintext_caching_sha2_fail_without_a_panic() {
     assert_eq!(err.effect, TargetEffect::NotApplied);
     assert_eq!(err.detail.as_str(), "error kind: ClientPanic");
     live.admin_sql("DROP USER 'bwac_live_longadm'@'%'").await;
+
+    // A password set outside the connector can't be verified over plaintext either.
+    live.admin_sql(&format!(
+        "ALTER USER '{ACCOUNT}'@'%' IDENTIFIED BY '{too_long}'"
+    ))
+    .await;
+    let err = integration
+        .verify(&live.ctx(&plaintext(&live), ACCOUNT, &too_long))
+        .await
+        .expect_err("can't log in");
+    assert_eq!(err.detail.as_str(), "error kind: ClientPanic");
     live.drop_account(ACCOUNT).await;
 }
 
@@ -1541,6 +1552,38 @@ async fn mysql_termination_without_process_is_refused() {
     for user in ["bwac_live_np", "bwac_live_npadm"] {
         live.admin_sql(&format!("DROP USER '{user}'@'%'")).await;
     }
+}
+
+/// An admin with `CREATE USER` but no `SELECT` on the account tables is told what it lacks, and
+/// nothing is written.
+#[tokio::test]
+#[ignore = "needs a live MySQL or MariaDB whose admin may create users and grant"]
+async fn an_admin_that_cannot_read_the_account_tables_is_named() {
+    let live = Live::from_env();
+    live.create_account(ACCOUNT).await;
+    live.admin_sql("DROP USER IF EXISTS 'bwac_live_cuadm'@'%'")
+        .await;
+    live.admin_sql("CREATE USER 'bwac_live_cuadm'@'%' IDENTIFIED BY 'Adm-pw-1!'")
+        .await;
+    live.admin_sql("GRANT CREATE USER ON *.* TO 'bwac_live_cuadm'@'%'")
+        .await;
+    let vars: Vec<_> = plaintext(&live)
+        .into_iter()
+        .filter(|(k, _)| ![DB_ADMIN_USER_SUFFIX, DB_ADMIN_PASSWORD_SUFFIX].contains(k))
+        .chain([
+            (DB_ADMIN_USER_SUFFIX, "bwac_live_cuadm".to_owned()),
+            (DB_ADMIN_PASSWORD_SUFFIX, "Adm-pw-1!".to_owned()),
+        ])
+        .collect();
+    let err = DatabaseIntegration::new()
+        .rotate(&live.ctx(&vars, ACCOUNT, "Cu-new-pw-1!"))
+        .await
+        .expect_err("cannot read the account");
+    assert_eq!(err.effect, TargetEffect::NotApplied);
+    assert_eq!(err.detail.as_str(), "error kind: AdminCannotReadAccounts");
+    assert!(live.logs_in(ACCOUNT, "Initial-pw-1!").await);
+    live.admin_sql("DROP USER 'bwac_live_cuadm'@'%'").await;
+    live.drop_account(ACCOUNT).await;
 }
 
 /// Findings 56, 61, 62, 74: states of the admin and of the rotated account that used to surface as

@@ -3,7 +3,8 @@
 //!
 //! `rotate` connects as `DB_ADMIN_USER` and resets the password of the account named by the
 //! account identity: `ALTER ROLE ... PASSWORD` with a SCRAM-SHA-256 verifier computed by the
-//! connector on PostgreSQL, `ALTER USER ... IDENTIFIED BY` on MySQL and `ALTER USER ... IDENTIFIED VIA ... USING PASSWORD` on MariaDB, which keeps the account's auth plugins. An empty new
+//! connector on PostgreSQL, `ALTER USER ... IDENTIFIED BY` on MySQL and `ALTER USER ... IDENTIFIED
+//! VIA ... USING PASSWORD` on MariaDB, which keeps the account's auth plugins. An empty new
 //! password is refused, since every engine would take it as removing the password. A reset doesn't
 //! need the current password, so a retry can resend the same one. `verify` opens a fresh connection
 //! as the rotated account with the new password. `terminate_sessions` ends the account's other

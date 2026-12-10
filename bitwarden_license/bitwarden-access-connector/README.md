@@ -659,6 +659,10 @@ Use a dedicated login, not a superuser or `root`, and grant it only what the res
 | MySQL      | `CREATE USER`, or `UPDATE` on `mysql.*`, and `SELECT` on `mysql.user`                                   | `CONNECTION_ADMIN` (or `SUPER`) and `PROCESS`, to see and kill sessions   |
 | MariaDB    | `CREATE USER`, and `SELECT` on `mysql.global_priv` (MariaDB 10.4 or later)                              | `CONNECTION ADMIN` (or `SUPER`) and `PROCESS`                             |
 
+`CREATE USER` alone is not enough on MySQL and MariaDB: without `SELECT` on `mysql.user` or
+`mysql.global_priv`, `rotate` fails with `target_rejected` (`AdminCannotReadAccounts`) before
+anything is written, and the account is unchanged.
+
 `PROCESS` is a global privilege that shows every session's statement text. On MariaDB the text
 includes a password being set, so give it only to a login that terminates sessions (see
 [keep statement logs protected](#mysql-and-mariadb-keep-statement-logs-protected)).
@@ -752,7 +756,8 @@ Before writing, the connector reads the account's authentication from `mysql.use
 - The client library can't carry a `caching_sha2_password` password of 214 bytes or more through the
   RSA exchange of a login without TLS, and `verify` needs that login. With `DB_TLS=disabled`, such a
   rotation is refused before the write (`PasswordTooLongForPlaintextLogin`). An admin login that
-  hits the same limit fails with `ClientPanic`. TLS has no such limit.
+  hits the same limit fails with `ClientPanic`, and the connector logs a warning with the location
+  of the panic instead of the library's message. TLS has no such limit.
 
 MySQL 8.4 disables `mysql_native_password` by default. An account that still uses it can't be
 changed (`MySQL error 1524`, target unchanged); enable the plugin or move the account to
