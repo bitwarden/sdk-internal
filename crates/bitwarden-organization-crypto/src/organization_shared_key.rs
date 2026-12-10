@@ -19,7 +19,10 @@
 
 use std::str::FromStr;
 
-use bitwarden_crypto::{CryptoError, KeySlotIds, KeyStoreContext, PublicKey, UnsignedSharedKey};
+use bitwarden_crypto::{
+    CryptoError, KeySlotIds, KeyStoreContext, PublicKey, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
+};
 use thiserror::Error;
 
 use crate::trust_proof::{TrustProof, TrustProofError};
@@ -98,9 +101,13 @@ impl OrganizationSharedKey {
     ) -> Result<Self, OrganizationSharedKeyMakeError> {
         trust_proof.verify(member_public_key, ctx)?;
 
-        let encapsulated_key =
-            UnsignedSharedKey::encapsulate(organization_key, member_public_key, ctx)
-                .map_err(|_| OrganizationSharedKeyMakeError::EncapsulationFailed)?;
+        let encapsulated_key = UnsignedSharedKey::encapsulate(
+            organization_key,
+            member_public_key,
+            UnsignedSharedKeyNamespace::OrganizationKey,
+            ctx,
+        )
+        .map_err(|_| OrganizationSharedKeyMakeError::EncapsulationFailed)?;
 
         Ok(Self::V1(encapsulated_key))
     }
@@ -115,9 +122,13 @@ impl OrganizationSharedKey {
         member_public_key: &PublicKey,
         ctx: &KeyStoreContext<Ids>,
     ) -> Result<Self, OrganizationSharedKeyMakeUntrustedError> {
-        let encapsulated_key =
-            UnsignedSharedKey::encapsulate(organization_key, member_public_key, ctx)
-                .map_err(|_| OrganizationSharedKeyMakeUntrustedError::EncapsulationFailed)?;
+        let encapsulated_key = UnsignedSharedKey::encapsulate(
+            organization_key,
+            member_public_key,
+            UnsignedSharedKeyNamespace::OrganizationKey,
+            ctx,
+        )
+        .map_err(|_| OrganizationSharedKeyMakeUntrustedError::EncapsulationFailed)?;
 
         Ok(Self::V1(encapsulated_key))
     }
@@ -132,7 +143,11 @@ impl OrganizationSharedKey {
         let Self::V1(encapsulated_key) = self;
 
         encapsulated_key
-            .decapsulate(own_private_key, ctx)
+            .decapsulate(
+                own_private_key,
+                UnsignedSharedKeyNamespace::OrganizationKey,
+                ctx,
+            )
             .map_err(|error| match error {
                 CryptoError::MissingKeyId(_) => {
                     OrganizationSharedKeyUnsealError::PrivateKeyNotInContext

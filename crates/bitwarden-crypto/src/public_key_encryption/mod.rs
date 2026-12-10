@@ -12,7 +12,7 @@ mod public_key;
 pub use public_key::PublicKey;
 pub(crate) use public_key::RawPublicKey;
 mod unsigned_shared_key;
-pub use unsigned_shared_key::UnsignedSharedKey;
+pub use unsigned_shared_key::{UnsignedSharedKey, UnsignedSharedKeyNamespace};
 
 /// Algorithm / public key encryption scheme used for encryption/decryption.
 #[derive(Debug, Serialize_repr, Deserialize_repr)]

@@ -11,7 +11,9 @@ use bitwarden_core::{
     OrganizationId,
     key_management::{SymmetricKeySlotId, V2UpgradeToken},
 };
-use bitwarden_crypto::{EncString, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey};
+use bitwarden_crypto::{
+    EncString, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey, UnsignedSharedKeyNamespace,
+};
 use bitwarden_encoding::B64;
 use bitwarden_error::bitwarden_error;
 use bitwarden_organization_account_recovery::{MemberUserKeyError, unseal_member_user_key};
@@ -137,8 +139,13 @@ impl OrganizationDeviceApprovalsClient {
             PublicKey::from_der(&SpkiPublicKeyBytes::from(&request.device_public_key))
                 .map_err(|_| DeviceApprovalError::MalformedDevicePublicKey)?;
 
-        let encrypted_user_key = UnsignedSharedKey::encapsulate(user_key, &device_public_key, &ctx)
-            .map_err(|_| DeviceApprovalError::UserKeyEncapsulationFailed)?;
+        let encrypted_user_key = UnsignedSharedKey::encapsulate(
+            user_key,
+            &device_public_key,
+            UnsignedSharedKeyNamespace::AuthRequest,
+            &ctx,
+        )
+        .map_err(|_| DeviceApprovalError::UserKeyEncapsulationFailed)?;
 
         Ok(DeviceApprovalResponse { encrypted_user_key })
     }
