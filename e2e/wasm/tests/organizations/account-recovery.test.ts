@@ -18,8 +18,8 @@ const ORGANIZATION = testVectors.organizations.get("example-org");
  * `withMasterPassword` because enrollment derives the authentication hash from the member's KDF
  * settings and salt, which only a master-password account has. This particular member is the one
  * the organization vector seeds *without* an account recovery key, so an absent key means not
- * enrolled rather than merely matching what was seeded — the other two members start enrolled,
- * and would make every assertion here pass vacuously.
+ * enrolled rather than merely matching what was seeded — the other members start enrolled, and
+ * would make every assertion here pass vacuously.
  */
 const MEMBER = "v1-argon2id-password";
 const MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(MEMBER).account.password;

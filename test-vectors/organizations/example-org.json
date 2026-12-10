@@ -1,5 +1,5 @@
 {
-  "description": "A regular organization with three members across both account generations. Two are enrolled in account recovery. Its ciphers stay legacy field-encrypted, because organization ciphers are never blob-encrypted.",
+  "description": "A regular organization with four members across both account generations. Three are enrolled in account recovery, one of them a trusted-device account with no master password. Its ciphers stay legacy field-encrypted, because organization ciphers are never blob-encrypted.",
   "members": [
     {
       "accountRecoveryKey": "4.i13WwUOOdlUi9Fp/JgJ9c2K32PbX1PfJzUvEmeYUh7gKCdrdSTZMiELCjUaGf1/yK27LJdiGQ8+qUvqxfSyxRqnDI2vI+AYpCcuibUVM66bkXtI/BHlOdPYfbISJo7PpI6++npoy4ENXGC2Rf7REZ6TAzR+WNIoJVX/ChXZ4jLt4hYZQjjGO6/fG9Qu+JumTU3H4JmJMaqti/OqKtwtBXQJoGhsL9ei6LfYy8sq3iGLOeA2ZB1wtr6v3+k6y5l7WEuTWU73SBy5VwDHqDniF+XN/Rw7pbzcFTQhSrvbnjP/AeKanaQVjEEUwN/yiJEPnwrD8/fVk+b3MQ1JnIZwpvg==",
@@ -14,6 +14,11 @@
       "accountRecoveryKey": "4.Rph8feAE413i1LQ32BZisbRfF5/3uJLx6UsaR+rtmAvzJmlYRUfnHcyAqepDwesuigOr2gvc/hi+JWyIISQD2PKLBQXwjbV4cUQwBm+s+SpoaUb/NFZGxUvbvwYycr6GUR00+VZgYhVeEFmxxLyD/w/34PU42VkguX8ED46RXVoLjBcmbW5+N8JBt2OvZSmg7x48F0OT7J7vFgRBo+9jxI+0eGZlN7NOuKsR5sumQFBuRZU/EtE9O4Wp7KntFdSiOu1BZIWpLJtzyadx6Kqz+zA2fgMARh8VQuo6ouXxSOLPvAo0LBYQQyVoxdI/+2DjkU6EqizWEQO3Yf31xZK2Bg==",
       "organizationKeySealedToMember": "4.nwJeFaMJm+k4Np9q8l2dUu9R0HPJu7D/yo1r2pabNJlP5s7qh5BgP2xwvUx57w2DH2QsJklXTPkT31IjbJXo9qmzXN9xGLlDfrqZAKGcOcPA54n6TQqvZP1Jg/U65epG99n0WZbH+FKXxtLvmZPv0jhPzmr3fScTwzzvwpV8Cp1f7pmr+fqg9KKElzYqaKBxRiRUgpvjTcnx54MrL55bQENsYCUj3vZhKDyGMGQcGEzegl2eL66AVv3YDtnvUf/MKL32lnJeiU3kKzTwADVeZXbQVJUIDWvwfmg4gKE44TRS6iTSOymi2G1d/6qfgkWwux/q6v38TdcE1eRfAeE1Ag==",
       "userVectorName": "v2-argon2id-blob"
+    },
+    {
+      "userVectorName": "v1-argon2id-tde",
+      "organizationKeySealedToMember": "4.g/xkaocZqHAwzjLpdsxk8R1vG8n7tKGHPYKgxW7gGpPo2/v2RJQzvDtMUBynLPy4t4NBIl/rPhhN/MUk7L6BDk7rCOp2WOIQTF/pnxP3BGZLLbWv4L/AA2CTaKOViPx0l8KjXJ+hbFuZJMOfdDqlCNZdPFDj+p0yfesLh+qWkyke5CokqzVNeogk03yTCzm7Fr2kRsJoz2JtZlmcr6NB6UGuyUJQ75ut8j0WiBic6oMctxMhARMxlZX/LkOMbeVFmPk1+yFwn6LtnuHDXmz5s+311YNqpCRXFyssVpTqxAEhhhj0uSFeh0yXKh7z8jCZfUh5V60pcc2tf0stNmJ3gQ==",
+      "accountRecoveryKey": "4.pvLtxIU3pkls8JVDwIyGc6kuuxh1KzRxmHDWLkEsq7YcRmMDK4zukqy+a58Escco6ykk8DeisgfdrCL+NDRwKqOnXsEW/1HdqNxSnUSti2RCHeegJJ/YgIWin6kzs5oUempgpQu5RMUhvTYqKzDpgFUjLN8k3FdEwDZpeFfRYVRCYnjghW9vZckQ6EFtH1dY/+//fxtVSB3J2QeFlUuFqV8VlB96qAgW1nomsaNNMlmUzFYdGza2AK1yjC3b+tIsg4EhVOC+TtEe8oqj2LilPu/sDUz2LeysV9D9MDaxT+fJEB+ZZW39C4SQunX2hsR6+20HPJiwPrYZOOXjR3ApZA=="
     }
   ],
   "name": "example-org",

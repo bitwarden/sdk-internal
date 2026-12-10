@@ -37,11 +37,13 @@ const INVITEE = "v1-pbkdf2-min-iterations";
  * Every account that can redeem a link: those with a master password, since the others cannot log
  * in by password here, and outside {@link ORGANIZATION}, since a member cannot join it again.
  */
+// The members are excluded first: one of them has no master password, and `except` throws on a name
+// that is not in the selection it narrows.
 const INVITEES = testVectors.users
-  .withMasterPassword()
   .except(
     ...testVectors.organizations.get(ORGANIZATION).members.map((member) => member.userVectorName),
-  );
+  )
+  .withMasterPassword();
 /** The domain every vector account's email is on. */
 const VECTOR_DOMAIN = "test.bitwarden.com";
 
