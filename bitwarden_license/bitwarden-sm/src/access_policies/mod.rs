@@ -225,15 +225,17 @@ pub(crate) async fn put_access_policies(
     let id = input.target_id;
     let policies = &input.policies;
 
-    {
-        let config = client.client().internal.get_api_configurations();
-        let api = config.api_client.access_policies_api();
+    let config = client.client().internal.get_api_configurations();
+    let api = config.api_client.access_policies_api();
 
-        match input.target_type {
-            AccessPolicyTargetType::Project => {
-                api.put_project_people_access_policies(id, Some(people_request(policies)))
-                    .await?;
-                api.put_project_service_accounts_access_policies(
+    // The result is built from the PUT responses rather than re-read: a caller who removed their
+    // own grant can no longer read the target, so a follow-up GET would fail after the writes landed.
+    match input.target_type {
+        AccessPolicyTargetType::Project => {
+            // People last: a caller removing their own grant loses access to the project
+            // once this succeeds, so any other failure must happen before it.
+            let machine_accounts = api
+                .put_project_service_accounts_access_policies(
                     id,
                     Some(ProjectServiceAccountsAccessPoliciesRequestModel {
                         service_account_access_policy_requests: Some(to_requests(
@@ -242,38 +244,44 @@ pub(crate) async fn put_access_policies(
                     }),
                 )
                 .await?;
+            let people = api
+                .put_project_people_access_policies(id, Some(people_request(policies)))
+                .await?;
+            Ok(AccessPolicies {
+                users: map_entries(people.user_access_policies, user_entry)?,
+                groups: map_entries(people.group_access_policies, group_entry)?,
+                machine_accounts: map_entries(
+                    machine_accounts.service_account_access_policies,
+                    machine_account_entry,
+                )?,
+            })
+        }
+        AccessPolicyTargetType::MachineAccount => {
+            if !policies.machine_accounts.is_empty() {
+                return Err(SecretsManagerError::InvalidRequest(
+                    "machine accounts cannot be granted access to a machine account".to_string(),
+                ));
             }
-            AccessPolicyTargetType::MachineAccount => {
-                if !policies.machine_accounts.is_empty() {
-                    return Err(SecretsManagerError::InvalidRequest(
-                        "machine accounts cannot be granted access to a machine account"
-                            .to_string(),
-                    ));
-                }
-                api.put_service_account_people_access_policies(id, Some(people_request(policies)))
-                    .await?;
-            }
-            AccessPolicyTargetType::Secret => {
-                let request = SecretAccessPoliciesRequestsModel {
-                    user_access_policy_requests: Some(to_requests(&policies.users)),
-                    group_access_policy_requests: Some(to_requests(&policies.groups)),
-                    service_account_access_policy_requests: Some(to_requests(
-                        &policies.machine_accounts,
-                    )),
-                };
-                return secret_policies(api.put_secret_access_policies(id, Some(request)).await?);
-            }
+            let people = api
+                .put_service_account_people_access_policies(id, Some(people_request(policies)))
+                .await?;
+            Ok(AccessPolicies {
+                users: map_entries(people.user_access_policies, user_entry)?,
+                groups: map_entries(people.group_access_policies, group_entry)?,
+                machine_accounts: Vec::new(),
+            })
+        }
+        AccessPolicyTargetType::Secret => {
+            let request = SecretAccessPoliciesRequestsModel {
+                user_access_policy_requests: Some(to_requests(&policies.users)),
+                group_access_policy_requests: Some(to_requests(&policies.groups)),
+                service_account_access_policy_requests: Some(to_requests(
+                    &policies.machine_accounts,
+                )),
+            };
+            secret_policies(api.put_secret_access_policies(id, Some(request)).await?)
         }
     }
-
-    get_access_policies(
-        client,
-        &AccessPoliciesGetRequest {
-            target_type: input.target_type,
-            target_id: id,
-        },
-    )
-    .await
 }
 
 pub(crate) async fn list_potential_grantees(

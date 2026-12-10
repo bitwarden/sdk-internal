@@ -24,7 +24,7 @@ fn people_response(user: Uuid, group: Uuid) -> Value {
 }
 
 #[tokio::test]
-async fn project_put_maps_each_list_and_rereads() {
+async fn project_put_maps_each_list_from_the_put_responses() {
     let server = MockServer::start().await;
     let project = Uuid::new_v4();
     let (user, group, machine_account) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
@@ -50,22 +50,12 @@ async fn project_put_maps_each_list_and_rereads() {
                 { "granteeId": machine_account, "read": true, "write": false }
             ],
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(people_path))
-        .respond_with(ResponseTemplate::new(200).set_body_json(people_response(user, group)))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(sa_path))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "serviceAccountAccessPolicies": [
                 { "serviceAccountId": machine_account, "read": true, "write": false }
             ],
         })))
+        .expect(1)
         .mount(&server)
         .await;
 
@@ -131,6 +121,119 @@ async fn project_put_sends_empty_lists_to_clear_them() {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn project_put_updates_machine_accounts_before_people() {
+    let server = MockServer::start().await;
+    let project = Uuid::new_v4();
+    let client = client_with_org_key(&server, Uuid::new_v4());
+
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    client
+        .access_policies()
+        .put(&AccessPoliciesPutRequest {
+            target_type: AccessPolicyTargetType::Project,
+            target_id: project,
+            policies: AccessPolicies::default(),
+        })
+        .await
+        .unwrap();
+
+    let puts: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == "PUT")
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(
+        puts,
+        vec![
+            format!("/projects/{project}/access-policies/service-accounts"),
+            format!("/projects/{project}/access-policies/people"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn project_put_succeeds_when_the_caller_can_no_longer_read_the_project() {
+    let server = MockServer::start().await;
+    let project = Uuid::new_v4();
+    let (user, group) = (Uuid::new_v4(), Uuid::new_v4());
+    let client = client_with_org_key(&server, Uuid::new_v4());
+
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/projects/{project}/access-policies/service-accounts"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/projects/{project}/access-policies/people")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(people_response(user, group)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    let res = client
+        .access_policies()
+        .put(&AccessPoliciesPutRequest {
+            target_type: AccessPolicyTargetType::Project,
+            target_id: project,
+            policies: AccessPolicies {
+                users: vec![entry(user, true, false)],
+                groups: vec![entry(group, true, true)],
+                machine_accounts: Vec::new(),
+            },
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(res.users, vec![entry(user, true, false)]);
+    assert_eq!(res.groups, vec![entry(group, true, true)]);
+}
+
+#[tokio::test]
+async fn machine_account_put_succeeds_when_the_caller_can_no_longer_read_it() {
+    let server = MockServer::start().await;
+    let machine_account = Uuid::new_v4();
+    let (user, group) = (Uuid::new_v4(), Uuid::new_v4());
+    let client = client_with_org_key(&server, Uuid::new_v4());
+
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(people_response(user, group)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    let res = client
+        .access_policies()
+        .put(&AccessPoliciesPutRequest {
+            target_type: AccessPolicyTargetType::MachineAccount,
+            target_id: machine_account,
+            policies: AccessPolicies {
+                users: vec![entry(user, true, false)],
+                groups: vec![entry(group, true, true)],
+                machine_accounts: Vec::new(),
+            },
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(res.users, vec![entry(user, true, false)]);
 }
 
 #[tokio::test]
