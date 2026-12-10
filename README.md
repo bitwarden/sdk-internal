@@ -561,8 +561,8 @@ The list of developer tools is:
 
 ### kache
 
-AppSec approved kache for local-only use on developer machines. Follow this setup exactly. Using it
-in CI or with a remote cache needs a new AppSec request.
+Follow this setup exactly. Use the version pinned below, and don't use kache in CI or with a remote
+cache.
 
 1. Make sure Aikido Device Protection is active.
 2. Install the approved version from crates.io source. Don't use prebuilt binaries.
@@ -610,9 +610,9 @@ turned off in the `[cache]` section of `~/.config/kache/config.toml`:
 
 To bump the pinned version, check that the release was published with Trusted Publishing from the
 `kunobi-ninja/kache` repository, is at least 7 days old, and that `cargo audit` on its `Cargo.lock`
-shows no new advisory reachable in local-only mode. Go back to AppSec if a check fails, the crate
-changes owner, kache adds default network behaviour or changes how `local_only` or config precedence
-works.
+shows no new advisory reachable in local-only mode. If a check fails, the crate changes owner, or
+kache adds default network behaviour or changes how `local_only` or config precedence works, raise
+it with the security team instead of bumping.
 
 ## Formatting & Linting
 
