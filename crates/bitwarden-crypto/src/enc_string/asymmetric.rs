@@ -7,9 +7,9 @@ use serde::Deserialize;
 
 use super::{from_b64_vec, split_enc_string};
 use crate::{
-    BitwardenLegacyKeyBytes, KeySlotIds, KeyStoreContext, PrivateKey, PublicKey, RawPrivateKey,
-    RawPublicKey, SymmetricCryptoKey,
-    cose::ContentNamespace,
+    BitwardenLegacyKeyBytes, KeyId, KeySlotIds, KeyStoreContext, PrivateKey, PublicKey,
+    RawPrivateKey, RawPublicKey, SymmetricCryptoKey,
+    cose::{ContentNamespace, unsigned_shared_key},
     error::{CryptoError, EncStringParseError, Result},
     rsa::encrypt_rsa2048_oaep_sha1,
     slow_crypto_span::{SlowCryptoOp, measure},
@@ -45,6 +45,7 @@ mod internal {
     /// ## Variants
     /// - [Rsa2048_OaepSha256_B64](UnsignedSharedKey::Rsa2048_OaepSha256_B64)
     /// - [Rsa2048_OaepSha1_B64](UnsignedSharedKey::Rsa2048_OaepSha1_B64)
+    /// - [CoseEncrypt](UnsignedSharedKey::CoseEncrypt)
     ///
     /// ## Serialization
     ///
@@ -53,6 +54,7 @@ mod internal {
     ///
     /// The scheme is one of the following schemes:
     /// - `[type].[data]`
+    /// - `[data]` for [CoseEncrypt](UnsignedSharedKey::CoseEncrypt)
     ///
     /// Where:
     /// - `[type]`: is a digit number representing the variant.
@@ -71,6 +73,9 @@ mod internal {
         /// 6
         #[deprecated]
         Rsa2048_OaepSha1_HmacSha256_B64 { data: Vec<u8>, mac: Vec<u8> },
+        /// Tagged COSE_Encrypt to a composite ML-KEM key, with a namespace. Serialized without a
+        /// type prefix.
+        CoseEncrypt { data: Vec<u8> },
     }
 }
 
@@ -87,6 +92,13 @@ impl FromStr for UnsignedSharedKey {
     type Err = CryptoError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        // Base64 has no '.', so a string without one is an unprefixed COSE_Encrypt.
+        if !s.contains('.') {
+            let data = from_b64_vec(s)?;
+            unsigned_shared_key::parse(&data)?;
+            return Ok(UnsignedSharedKey::CoseEncrypt { data });
+        }
+
         let (enc_type, parts) = split_enc_string(s);
         match (enc_type, parts.len()) {
             ("3", 1) => {
@@ -122,6 +134,9 @@ impl FromStr for UnsignedSharedKey {
 impl Display for UnsignedSharedKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let parts: Vec<&[u8]> = match self {
+            UnsignedSharedKey::CoseEncrypt { data } => {
+                return write!(f, "{}", B64::from(data.as_slice()));
+            }
             UnsignedSharedKey::Rsa2048_OaepSha256_B64 { data } => vec![data],
             UnsignedSharedKey::Rsa2048_OaepSha1_B64 { data } => vec![data],
             #[allow(deprecated)]
@@ -139,7 +154,10 @@ impl Display for UnsignedSharedKey {
             .map(|part| B64::from(*part).to_string())
             .collect();
 
-        write!(f, "{}.{}", self.enc_type(), encoded_parts.join("|"))?;
+        let Some(enc_type) = self.enc_type() else {
+            return Err(std::fmt::Error);
+        };
+        write!(f, "{}.{}", enc_type, encoded_parts.join("|"))?;
 
         Ok(())
     }
@@ -196,38 +214,88 @@ impl UnsignedSharedKey {
                     )?,
                 })
             }
+            // Composite keys require a namespace; use encapsulate().
             RawPublicKey::MlKem1024EcdhP384 { .. } => Err(CryptoError::InvalidKey),
         }
     }
 
     /// Encapsulate a symmetric key, to be shared asymmetrically. Produces a
-    /// [UnsignedSharedKey::Rsa2048_OaepSha1_B64] variant. Note, this does not sign the data
-    /// and thus does not guarantee sender authenticity.
-    ///
-    /// RSA variants carry no namespace.
+    /// [UnsignedSharedKey::Rsa2048_OaepSha1_B64] variant for RSA keys, which carries no
+    /// namespace, and a [UnsignedSharedKey::CoseEncrypt] variant bound to `namespace` for composite
+    /// ML-KEM keys. Note, this does not sign the data and thus does not guarantee sender
+    /// authenticity.
     pub fn encapsulate<Ids: KeySlotIds>(
         key_to_encapsulate: Ids::Symmetric,
         encapsulation_key: &PublicKey,
-        _namespace: UnsignedSharedKeyNamespace,
+        namespace: UnsignedSharedKeyNamespace,
         ctx: &KeyStoreContext<Ids>,
     ) -> Result<UnsignedSharedKey> {
         // Internal usage to the crypto crate is allowed
         #[expect(deprecated)]
         let encapsulated_key = ctx.dangerous_get_symmetric_key(key_to_encapsulate)?;
-        // Will be replaced once callers have been moved over
-        #[expect(deprecated)]
-        Self::encapsulate_key_unsigned(encapsulated_key, encapsulation_key)
+
+        match encapsulation_key.inner() {
+            RawPublicKey::RsaOaepSha1(_) => {
+                // Will be replaced once callers have been moved over
+                #[expect(deprecated)]
+                Self::encapsulate_key_unsigned(encapsulated_key, encapsulation_key)
+            }
+            RawPublicKey::MlKem1024EcdhP384 { key, key_id } => Ok(UnsignedSharedKey::CoseEncrypt {
+                data: unsigned_shared_key::encapsulate(encapsulated_key, key, key_id, namespace)?,
+            }),
+        }
+    }
+
+    /// Key ID of the encapsulated key. [UnsignedSharedKey::CoseEncrypt] only; other variants
+    /// return `None`.
+    pub fn contained_key_id(&self) -> Result<Option<KeyId>> {
+        match self {
+            UnsignedSharedKey::CoseEncrypt { data } => {
+                Ok(unsigned_shared_key::parse(data)?.contained_key_id())
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Key ID of the public key the key was encapsulated to. [UnsignedSharedKey::CoseEncrypt]
+    /// only; other variants return `None`.
+    pub fn encrypted_by_key_id(&self) -> Result<Option<KeyId>> {
+        match self {
+            UnsignedSharedKey::CoseEncrypt { data } => {
+                Ok(Some(unsigned_shared_key::parse(data)?.recipient_key_id()))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The numerical representation of the encryption type of the [UnsignedSharedKey].
-    const fn enc_type(&self) -> u8 {
+    /// [UnsignedSharedKey::CoseEncrypt] has none.
+    const fn enc_type(&self) -> Option<u8> {
         match self {
-            UnsignedSharedKey::Rsa2048_OaepSha256_B64 { .. } => 3,
-            UnsignedSharedKey::Rsa2048_OaepSha1_B64 { .. } => 4,
+            UnsignedSharedKey::Rsa2048_OaepSha256_B64 { .. } => Some(3),
+            UnsignedSharedKey::Rsa2048_OaepSha1_B64 { .. } => Some(4),
             #[allow(deprecated)]
-            UnsignedSharedKey::Rsa2048_OaepSha256_HmacSha256_B64 { .. } => 5,
+            UnsignedSharedKey::Rsa2048_OaepSha256_HmacSha256_B64 { .. } => Some(5),
             #[allow(deprecated)]
-            UnsignedSharedKey::Rsa2048_OaepSha1_HmacSha256_B64 { .. } => 6,
+            UnsignedSharedKey::Rsa2048_OaepSha1_HmacSha256_B64 { .. } => Some(6),
+            UnsignedSharedKey::CoseEncrypt { .. } => None,
+        }
+    }
+
+    /// The OAEP hash and ciphertext of an RSA variant.
+    fn rsa_oaep_parts(&self) -> Option<(OaepHash, &[u8])> {
+        match self {
+            UnsignedSharedKey::Rsa2048_OaepSha256_B64 { data } => Some((OaepHash::Sha256, data)),
+            UnsignedSharedKey::Rsa2048_OaepSha1_B64 { data } => Some((OaepHash::Sha1, data)),
+            #[allow(deprecated)]
+            UnsignedSharedKey::Rsa2048_OaepSha256_HmacSha256_B64 { data, .. } => {
+                Some((OaepHash::Sha256, data))
+            }
+            #[allow(deprecated)]
+            UnsignedSharedKey::Rsa2048_OaepSha1_HmacSha256_B64 { data, .. } => {
+                Some((OaepHash::Sha1, data))
+            }
+            UnsignedSharedKey::CoseEncrypt { .. } => None,
         }
     }
 }
@@ -237,18 +305,29 @@ impl UnsignedSharedKey {
     /// Returns the key ID of the decapsulated symmetric key added to the context.
     ///
     /// RSA variants carry no namespace and decapsulate under any `namespace`.
+    /// [UnsignedSharedKey::CoseEncrypt] requires a matching `namespace`.
     pub fn decapsulate<Ids: KeySlotIds>(
         &self,
         decapsulation_key: Ids::Private,
-        _namespace: UnsignedSharedKeyNamespace,
+        namespace: UnsignedSharedKeyNamespace,
         ctx: &mut KeyStoreContext<Ids>,
     ) -> Result<Ids::Symmetric> {
         // Internal usage to the crypto crate is allowed
         #[expect(deprecated)]
         let private_key = ctx.dangerous_get_private_key(decapsulation_key)?;
-        #[expect(deprecated)]
-        let key = Self::decapsulate_key_unsigned(self, private_key)
-            .map_err(|_| CryptoError::KeyDecrypt)?;
+
+        let key = match (self, private_key.inner()) {
+            (
+                UnsignedSharedKey::CoseEncrypt { data },
+                RawPrivateKey::MlKem1024EcdhP384 { key, key_id },
+            ) => {
+                let parsed = unsigned_shared_key::parse(data)?;
+                unsigned_shared_key::decapsulate(&parsed, key, key_id, namespace)
+            }
+            #[expect(deprecated)]
+            _ => Self::decapsulate_key_unsigned(self, private_key),
+        }
+        .map_err(|_| CryptoError::KeyDecrypt)?;
         Ok(ctx.add_local_symmetric_key(key))
     }
 
@@ -262,26 +341,14 @@ impl UnsignedSharedKey {
     ) -> Result<SymmetricCryptoKey> {
         match decapsulation_key.inner() {
             RawPrivateKey::RsaOaepSha1(rsa_private_key) => {
-                use UnsignedSharedKey::*;
-                let key_data = measure(SlowCryptoOp::RsaDecrypt, || match self {
-                    Rsa2048_OaepSha256_B64 { data } => {
-                        rsa_private_key.decrypt_oaep(OaepHash::Sha256, data)
-                    }
-                    Rsa2048_OaepSha1_B64 { data } => {
-                        rsa_private_key.decrypt_oaep(OaepHash::Sha1, data)
-                    }
-                    #[allow(deprecated)]
-                    Rsa2048_OaepSha256_HmacSha256_B64 { data, .. } => {
-                        rsa_private_key.decrypt_oaep(OaepHash::Sha256, data)
-                    }
-                    #[allow(deprecated)]
-                    Rsa2048_OaepSha1_HmacSha256_B64 { data, .. } => {
-                        rsa_private_key.decrypt_oaep(OaepHash::Sha1, data)
-                    }
+                let (hash, data) = self.rsa_oaep_parts().ok_or(CryptoError::KeyDecrypt)?;
+                let key_data = measure(SlowCryptoOp::RsaDecrypt, || {
+                    rsa_private_key.decrypt_oaep(hash, data)
                 })
                 .map_err(|_| CryptoError::KeyDecrypt)?;
                 SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(key_data.as_slice()))
             }
+            // Composite keys require a namespace; use decapsulate().
             RawPrivateKey::MlKem1024EcdhP384 { .. } => Err(CryptoError::KeyDecrypt),
         }
     }
@@ -388,7 +455,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
         let enc_string: UnsignedSharedKey = enc_str.parse().unwrap();
 
         let test_key = SymmetricCryptoKey::generate_seeded_for_unit_tests("test");
-        assert_eq!(enc_string.enc_type(), 3);
+        assert_eq!(enc_string.enc_type(), Some(3));
 
         #[expect(deprecated)]
         let res = enc_string.decapsulate_key_unsigned(&key_pair).unwrap();
@@ -402,7 +469,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
         let enc_string: UnsignedSharedKey = enc_str.parse().unwrap();
 
         let test_key = SymmetricCryptoKey::generate_seeded_for_unit_tests("test");
-        assert_eq!(enc_string.enc_type(), 4);
+        assert_eq!(enc_string.enc_type(), Some(4));
 
         #[expect(deprecated)]
         let res = enc_string.decapsulate_key_unsigned(&private_key).unwrap();
@@ -417,7 +484,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
 
         let test_key: SymmetricCryptoKey =
             SymmetricCryptoKey::generate_seeded_for_unit_tests("test");
-        assert_eq!(enc_string.enc_type(), 6);
+        assert_eq!(enc_string.enc_type(), Some(6));
 
         #[expect(deprecated)]
         let res = enc_string.decapsulate_key_unsigned(&private_key).unwrap();
@@ -435,7 +502,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
         let serialized = format!("{{\"key\":\"{cipher}\"}}");
 
         let t = serde_json::from_str::<Test>(&serialized).unwrap();
-        assert_eq!(t.key.enc_type(), 6);
+        assert_eq!(t.key.enc_type(), Some(6));
         assert_eq!(t.key.to_string(), cipher);
         assert_eq!(serde_json::to_string(&t).unwrap(), serialized);
     }
@@ -459,6 +526,339 @@ XKZBokBGnjFnTnKcs7nv/O8=
 
         let debug_string = format!("{enc_string:?}");
         assert_eq!(debug_string, "UnsignedSharedKey");
+    }
+
+    mod cose_encrypt {
+        use bitwarden_encoding::B64;
+        use coset::{CborSerializable, CoseEncrypt, TaggedCborSerializable};
+
+        use crate::{
+            CryptoError, KeyStore, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm,
+            UnsignedSharedKey, UnsignedSharedKeyNamespace,
+            cose::{SAFE_CONTENT_NAMESPACE, SAFE_OBJECT_NAMESPACE},
+            store::KeyStoreContext,
+            traits::tests::{TestIds, TestPrivateKey, TestSymmKey},
+        };
+
+        const NAMESPACE: UnsignedSharedKeyNamespace = UnsignedSharedKeyNamespace::ExampleNamespace;
+
+        struct Fixture {
+            store: KeyStore<TestIds>,
+        }
+
+        impl Fixture {
+            fn new() -> Self {
+                let store = KeyStore::<TestIds>::default();
+                {
+                    let mut ctx = store.context_mut();
+                    let private_key =
+                        ctx.make_private_key(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+                    ctx.persist_private_key(private_key, TestPrivateKey::A(0))
+                        .unwrap();
+                    let other_key =
+                        ctx.make_private_key(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+                    ctx.persist_private_key(other_key, TestPrivateKey::A(1))
+                        .unwrap();
+                    let rsa_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+                    ctx.persist_private_key(rsa_key, TestPrivateKey::B).unwrap();
+                    for (id, algorithm) in [
+                        (TestSymmKey::A(0), SymmetricKeyAlgorithm::Aes256CbcHmac),
+                        (TestSymmKey::A(1), SymmetricKeyAlgorithm::XChaCha20Poly1305),
+                    ] {
+                        let key = ctx.make_symmetric_key(algorithm);
+                        ctx.persist_symmetric_key(key, id).unwrap();
+                    }
+                }
+                Self { store }
+            }
+
+            fn encapsulate(&self, key: TestSymmKey) -> UnsignedSharedKey {
+                let ctx = self.store.context();
+                let public_key = ctx.get_public_key(TestPrivateKey::A(0)).unwrap();
+                UnsignedSharedKey::encapsulate(key, &public_key, NAMESPACE, &ctx).unwrap()
+            }
+
+            fn decapsulate(
+                &self,
+                shared_key: &UnsignedSharedKey,
+                private_key: TestPrivateKey,
+                namespace: UnsignedSharedKeyNamespace,
+            ) -> Result<(), CryptoError> {
+                let mut ctx = self.store.context_mut();
+                let key = shared_key.decapsulate(private_key, namespace, &mut ctx)?;
+                ctx.assert_symmetric_keys_equal(key, TestSymmKey::A(0));
+                Ok(())
+            }
+
+            fn ctx(&self) -> KeyStoreContext<'_, TestIds> {
+                self.store.context()
+            }
+        }
+
+        fn cose_bytes(shared_key: &UnsignedSharedKey) -> Vec<u8> {
+            let UnsignedSharedKey::CoseEncrypt { data } = shared_key else {
+                panic!("COSE variant");
+            };
+            data.clone()
+        }
+
+        /// Decodes, mutates, and re-encodes the COSE_Encrypt, returning its string form.
+        fn mutate(
+            shared_key: &UnsignedSharedKey,
+            mutation: impl FnOnce(&mut CoseEncrypt),
+        ) -> String {
+            let mut cose_encrypt = CoseEncrypt::from_tagged_slice(&cose_bytes(shared_key)).unwrap();
+            mutation(&mut cose_encrypt);
+            for protected in std::iter::once(&mut cose_encrypt.protected).chain(
+                cose_encrypt
+                    .recipients
+                    .iter_mut()
+                    .map(|recipient| &mut recipient.protected),
+            ) {
+                protected.original_data = None;
+            }
+            B64::from(cose_encrypt.to_tagged_vec().unwrap().as_slice()).to_string()
+        }
+
+        fn kem_ciphertext(cose_encrypt: &mut CoseEncrypt) -> &mut Vec<u8> {
+            let ciborium::Value::Bytes(ek) = &mut cose_encrypt.recipients[0].unprotected.rest[0].1
+            else {
+                panic!("KEM ciphertext is a byte string");
+            };
+            ek
+        }
+
+        fn set_int(header: &mut coset::Header, label: i64, value: i64) {
+            header
+                .rest
+                .iter_mut()
+                .find(|(existing, _)| existing == &coset::Label::Int(label))
+                .expect("label present")
+                .1 = ciborium::Value::from(value);
+        }
+
+        #[test]
+        fn round_trips_through_string() {
+            let fixture = Fixture::new();
+            let shared_key = fixture.encapsulate(TestSymmKey::A(0));
+
+            let serialized = shared_key.to_string();
+            assert!(!serialized.contains('.'));
+
+            let parsed: UnsignedSharedKey = serialized.parse().unwrap();
+            assert_eq!(parsed, shared_key);
+            fixture
+                .decapsulate(&parsed, TestPrivateKey::A(0), NAMESPACE)
+                .unwrap();
+        }
+
+        #[test]
+        fn round_trips_cose_contained_key() {
+            let fixture = Fixture::new();
+            let shared_key = fixture.encapsulate(TestSymmKey::A(1));
+
+            let mut ctx = fixture.store.context_mut();
+            let key = shared_key
+                .decapsulate(TestPrivateKey::A(0), NAMESPACE, &mut ctx)
+                .unwrap();
+            ctx.assert_symmetric_keys_equal(key, TestSymmKey::A(1));
+        }
+
+        #[test]
+        fn exposes_key_ids() {
+            let fixture = Fixture::new();
+            let ctx = fixture.ctx();
+            let public_key = ctx.get_public_key(TestPrivateKey::A(0)).unwrap();
+
+            for key in [TestSymmKey::A(0), TestSymmKey::A(1)] {
+                let shared_key = fixture.encapsulate(key);
+                #[expect(deprecated)]
+                let contained = ctx.dangerous_get_symmetric_key(key).unwrap().key_id();
+
+                assert_eq!(
+                    shared_key.encrypted_by_key_id().unwrap(),
+                    public_key.key_id()
+                );
+                assert_eq!(shared_key.contained_key_id().unwrap(), contained);
+                assert!(contained.is_some());
+            }
+        }
+
+        #[test]
+        fn rejects_wrong_namespace() {
+            let fixture = Fixture::new();
+            let shared_key = fixture.encapsulate(TestSymmKey::A(0));
+
+            assert!(
+                fixture
+                    .decapsulate(
+                        &shared_key,
+                        TestPrivateKey::A(0),
+                        UnsignedSharedKeyNamespace::ExampleNamespace2
+                    )
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn rejects_other_private_keys() {
+            let fixture = Fixture::new();
+            let shared_key = fixture.encapsulate(TestSymmKey::A(0));
+
+            for private_key in [TestPrivateKey::A(1), TestPrivateKey::B] {
+                assert!(
+                    fixture
+                        .decapsulate(&shared_key, private_key, NAMESPACE)
+                        .is_err()
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_tampering() {
+            let fixture = Fixture::new();
+            let shared_key = fixture.encapsulate(TestSymmKey::A(0));
+
+            let other_namespace = UnsignedSharedKeyNamespace::ExampleNamespace2 as i64;
+            let tampered = [
+                // Content ciphertext
+                mutate(&shared_key, |c| c.ciphertext.as_mut().unwrap()[0] ^= 1),
+                // Nonce
+                mutate(&shared_key, |c| c.unprotected.iv[0] ^= 1),
+                // Content namespace, authenticated as AEAD associated data
+                mutate(&shared_key, |c| {
+                    set_int(
+                        &mut c.protected.header,
+                        SAFE_CONTENT_NAMESPACE,
+                        other_namespace,
+                    )
+                }),
+                // KEM ciphertext
+                mutate(&shared_key, |c| kem_ciphertext(c)[0] ^= 1),
+                // Recipient key ID
+                mutate(&shared_key, |c| {
+                    c.recipients[0].protected.header.key_id[0] ^= 1
+                }),
+            ];
+
+            for tampered in tampered {
+                let parsed: UnsignedSharedKey = tampered.parse().unwrap();
+                for namespace in [NAMESPACE, UnsignedSharedKeyNamespace::ExampleNamespace2] {
+                    assert!(
+                        fixture
+                            .decapsulate(&parsed, TestPrivateKey::A(0), namespace)
+                            .is_err()
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn rejects_malformed_structure() {
+            let fixture = Fixture::new();
+            let shared_key = fixture.encapsulate(TestSymmKey::A(0));
+            let valid = cose_bytes(&shared_key);
+
+            // Re-encoding without changes stays valid.
+            assert!(
+                mutate(&shared_key, |_| {})
+                    .parse::<UnsignedSharedKey>()
+                    .is_ok()
+            );
+
+            let mut trailing = valid.clone();
+            trailing.push(0);
+            let untagged = CoseEncrypt::from_tagged_slice(&valid)
+                .unwrap()
+                .to_vec()
+                .unwrap();
+
+            let malformed = [
+                B64::from(trailing.as_slice()).to_string(),
+                B64::from(untagged.as_slice()).to_string(),
+                mutate(&shared_key, |c| c.recipients.push(c.recipients[0].clone())),
+                mutate(&shared_key, |c| c.recipients.clear()),
+                mutate(&shared_key, |c| {
+                    c.recipients[0].ciphertext = Some(vec![0; 40])
+                }),
+                mutate(&shared_key, |c| c.unprotected.iv.truncate(11)),
+                mutate(&shared_key, |c| c.ciphertext = None),
+                mutate(&shared_key, |c| {
+                    c.protected.header.alg =
+                        Some(coset::Algorithm::Assigned(coset::iana::Algorithm::A128GCM))
+                }),
+                mutate(&shared_key, |c| {
+                    c.recipients[0].protected.header.alg =
+                        Some(coset::Algorithm::PrivateUse(-72999))
+                }),
+                mutate(&shared_key, |c| {
+                    c.recipients[0].protected.header.key_id.truncate(15)
+                }),
+                mutate(&shared_key, |c| {
+                    c.protected
+                        .header
+                        .rest
+                        .retain(|(label, _)| label != &coset::Label::Int(SAFE_OBJECT_NAMESPACE))
+                }),
+                mutate(&shared_key, |c| {
+                    set_int(&mut c.protected.header, SAFE_OBJECT_NAMESPACE, 3)
+                }),
+                mutate(&shared_key, |c| {
+                    c.protected
+                        .header
+                        .rest
+                        .retain(|(label, _)| label != &coset::Label::Int(SAFE_CONTENT_NAMESPACE))
+                }),
+                mutate(&shared_key, |c| {
+                    c.protected
+                        .header
+                        .rest
+                        .push((coset::Label::Int(-99999), ciborium::Value::from(0)))
+                }),
+                mutate(&shared_key, |c| c.protected.header.key_id = vec![0; 16]),
+                mutate(&shared_key, |c| {
+                    c.recipients[0].unprotected.key_id = vec![0; 16]
+                }),
+                mutate(&shared_key, |c| {
+                    kem_ciphertext(c).pop();
+                }),
+            ];
+
+            for (i, malformed) in malformed.iter().enumerate() {
+                assert!(
+                    malformed.parse::<UnsignedSharedKey>().is_err(),
+                    "case {i} parsed"
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_non_canonical_protected_header() {
+            let fixture = Fixture::new();
+            let shared_key = fixture.encapsulate(TestSymmKey::A(0));
+
+            // Re-encode the recipient protected header map with indefinite length.
+            let mut cose_encrypt =
+                CoseEncrypt::from_tagged_slice(&cose_bytes(&shared_key)).unwrap();
+            let protected = cose_encrypt.recipients[0]
+                .protected
+                .original_data
+                .clone()
+                .unwrap();
+            let mut indefinite = vec![0xbf];
+            indefinite.extend_from_slice(&protected[1..]);
+            indefinite.push(0xff);
+            cose_encrypt.recipients[0].protected.original_data = Some(indefinite);
+
+            let encoded = B64::from(cose_encrypt.to_tagged_vec().unwrap().as_slice()).to_string();
+            assert!(encoded.parse::<UnsignedSharedKey>().is_err());
+        }
+
+        #[test]
+        fn debug_hides_contents() {
+            let shared_key = Fixture::new().encapsulate(TestSymmKey::A(0));
+            assert_eq!(format!("{shared_key:?}"), "UnsignedSharedKey");
+        }
     }
 
     #[test]

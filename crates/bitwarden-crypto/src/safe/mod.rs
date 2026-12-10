@@ -12,7 +12,7 @@ mod data_envelope;
 pub use data_envelope::*;
 mod key_hierarchy;
 pub use key_hierarchy::*;
-mod helpers;
+pub(crate) mod helpers;
 
 use ciborium::Value;
 
