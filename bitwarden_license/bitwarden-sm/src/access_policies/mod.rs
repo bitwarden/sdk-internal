@@ -231,8 +231,8 @@ pub(crate) async fn put_access_policies(
 
         match input.target_type {
             AccessPolicyTargetType::Project => {
-                api.put_project_people_access_policies(id, Some(people_request(policies)))
-                    .await?;
+                // People last: a caller removing their own grant loses access to the project
+                // once this succeeds, so any other failure must happen before it.
                 api.put_project_service_accounts_access_policies(
                     id,
                     Some(ProjectServiceAccountsAccessPoliciesRequestModel {
@@ -242,6 +242,8 @@ pub(crate) async fn put_access_policies(
                     }),
                 )
                 .await?;
+                api.put_project_people_access_policies(id, Some(people_request(policies)))
+                    .await?;
             }
             AccessPolicyTargetType::MachineAccount => {
                 if !policies.machine_accounts.is_empty() {

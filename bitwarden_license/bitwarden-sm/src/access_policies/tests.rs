@@ -134,6 +134,44 @@ async fn project_put_sends_empty_lists_to_clear_them() {
 }
 
 #[tokio::test]
+async fn project_put_updates_machine_accounts_before_people() {
+    let server = MockServer::start().await;
+    let project = Uuid::new_v4();
+    let client = client_with_org_key(&server, Uuid::new_v4());
+
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    client
+        .access_policies()
+        .put(&AccessPoliciesPutRequest {
+            target_type: AccessPolicyTargetType::Project,
+            target_id: project,
+            policies: AccessPolicies::default(),
+        })
+        .await
+        .unwrap();
+
+    let puts: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == "PUT")
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(
+        puts,
+        vec![
+            format!("/projects/{project}/access-policies/service-accounts"),
+            format!("/projects/{project}/access-policies/people"),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn machine_account_grantees_on_machine_account_are_rejected_before_any_request() {
     let server = MockServer::start().await;
     let client = client_with_org_key(&server, Uuid::new_v4());
