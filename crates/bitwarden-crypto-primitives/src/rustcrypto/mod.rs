@@ -7,6 +7,7 @@ pub(crate) mod digest;
 pub(crate) mod ed25519;
 pub(crate) mod hkdf;
 pub(crate) mod hmac;
+pub(crate) mod kmac256;
 pub(crate) mod ml_dsa_44;
 #[macro_use]
 pub(crate) mod ml_kem;
