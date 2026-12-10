@@ -611,8 +611,8 @@ turned off in the `[cache]` section of `~/.config/kache/config.toml`:
 To bump the pinned version, check that the release was published with Trusted Publishing from the
 `kunobi-ninja/kache` repository, is at least 7 days old, and that `cargo audit` on its `Cargo.lock`
 shows no new advisory reachable in local-only mode. If a check fails, the crate changes owner, or
-kache adds default network behaviour or changes how `local_only` or config precedence works, raise
-it with the security team instead of bumping.
+kache adds default network behaviour or changes how `local_only` or config precedence works, don't
+bump it.
 
 ## Formatting & Linting
 
