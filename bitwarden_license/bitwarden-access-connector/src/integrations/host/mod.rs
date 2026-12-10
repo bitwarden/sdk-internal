@@ -2,14 +2,18 @@
 //!
 //! `rotate` logs in as a privileged account (`SSH_USER`, with a key file or a password) and runs
 //! `chpasswd` (or the configured wrapper command), through `sudo -n` unless that account is
-//! `root`. The account name and the new
-//! password travel on the command's stdin, never in its arguments or the environment of either
-//! process. A reset doesn't need the current password, so a retry can resend the same one. It
+//! `root`. The new password travels only on the command's stdin, as the `account:password` line
+//! `chpasswd` reads, never in a command line. The account name is also in the remote command
+//! line, as the one positional parameter of the checks around the reset, because `ps` on the host
+//! shows it. A reset doesn't need the current password, so a retry can resend the same one. It
 //! refuses root, the administrator and their uid aliases, accounts outside `/etc/passwd`, and
 //! locked, password-less or expired accounts, all before the reset, and reports a weak stored
 //! hash after it (see [`reset_command`]).
 //! `verify` opens a new connection as the rotated account and authenticates with the new
-//! password. `terminate_sessions` ends the account's login sessions, never its services, user
+//! password. A password login, the administrator's or this one, hands the password to the local
+//! `ssh` through a temporary askpass helper and the environment of that `ssh` process, so it is
+//! visible to the connector's own user, and to root, for the length of the connection.
+//! `terminate_sessions` ends the account's login sessions, never its services, user
 //! units or cron jobs (see [`terminate_command`]).
 //!
 //! The connection goes through the system `ssh` client rather than an SSH implementation linked
@@ -138,18 +142,19 @@ impl HostIntegration {
 /// the account name as its only argument. It reads the same `account:password` line on stdin and
 /// must refuse any other account than the one it is given, since sudoers can't see stdin.
 ///
-/// Only the state word computed from the shadow entry leaves `awk`, never the hash. `account` has
-/// been vetted as an account name, which needs no quoting.
+/// Only the state word computed from the shadow entry leaves `awk`, never the hash. The account
+/// name is the script's first positional parameter, never part of its text.
 fn reset_command(admin_user: &str, account: &str, password_command: Option<&str>) -> String {
     let change = match password_command {
-        Some(path) => format!("{} {account}", shell_quote(path)),
+        Some(path) => format!("{} \"$1\"", shell_quote(path)),
         None => "chpasswd".to_string(),
     };
-    let shadow = privileged(admin_user, &format!("getent -s files shadow {account}"));
-    sh_c(&format!(
-        "uid=$(awk -F: -v n={account} '$1 == n {{ print $3; exit }}' /etc/passwd); \
+    let shadow = privileged(admin_user, "getent -s files shadow \"$1\"");
+    sh_c(
+        &format!(
+            "uid=$(awk -F: -v n=\"$1\" '$1 == n {{ print $3; exit }}' /etc/passwd); \
          if [ -z \"$uid\" ]; then \
-         if id -u {account} >/dev/null 2>&1; then echo 'account is not local' >&2; \
+         if id -u \"$1\" >/dev/null 2>&1; then echo 'account is not local' >&2; \
          else echo 'account does not exist' >&2; fi; exit 1; fi; \
          if [ \"$uid\" = 0 ]; then echo 'account is root' >&2; exit 1; fi; \
          if [ \"$uid\" = \"$(id -u)\" ]; then echo 'account is the administrator' >&2; exit 1; fi; \
@@ -169,8 +174,10 @@ fn reset_command(admin_user: &str, account: &str, password_command: Option<&str>
          case \"$hash\" in strong) ;; \
          weak) echo 'password hash is weak' >&2; exit 3;; \
          *) echo 'password hash unreadable' >&2; exit 3;; esac",
-        privileged(admin_user, &change)
-    ))
+            privileged(admin_user, &change)
+        ),
+        account,
+    )
 }
 
 /// Ends the account's login sessions and nothing else.
@@ -184,8 +191,9 @@ fn reset_command(admin_user: &str, account: &str, password_command: Option<&str>
 /// themselves. Every step may find nothing.
 fn terminate_command(admin_user: &str, account: &str) -> String {
     let sshd = "-x 'sshd|sshd-session'";
-    sh_c(&format!(
-        "uid=$(id -u {account} 2>/dev/null) || {{ echo 'account does not exist' >&2; exit 1; }}; \
+    sh_c(
+        &format!(
+            "uid=$(id -u \"$1\" 2>/dev/null) || {{ echo 'account does not exist' >&2; exit 1; }}; \
          if [ \"$uid\" = 0 ] || [ \"$uid\" = \"$(id -u)\" ]; then \
          echo 'session termination refused' >&2; exit 1; fi; \
          uid_min=$(awk '$1 == \"UID_MIN\" {{ print $2 }}' /etc/login.defs 2>/dev/null); \
@@ -196,13 +204,15 @@ fn terminate_command(admin_user: &str, account: &str) -> String {
          if printf '%s\\n' \"$p\" | grep -q '^Class=user' && \
          printf '%s\\n' \"$p\" | grep -q -e '^Remote=yes$' -e '^TTY=.' -e '^Seat=.'; then \
          {} >/dev/null 2>&1; fi; done; \
-         for d in $(pgrep -u {account} {sshd}); do for c in $(pgrep -P \"$d\"); do \
+         for d in $(pgrep -u \"$1\" {sshd}); do for c in $(pgrep -P \"$d\"); do \
          {}; done; done; \
          {}",
-        privileged(admin_user, "loginctl terminate-session \"$s\""),
-        privileged(admin_user, &format!("pkill -KILL -u {account} -s \"$c\"")),
-        privileged(admin_user, &format!("pkill -KILL -u {account} {sshd}")),
-    ))
+            privileged(admin_user, "loginctl terminate-session \"$s\""),
+            privileged(admin_user, "pkill -KILL -u \"$1\" -s \"$c\""),
+            privileged(admin_user, &format!("pkill -KILL -u \"$1\" {sshd}")),
+        ),
+        account,
+    )
 }
 
 /// Quotes `value` as one word for a POSIX shell.
@@ -211,8 +221,13 @@ fn shell_quote(value: &str) -> String {
 }
 
 /// Wraps `script` in `sh -c`, so POSIX syntax runs whatever login shell the administrator has.
-fn sh_c(script: &str) -> String {
-    format!("sh -c '{}'", script.replace('\'', r"'\''"))
+/// `account` is the script's `$1`, so the script never has the name spliced into its text.
+fn sh_c(script: &str, account: &str) -> String {
+    format!(
+        "sh -c '{}' sh {}",
+        script.replace('\'', r"'\''"),
+        shell_quote(account)
+    )
 }
 
 /// Runs `command` as root, through `sudo -n` so a missing sudoers entry fails instead of prompting.
@@ -462,9 +477,9 @@ mod tests {
             reset_command("svc-rotate", "jane", Some("/usr/local/sbin/bwac chpasswd"))
         );
         assert!(
-            calls[0]
-                .command
-                .contains(r"LC_ALL=C sudo -n '\''/usr/local/sbin/bwac chpasswd'\'' jane || exit;")
+            calls[0].command.contains(
+                r#"LC_ALL=C sudo -n '\''/usr/local/sbin/bwac chpasswd'\'' "$1" || exit;"#
+            )
         );
         assert!(!calls[0].command.contains("sudo -n chpasswd"));
         assert_eq!(calls[0].stdin, format!("jane:{NEW_PASSWORD}\n").as_bytes());
@@ -528,7 +543,7 @@ mod tests {
 
         let command = runner.calls()[0].command.clone();
         assert!(command.contains("; chpasswd || exit;"));
-        assert!(command.contains("$(getent -s files shadow jane |"));
+        assert!(command.contains(r#"$(getent -s files shadow "$1" |"#));
         assert!(!command.contains("sudo"));
     }
 
@@ -626,7 +641,7 @@ mod tests {
             "account is not local",
             "\"$uid\" = 0",
             "\"$uid\" = \"$(id -u)\"",
-            "LC_ALL=C sudo -n getent -s files shadow jane",
+            "LC_ALL=C sudo -n getent -s files shadow \"$1\"",
             "account is locked",
             "account has no password",
             "account has expired",
@@ -635,7 +650,7 @@ mod tests {
             let at = command.find(check).unwrap_or_else(|| panic!("{check}"));
             assert!(at < reset, "{check} runs after the reset");
         }
-        let hash_check = command.rfind("getent -s files shadow jane").unwrap();
+        let hash_check = command.rfind("getent -s files shadow \"$1\"").unwrap();
         assert!(
             hash_check > reset,
             "the stored hash is checked after the reset"
@@ -780,7 +795,7 @@ mod tests {
 
         let command = runner.calls()[0].command.clone();
         assert!(command.starts_with("sh -c '"));
-        assert!(command.contains("uid=$(id -u jane 2>/dev/null)"));
+        assert!(command.contains("uid=$(id -u \"$1\" 2>/dev/null)"));
         assert!(command.contains("\"$uid\" = 0"));
         assert!(command.contains("\"$uid\" = \"$(id -u)\""));
         let check = command.find("session termination refused").unwrap();
@@ -799,13 +814,14 @@ mod tests {
         let command = runner.calls()[0].command.clone();
         assert!(!command.contains("terminate-user"), "ends user units too");
         assert!(
-            !command.contains("pkill -KILL -u jane'") && !command.contains("pkill -KILL -u jane;"),
+            !command.contains("pkill -KILL -u \"$1\"'")
+                && !command.contains("pkill -KILL -u \"$1\";"),
             "kills every process of the account"
         );
         assert!(command.contains("LC_ALL=C sudo -n loginctl terminate-session \"$s\""));
         assert!(command.contains("^Class=user"));
-        assert!(command.contains("LC_ALL=C sudo -n pkill -KILL -u jane -s \"$c\""));
-        assert!(command.contains("LC_ALL=C sudo -n pkill -KILL -u jane -x"));
+        assert!(command.contains("LC_ALL=C sudo -n pkill -KILL -u \"$1\" -s \"$c\""));
+        assert!(command.contains("LC_ALL=C sudo -n pkill -KILL -u \"$1\" -x"));
         assert!(command.contains("sshd|sshd-session"));
         let floor = command.find("UID_MIN").unwrap();
         assert!(floor < command.find("terminate-session").unwrap());
@@ -843,7 +859,24 @@ mod tests {
 
     #[test]
     fn single_quotes_in_the_script_are_escaped() {
-        assert_eq!(sh_c("echo 'a'"), "sh -c 'echo '\\''a'\\'''");
+        assert_eq!(
+            sh_c("echo 'a' \"$1\"", "x"),
+            "sh -c 'echo '\\''a'\\'' \"$1\"' sh 'x'"
+        );
+    }
+
+    #[test]
+    fn the_account_name_is_a_positional_parameter_not_script_text() {
+        for command in [
+            reset_command("svc-rotate", "name$", None),
+            reset_command("svc-rotate", "name$", Some("/usr/local/sbin/w")),
+            terminate_command("svc-rotate", "name$"),
+        ] {
+            assert!(command.ends_with("' sh 'name$'"), "{command}");
+            let script = command.strip_suffix(" sh 'name$'").unwrap();
+            assert!(!script.contains("name$"), "{command}");
+            assert!(script.contains("\"$1\""));
+        }
     }
 
     #[tokio::test]
