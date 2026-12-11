@@ -14,13 +14,13 @@ const TIMEOUT = 120_000;
 const ORGANIZATION = testVectors.organizations.get("example-org");
 
 /**
- * The member acting in each test, and its password.
+ * A V1 member, whose account has no user key id on the server, and its password.
  *
  * `withMasterPassword` because enrollment derives the authentication hash from the member's KDF
  * settings and salt, which only a master-password account has. This particular member is the one
  * the organization vector seeds *without* an account recovery key, so an absent key means not
- * enrolled rather than merely matching what was seeded — the other two members start enrolled,
- * and would make every assertion here pass vacuously.
+ * enrolled rather than merely matching what was seeded, since the other two members start
+ * enrolled.
  */
 const MEMBER = "v1-argon2id-password";
 const MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(MEMBER).account.password;
@@ -110,118 +110,6 @@ describe("account recovery", () => {
     return member;
   }
 
-  it(
-    "enrolls the member against the fingerprint it was shown",
-    async () => {
-      const { seeded, client, userId } = await signedInMember();
-      const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().account_recovery_member();
-
-      // 1. Read the fingerprint the member would be shown and asked to confirm.
-      const phrase = await sdk.get_organization_public_key_fingerprint(organizationId);
-
-      // 2. Enroll, passing that phrase back as the trust proof.
-      await sdk.enroll_in_account_recovery(
-        organizationId,
-        { masterPassword: MEMBER_PASSWORD },
-        { manuallyTrustedFingerprint: { fingerprintPhrase: phrase } },
-      );
-
-      // 3. Verify server state: the organization now holds an encapsulation of the user key.
-      const stored = storedKey(organizationId as unknown as string, userId);
-      expect(stored).toMatch(/^4\./);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "refuses to enroll against a fingerprint that is not the organization's",
-    async () => {
-      const { seeded, client, userId } = await signedInMember();
-      const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().account_recovery_member();
-
-      // 1. Enroll against a phrase the organization's key does not derive. The phrase is
-      //    well-formed, so this fails the trust check rather than failing to parse — which is
-      //    what proves the trust proof is doing the work.
-      const error = await rejection(
-        sdk.enroll_in_account_recovery(
-          organizationId,
-          { masterPassword: MEMBER_PASSWORD },
-          { manuallyTrustedFingerprint: { fingerprintPhrase: "not-this-organizations-phrase" } },
-        ),
-        isAccountRecoveryMemberError,
-      );
-
-      expect(error.variant).toBe("AccountRecoveryMake");
-
-      // 2. Verify server state: the user key never reached a key the member did not confirm.
-      expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "enrolls without a fingerprint when the flow cannot show one",
-    async () => {
-      const { seeded, client, userId } = await signedInMember();
-      const organizationId = seeded.organizationId;
-      const sdk = client.getPasswordManagerClient().account_recovery_member();
-
-      // Auto-enrollment shows the member no prompt, so it has nothing to trust against.
-      await sdk.enroll_in_account_recovery(
-        organizationId,
-        { masterPassword: MEMBER_PASSWORD },
-        "untrusted",
-      );
-
-      expect(storedKey(organizationId as unknown as string, userId)).toMatch(/^4\./);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "withdraws the member, clearing the key the organization held",
-    async () => {
-      const { seeded, client, userId } = await signedInMember();
-      const organizationId = seeded.organizationId;
-      const organization = organizationId as unknown as string;
-      const sdk = client.getPasswordManagerClient().account_recovery_member();
-
-      // 1. Enroll, so there is a key to remove.
-      await sdk.enroll_in_account_recovery(
-        organizationId,
-        { masterPassword: MEMBER_PASSWORD },
-        "untrusted",
-      );
-      // The round trip is only meaningful if the first half actually stored something.
-      expect(storedKey(organization, userId)).toMatch(/^4\./);
-
-      // 2. Withdraw.
-      await sdk.withdraw_from_account_recovery(organizationId);
-
-      // 3. Verify server state: the key is gone, not replaced with an empty or unusable one.
-      expect(hasNoStoredKey(organization, userId)).toBe(true);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "withdraws a member that was never enrolled without storing anything",
-    async () => {
-      const { seeded, client, userId } = await signedInMember();
-      const organizationId = seeded.organizationId;
-
-      await client
-        .getPasswordManagerClient()
-        .account_recovery_member()
-        .withdraw_from_account_recovery(organizationId);
-
-      expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
-    },
-    TIMEOUT,
-  );
-
   /** The id of the user key the organization's account recovery key for this member contains. */
   function storedContainedKeyId(organizationId: string, userId: string): string | undefined {
     return memberRecord(organizationId, userId).accountRecoveryKeyContainedKeyId;
@@ -241,31 +129,82 @@ describe("account recovery", () => {
     });
   }
 
-  describe("contained key id", () => {
+  describe("enrollment", () => {
     it(
-      "stores the id of the member's current user key",
+      "enrolls the member against the fingerprint it was shown",
       async () => {
         const seeded = seedOrganization();
         const organizationId = String(seeded.organizationId);
         const userId = String(seeded.members[V2_MEMBER].userId);
+        const seededKey = storedKey(organizationId, userId);
         // The seeded key predates the field, so a stored id can only come from this enrollment.
         expect(storedContainedKeyId(organizationId, userId)).toBeUndefined();
         const client = await signIn(seeded, V2_MEMBER, V2_MEMBER_PASSWORD);
+        const sdk = client.getPasswordManagerClient().account_recovery_member();
 
-        // 1. Enroll again, replacing the seeded key
-        await client
-          .getPasswordManagerClient()
-          .account_recovery_member()
-          .enroll_in_account_recovery(
-            seeded.organizationId,
-            { masterPassword: V2_MEMBER_PASSWORD },
-            "untrusted",
-          );
+        // 1. Read the fingerprint the member would be shown and asked to confirm.
+        const phrase = await sdk.get_organization_public_key_fingerprint(seeded.organizationId);
 
-        // 2. Verify server state: the key contains the user key the server knows as current
-        const userKeyId = harness.server.getUser(seeded.members[V2_MEMBER].email).userKeyId;
-        expect(userKeyId).toEqual(expect.any(String));
-        expect(storedContainedKeyId(organizationId, userId)).toBe(userKeyId);
+        // 2. Enroll, passing that phrase back as the trust proof.
+        await sdk.enroll_in_account_recovery(
+          seeded.organizationId,
+          { masterPassword: V2_MEMBER_PASSWORD },
+          { manuallyTrustedFingerprint: { fingerprintPhrase: phrase } },
+        );
+
+        // 3. Verify server state: the organization now holds a new encapsulation of the user key,
+        //    with the id of the user key it contains.
+        expect(storedKey(organizationId, userId)).toMatch(/^4\./);
+        expect(storedKey(organizationId, userId)).not.toBe(seededKey);
+        expect(storedContainedKeyId(organizationId, userId)).toBe(
+          harness.server.getUser(seeded.members[V2_MEMBER].email).userKeyId,
+        );
+      },
+      TIMEOUT,
+    );
+
+    it(
+      "refuses to enroll against a fingerprint that is not the organization's",
+      async () => {
+        const { seeded, client, userId } = await signedInMember();
+        const organizationId = seeded.organizationId;
+        const sdk = client.getPasswordManagerClient().account_recovery_member();
+
+        // 1. Enroll against a phrase the organization's key does not derive. The phrase is
+        //    well-formed, so this fails the trust check rather than failing to parse — which is
+        //    what proves the trust proof is doing the work.
+        const error = await rejection(
+          sdk.enroll_in_account_recovery(
+            organizationId,
+            { masterPassword: MEMBER_PASSWORD },
+            { manuallyTrustedFingerprint: { fingerprintPhrase: "not-this-organizations-phrase" } },
+          ),
+          isAccountRecoveryMemberError,
+        );
+
+        expect(error.variant).toBe("AccountRecoveryMake");
+
+        // 2. Verify server state: the user key never reached a key the member did not confirm.
+        expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
+      },
+      TIMEOUT,
+    );
+
+    it(
+      "enrolls without a fingerprint when the flow cannot show one",
+      async () => {
+        const { seeded, client, userId } = await signedInMember();
+        const organizationId = seeded.organizationId;
+        const sdk = client.getPasswordManagerClient().account_recovery_member();
+
+        // Auto-enrollment shows the member no prompt, so it has nothing to trust against.
+        await sdk.enroll_in_account_recovery(
+          organizationId,
+          { masterPassword: MEMBER_PASSWORD },
+          "untrusted",
+        );
+
+        expect(storedKey(organizationId as unknown as string, userId)).toMatch(/^4\./);
       },
       TIMEOUT,
     );
@@ -333,33 +272,6 @@ describe("account recovery", () => {
       TIMEOUT,
     );
 
-    it(
-      "removes the contained key id on withdrawal",
-      async () => {
-        const seeded = seedOrganization();
-        const organizationId = String(seeded.organizationId);
-        const userId = String(seeded.members[V2_MEMBER].userId);
-        const client = await signIn(seeded, V2_MEMBER, V2_MEMBER_PASSWORD);
-        const sdk = client.getPasswordManagerClient().account_recovery_member();
-        await sdk.enroll_in_account_recovery(
-          seeded.organizationId,
-          { masterPassword: V2_MEMBER_PASSWORD },
-          "untrusted",
-        );
-        // The withdrawal is only meaningful if the enrollment stored an id.
-        expect(storedContainedKeyId(organizationId, userId)).toEqual(expect.any(String));
-
-        // 1. Withdraw
-        await sdk.withdraw_from_account_recovery(seeded.organizationId);
-
-        // 2. Verify server state: neither the key nor its id remains
-        const member = memberRecord(organizationId, userId);
-        expect("accountRecoveryKey" in member).toBe(false);
-        expect("accountRecoveryKeyContainedKeyId" in member).toBe(false);
-      },
-      TIMEOUT,
-    );
-
     /**
      * A client unlocked before the member rotated the user key on another device still holds the
      * old user key, and would hand the organization a key that no longer opens the vault.
@@ -418,32 +330,78 @@ describe("account recovery", () => {
       },
       TIMEOUT,
     );
+  });
+
+  describe("withdrawal", () => {
+    it(
+      "withdraws the member, clearing the key the organization held",
+      async () => {
+        const { seeded, client, userId } = await signedInMember();
+        const organizationId = seeded.organizationId;
+        const organization = organizationId as unknown as string;
+        const sdk = client.getPasswordManagerClient().account_recovery_member();
+
+        // 1. Enroll, so there is a key to remove.
+        await sdk.enroll_in_account_recovery(
+          organizationId,
+          { masterPassword: MEMBER_PASSWORD },
+          "untrusted",
+        );
+        // The round trip is only meaningful if the first half actually stored something.
+        expect(storedKey(organization, userId)).toMatch(/^4\./);
+
+        // 2. Withdraw.
+        await sdk.withdraw_from_account_recovery(organizationId);
+
+        // 3. Verify server state: the key is gone, not replaced with an empty or unusable one.
+        expect(hasNoStoredKey(organization, userId)).toBe(true);
+      },
+      TIMEOUT,
+    );
 
     it(
-      "stores the id of the new user key when an enrolled member rotates",
+      "withdraws a member that was never enrolled without storing anything",
+      async () => {
+        const { seeded, client, userId } = await signedInMember();
+        const organizationId = seeded.organizationId;
+
+        await client
+          .getPasswordManagerClient()
+          .account_recovery_member()
+          .withdraw_from_account_recovery(organizationId);
+
+        expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
+      },
+      TIMEOUT,
+    );
+
+    it(
+      "removes the contained key id",
       async () => {
         const seeded = seedOrganization();
         const organizationId = String(seeded.organizationId);
         const userId = String(seeded.members[V2_MEMBER].userId);
-        // The seeded key predates the field, so a stored id can only come from the rotation.
-        expect(storedContainedKeyId(organizationId, userId)).toBeUndefined();
-        const email = seeded.members[V2_MEMBER].email;
-        const seededUserKeyId = harness.server.getUser(email).userKeyId;
         const client = await signIn(seeded, V2_MEMBER, V2_MEMBER_PASSWORD);
+        const sdk = client.getPasswordManagerClient().account_recovery_member();
+        await sdk.enroll_in_account_recovery(
+          seeded.organizationId,
+          { masterPassword: V2_MEMBER_PASSWORD },
+          "untrusted",
+        );
+        // The withdrawal is only meaningful if the enrollment stored an id.
+        expect(storedContainedKeyId(organizationId, userId)).toEqual(expect.any(String));
 
-        // 1. Rotate the user key
-        await rotateUserKey(client, V2_MEMBER_PASSWORD);
+        // 1. Withdraw
+        await sdk.withdraw_from_account_recovery(seeded.organizationId);
 
-        // 2. Verify server state: the re-wrapped key contains the new user key
-        const userKeyId = harness.server.getUser(email).userKeyId;
-        expect(userKeyId).not.toBe(seededUserKeyId);
-        expect(storedContainedKeyId(organizationId, userId)).toBe(userKeyId);
+        // 2. Verify server state: neither the key nor its id remains
+        const member = memberRecord(organizationId, userId);
+        expect("accountRecoveryKey" in member).toBe(false);
+        expect("accountRecoveryKeyContainedKeyId" in member).toBe(false);
       },
       TIMEOUT,
     );
-  });
 
-  describe("automatic enrollment policy", () => {
     it(
       "refuses to withdraw the member while the policy enrolls members automatically",
       async () => {
@@ -465,6 +423,31 @@ describe("account recovery", () => {
         // 2. Verify the server refused it and kept the key
         expect(error.variant).toBe("Api");
         expect(memberRecord(organizationId, userId)).toEqual(enrolled);
+      },
+      TIMEOUT,
+    );
+  });
+
+  describe("key rotation", () => {
+    it(
+      "stores the id of the new user key when an enrolled member rotates",
+      async () => {
+        const seeded = seedOrganization();
+        const organizationId = String(seeded.organizationId);
+        const userId = String(seeded.members[V2_MEMBER].userId);
+        // The seeded key predates the field, so a stored id can only come from the rotation.
+        expect(storedContainedKeyId(organizationId, userId)).toBeUndefined();
+        const email = seeded.members[V2_MEMBER].email;
+        const seededUserKeyId = harness.server.getUser(email).userKeyId;
+        const client = await signIn(seeded, V2_MEMBER, V2_MEMBER_PASSWORD);
+
+        // 1. Rotate the user key
+        await rotateUserKey(client, V2_MEMBER_PASSWORD);
+
+        // 2. Verify server state: the re-wrapped key contains the new user key
+        const userKeyId = harness.server.getUser(email).userKeyId;
+        expect(userKeyId).not.toBe(seededUserKeyId);
+        expect(storedContainedKeyId(organizationId, userId)).toBe(userKeyId);
       },
       TIMEOUT,
     );
