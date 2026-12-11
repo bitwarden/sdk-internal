@@ -15,7 +15,7 @@ macro_rules! ml_kem_module {
         /// Shared secret length in bytes.
         pub const SHARED_SECRET_LEN: usize = 32;
 
-        /// Decapsulation (private) key. Zeroized on drop.
+        /// Decapsulation (private) key.
         #[derive(Clone)]
         pub struct DecapsulationKey(backend::$module::DecapsulationKey);
 
@@ -65,8 +65,8 @@ macro_rules! ml_kem_module {
         impl EncapsulationKey {
             /// Parses an encapsulation key (FIPS 203 §7.2).
             ///
-            /// Returns [`Error::InvalidKey`] when the key has the wrong length or a coefficient is
-            /// not reduced modulo `q`.
+            /// Returns [`Error::InvalidKey`] when the key has the wrong length or is not a correct
+            /// key.
             pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
                 backend::$module::EncapsulationKey::from_bytes(bytes).map(Self)
             }

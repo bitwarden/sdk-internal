@@ -1,9 +1,4 @@
 //! Wycheproof vectors for key encapsulation: ML-KEM.
-//!
-//! Encapsulation takes its randomness internally, so the `*_encaps` files cannot be replayed for
-//! their ciphertext. They are run for what they do reach: every one of their invalid cases is an
-//! encapsulation key that must be rejected — not reduced, too short, too long, or overflowing the
-//! modulus.
 
 use bitwarden_crypto_primitives::{ml_kem_768, ml_kem_1024};
 use serde::Deserialize;
@@ -123,7 +118,7 @@ macro_rules! ml_kem_tests {
             runner.finish(&file, 1);
         }
 
-        /// Parses the encapsulation key, which is what every invalid case in the file exercises.
+        /// Parses the encapsulation key.
         #[test]
         fn $encaps_test() {
             const NAME: &str = concat!($prefix, "_encaps");
