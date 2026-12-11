@@ -18,17 +18,17 @@ const ORGANIZATION = testVectors.organizations.get("example-org");
  * A V1 member, whose account has no user key id on the server, and its password.
  *
  * `withMasterPassword` because enrollment derives the authentication hash from the member's KDF
- * settings and salt, which only a master-password account has. This particular member is the one
- * the organization vector seeds *without* an account recovery key, so an absent key means not
- * enrolled rather than merely matching what was seeded, since the other two members start
- * enrolled.
+ * settings and salt, which only a master-password account has. `seedOrganization` does not enroll
+ * this member, so an absent key means not enrolled rather than merely matching what was seeded,
+ * since {@link V2_MEMBER} starts enrolled.
  */
 const MEMBER = "v1-argon2id-password";
 const MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(MEMBER).account.password;
 
 /**
- * A V2 member, whose account has a user key id on the server. The organization vector seeds it
- * enrolled, with no contained key id stored, as for a key stored before the server recorded ids.
+ * A V2 member, whose account has a user key id on the server. `seedOrganization` enrolls it with
+ * the `v2-argon2id` account recovery vector, with no contained key id stored, as for a key stored
+ * before the server recorded ids.
  */
 const V2_MEMBER = "v2-argon2id-blob";
 const V2_MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(V2_MEMBER).account.password;
@@ -47,11 +47,13 @@ describe("account recovery", () => {
   afterEach(() => harness.restore());
 
   /**
-   * Seeds the organization with its account recovery policy enabled, which the server requires for
-   * enrolling. `autoEnroll` turns on the policy's automatic enrollment.
+   * Seeds the organization with {@link V2_MEMBER} enrolled and its account recovery policy enabled,
+   * which the server requires for enrolling. `autoEnroll` turns on the policy's automatic
+   * enrollment.
    */
   function seedOrganization(autoEnroll = false): SeededOrganization {
     const seeded = harness.server.seedOrganizationTestVector(ORGANIZATION);
+    harness.server.seedAccountRecoveryTestVector(testVectors.accountRecovery.get("v2-argon2id"));
     harness.server.setPolicy(seeded.organizationId, PolicyType.ResetPassword, {
       enabled: true,
       data: { autoEnrollEnabled: autoEnroll },
