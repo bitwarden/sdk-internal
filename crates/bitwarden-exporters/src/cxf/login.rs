@@ -30,6 +30,8 @@ const ID_EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840
 const SECP256R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
 /// `secp384r1` named curve (RFC 5480), stored as `P-384`.
 const SECP384R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
+/// `secp521r1` named curve (RFC 5480), stored as `P-521`.
+const SECP521R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
 
 /// Convert CXF OTPHashAlgorithm to Bitwarden's TotpAlgorithm
 /// Handles standard algorithms and special cases like Steam
@@ -114,8 +116,8 @@ pub(super) fn to_login(
         password,
         login_uris,
         totp: totp.map(|t| totp_credential_to_totp(t).to_string()),
-        // A passkey whose key is known to be neither P-256 nor P-384 is left out, the same way an
-        // SSH key that can't be imported is. The rest of the login (username, URIs, password,
+        // A passkey whose key is known not to be P-256, P-384 or P-521 is left out, the same way
+        // an SSH key that can't be imported is. The rest of the login (username, URIs, password,
         // TOTP) is still imported.
         fido2_credentials: passkey
             .and_then(|p| to_fido2_credential(p, creation_date).ok())
@@ -175,16 +177,17 @@ fn passkey_key_curve(pkcs8_der: &[u8]) -> Result<&'static str, UnsupportedPasske
     match algorithm.parameters_oid() {
         Ok(SECP256R1) | Err(_) => Ok("P-256"),
         Ok(SECP384R1) => Ok("P-384"),
+        Ok(SECP521R1) => Ok("P-521"),
         Ok(other) => Err(UnsupportedPasskeyKeyError::Curve(other)),
     }
 }
 
-/// A CXF passkey key that is known not to be a P-256 or P-384 key.
+/// A CXF passkey key that is known not to be a P-256, P-384 or P-521 key.
 #[derive(Error, Debug)]
 enum UnsupportedPasskeyKeyError {
     #[error("Passkey key algorithm {0} is not supported, expected id-ecPublicKey")]
     Algorithm(ObjectIdentifier),
-    #[error("Passkey key curve {0} is not supported, expected P-256 or P-384")]
+    #[error("Passkey key curve {0} is not supported, expected P-256, P-384 or P-521")]
     Curve(ObjectIdentifier),
 }
 
@@ -399,6 +402,13 @@ mod tests {
     const P384_PKCS8: &str = "MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDB6fJVm4K7wcdxud29GqALJQuYrALw7eMAH1C7Qp0Tw2i0TOIaOioaYQJjIfbXAUYChZANiAAQeLfvlrzPDBEAfzUBQgn_rpL4_hZX2ntS7-hspGrGYn_2lwQ1_VdSLj7z4EaTvCrgkK9kBsUlbBzTm946A5xkxh7n_gXWF4aE2at5b9o0wp1uMhGPeTIkV_WISGP4GkPc";
     /// P-521 PKCS#8 private key.
     const P521_PKCS8: &str = "MIHuAgEAMBAGByqGSM49AgEGBSuBBAAjBIHWMIHTAgEBBEIBiLlxezD4hl-5wtsdwXmqXgR5m-B3CElgUngvpOYfGiezR-N86kj2S6Z1k6w0rtXRpuheHfqakpQnXDOa7XxO1hGhgYkDgYYABAAZBOk15WL-cOZjmGXx4AnSizE7X0o6nAodGfwIjannvX2FGLjTAoS1gnpbjmksnc3jXIjeY83g8YxPEIe0RkOFvQASUFm9hE7bjsAHsCSAnUVdbZWBTqKqOE3r_FdnZbgq04_7rQjjBKl9WDy2u8gIR7hmeDzRwxlzg_omrMC9_QdKIw";
+    /// PKCS#8 `PrivateKeyInfo` for an id-ecPublicKey key on `secp256k1` (1.3.132.0.10), a curve
+    /// Bitwarden can't sign with. Only the algorithm identifier is read, so the key is a
+    /// placeholder.
+    const SECP256K1_PKCS8: &[u8] = &[
+        0x30, 0x19, 0x02, 0x01, 0x00, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
+        0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x0a, 0x04, 0x02, 0x30, 0x00,
+    ];
     /// Ed25519 PKCS#8 private key.
     const ED25519_PKCS8: &str = "MC4CAQAwBQYDK2VwBCIEINKJlKoab7Lk3ZbcXfdFhiVLhFbuJGVzWuzWoZsXZO_F";
 
@@ -442,6 +452,17 @@ mod tests {
         assert_eq!(credentials[0].key_value, P384_PKCS8);
     }
 
+    #[test]
+    fn test_to_login_p521_passkey() {
+        let login = import_passkey_login(&passkey_with_key(P521_PKCS8));
+
+        let credentials = login.fido2_credentials.unwrap();
+        assert_eq!(credentials.len(), 1);
+        assert_eq!(credentials[0].key_algorithm, "ECDSA");
+        assert_eq!(credentials[0].key_curve, "P-521");
+        assert_eq!(credentials[0].key_value, P521_PKCS8);
+    }
+
     /// P-256 PKCS#8 private key with explicit curve parameters instead of the named curve.
     /// WebCrypto accepts it.
     const P256_EXPLICIT_PARAMETERS_PKCS8: &str = "MIIBeQIBADCCAQMGByqGSM49AgEwgfcCAQEwLAYHKoZIzj0BAQIhAP____8AAAABAAAAAAAAAAAAAAAA________________MFsEIP____8AAAABAAAAAAAAAAAAAAAA_______________8BCBaxjXYqjqT57PrvVV2mIa8ZR0GsMxTsPY7zjw-J9JgSwMVAMSdNgiG5wSTamZ44ROdJreBn36QBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP____8AAAAA__________-85vqtpxeehPO5ysL8YyVRAgEBBG0wawIBAQQgG1py-223nCcdmZOvnML8KSkZGVKR2pHIxDHYmatjm_ShRANCAAR-mWyz7YS9MP2SyGxe4PnYOExqEWe_pU_e4NQqtin3zgocFShJOSpizhwBEPW2AUXtH9C1cUfUKds51K0YE5yq";
@@ -469,7 +490,8 @@ mod tests {
 
     #[test]
     fn test_to_login_skips_passkey_with_unsupported_key() {
-        for key in [P521_PKCS8, ED25519_PKCS8] {
+        let secp256k1 = B64Url::from(SECP256K1_PKCS8).to_string();
+        for key in [secp256k1.as_str(), ED25519_PKCS8] {
             let login = import_passkey_login(&passkey_with_key(key));
 
             assert!(login.fido2_credentials.is_none(), "key: {key}");
@@ -487,8 +509,8 @@ mod tests {
         let decode = |key: &str| Vec::<u8>::from(B64Url::try_from(key).unwrap());
 
         assert!(matches!(
-            passkey_key_curve(&decode(P521_PKCS8)),
-            Err(UnsupportedPasskeyKeyError::Curve(oid)) if oid.to_string() == "1.3.132.0.35"
+            passkey_key_curve(SECP256K1_PKCS8),
+            Err(UnsupportedPasskeyKeyError::Curve(oid)) if oid.to_string() == "1.3.132.0.10"
         ));
         assert!(matches!(
             passkey_key_curve(&decode(ED25519_PKCS8)),

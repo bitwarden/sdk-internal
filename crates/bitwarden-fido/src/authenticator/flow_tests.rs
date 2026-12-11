@@ -954,6 +954,7 @@ async fn test_client_returns_the_credential_it_used() {
 
 const ES256: i64 = -7;
 const ES384: i64 = -35;
+const ES512: i64 = -36;
 
 fn with_algorithms(mut request: MakeCredentialRequest, algs: &[i64]) -> MakeCredentialRequest {
     request.pub_key_cred_params = algs
@@ -978,6 +979,24 @@ fn verify_p384_assertion(passkey: &Fido2CredentialView, assertion: &GetAssertion
     let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
     let key = bitwarden_crypto_primitives::p384::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
         .expect("stored key is a P-384 key");
+    let signed = [assertion.authenticator_data.as_slice(), &[0u8; 32]].concat();
+    key.verifying_key()
+        .verify_der(&signed, &assertion.signature)
+        .expect("signature verifies");
+}
+
+async fn enable_p521_passkeys(client: &Client) {
+    client
+        .flags()
+        .load([("p521-passkeys".to_string(), true)].into())
+        .await;
+}
+
+/// Verifies an assertion signature with the passkey's stored private key.
+fn verify_p521_assertion(passkey: &Fido2CredentialView, assertion: &GetAssertionResult) {
+    let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
+    let key = bitwarden_crypto_primitives::p521::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+        .expect("stored key is a P-521 key");
     let signed = [assertion.authenticator_data.as_slice(), &[0u8; 32]].concat();
     key.verifying_key()
         .verify_der(&signed, &assertion.signature)
@@ -1135,6 +1154,232 @@ async fn test_client_registers_an_es384_passkey() {
     let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
     let stored =
         bitwarden_crypto_primitives::p384::SigningKey::from_pkcs8_der(pkcs8.as_bytes()).unwrap();
+    assert_eq!(
+        registered.response.public_key,
+        Some(stored.verifying_key().to_spki_der().unwrap())
+    );
+}
+
+#[tokio::test]
+async fn test_es512_is_not_created_while_the_flag_is_off() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("vera", None), &[ES512, ES256]);
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-256"]);
+    let passkey = &store.by_name("New item").get_fido2_credentials()[0];
+    assert_eq!(passkey.key_curve, "P-256");
+}
+
+#[tokio::test]
+async fn test_only_es512_creates_nothing_while_the_flag_is_off() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("wade", None), &[ES512]);
+    let result = make_credential(&client, &ui, &store, request).await;
+
+    assert!(result.is_err());
+    assert_eq!(ui.events(), vec![]);
+    assert!(store.ciphers().is_empty());
+}
+
+/// The P-384 flag does not enable ES512.
+#[tokio::test]
+async fn test_es512_is_not_created_with_only_the_p384_flag() {
+    let client = test_client().await;
+    enable_p384_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(
+        make_credential_request("xena", None),
+        &[ES512, ES384, ES256],
+    );
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-384"]);
+}
+
+/// The P-521 flag does not enable ES384.
+#[tokio::test]
+async fn test_es384_is_not_created_with_only_the_p521_flag() {
+    let client = test_client().await;
+    enable_p521_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(
+        make_credential_request("yael", None),
+        &[ES384, ES512, ES256],
+    );
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-521"]);
+}
+
+#[tokio::test]
+async fn test_es512_passkey_is_created_and_signs_in() {
+    let client = test_client().await;
+    enable_p521_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("zane", None), &[ES512, ES256]);
+    let created = make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-521"]);
+    let passkey = store.by_name("New item").get_fido2_credentials()[0].clone();
+    assert_eq!(passkey.key_algorithm, "ECDSA");
+    assert_eq!(passkey.key_curve, "P-521");
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![created.credential_id.clone()])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(assertion.credential_id, created.credential_id);
+    verify_p521_assertion(&passkey, &assertion);
+}
+
+/// ES512 is preferred over ES256 wherever the relying party lists it.
+#[tokio::test]
+async fn test_es512_is_preferred_over_es256_regardless_of_rp_order() {
+    let client = test_client().await;
+    enable_p521_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("abel", None), &[-8, ES256, ES512]);
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-521"]);
+    assert_eq!(
+        store.by_name("New item").get_fido2_credentials()[0].key_curve,
+        "P-521"
+    );
+}
+
+/// With both flags on, the relying party's order decides between ES384 and ES512.
+#[tokio::test]
+async fn test_rp_order_decides_between_es384_and_es512() {
+    for (algs, expected) in [
+        (&[ES512, ES384, ES256], "P-521"),
+        (&[ES384, ES512, ES256], "P-384"),
+    ] {
+        let client = test_client().await;
+        // `load` replaces every flag, so both are set in one call.
+        client
+            .flags()
+            .load(
+                [
+                    ("p384-passkeys".to_string(), true),
+                    ("p521-passkeys".to_string(), true),
+                ]
+                .into(),
+            )
+            .await;
+        let ui = RecordingUi::new();
+        let store = MemoryStore::new(&client, vec![]);
+
+        let request = with_algorithms(make_credential_request("bea", None), algs);
+        make_credential(&client, &ui, &store, request)
+            .await
+            .unwrap();
+
+        assert_eq!(ui.new_key_curves(), vec![expected]);
+    }
+}
+
+/// Signing with an existing P-521 passkey, e.g. one created on another client or imported, does
+/// not depend on the flag.
+#[tokio::test]
+async fn test_existing_p521_passkey_signs_in_while_the_flag_is_off() {
+    let client = test_client().await;
+    let p521_key = bitwarden_crypto_primitives::p521::SigningKey::generate()
+        .to_pkcs8_der()
+        .unwrap();
+    let saved = saved_login_with_key(1, "P-521 login", "cora", 0, "P-521", &p521_key);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![saved.clone()]);
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![credential_id(&saved)])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(assertion.selected_credential.cipher.name, "P-521 login");
+    verify_p521_assertion(&saved.get_fido2_credentials()[0], &assertion);
+}
+
+#[tokio::test]
+async fn test_client_registers_an_es512_passkey() {
+    let client = test_client().await;
+    enable_p521_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+    let mut fido2_client = crate::Fido2Client {
+        authenticator: Fido2Authenticator::new(&client, &ui, &store),
+    };
+
+    let registered = fido2_client
+        .register(
+            crate::Origin::Web(format!("https://{RP_ID}")),
+            serde_json::json!({
+                "publicKey": {
+                    "rp": { "id": RP_ID, "name": "Example" },
+                    "user": {
+                        "id": B64Url::from(b"dina".as_slice()).to_string(),
+                        "name": "dina",
+                        "displayName": "Dina",
+                    },
+                    "challenge": B64Url::from([1u8; 32].as_slice()).to_string(),
+                    "pubKeyCredParams": [{ "type": "public-key", "alg": ES512 }],
+                    "authenticatorSelection": {
+                        "residentKey": "required",
+                        "userVerification": "preferred",
+                    },
+                }
+            })
+            .to_string(),
+            crate::ClientData::DefaultWithCustomHash {
+                hash: vec![0u8; 32],
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(registered.response.public_key_algorithm, ES512);
+    assert_eq!(ui.new_key_curves(), vec!["P-521"]);
+    let passkey = &registered.selected_credential.credential;
+    assert_eq!(passkey.key_curve, "P-521");
+
+    // The response carries the SubjectPublicKeyInfo of the stored key.
+    let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
+    let stored =
+        bitwarden_crypto_primitives::p521::SigningKey::from_pkcs8_der(pkcs8.as_bytes()).unwrap();
     assert_eq!(
         registered.response.public_key,
         Some(stored.verifying_key().to_spki_der().unwrap())

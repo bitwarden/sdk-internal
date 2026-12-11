@@ -325,11 +325,19 @@ impl<'a> Fido2Authenticator<'a> {
             BitwardenFidoCrypto,
         );
 
-        // Creating ES384 passkeys is behind a feature flag. Signing with existing P-384 passkeys
-        // is not.
-        if create_credential && !self.client.flags().get().await.p384_passkeys {
+        // Creating ES384/ES512 passkeys is behind feature flags. Signing with existing P-384 or
+        // P-521 passkeys is not.
+        if create_credential {
+            let flags = self.client.flags().get().await;
+            let mut algorithm_override = vec![iana::Algorithm::ES256];
+            if flags.p384_passkeys {
+                algorithm_override.push(iana::Algorithm::ES384);
+            }
+            if flags.p521_passkeys {
+                algorithm_override.push(iana::Algorithm::ES512);
+            }
             authenticator
-                .set_algorithms(&[iana::Algorithm::ES256])
+                .set_algorithms(&algorithm_override)
                 .expect("the crypto backend supports ES256");
         }
 
