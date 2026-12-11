@@ -45,6 +45,7 @@ rsa = { workspace = true }
 sec1 = { version = "0.8.1", features = ["alloc", "der"], default-features = false }
 sha1 = { workspace = true, features = ["zeroize"] }
 sha2 = { workspace = true, features = ["zeroize"] }
+sha3 = { version = "0.12.0", features = ["zeroize"] }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 xaes-256-gcm = { version = "=0.1.0", default-features = false, features = ["alloc"] }
