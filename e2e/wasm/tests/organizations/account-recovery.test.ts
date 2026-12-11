@@ -6,6 +6,7 @@ import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-e
 import type { SeededOrganization } from "../../server-emulator/server-emulator";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
+import { rotateByPassword } from "../user-crypto-management/rotate-helpers";
 import { rejection } from "../utils";
 
 const TIMEOUT = 120_000;
@@ -274,13 +275,14 @@ describe("account recovery", () => {
 
     /**
      * A client unlocked before the member rotated the user key on another device still holds the
-     * old user key, and would hand the organization a key that no longer opens the vault.
+     * old user key, and would hand the organization a key that no longer opens the vault. The
+     * server logs the member's other devices out on such a rotation, so the client logs in again.
      *
-     *   stale    ── unlock ─────────────────────────── enroll ✗ ── sync ─▶ lock ─▶ unlock ─▶ enroll ✓
+     *   stale    ── unlock ─────────────────────────── enroll ✗ ── login ─▶ unlock ─▶ enroll ✓
      *   rotating ── unlock ─▶ rotate ─┘ (the server now knows the new user key id)
      */
     it(
-      "refuses an enrollment from a client that holds a rotated user key, until it unlocks again",
+      "refuses an enrollment from a client that holds a rotated user key, until it logs in again",
       async () => {
         const seeded = seedOrganization();
         const organizationId = String(seeded.organizationId);
@@ -307,13 +309,19 @@ describe("account recovery", () => {
           isAccountRecoveryMemberError,
         );
 
-        // 3. Verify the server refused it and kept the key the rotation stored
+        // 3. Verify the server refused it for the user key it contains, and kept the key the
+        //    rotation stored
         expect(error.variant).toBe("Api");
+        expect(error.message).toContain("does not contain the current user key");
         expect(memberRecord(organizationId, userId)).toEqual(rotated);
 
-        // 4. Bring the stale client onto the new user key, and enroll again
-        await stale.sync();
-        await stale.lock();
+        // 4. Log the stale client in again on the same device, which brings it onto the new user
+        //    key, and enroll again
+        await stale.login(
+          seeded.members[V2_MEMBER].email,
+          LoginMethod.Password,
+          V2_MEMBER_PASSWORD,
+        );
         await stale.unlock(V2_MEMBER_PASSWORD);
         await stale
           .getPasswordManagerClient()
@@ -327,6 +335,70 @@ describe("account recovery", () => {
         // 5. Verify server state: the new key contains the rotated user key
         expect(storedKey(organizationId, userId)).not.toBe(rotated.accountRecoveryKey);
         expect(storedContainedKeyId(organizationId, userId)).toBe(rotatedUserKeyId);
+      },
+      TIMEOUT,
+    );
+
+    /**
+     * A V1 to V2 upgrade on another device does not log the member's other devices out: a client
+     * that still holds the V1 user key syncs the V2 upgrade token, and re-initializes onto the V2
+     * user key with it, as the clients do.
+     *
+     *   stale     ── unlock (V1) ──────────────────────── enroll ✗ ── sync ─▶ reinit ─▶ enroll ✓
+     *   upgrading ── unlock (V1) ─▶ upgrade to V2 ─┘ (the server now knows the V2 user key id)
+     */
+    it(
+      "refuses an enrollment from a client that holds the V1 user key after a V2 upgrade, until it syncs the upgrade",
+      async () => {
+        const seeded = seedOrganization();
+        const organizationId = String(seeded.organizationId);
+        const email = seeded.members[MEMBER].email;
+        const userId = String(seeded.members[MEMBER].userId);
+        const stale = await signIn(seeded, MEMBER, MEMBER_PASSWORD);
+
+        // 1. Upgrade the user key to V2 on another device
+        const upgrading = await signIn(seeded, MEMBER, MEMBER_PASSWORD);
+        await rotateByPassword(
+          upgrading.getPasswordManagerClient(),
+          MEMBER_PASSWORD,
+          "CreateIfNeeded",
+        );
+        const upgradedUserKeyId = harness.server.getUser(email).userKeyId;
+        expect(upgradedUserKeyId).toEqual(expect.any(String));
+
+        // 2. Enroll from the stale client, which sends the id it derives from its V1 user key
+        const error = await rejection(
+          stale
+            .getPasswordManagerClient()
+            .account_recovery_member()
+            .enroll_in_account_recovery(
+              seeded.organizationId,
+              { masterPassword: MEMBER_PASSWORD },
+              "untrusted",
+            ),
+          isAccountRecoveryMemberError,
+        );
+
+        // 3. Verify the server refused it for the user key it contains, and stored nothing
+        expect(error.variant).toBe("Api");
+        expect(error.message).toContain("does not contain the current user key");
+        expect(hasNoStoredKey(organizationId, userId)).toBe(true);
+
+        // 4. Sync the upgrade, re-initialize onto the V2 user key, and enroll again
+        await stale.sync();
+        await stale.reinit();
+        await stale
+          .getPasswordManagerClient()
+          .account_recovery_member()
+          .enroll_in_account_recovery(
+            seeded.organizationId,
+            { masterPassword: MEMBER_PASSWORD },
+            "untrusted",
+          );
+
+        // 5. Verify server state: the key contains the V2 user key
+        expect(storedKey(organizationId, userId)).toMatch(/^4\./);
+        expect(storedContainedKeyId(organizationId, userId)).toBe(upgradedUserKeyId);
       },
       TIMEOUT,
     );

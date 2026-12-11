@@ -944,12 +944,14 @@ describe("invite link client", () => {
         /**
          * A client unlocked before the invitee rotated its user key on another device still holds
          * the old user key, and would hand the organization a key that no longer opens the vault.
+         * The server logs the invitee's other devices out on such a rotation, so the client logs in
+         * again.
          *
-         *   stale    ── unlock ────────────────────── confirm ✗ ── sync ─▶ lock ─▶ unlock ─▶ confirm ✓
+         *   stale    ── unlock ────────────────────── confirm ✗ ── login ─▶ unlock ─▶ confirm ✓
          *   rotating ── unlock ─▶ rotate ─┘ (the server now knows the new user key id)
          */
         it(
-          "rejects with ResetPasswordKeyUserKeyNotCurrent from a client that holds a rotated user key, until it unlocks again",
+          "rejects with ResetPasswordKeyUserKeyNotCurrent from a client that holds a rotated user key, until it logs in again",
           async () => {
             seed({}, V2_INVITEE);
             enrollMembersAutomatically();
@@ -979,9 +981,13 @@ describe("invite link client", () => {
             expect(error.variant).toBe("ResetPasswordKeyUserKeyNotCurrent");
             expect(inviteeMembership(V2_INVITEE)).toBeUndefined();
 
-            // 4. Bring the stale client onto the new user key, and redeem the link again
-            await stale.sync();
-            await stale.lock();
+            // 4. Log the stale client in again on the same device, which brings it onto the new
+            //    user key, and redeem the link again
+            await stale.login(
+              testVectors.users.get(V2_INVITEE).account.email,
+              LoginMethod.Password,
+              masterPassword(V2_INVITEE),
+            );
             await stale.unlock(masterPassword(V2_INVITEE));
             await stale
               .getPasswordManagerClient()
