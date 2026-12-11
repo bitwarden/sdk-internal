@@ -1,6 +1,6 @@
 // An in-memory model of the Bitwarden's api server
 
-import type { Cipher, Folder, KeyId } from "@bitwarden/sdk-internal";
+import type { Cipher, Folder } from "@bitwarden/sdk-internal";
 import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
 import type { MockReply, Routes } from "./http-mock";
@@ -13,7 +13,11 @@ import {
   asString,
 } from "../tests/type-assertion-helpers";
 
-import { updateResetPasswordEnrollment, usesTrustedDeviceEncryption } from "./account-recovery";
+import {
+  storeAccountRecoveryKey,
+  updateResetPasswordEnrollment,
+  usesTrustedDeviceEncryption,
+} from "./account-recovery";
 import { authenticatedRoute } from "./authentication";
 
 /**
@@ -385,11 +389,6 @@ export class ApiServer {
       posted.unlockData.organizationAccountRecoveryUnlockData ?? [],
       token,
     );
-    // A V1 to V2 rotation keeps the stored account recovery keys, so the ids they contain stay
-    // too. Any other rotation re-wraps the new user key for every membership that is enrolled.
-    if (token == null) {
-      this.setAccountRecoveryKeyContainedKeyIds(user, user.userKeyId);
-    }
 
     this.writeAccountData(accountData);
 
@@ -399,9 +398,9 @@ export class ApiServer {
   /**
    * Stores the account recovery keys that a rotation sends for the memberships of `user`.
    *
-   * A key replaces the stored one. An entry without a key, from a V1 to V2 rotation, keeps the stored
-   * key, which wraps the old user key, and stores `token` on the membership. An admin then upgrades
-   * the key.
+   * A key replaces the stored one, and contains the new user key. An entry without a key, from a V1
+   * to V2 rotation, keeps the stored key and the id of the old user key it contains, and stores
+   * `token` on the membership. An admin then upgrades the key.
    */
   private storeAccountRecoveryKeys(
     user: UserEntity,
@@ -412,37 +411,17 @@ export class ApiServer {
       const member = this.db.organizations
         .get(entry.organizationId)
         ?.members.find((candidate) => candidate.userId === user.userId);
-      if (member === undefined) {
+      if (member == null) {
         continue;
       }
 
-      if (entry.resetPasswordKey !== null && entry.resetPasswordKey !== undefined) {
-        member.accountRecoveryKey = entry.resetPasswordKey;
-        delete member.v2UpgradeToken;
-      } else if (token !== undefined && member.accountRecoveryKey !== undefined) {
+      if (entry.resetPasswordKey != null) {
+        storeAccountRecoveryKey(member, entry.resetPasswordKey, user.userKeyId);
+      } else if (token != null && member.accountRecoveryKey != null) {
         member.v2UpgradeToken = {
           wrapped_user_key_1: asEncString(token.wrappedUserKey1),
           wrapped_user_key_2: asEncString(token.wrappedUserKey2),
         };
-      }
-    }
-  }
-
-  /** Records `userKeyId` as the key every enrolled membership of `user` contains. */
-  private setAccountRecoveryKeyContainedKeyIds(
-    user: UserEntity,
-    userKeyId: KeyId | undefined,
-  ): void {
-    for (const organization of this.db.organizations.all()) {
-      const member = organization.members.find((candidate) => candidate.userId === user.userId);
-      if (member?.accountRecoveryKey == null) {
-        continue;
-      }
-
-      if (userKeyId == null) {
-        delete member.accountRecoveryKeyContainedKeyId;
-      } else {
-        member.accountRecoveryKeyContainedKeyId = userKeyId;
       }
     }
   }
