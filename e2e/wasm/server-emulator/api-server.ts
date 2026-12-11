@@ -322,7 +322,7 @@ export class ApiServer {
    * state, so it cannot be swapped out on its own.
    */
   private regenerateKeys(user: UserEntity, posted: KeyRegenerationRequest): MockReply {
-    if (user.accountCryptographicState === null || !("V1" in user.accountCryptographicState)) {
+    if (user.accountCryptographicState == null || !("V1" in user.accountCryptographicState)) {
       return error(HTTP_BAD_REQUEST, "only a V1 account regenerates its key pair");
     }
 
@@ -780,7 +780,7 @@ export class ApiServer {
     }
 
     // An absent key is a withdrawal; the stored key is removed rather than set to an empty one.
-    const isWithdrawal = posted.resetPasswordKey === undefined || posted.resetPasswordKey === null;
+    const isWithdrawal = posted.resetPasswordKey == null;
 
     // The real server rejects an empty key rather than storing one a recovery could never use.
     if (posted.resetPasswordKey === "") {
@@ -809,7 +809,7 @@ export class ApiServer {
       isWithdrawal ? null : posted.resetPasswordKey!,
       posted.resetPasswordKeyContainedKeyId,
     );
-    if (refused !== undefined) {
+    if (refused != null) {
       return refused;
     }
 

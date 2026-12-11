@@ -90,7 +90,7 @@ export class ClientEmulator {
     const unlock = synced.userDecryption.masterPasswordUnlock;
     const { v2UpgradeToken, userKeyId } = synced.userDecryption;
 
-    if (synced.profile.accountKeys === null) {
+    if (synced.profile.accountKeys == null) {
       throw new Error("the synced account has no keys; register them before syncing");
     }
     const accountKeys = AccountKeysResponse.fromAccountKeysResponse(synced.profile.accountKeys);
@@ -184,7 +184,7 @@ export class ClientEmulator {
    * the account's keys. The client loads the host's feature flags, as it does from `/config`.
    */
   async loginWithoutKeys(email: string): Promise<void> {
-    if (this.server === undefined) {
+    if (this.server == null) {
       throw new Error("an SSO login needs the server emulator; a real server cannot mint a token");
     }
 

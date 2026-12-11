@@ -60,29 +60,29 @@ export class SsoJitProvisionFinishServer {
     user: UserEntity,
     posted: SsoJitProvisionFinishPasswordRequest,
   ): MockReply {
-    if (user.masterPasswordUnlock !== null) {
+    if (user.masterPasswordUnlock != null) {
       return error(HTTP_BAD_REQUEST, "User already has a master password set.");
     }
-    if (user.publicKey !== null) {
+    if (user.publicKey != null) {
       return error(HTTP_BAD_REQUEST, "User account keys are already initialized.");
     }
-    if (posted.accountKeys === null || posted.accountKeys === undefined) {
+    if (posted.accountKeys == null) {
       return error(HTTP_BAD_REQUEST, "Account keys are required.");
     }
 
     const [organization] = this.db.organizations.filter(
       (candidate) => candidate.sso?.identifier === posted.orgIdentifier,
     );
-    if (organization === undefined) {
+    if (organization == null) {
       return error(HTTP_BAD_REQUEST, "Organization SSO identifier is invalid.");
     }
     const member = this.memberOf(organization.members, user);
-    if (member === undefined) {
+    if (member == null) {
       return error(HTTP_BAD_REQUEST, "User not found within organization.");
     }
 
     const refused = storeV2AccountKeys(user, posted.accountKeys);
-    if (refused !== undefined) {
+    if (refused != null) {
       return refused;
     }
     user.masterPasswordUnlock = MasterPasswordUnlockDataModel.toStored(posted.masterPasswordUnlock);
@@ -91,7 +91,7 @@ export class SsoJitProvisionFinishServer {
       posted.masterPasswordAuthentication.masterPasswordAuthenticationHash;
     // The master password unlock data names the user key it wraps, which is the account's key id.
     const containedKeyId = posted.masterPasswordUnlock.containedKeyId;
-    if (containedKeyId !== undefined && containedKeyId !== null) {
+    if (containedKeyId != null) {
       user.userKeyId = asKeyId(containedKeyId);
     }
     this.db.revisions.next();
@@ -116,16 +116,16 @@ export class SsoJitProvisionFinishServer {
     session: SessionEntity,
     posted: SsoJitProvisionFinishTrustedDeviceRequest,
   ): MockReply {
-    if (user.publicKey !== null) {
+    if (user.publicKey != null) {
       return error(HTTP_BAD_REQUEST, "User has existing keypair");
     }
 
     const organization = this.db.organizations.get(posted.organizationId);
-    if (organization === undefined || !usesTrustedDeviceEncryption(organization)) {
+    if (organization == null || !usesTrustedDeviceEncryption(organization)) {
       return error(HTTP_BAD_REQUEST, "Organization does not use trusted device encryption.");
     }
     const member = this.memberOf(organization.members, user);
-    if (member === undefined) {
+    if (member == null) {
       return error(HTTP_BAD_REQUEST, "User not found within organization.");
     }
 
@@ -141,24 +141,24 @@ export class SsoJitProvisionFinishServer {
       (candidate) =>
         candidate.userId === user.userId && candidate.identifier === session.deviceIdentifier,
     );
-    if (posted.deviceKeys !== null && posted.deviceKeys !== undefined && device === undefined) {
+    if (posted.deviceKeys != null && device == null) {
       return error(HTTP_NOT_FOUND, `no device ${session.deviceIdentifier}`);
     }
 
     const accountKeys = posted.keys.accountKeys;
-    if (accountKeys === null || accountKeys === undefined) {
+    if (accountKeys == null) {
       return error(HTTP_BAD_REQUEST, "only V2 account keys are modelled");
     }
     const refused = storeV2AccountKeys(user, accountKeys);
-    if (refused !== undefined) {
+    if (refused != null) {
       return refused;
     }
     const userKeyId = posted.keys.userKeyId;
-    if (userKeyId !== undefined && userKeyId !== null) {
+    if (userKeyId != null) {
       user.userKeyId = asKeyId(userKeyId);
     }
 
-    if (posted.deviceKeys !== null && posted.deviceKeys !== undefined) {
+    if (posted.deviceKeys != null) {
       device!.encryptedUserKey = posted.deviceKeys.encryptedUserKey;
       device!.encryptedPublicKey = posted.deviceKeys.encryptedPublicKey;
       device!.encryptedPrivateKey = posted.deviceKeys.encryptedPrivateKey;
@@ -177,7 +177,7 @@ export class SsoJitProvisionFinishServer {
       posted.accountRecoveryKey!,
       userKeyId,
     );
-    if (enrollmentRefused !== undefined) {
+    if (enrollmentRefused != null) {
       return enrollmentRefused;
     }
     accept(member);
@@ -203,13 +203,7 @@ function accept(member: OrganizationMember): void {
 /** Stores a V2 account's keys on `user`, or the refusal when `posted` does not carry V2 keys. */
 function storeV2AccountKeys(user: UserEntity, posted: AccountKeysRequest): MockReply | undefined {
   const { publicKeyEncryptionKeyPair: pair, signatureKeyPair, securityState } = posted;
-  if (
-    signatureKeyPair === null ||
-    signatureKeyPair === undefined ||
-    securityState === null ||
-    securityState === undefined ||
-    pair.signedPublicKey === undefined
-  ) {
+  if (signatureKeyPair == null || securityState == null || pair.signedPublicKey == null) {
     return error(HTTP_BAD_REQUEST, "Account keys are only supported for V2 encryption.");
   }
 

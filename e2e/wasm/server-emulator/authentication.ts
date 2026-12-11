@@ -15,7 +15,7 @@ export function authenticate(db: Database, request: MockRequest): Authenticated 
   }
 
   const session = db.sessions.get(token);
-  if (session === undefined) {
+  if (session == null) {
     return { reply: error(HTTP_UNAUTHORIZED, `bearer token ${token} was never issued`) };
   }
 

@@ -85,7 +85,7 @@ describe("registration after an SSO login", () => {
   /** The organization's public key, as a client fetches it to enroll into account recovery. */
   function organizationPublicKey() {
     const publicKey = harness.server.getOrganization(organizationId).publicKey;
-    if (publicKey === undefined) {
+    if (publicKey == null) {
       throw new Error(`organization ${organizationId} has no public key`);
     }
 
@@ -97,7 +97,7 @@ describe("registration after an SSO login", () => {
     const member = harness.server
       .getOrganization(organizationId)
       .members.find((candidate) => candidate.userId === userId);
-    if (member === undefined) {
+    if (member == null) {
       throw new Error(`${EMAIL} is not a member of ${organizationId}`);
     }
 

@@ -61,7 +61,7 @@ export class IdentityServer {
     }
 
     const deviceIdentifier = form.get("deviceIdentifier");
-    if (deviceIdentifier === null || deviceIdentifier === "") {
+    if (deviceIdentifier == null || deviceIdentifier === "") {
       return oauth2Error(HTTP_BAD_REQUEST, "invalid_request", "no device identifier");
     }
 
@@ -84,7 +84,7 @@ export class IdentityServer {
     const [device] = this.db.devices.filter(
       (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
     );
-    if (device === undefined) {
+    if (device == null) {
       const id = this.db.devices.newId();
       this.db.devices.set(id, { id, userId: user.userId, identifier: deviceIdentifier });
     }

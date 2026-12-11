@@ -440,7 +440,7 @@ export class ServerEmulator {
     const [device] = this.db.devices.filter(
       (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
     );
-    if (device === undefined) {
+    if (device == null) {
       throw new Error(`${email} never logged in from device ${deviceIdentifier}`);
     }
 

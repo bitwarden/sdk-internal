@@ -77,7 +77,7 @@ export class AccountKeysResponse {
   /** The account's wrapped private key, whichever generation it is, or `null` if it has none. */
   static wrappedPrivateKeyOf(user: UserEntity): string | null {
     const state = user.accountCryptographicState;
-    if (state === null) {
+    if (state == null) {
       return null;
     }
 
@@ -114,7 +114,7 @@ export class AccountKeysResponse {
   /** The account's keys as the server serves them, or `null` for an account with none yet. */
   static fromUser(user: UserEntity): AccountKeysResponse | null {
     const state = user.accountCryptographicState;
-    if (state === null || user.publicKey === null) {
+    if (state == null || user.publicKey == null) {
       return null;
     }
 

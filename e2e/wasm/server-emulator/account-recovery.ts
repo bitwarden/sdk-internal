@@ -90,11 +90,11 @@ export function updateResetPasswordEnrollment(
   if (!organization.useResetPassword) {
     return error(HTTP_BAD_REQUEST, "Organization does not allow password reset enrollment.");
   }
-  if (enabledPolicyOf(db, organization.organizationId, PolicyType.ResetPassword) === undefined) {
+  if (enabledPolicyOf(db, organization.organizationId, PolicyType.ResetPassword) == null) {
     return error(HTTP_BAD_REQUEST, "Organization does not have the password reset policy enabled.");
   }
 
-  if (accountRecoveryKey === null) {
+  if (accountRecoveryKey == null) {
     if (isAccountRecoveryAutoEnrollEnabled(db, organization.organizationId)) {
       return error(
         HTTP_BAD_REQUEST,
