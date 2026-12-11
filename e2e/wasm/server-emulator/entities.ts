@@ -6,6 +6,7 @@ import type {
   KeyId,
   OrganizationUserStatusType,
   OrganizationUserType,
+  PolicyType,
   UnsignedSharedKey,
   V2UpgradeToken,
   WrappedAccountCryptographicState,
@@ -98,6 +99,13 @@ export interface OrganizationMember {
   /** Present only for a member enrolled in account recovery. */
   accountRecoveryKey?: string;
   /**
+   * The id of the user key that {@link accountRecoveryKey} contains.
+   *
+   * The server stores only an id that it compared with the user's key id, so this is absent for a
+   * key stored before the server recorded ids, and for a member whose account has no user key id.
+   */
+  accountRecoveryKeyContainedKeyId?: KeyId;
+  /**
    * Written by a V1 to V2 rotation, which leaves {@link accountRecoveryKey} wrapping the old user
    * key. The membership is pending an admin upgrade while this is set.
    */
@@ -129,6 +137,24 @@ export interface OrganizationEntity {
   useInviteLinks: boolean;
   /** How many members the plan allows, `null` for no limit. */
   seats: number | null;
+  /** Whether the organization's plan includes policies. */
+  usePolicies: boolean;
+  /** Whether the organization's plan includes account recovery. */
+  useResetPassword: boolean;
+}
+
+/**
+ * An organization's policy, as the server holds it. An organization has at most one policy of each
+ * type.
+ */
+export interface PolicyEntity {
+  id: string;
+  organizationId: string;
+  type: PolicyType;
+  enabled: boolean;
+  /** The policy's settings, which the server stores as JSON. `null` for a policy with none. */
+  data: Record<string, unknown> | null;
+  revisionDate: string;
 }
 
 /**

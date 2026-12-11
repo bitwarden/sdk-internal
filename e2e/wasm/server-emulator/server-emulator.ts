@@ -9,6 +9,7 @@ import type {
   AccountId,
   OrganizationEntity,
   OrganizationMember,
+  PolicyEntity,
   StoredMasterPasswordUnlock,
   UserEntity,
 } from "./entities";
@@ -16,6 +17,7 @@ import { installHttpMock, type HttpMock, type Routes } from "./http-mock";
 import { IdentityServer } from "./identity-server";
 import { KeyConnectorServer } from "./key-connector-server";
 import { OrganizationInviteLinkServer } from "./organization-invite-link-server";
+import { policyOf } from "./policies";
 import { API_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
 
 import { asAccountId, asEncString, fromUuid } from "../tests/type-assertion-helpers";
@@ -39,6 +41,7 @@ import type {
   Kdf,
   KeyId,
   OrganizationId,
+  PolicyType,
   PublicKey,
   SymmetricKey,
   UserId,
@@ -133,11 +136,13 @@ export interface SeedOrganization {
 
 /**
  * What a test sets on a seeded organization that the vectors do not record: the plan's limits.
- * Members join an unlimited plan that includes invite links.
+ * Members join an unlimited plan that includes invite links, policies, and account recovery.
  */
 export interface SeedOrganizationOptions {
   useInviteLinks?: boolean;
   seats?: number | null;
+  usePolicies?: boolean;
+  useResetPassword?: boolean;
 }
 
 /**
@@ -314,6 +319,8 @@ export class ServerEmulator {
       enabled: true,
       useInviteLinks: options.useInviteLinks ?? true,
       seats: options.seats ?? null,
+      usePolicies: options.usePolicies ?? true,
+      useResetPassword: options.useResetPassword ?? true,
     });
 
     for (const cipher of vector.vault?.ciphers ?? []) {
@@ -378,6 +385,36 @@ export class ServerEmulator {
   ): void {
     const organization = this.getOrganization(organizationId);
     this.db.organizations.update(organization.organizationId, { ...organization, ...plan });
+  }
+
+  /**
+   * Saves an organization's policy of `type`, as an Owner or Admin does in the Admin Console, and
+   * returns the stored row.
+   *
+   * The server enforces the policy from then on, and members receive it with their next sync.
+   */
+  setPolicy(
+    organizationId: OrganizationId | string,
+    type: PolicyType,
+    policy: { enabled: boolean; data?: Record<string, unknown> | null },
+  ): PolicyEntity {
+    const organization = this.getOrganization(organizationId);
+    if (!organization.usePolicies) {
+      throw new Error(`the plan of organization ${organizationId} does not include policies`);
+    }
+
+    const existing = policyOf(this.db, organization.organizationId, type);
+    const stored: PolicyEntity = {
+      id: existing?.id ?? this.db.policies.newId(),
+      organizationId: organization.organizationId,
+      type,
+      enabled: policy.enabled,
+      data: policy.data ?? null,
+      revisionDate: this.db.revisions.next(),
+    };
+    this.db.policies.set(stored.id, stored);
+
+    return stored;
   }
 
   /**

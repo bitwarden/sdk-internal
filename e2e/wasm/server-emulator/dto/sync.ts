@@ -8,9 +8,10 @@ import {
 } from "@bitwarden/sdk-internal";
 
 import { asKeyId, asOrganizationId, asUserId } from "../../tests/type-assertion-helpers";
-import type { ConfirmedMember, OrganizationEntity, UserEntity } from "../entities";
+import type { ConfirmedMember, OrganizationEntity, PolicyEntity, UserEntity } from "../entities";
 import { AccountKeysResponse } from "./account-keys";
 import { MasterPasswordUnlockResponse } from "./master-password";
+import { PolicyResponse } from "./policies";
 import { CipherResponse, FolderResponse } from "./vault";
 
 /** `V2UpgradeTokenResponseModel`. */
@@ -260,14 +261,18 @@ export class SyncResponse {
   collections!: [];
   ciphers!: CipherResponse[];
   domains!: null;
-  policies!: [];
+  /** The policies of the organizations the account is a confirmed member of. */
+  policies!: PolicyResponse[];
+  /** The policies of the organizations the account is an accepted or confirmed member of. */
+  policiesNew!: PolicyResponse[];
   sends!: [];
 
-  /** `GET /sync` for one account, over the vault the caller can reach. */
+  /** `GET /sync` for one account, over the vault and the policies the caller can reach. */
   static forUser(
     user: UserEntity,
     vault: { ciphers: Cipher[]; folders: Folder[] },
     organizations: ProfileOrganizationResponse[],
+    policies: { confirmed: PolicyEntity[]; acceptedOrConfirmed: PolicyEntity[] },
   ): SyncResponse {
     return {
       object: "sync",
@@ -277,7 +282,8 @@ export class SyncResponse {
       collections: [],
       ciphers: vault.ciphers.map(CipherResponse.fromCipher),
       domains: null,
-      policies: [],
+      policies: policies.confirmed.map(PolicyResponse.fromPolicy),
+      policiesNew: policies.acceptedOrConfirmed.map(PolicyResponse.fromPolicy),
       sends: [],
     };
   }

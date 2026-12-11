@@ -13,6 +13,7 @@ import type {
 
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
 import { toKdf } from "../server-emulator/dto/kdf";
+import { PolicyResponse } from "../server-emulator/dto/policies";
 import { ProfileOrganizationResponse, type SyncResponse } from "../server-emulator/dto/sync";
 import { CipherResponse, FolderResponse } from "../server-emulator/dto/vault";
 import type { ServerEmulator } from "../server-emulator/server-emulator";
@@ -139,6 +140,9 @@ export class ClientEmulator {
       organizations: synced.profile.organizations.map((organization) =>
         ProfileOrganizationResponse.toProfileOrganization(organization, synced.profile.id),
       ),
+      // `policiesNew` also carries the policies of organizations the account has only accepted;
+      // the SDK falls back to `policies` for a server that does not send it.
+      policies: (synced.policiesNew ?? synced.policies).map(PolicyResponse.toPolicy),
     });
   }
 

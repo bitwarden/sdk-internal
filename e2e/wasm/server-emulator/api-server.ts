@@ -1,7 +1,11 @@
 // An in-memory model of the Bitwarden's api server
 
-import type { Cipher, Folder } from "@bitwarden/sdk-internal";
-import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
+import type { Cipher, Folder, KeyId } from "@bitwarden/sdk-internal";
+import {
+  OrganizationUserStatusType,
+  OrganizationUserType,
+  PolicyType,
+} from "@bitwarden/sdk-internal";
 
 import type { MockReply, Routes } from "./http-mock";
 
@@ -13,6 +17,11 @@ import {
   asString,
 } from "../tests/type-assertion-helpers";
 
+import {
+  checkContainedKeyId,
+  storeAccountRecoveryKey,
+  USER_KEY_NOT_CURRENT,
+} from "./account-recovery";
 import { authenticatedRoute } from "./authentication";
 
 /**
@@ -66,9 +75,18 @@ import type {
   FolderEntity,
   OrganizationEntity,
   OrganizationMember,
+  PolicyEntity,
   UserEntity,
 } from "./entities";
-import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND } from "./replies";
+import { enabledPolicyOf, isAccountRecoveryAutoEnrollEnabled } from "./policies";
+import {
+  error,
+  HTTP_BAD_REQUEST,
+  HTTP_CONFLICT,
+  HTTP_FORBIDDEN,
+  HTTP_NOT_FOUND,
+  HTTP_UNPROCESSABLE_ENTITY,
+} from "./replies";
 
 /** The items a rotation re-encrypts, each paired with what is stored for it. */
 interface ResolvedAccountData {
@@ -82,7 +100,13 @@ export class ApiServer {
   routes(): Routes {
     return {
       "GET /sync": authenticatedRoute(this.db, (user) => ({
-        json: SyncResponse.forUser(user, this.vaultFor(user), this.organizationsFor(user)),
+        json: SyncResponse.forUser(user, this.vaultFor(user), this.organizationsFor(user), {
+          confirmed: this.policiesFor(user, [OrganizationUserStatusType.Confirmed]),
+          acceptedOrConfirmed: this.policiesFor(user, [
+            OrganizationUserStatusType.Accepted,
+            OrganizationUserStatusType.Confirmed,
+          ]),
+        }),
       })),
       "GET /accounts/keys": authenticatedRoute(this.db, (user) => ({
         json: KeysResponse.fromUser(user),
@@ -245,6 +269,18 @@ export class ApiServer {
     return [...organizations.values()];
   }
 
+  /** The policies of the organizations in which `user` is a member with one of `statuses`. */
+  private policiesFor(user: UserEntity, statuses: OrganizationUserStatusType[]): PolicyEntity[] {
+    return this.db.policies.filter(
+      (policy) =>
+        this.db.organizations
+          .get(policy.organizationId)
+          ?.members.some(
+            (member) => member.userId === user.userId && statuses.includes(member.status),
+          ) === true,
+    );
+  }
+
   /** Whether `user` owns the cipher or is a member of the organization that does. */
   private canReach(user: UserEntity, entity: CipherEntity): boolean {
     if (entity.userId !== null) {
@@ -373,6 +409,11 @@ export class ApiServer {
       posted.unlockData.organizationAccountRecoveryUnlockData ?? [],
       token,
     );
+    // A V1 to V2 rotation keeps the stored account recovery keys, so the ids they contain stay
+    // too. Any other rotation re-wraps the new user key for every membership that is enrolled.
+    if (token === undefined) {
+      this.setAccountRecoveryKeyContainedKeyIds(user, user.userKeyId);
+    }
 
     this.writeAccountData(accountData);
 
@@ -407,6 +448,25 @@ export class ApiServer {
           wrapped_user_key_1: asEncString(token.wrappedUserKey1),
           wrapped_user_key_2: asEncString(token.wrappedUserKey2),
         };
+      }
+    }
+  }
+
+  /** Records `userKeyId` as the key every enrolled membership of `user` contains. */
+  private setAccountRecoveryKeyContainedKeyIds(
+    user: UserEntity,
+    userKeyId: KeyId | undefined,
+  ): void {
+    for (const organization of this.db.organizations.all()) {
+      const member = organization.members.find((candidate) => candidate.userId === user.userId);
+      if (member?.accountRecoveryKey === undefined) {
+        continue;
+      }
+
+      if (userKeyId === undefined) {
+        delete member.accountRecoveryKeyContainedKeyId;
+      } else {
+        member.accountRecoveryKeyContainedKeyId = userKeyId;
       }
     }
   }
@@ -504,8 +564,11 @@ export class ApiServer {
 
       if (upgrade.accountRecoveryKey === null || upgrade.accountRecoveryKey === undefined) {
         delete member.accountRecoveryKey;
+        delete member.accountRecoveryKeyContainedKeyId;
       } else {
         member.accountRecoveryKey = upgrade.accountRecoveryKey;
+        // The upgrade applies only to the member's current user key, so that is the key it holds.
+        member.accountRecoveryKeyContainedKeyId = asKeyId(upgrade.userKeyId);
       }
       delete member.v2UpgradeToken;
     }
@@ -732,9 +795,29 @@ export class ApiServer {
       return error(HTTP_NOT_FOUND, `not a member of organization ${organizationId}`);
     }
 
+    // The real server's messages (`Organizations/Errors.cs`), so a test reads what a client would.
+    if (!organization.useResetPassword) {
+      return error(HTTP_BAD_REQUEST, "Organization does not allow password reset enrollment.");
+    }
+    if (enabledPolicyOf(this.db, organizationId, PolicyType.ResetPassword) === undefined) {
+      return error(
+        HTTP_BAD_REQUEST,
+        "Organization does not have the password reset policy enabled.",
+      );
+    }
+
     // An absent key is a withdrawal; the stored key is removed rather than set to an empty one.
     if (posted.resetPasswordKey === undefined || posted.resetPasswordKey === null) {
+      if (isAccountRecoveryAutoEnrollEnabled(this.db, organizationId)) {
+        return error(
+          HTTP_BAD_REQUEST,
+          "Due to an Enterprise policy, you are not allowed to withdraw from account recovery.",
+        );
+      }
+
       delete member.accountRecoveryKey;
+      delete member.accountRecoveryKeyContainedKeyId;
+      delete member.v2UpgradeToken;
       return {};
     }
 
@@ -754,7 +837,15 @@ export class ApiServer {
       return error(HTTP_BAD_REQUEST, "invalid master password hash");
     }
 
-    member.accountRecoveryKey = posted.resetPasswordKey;
+    const containedKeyId = checkContainedKeyId(user, posted.resetPasswordKeyContainedKeyId);
+    if (containedKeyId.outcome === "malformed") {
+      return error(HTTP_BAD_REQUEST, `malformed key id ${posted.resetPasswordKeyContainedKeyId}`);
+    }
+    if (containedKeyId.outcome === "notCurrent") {
+      return error(HTTP_UNPROCESSABLE_ENTITY, USER_KEY_NOT_CURRENT);
+    }
+
+    storeAccountRecoveryKey(member, posted.resetPasswordKey, containedKeyId.keyId);
     return {};
   }
 

@@ -8,6 +8,7 @@ import type {
   FolderEntity,
   OrganizationEntity,
   OrganizationInviteLinkEntity,
+  PolicyEntity,
   UserEntity,
 } from "./entities";
 
@@ -113,6 +114,7 @@ export class Database {
   readonly ciphers = new Table<CipherEntity>(new SequentialUuidGenerator("ciphers"));
   readonly folders = new Table<FolderEntity>(new SequentialUuidGenerator("folders"));
   readonly sends = new Table<Send>(new SequentialUuidGenerator("sends"));
+  readonly policies = new Table<PolicyEntity>(new SequentialUuidGenerator("policies"));
   readonly inviteLinks = new Table<OrganizationInviteLinkEntity>(
     new SequentialUuidGenerator("invite-links"),
   );
