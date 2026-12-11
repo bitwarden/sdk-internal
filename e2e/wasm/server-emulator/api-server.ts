@@ -753,11 +753,6 @@ export class ApiServer {
     // An absent key is a withdrawal; the stored key is removed rather than set to an empty one.
     const isWithdrawal = posted.resetPasswordKey == null;
 
-    // The real server rejects an empty key rather than storing one a recovery could never use.
-    if (posted.resetPasswordKey === "") {
-      return error(HTTP_BAD_REQUEST, "resetPasswordKey must not be empty");
-    }
-
     // Proof of possession: enrolling shares the member's user key, so the server checks the
     // member proved who they are before storing it. The same field carries a one-time code for
     // a member with no master password, which this emulator does not model — so the check is

@@ -643,8 +643,8 @@ export class OrganizationInviteLinkServer {
       return {};
     }
 
-    const accountRecoveryKey = posted.resetPasswordKey?.trim() ?? "";
-    if (accountRecoveryKey === "") {
+    const accountRecoveryKey = posted.resetPasswordKey;
+    if (accountRecoveryKey == null) {
       return {
         reply: validationProblem(
           "resetPasswordKey",
@@ -672,8 +672,7 @@ export class OrganizationInviteLinkServer {
     }
 
     return {
-      enroll: (member) =>
-        storeAccountRecoveryKey(member, posted.resetPasswordKey!, containedKeyId.keyId),
+      enroll: (member) => storeAccountRecoveryKey(member, accountRecoveryKey, containedKeyId.keyId),
     };
   }
 }
