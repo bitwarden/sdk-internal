@@ -121,8 +121,8 @@ describe("registration after an SSO login", () => {
   /** Checks the server holds no account recovery key for the member. */
   function expectNotEnrolled(): void {
     const member = membership();
-    expect(member).not.toHaveProperty("accountRecoveryKey");
-    expect(member).not.toHaveProperty("accountRecoveryKeyContainedKeyId");
+    expect(member.accountRecoveryKey).toBeUndefined();
+    expect(member.accountRecoveryKeyContainedKeyId).toBeUndefined();
   }
 
   describe("with a master password", () => {
@@ -288,7 +288,9 @@ describe("registration after an SSO login", () => {
         expectRegisteredV2Account();
         expectEnrolledWithCurrentUserKey();
         const device = harness.server.getDevice(EMAIL, LOGIN_REQUEST.device.deviceIdentifier);
-        expect(device).not.toHaveProperty("encryptedUserKey");
+        expect(device.encryptedUserKey).toBeUndefined();
+        expect(device.encryptedPublicKey).toBeUndefined();
+        expect(device.encryptedPrivateKey).toBeUndefined();
       },
       TIMEOUT,
     );
