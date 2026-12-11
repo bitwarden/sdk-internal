@@ -18,18 +18,12 @@ const ORGANIZATION = testVectors.organizations.get("example-org");
  * A V1 member, whose account has no user key id on the server, and its password.
  *
  * `withMasterPassword` because enrollment derives the authentication hash from the member's KDF
- * settings and salt, which only a master-password account has. `seedOrganization` does not enroll
- * this member, so an absent key means not enrolled rather than merely matching what was seeded,
- * since {@link V2_MEMBER} starts enrolled.
+ * settings and salt, which only a master-password account has.
  */
 const MEMBER = "v1-argon2id-password";
 const MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(MEMBER).account.password;
 
-/**
- * A V2 member, whose account has a user key id on the server. `seedOrganization` enrolls it with
- * the `v2-argon2id` account recovery vector, with no contained key id stored, as for a key stored
- * before the server recorded ids.
- */
+/** A V2 member, whose account has a user key id on the server. */
 const V2_MEMBER = "v2-argon2id-blob";
 const V2_MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(V2_MEMBER).account.password;
 
@@ -47,19 +41,45 @@ describe("account recovery", () => {
   afterEach(() => harness.restore());
 
   /**
-   * Seeds the organization with {@link V2_MEMBER} enrolled and its account recovery policy enabled,
-   * which the server requires for enrolling. `autoEnroll` turns on the policy's automatic
-   * enrollment.
+   * Seeds the organization with its account recovery policy enabled, which the server requires for
+   * enrolling. `autoEnroll` turns on the policy's automatic enrollment.
+   *
+   * `membersEnrolledInAccountRecovery` start enrolled with their recorded account recovery keys,
+   * with no contained key id stored, as for a key stored before the server recorded ids.
    */
-  function seedOrganization(autoEnroll = false): SeededOrganization {
+  function seedOrganization({
+    autoEnroll = false,
+    membersEnrolledInAccountRecovery = [],
+  }: {
+    autoEnroll?: boolean;
+    membersEnrolledInAccountRecovery?: string[];
+  } = {}): SeededOrganization {
     const seeded = harness.server.seedOrganizationTestVector(ORGANIZATION);
-    harness.server.seedAccountRecoveryTestVector(testVectors.accountRecovery.get("v2-argon2id"));
+    for (const member of membersEnrolledInAccountRecovery) {
+      harness.server.seedAccountRecoveryTestVector(accountRecoveryVector(member));
+    }
     harness.server.setPolicy(seeded.organizationId, PolicyType.ResetPassword, {
       enabled: true,
       data: { autoEnrollEnabled: autoEnroll },
     });
 
     return seeded;
+  }
+
+  /** The recorded account recovery vector of `member` in {@link ORGANIZATION}. */
+  function accountRecoveryVector(member: string) {
+    const vector = testVectors.accountRecovery
+      .all()
+      .find(
+        (candidate) =>
+          candidate.organizationVectorName === ORGANIZATION.name &&
+          candidate.memberVectorName === member,
+      );
+    if (vector === undefined) {
+      throw new Error(`no account recovery vector for ${member} in ${ORGANIZATION.name}`);
+    }
+
+    return vector;
   }
 
   /** Logs `vectorName`'s account in from a new client and unlocks it with `password`. */
@@ -125,7 +145,7 @@ describe("account recovery", () => {
     it(
       "enrolls the member against the fingerprint it was shown",
       async () => {
-        const seeded = seedOrganization();
+        const seeded = seedOrganization({ membersEnrolledInAccountRecovery: [V2_MEMBER] });
         const organizationId = String(seeded.organizationId);
         const userId = String(seeded.members[V2_MEMBER].userId);
         const seededKey = storedKey(organizationId, userId);
@@ -275,7 +295,7 @@ describe("account recovery", () => {
     it(
       "refuses an enrollment from a client that holds a rotated user key, until it logs in again",
       async () => {
-        const seeded = seedOrganization();
+        const seeded = seedOrganization({ membersEnrolledInAccountRecovery: [V2_MEMBER] });
         const organizationId = String(seeded.organizationId);
         const userId = String(seeded.members[V2_MEMBER].userId);
         const stale = await signIn(seeded, V2_MEMBER, V2_MEMBER_PASSWORD);
@@ -469,7 +489,10 @@ describe("account recovery", () => {
     it(
       "refuses to withdraw the member while the policy enrolls members automatically",
       async () => {
-        const seeded = seedOrganization(true);
+        const seeded = seedOrganization({
+          autoEnroll: true,
+          membersEnrolledInAccountRecovery: [V2_MEMBER],
+        });
         const organizationId = String(seeded.organizationId);
         const userId = String(seeded.members[V2_MEMBER].userId);
         const enrolled = { ...memberRecord(organizationId, userId) };
@@ -496,7 +519,7 @@ describe("account recovery", () => {
     it(
       "stores the id of the new user key when an enrolled member rotates",
       async () => {
-        const seeded = seedOrganization();
+        const seeded = seedOrganization({ membersEnrolledInAccountRecovery: [V2_MEMBER] });
         const organizationId = String(seeded.organizationId);
         const userId = String(seeded.members[V2_MEMBER].userId);
         // The seeded key predates the field, so a stored id can only come from the rotation.
