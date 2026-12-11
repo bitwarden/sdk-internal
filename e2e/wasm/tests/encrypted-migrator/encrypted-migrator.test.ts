@@ -168,6 +168,26 @@ describe("encrypted migrator", () => {
     TIMEOUT,
   );
 
+  /** The encrypted migrator is only in the WASM bindings, so the Swift and Kotlin suites have no counterpart. */
+  it(
+    "runs after the host triggers it",
+    async () => {
+      const client = await login();
+      client.local.unlockMigrations = UnlockMigrations.Disabled;
+      await client.unlock(VECTOR.account.password);
+
+      // 1. Trigger the migrations on a client whose unlock did not schedule a run
+      client.getPasswordManagerClient().encrypted_migrator().trigger_background_migrations();
+
+      // 2. Verify the run waits for the trigger delay
+      expect(migration.runs).toBe(0);
+
+      // 3. Verify the trigger starts a run
+      await waitForRuns(1);
+    },
+    TIMEOUT,
+  );
+
   it(
     "does not run for a client that locks before the trigger delay ends",
     async () => {
