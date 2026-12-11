@@ -7,7 +7,8 @@
 // member's email and the device's public key with the phrase the device shows, then shares the
 // member's user key with the device.
 //
-// Only the commercial SDK build calls these routes, so they live under `bitwarden_license/`.
+// This matches the GPL/commercial split in the server, clients and SDK: creating the admin request
+// is GPL, and the admin's side is commercial. So these routes live under `bitwarden_license/`.
 // `CommercialServerEmulator` holds this service, and a commercial test gets that from
 // `commercialTestHarness`.
 

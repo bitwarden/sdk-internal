@@ -56,7 +56,7 @@ when a counterpart can be skipped, and how to document it.
 | `tests/utils.ts`                                 | `makeStateBridge`, `rejection`, IPC transport/biometrics mocks                                                                                                                     |
 | `tests/type-assertion-helpers.ts`                | `asUserId`, `asEncString`, `asKeyId`… — branded-type casts                                                                                                                         |
 | `bitwarden_license/tests/**`                     | Commercial-only tests; collected only when `E2E_SDK_LICENSE=commercial`, which `npm run test:commercial` sets                                                                      |
-| `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only services (`admin-auth-request`) and their `dto/`; each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`); `ServerEmulator` can't import them |
+| `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only services and their `dto/`; each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`); `ServerEmulator` can't import them                        |
 | `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → `CommercialTestHarness`: a harness whose `server` is the `CommercialServerEmulator`, a `ServerEmulator` subclass (see Rules)                           |
 | `sdk-license.ts`                                 | `SDK_LICENSE`, `SDK_PACKAGE` from `E2E_SDK_LICENSE` (`gpl` or `commercial`): which SDK build the run loads                                                                         |
 | `perf/*.perf.ts`                                 | Benchmarks (`npm run perf`), not tests                                                                                                                                             |
@@ -146,11 +146,9 @@ describe("feature", () => {
   `LoginMethod.Unimplemented`; password login isn't implemented for them.
 - **Commercial tests use `commercialTestHarness()`** in place of `testHarness()`, typed as
   `CommercialTestHarness`. Its `harness.server` is a `CommercialServerEmulator`, a subclass of
-  `ServerEmulator` with the commercial services as extra fields
-  (`harness.server.adminAuthRequests`), so a test seeds and asserts through `harness.server` as
-  usual. A service goes there only when its routes are ones only the commercial SDK build calls: the
-  admin's side of device approval is commercial (`AdminAuthRequestServer`), the member's side is GPL
-  (`AuthRequestServer`, `db.authRequests`).
+  `ServerEmulator` with the commercial services as extra fields, so a test seeds and asserts through
+  `harness.server` as usual. A service goes there only when its routes are ones only the commercial
+  SDK build calls; routes a GPL client calls stay in `server-emulator/`.
 - **Vectors are permanent.** Never edit or regenerate a committed vector to make a test pass — that
   is a backward-compat break. `unlock/test-vector-stability.test.ts` pins the set; adding a vector
   means updating that list.

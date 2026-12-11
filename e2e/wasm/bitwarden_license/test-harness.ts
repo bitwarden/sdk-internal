@@ -4,7 +4,7 @@ import { CommercialServerEmulator } from "./server-emulator/commercial-server-em
 
 /**
  * A {@link TestHarness} over the commercial server emulator: `server` has the commercial services
- * next to the GPL ones, so a test reaches `server.adminAuthRequests` the way it reaches `server.api`.
+ * next to the GPL ones, so a test reaches both in the same way.
  */
 export type CommercialTestHarness = TestHarness<CommercialServerEmulator>;
 

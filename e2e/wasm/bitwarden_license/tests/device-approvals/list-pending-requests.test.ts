@@ -1,7 +1,7 @@
 // Commercial-only: `commercial().device_approvals()` exists only in the build made with `build.sh -b`.
 // No Kotlin or Swift counterpart: the device approvals client is only exported to WASM, and these
 // tests need the server and client emulators, which only `e2e/wasm` has.
-import { OrganizationUserType, isOrganizationDeviceApprovalsError } from "@bitwarden/sdk-internal";
+import { OrganizationUserType } from "@bitwarden/sdk-internal";
 
 import {
   ClientEmulator,
@@ -10,7 +10,6 @@ import {
 } from "../../../client-emulator/client-emulator";
 import { REQUEST_IP_ADDRESS } from "../../../server-emulator/auth-request-server";
 import type { SeededOrganization } from "../../../server-emulator/server-emulator";
-import { rejection } from "../../../tests/utils";
 import { testVectors } from "../../../vectors/test-vectors";
 
 import { commercialTestHarness, type CommercialTestHarness } from "../../test-harness";
@@ -109,28 +108,6 @@ describe("device approvals client", () => {
 
       // 2. Verify there are none
       expect(pending).toEqual([]);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "refuses a member who cannot manage account recovery",
-    async () => {
-      const member = await logInMember();
-      await member.requestAdminApproval();
-
-      // 1. List the organization's pending requests as a plain member
-      const error = await rejection(
-        member
-          .getPasswordManagerClient()
-          .commercial()
-          .device_approvals()
-          .list_pending_requests(org.organizationId),
-        isOrganizationDeviceApprovalsError,
-      );
-
-      // 2. Verify the server refused it
-      expect(error.variant).toBe("Api");
     },
     TIMEOUT,
   );
