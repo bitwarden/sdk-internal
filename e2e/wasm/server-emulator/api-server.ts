@@ -395,7 +395,7 @@ export class ApiServer {
     );
     // A V1 to V2 rotation keeps the stored account recovery keys, so the ids they contain stay
     // too. Any other rotation re-wraps the new user key for every membership that is enrolled.
-    if (token === undefined) {
+    if (token == null) {
       this.setAccountRecoveryKeyContainedKeyIds(user, user.userKeyId);
     }
 
@@ -443,11 +443,11 @@ export class ApiServer {
   ): void {
     for (const organization of this.db.organizations.all()) {
       const member = organization.members.find((candidate) => candidate.userId === user.userId);
-      if (member?.accountRecoveryKey === undefined) {
+      if (member?.accountRecoveryKey == null) {
         continue;
       }
 
-      if (userKeyId === undefined) {
+      if (userKeyId == null) {
         delete member.accountRecoveryKeyContainedKeyId;
       } else {
         member.accountRecoveryKeyContainedKeyId = userKeyId;

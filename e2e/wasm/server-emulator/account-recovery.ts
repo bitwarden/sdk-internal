@@ -36,13 +36,13 @@ export function checkContainedKeyId(
   user: UserEntity,
   posted: string | null | undefined,
 ): ContainedKeyIdCheck {
-  if (posted === null || posted === undefined) {
+  if (posted == null) {
     return { outcome: "store", keyId: undefined };
   }
   if (!KEY_ID_PATTERN.test(posted)) {
     return { outcome: "malformed" };
   }
-  if (user.userKeyId === undefined) {
+  if (user.userKeyId == null) {
     return { outcome: "store", keyId: undefined };
   }
   if (posted !== user.userKeyId) {
@@ -64,7 +64,7 @@ export function storeAccountRecoveryKey(
   containedKeyId: KeyId | undefined,
 ): void {
   member.accountRecoveryKey = accountRecoveryKey;
-  if (containedKeyId === undefined) {
+  if (containedKeyId == null) {
     delete member.accountRecoveryKeyContainedKeyId;
   } else {
     member.accountRecoveryKeyContainedKeyId = containedKeyId;

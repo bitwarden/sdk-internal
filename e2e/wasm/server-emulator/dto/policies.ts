@@ -33,7 +33,7 @@ export class PolicyResponse {
       id: asPolicyId(response.id),
       organizationId: asOrganizationId(response.organizationId),
       type: response.type,
-      data: response.data === null ? undefined : JSON.stringify(response.data),
+      data: response.data == null ? undefined : JSON.stringify(response.data),
       enabled: response.enabled,
       revisionDate: response.revisionDate,
     };
