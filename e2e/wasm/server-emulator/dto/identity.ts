@@ -1,10 +1,8 @@
 // The identity server's prelogin and token models.
 
-import type { Kdf } from "@bitwarden/sdk-internal";
-
 import type { UserEntity } from "../entities";
 import { AccountKeysResponse } from "./account-keys";
-import { KdfModel, type KdfTypeValue } from "./kdf";
+import { DEFAULT_KDF, KdfModel, type KdfTypeValue } from "./kdf";
 import { MasterPasswordUnlockResponse } from "./master-password";
 
 /** How long an issued access token stays valid, as the identity service reports it. */
@@ -14,9 +12,6 @@ const TOKEN_LIFETIME_SECONDS = 3600;
 export class PasswordPreloginRequest {
   email!: string;
 }
-
-/** The KDF the server stores for a new account, whether or not it has a master password. */
-const DEFAULT_KDF: Kdf = { pBKDF2: { iterations: 600_000 } };
 
 /** `PasswordPreloginResponseModel`. */
 export class PasswordPreloginResponse {

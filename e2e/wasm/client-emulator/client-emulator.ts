@@ -7,12 +7,17 @@ import type {
   Kdf,
   LoginClient,
   LoginRequest,
+  OrganizationId,
   PasswordManagerClient,
   WasmStateBridge,
 } from "@bitwarden/sdk-internal";
 
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
-import { toKdf } from "../server-emulator/dto/kdf";
+import { KdfModel, toKdf } from "../server-emulator/dto/kdf";
+import type {
+  OrganizationUserResetPasswordDetailsResponse,
+  OrganizationUserResetPasswordRequest,
+} from "../server-emulator/dto/organization-keys";
 import { PolicyResponse } from "../server-emulator/dto/policies";
 import { ProfileOrganizationResponse, type SyncResponse } from "../server-emulator/dto/sync";
 import { CipherResponse, FolderResponse } from "../server-emulator/dto/vault";
@@ -298,5 +303,80 @@ export class ClientEmulator {
   async restart(): Promise<void> {
     await this.local.clearEphemeral("Restart");
     this.client = this.local.locked();
+  }
+
+  /**
+   * Recovers an organization member's account with a new master password, as an account recovery
+   * administrator does in the web client: reads the member's account recovery details, makes the
+   * new master password data with the SDK, and sends it to the server.
+   */
+  async recoverOrganizationMemberAccount(
+    organizationId: OrganizationId,
+    organizationUserId: string,
+    newMasterPassword: string,
+  ): Promise<void> {
+    const membershipUrl = `${this.settings.apiUrl}/organizations/${organizationId}/users/${organizationUserId}`;
+    const detailsResponse = await fetch(`${membershipUrl}/reset-password-details`, {
+      headers: { Authorization: `Bearer ${this.local.token}` },
+    });
+    if (!detailsResponse.ok) {
+      throw new Error(
+        `reset-password-details answered ${detailsResponse.status}: ${await detailsResponse.text()}`,
+      );
+    }
+    const details: OrganizationUserResetPasswordDetailsResponse = await detailsResponse.json();
+    if (details.resetPasswordKey === null || details.encryptedPrivateKey === null) {
+      throw new Error("the organization member is not enrolled in account recovery");
+    }
+
+    const { authenticationData, unlockData } = this.getPasswordManagerClient()
+      .account_recovery_administrator()
+      .make_account_recovery_master_password(organizationId, {
+        wrappedOrganizationPrivateKey: asEncString(details.encryptedPrivateKey),
+        accountRecoveryKey: details.resetPasswordKey,
+        v2UpgradeToken:
+          details.v2UpgradeToken === null
+            ? undefined
+            : {
+                wrapped_user_key_1: asEncString(details.v2UpgradeToken.wrappedUserKey1),
+                wrapped_user_key_2: asEncString(details.v2UpgradeToken.wrappedUserKey2),
+              },
+        kdf: toKdf({
+          kdfType: details.kdf,
+          iterations: details.kdfIterations,
+          memory: details.kdfMemory ?? undefined,
+          parallelism: details.kdfParallelism ?? undefined,
+        }),
+        salt: details.masterPasswordSalt,
+        newMasterPassword,
+      });
+
+    const request: OrganizationUserResetPasswordRequest = {
+      resetMasterPassword: true,
+      resetTwoFactor: false,
+      authenticationData: {
+        kdf: KdfModel.fromKdf(authenticationData.kdf),
+        masterPasswordAuthenticationHash: authenticationData.masterPasswordAuthenticationHash,
+        salt: authenticationData.salt,
+      },
+      unlockData: {
+        kdf: KdfModel.fromKdf(unlockData.kdf),
+        masterKeyWrappedUserKey: unlockData.masterKeyWrappedUserKey,
+        salt: unlockData.salt,
+      },
+    };
+    const recoverResponse = await fetch(`${membershipUrl}/recover-account`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${this.local.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(request),
+    });
+    if (!recoverResponse.ok) {
+      throw new Error(
+        `recover-account answered ${recoverResponse.status}: ${await recoverResponse.text()}`,
+      );
+    }
   }
 }

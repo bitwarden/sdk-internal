@@ -29,7 +29,7 @@ struct AeadCase {
     tag: Hex,
 }
 
-/// The tag is appended to the ciphertext, which is how both AEAD facades take it.
+/// Appends the tag to the ciphertext.
 fn sealed(case: &AeadCase) -> Vec<u8> {
     [&*case.ct, &*case.tag].concat()
 }
