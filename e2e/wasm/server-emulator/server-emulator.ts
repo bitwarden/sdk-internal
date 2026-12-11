@@ -400,8 +400,6 @@ export class ServerEmulator {
   /**
    * Provisions an account the way an SSO login does the first time a member of `organizationId`
    * logs in: an account with no keys and no master password, invited to the organization.
-   *
-   * The account starts on the server's default KDF for a new account.
    */
   seedSsoProvisionedUser(organizationId: OrganizationId | string, email: string): SeededAccount {
     const organization = this.getOrganization(organizationId);
@@ -411,7 +409,7 @@ export class ServerEmulator {
       accountCryptographicState: null,
       publicKey: null,
       verifyingKey: null,
-      kdf: { pBKDF2: { iterations: 600_000 } },
+      kdf: null,
       masterPasswordUnlock: null,
       masterPasswordAuthenticationHash: null,
       organizationKeys: {},

@@ -33,16 +33,17 @@ export interface UserEntity {
   email: string;
   /** `null` for an account that SSO provisioned and that has not registered its keys yet. */
   accountCryptographicState: WrappedAccountCryptographicState | null;
-  /** `null` while {@link accountCryptographicState} is. */
+  /** `null` when {@link accountCryptographicState} is `null`. */
   publicKey: string | null;
   verifyingKey: string | null;
   /** Absent for a V1 account, which has no security state. */
   securityVersion?: number;
   /**
-   * The account's KDF settings, held separately from {@link masterPasswordUnlock} because an account
-   * with none — key connector, trusted device — still has them and still needs them to initialize.
+   * The KDF settings of the account's master password, or `null` for an account that has no master
+   * password. Prelogin answers with the server's default KDF for `null`, which the server stores for
+   * every new account.
    */
-  kdf: Kdf;
+  kdf: Kdf | null;
   /**
    * The id of the account's user key.
    *

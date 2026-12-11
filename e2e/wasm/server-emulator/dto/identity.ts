@@ -1,5 +1,7 @@
 // The identity server's prelogin and token models.
 
+import type { Kdf } from "@bitwarden/sdk-internal";
+
 import type { UserEntity } from "../entities";
 import { AccountKeysResponse } from "./account-keys";
 import { KdfModel, type KdfTypeValue } from "./kdf";
@@ -12,6 +14,9 @@ const TOKEN_LIFETIME_SECONDS = 3600;
 export class PasswordPreloginRequest {
   email!: string;
 }
+
+/** The KDF the server stores for a new account, whether or not it has a master password. */
+const DEFAULT_KDF: Kdf = { pBKDF2: { iterations: 600_000 } };
 
 /** `PasswordPreloginResponseModel`. */
 export class PasswordPreloginResponse {
@@ -26,7 +31,7 @@ export class PasswordPreloginResponse {
 
   /** The server echoes the request email as salt until PM-28143. */
   static fromUser(user: UserEntity, email: string): PasswordPreloginResponse {
-    const kdfSettings = KdfModel.fromKdf(user.kdf);
+    const kdfSettings = KdfModel.fromKdf(user.kdf ?? DEFAULT_KDF);
 
     return {
       kdf: kdfSettings.kdfType,
