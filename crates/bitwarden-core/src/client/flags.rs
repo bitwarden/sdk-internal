@@ -29,7 +29,8 @@ pub struct Flags {
     /// Allow creating ES384 (P-384) passkeys. Signing with existing P-384 passkeys is not gated.
     pub p384_passkeys: bool,
 
-    /// Generate composite ML-KEM key pairs instead of RSA key pairs for auth requests.
+    /// Generate composite ML-KEM key pairs instead of RSA key pairs for auth requests and new
+    /// accounts.
     pub post_quantum_e2e_crypto_m1: bool,
 }
 
