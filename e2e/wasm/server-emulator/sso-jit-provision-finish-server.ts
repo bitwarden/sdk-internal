@@ -129,8 +129,8 @@ export class SsoJitProvisionFinishServer {
       return error(HTTP_BAD_REQUEST, "User not found within organization.");
     }
 
-    const accountRecoveryKey = posted.accountRecoveryKey?.trim() ?? "";
-    if (posted.acceptOrganizationInvite && accountRecoveryKey === "") {
+    const accountRecoveryKey = posted.accountRecoveryKey;
+    if (posted.acceptOrganizationInvite && accountRecoveryKey == null) {
       return error(
         HTTP_BAD_REQUEST,
         "A reset password key is required to accept the organization invite.",
@@ -165,7 +165,8 @@ export class SsoJitProvisionFinishServer {
     }
     this.db.revisions.next();
 
-    if (!posted.acceptOrganizationInvite) {
+    // Accepting the invite required the key above, so a missing key means it is not accepted.
+    if (!posted.acceptOrganizationInvite || accountRecoveryKey == null) {
       return {};
     }
 
@@ -174,7 +175,7 @@ export class SsoJitProvisionFinishServer {
       organization,
       member,
       user,
-      posted.accountRecoveryKey!,
+      accountRecoveryKey,
       userKeyId,
     );
     if (enrollmentRefused != null) {

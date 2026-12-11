@@ -61,7 +61,7 @@ export class IdentityServer {
     }
 
     const deviceIdentifier = form.get("deviceIdentifier");
-    if (deviceIdentifier == null || deviceIdentifier === "") {
+    if (deviceIdentifier == null) {
       return oauth2Error(HTTP_BAD_REQUEST, "invalid_request", "no device identifier");
     }
 
