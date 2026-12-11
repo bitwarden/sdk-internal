@@ -84,13 +84,12 @@ export class ApiServer {
   routes(): Routes {
     return {
       "GET /sync": authenticatedRoute(this.db, (user) => ({
-        json: SyncResponse.forUser(user, this.vaultFor(user), this.organizationsFor(user), {
-          confirmed: this.policiesFor(user, [OrganizationUserStatusType.Confirmed]),
-          acceptedOrConfirmed: this.policiesFor(user, [
-            OrganizationUserStatusType.Accepted,
-            OrganizationUserStatusType.Confirmed,
-          ]),
-        }),
+        json: SyncResponse.forUser(
+          user,
+          this.vaultFor(user),
+          this.organizationsFor(user),
+          this.policiesFor(user),
+        ),
       })),
       "GET /accounts/keys": authenticatedRoute(this.db, (user) => ({
         json: KeysResponse.fromUser(user),
@@ -253,16 +252,9 @@ export class ApiServer {
     return [...organizations.values()];
   }
 
-  /** The policies of the organizations in which `user` is a member with one of `statuses`. */
-  private policiesFor(user: UserEntity, statuses: OrganizationUserStatusType[]): PolicyEntity[] {
-    return this.db.policies.filter(
-      (policy) =>
-        this.db.organizations
-          .get(policy.organizationId)
-          ?.members.some(
-            (member) => member.userId === user.userId && statuses.includes(member.status),
-          ) === true,
-    );
+  /** The policies of the organizations `user` is a confirmed member of. */
+  private policiesFor(user: UserEntity): PolicyEntity[] {
+    return this.db.policies.filter((policy) => this.isMember(user, policy.organizationId));
   }
 
   /** Whether `user` owns the cipher or is a member of the organization that does. */
