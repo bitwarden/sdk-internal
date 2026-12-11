@@ -1,0 +1,28 @@
+{
+  "type": 1,
+  "favorite": false,
+  "reprompt": 0,
+  "id": "0b7a1f7e-3c2d-4e5f-8a9b-b33900187100",
+  "collectionIds": [],
+  "object": "item",
+  "name": "Minimal login",
+  "fields": [
+    {
+      "type": 3,
+      "name": "Linked user",
+      "linkedId": 100
+    }
+  ],
+  "login": {
+    "uris": [],
+    "fido2Credentials": [],
+    "username": "only-user",
+    "passwordRevisionDate": null
+  },
+  "passwordHistory": [],
+  "creationDate": "2025-04-01T00:00:00.000Z",
+  "revisionDate": "2025-04-02T00:00:00.000Z",
+  "deletedDate": "2025-05-01T00:00:00.000Z",
+  "archivedDate": "2025-04-15T00:00:00.000Z",
+  "attachments": []
+}

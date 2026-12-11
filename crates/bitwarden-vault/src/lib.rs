@@ -23,6 +23,7 @@ pub use totp::{
 };
 mod error;
 pub use error::{DecryptError, DecryptListError, EncryptError, VaultParseError};
+pub mod stable;
 mod vault_client;
 pub use vault_client::{VaultClient, VaultClientExt};
 

@@ -1,0 +1,21 @@
+{
+  "type": 4,
+  "favorite": false,
+  "reprompt": 0,
+  "id": "7d0c6b5e-1b8f-4a39-9a7e-b33900187099",
+  "collectionIds": [],
+  "object": "item",
+  "name": "Me",
+  "fields": [],
+  "identity": {
+    "title": "Ms",
+    "firstName": "Jane",
+    "lastName": "Doe",
+    "city": "Stockholm",
+    "email": "jane@example.com"
+  },
+  "passwordHistory": [],
+  "creationDate": "2025-03-01T00:00:00.000Z",
+  "revisionDate": "2025-03-02T00:00:00.000Z",
+  "attachments": []
+}
