@@ -59,8 +59,8 @@ export class TokenResponse {
       token_type: "Bearer",
       scope: "api offline_access",
       Key: unlock?.masterKeyWrappedUserKey,
-      PrivateKey: AccountKeysResponse.wrappedPrivateKeyOf(user),
-      AccountKeys: AccountKeysResponse.fromUser(user),
+      PrivateKey: AccountKeysResponse.wrappedPrivateKeyOf(user) ?? undefined,
+      AccountKeys: AccountKeysResponse.fromUser(user) ?? undefined,
       UserDecryptionOptions: {
         MasterPasswordUnlock: unlock ? MasterPasswordUnlockResponse.fromStored(unlock) : undefined,
       },

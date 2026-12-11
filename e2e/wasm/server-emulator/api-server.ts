@@ -1,11 +1,7 @@
 // An in-memory model of the Bitwarden's api server
 
 import type { Cipher, Folder, KeyId } from "@bitwarden/sdk-internal";
-import {
-  OrganizationUserStatusType,
-  OrganizationUserType,
-  PolicyType,
-} from "@bitwarden/sdk-internal";
+import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
 import type { MockReply, Routes } from "./http-mock";
 
@@ -17,11 +13,7 @@ import {
   asString,
 } from "../tests/type-assertion-helpers";
 
-import {
-  checkContainedKeyId,
-  storeAccountRecoveryKey,
-  USER_KEY_NOT_CURRENT,
-} from "./account-recovery";
+import { updateResetPasswordEnrollment, usesTrustedDeviceEncryption } from "./account-recovery";
 import { authenticatedRoute } from "./authentication";
 
 /**
@@ -78,15 +70,7 @@ import type {
   PolicyEntity,
   UserEntity,
 } from "./entities";
-import { enabledPolicyOf, isAccountRecoveryAutoEnrollEnabled } from "./policies";
-import {
-  error,
-  HTTP_BAD_REQUEST,
-  HTTP_CONFLICT,
-  HTTP_FORBIDDEN,
-  HTTP_NOT_FOUND,
-  HTTP_UNPROCESSABLE_ENTITY,
-} from "./replies";
+import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND } from "./replies";
 
 /** The items a rotation re-encrypts, each paired with what is stored for it. */
 interface ResolvedAccountData {
@@ -338,7 +322,7 @@ export class ApiServer {
    * state, so it cannot be swapped out on its own.
    */
   private regenerateKeys(user: UserEntity, posted: KeyRegenerationRequest): MockReply {
-    if (!("V1" in user.accountCryptographicState)) {
+    if (user.accountCryptographicState === null || !("V1" in user.accountCryptographicState)) {
       return error(HTTP_BAD_REQUEST, "only a V1 account regenerates its key pair");
     }
 
@@ -795,31 +779,8 @@ export class ApiServer {
       return error(HTTP_NOT_FOUND, `not a member of organization ${organizationId}`);
     }
 
-    // The real server's messages (`Organizations/Errors.cs`), so a test reads what a client would.
-    if (!organization.useResetPassword) {
-      return error(HTTP_BAD_REQUEST, "Organization does not allow password reset enrollment.");
-    }
-    if (enabledPolicyOf(this.db, organizationId, PolicyType.ResetPassword) === undefined) {
-      return error(
-        HTTP_BAD_REQUEST,
-        "Organization does not have the password reset policy enabled.",
-      );
-    }
-
     // An absent key is a withdrawal; the stored key is removed rather than set to an empty one.
-    if (posted.resetPasswordKey === undefined || posted.resetPasswordKey === null) {
-      if (isAccountRecoveryAutoEnrollEnabled(this.db, organizationId)) {
-        return error(
-          HTTP_BAD_REQUEST,
-          "Due to an Enterprise policy, you are not allowed to withdraw from account recovery.",
-        );
-      }
-
-      delete member.accountRecoveryKey;
-      delete member.accountRecoveryKeyContainedKeyId;
-      delete member.v2UpgradeToken;
-      return {};
-    }
+    const isWithdrawal = posted.resetPasswordKey === undefined || posted.resetPasswordKey === null;
 
     // The real server rejects an empty key rather than storing one a recovery could never use.
     if (posted.resetPasswordKey === "") {
@@ -829,23 +790,33 @@ export class ApiServer {
     // Proof of possession: enrolling shares the member's user key, so the server checks the
     // member proved who they are before storing it. The same field carries a one-time code for
     // a member with no master password, which this emulator does not model — so the check is
-    // scoped to accounts that have a hash to compare against, as `changeKdf` does.
+    // scoped to accounts that have a hash to compare against, as `changeKdf` does. A member of an
+    // organization that uses trusted device encryption has no master password to prove.
     if (
+      !isWithdrawal &&
+      !usesTrustedDeviceEncryption(organization) &&
       user.masterPasswordAuthenticationHash !== null &&
       posted.masterPasswordHash !== user.masterPasswordAuthenticationHash
     ) {
       return error(HTTP_BAD_REQUEST, "invalid master password hash");
     }
 
-    const containedKeyId = checkContainedKeyId(user, posted.resetPasswordKeyContainedKeyId);
-    if (containedKeyId.outcome === "malformed") {
-      return error(HTTP_BAD_REQUEST, `malformed key id ${posted.resetPasswordKeyContainedKeyId}`);
-    }
-    if (containedKeyId.outcome === "notCurrent") {
-      return error(HTTP_UNPROCESSABLE_ENTITY, USER_KEY_NOT_CURRENT);
+    const refused = updateResetPasswordEnrollment(
+      this.db,
+      organization,
+      member,
+      user,
+      isWithdrawal ? null : posted.resetPasswordKey!,
+      posted.resetPasswordKeyContainedKeyId,
+    );
+    if (refused !== undefined) {
+      return refused;
     }
 
-    storeAccountRecoveryKey(member, posted.resetPasswordKey, containedKeyId.keyId);
+    // Enrolling is how an invited member finishes joining after it registered its keys.
+    if (member.status === OrganizationUserStatusType.Invited) {
+      member.status = OrganizationUserStatusType.Accepted;
+    }
     return {};
   }
 
