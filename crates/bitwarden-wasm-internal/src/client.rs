@@ -3,6 +3,7 @@ use std::{fmt::Display, sync::Arc};
 
 use bitwarden_core::{ClientSettings, key_management::state_bridge::StateBridgeClient};
 use bitwarden_crypto_sync_handler::CryptoSyncHandlerClient;
+use bitwarden_encrypted_migrator::EncryptedMigratorClient;
 use bitwarden_error::bitwarden_error;
 use bitwarden_managed_settings::ManagedSettingsClient;
 use bitwarden_pm::{PasswordManagerClient as InnerPasswordManagerClient, clients::*};
@@ -98,6 +99,11 @@ impl PasswordManagerClient {
     /// Key management operations that run on every sync.
     pub fn crypto_sync_handler(&self) -> CryptoSyncHandlerClient {
         self.0.crypto_sync_handler()
+    }
+
+    /// Background encrypted migrations of the account.
+    pub fn encrypted_migrator(&self) -> EncryptedMigratorClient {
+        self.0.encrypted_migrator()
     }
 
     /// Key management state bridge operations.

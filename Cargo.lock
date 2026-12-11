@@ -992,6 +992,7 @@ dependencies = [
  "bitwarden-api-api",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-ffi",
  "bitwarden-organization-account-recovery",
  "bitwarden-organizations",
  "bitwarden-sensitive-value",
@@ -1000,6 +1001,7 @@ dependencies = [
  "bitwarden-threading",
  "tokio",
  "tracing",
+ "wasm-bindgen",
 ]
 
 [[package]]
