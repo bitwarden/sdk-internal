@@ -12,11 +12,18 @@
 //                       └──► confirm ──► member, Confirmed (holds the organization key at once)
 //
 // Refusals to the invitee follow the real server's invite link validators, in their order, and
-// answer as validation problems (`InviteLinkValidationErrors.cs`). Policies (auto-confirm, single
-// organization, two-step login) and revoked memberships are not modelled: the emulator has none.
+// answer as validation problems (`InviteLinkValidationErrors.cs`). Of the policies, only account
+// recovery auto-enrollment is modelled: the invitee's account recovery key is required and stored
+// only under it. Other policies (auto-confirm, single organization, two-step login) and revoked
+// memberships are not modelled.
 
 import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
+import {
+  checkContainedKeyId,
+  storeAccountRecoveryKey,
+  USER_KEY_NOT_CURRENT,
+} from "./account-recovery";
 import type { Database } from "./database";
 import {
   InviteLinkEmailDomainResponse,
@@ -51,8 +58,10 @@ import {
   HTTP_CREATED,
   HTTP_NO_CONTENT,
   HTTP_NOT_FOUND,
+  HTTP_UNPROCESSABLE_ENTITY,
   validationProblem,
 } from "./replies";
+import { isAccountRecoveryAutoEnrollEnabled } from "./policies";
 
 // The real server's messages (`InviteLinks/Errors.cs`), so a test reads what a client would.
 const LINK_NOT_FOUND = "Invite link not found.";
@@ -62,6 +71,7 @@ const NOT_AVAILABLE = "Your organization's plan does not support invite links.";
 const CONFIRMATION_NOT_SUPPORTED = "This invite link does not support confirmation.";
 const EMAIL_NOT_VERIFIED = "You must verify your email address before joining an organization.";
 const NOT_PERMITTED = "Resource not found.";
+const RESET_PASSWORD_KEY_REQUIRED = "Master Password reset is required, but not provided.";
 
 const domainNotAllowed = (org: OrganizationEntity) =>
   `You're not allowed to join the ${org.name} vault with your email domain.`;
@@ -534,12 +544,16 @@ export class OrganizationInviteLinkServer {
     if (refused !== undefined) {
       return refuse(refused);
     }
+    const accountRecovery = this.accountRecovery(eligible.org, user, posted);
+    if ("reply" in accountRecovery) {
+      return accountRecovery.reply;
+    }
 
-    this.join(eligible.org, user, {
+    const member = this.join(eligible.org, user, {
       status: OrganizationUserStatusType.Accepted,
       organizationKeySealedToMember: null,
-      accountRecoveryKey: posted.resetPasswordKey ?? undefined,
     });
+    accountRecovery.enroll?.(member);
 
     return {};
   }
@@ -567,34 +581,41 @@ export class OrganizationInviteLinkServer {
     if (refused !== undefined) {
       return refuse(refused);
     }
+    const accountRecovery = this.accountRecovery(eligible.org, user, posted);
+    if ("reply" in accountRecovery) {
+      return accountRecovery.reply;
+    }
 
-    this.join(eligible.org, user, {
+    const member = this.join(eligible.org, user, {
       status: OrganizationUserStatusType.Confirmed,
       organizationKeySealedToMember: posted.orgUserKey,
-      accountRecoveryKey: posted.resetPasswordKey ?? undefined,
       // The server names the member's default collection with this, so it is stored as posted.
       defaultCollectionName: posted.defaultUserCollectionName,
     });
+    accountRecovery.enroll?.(member);
 
     return {};
   }
 
-  /** Adds `user` to `org`, or moves its existing membership on, as a plain member. */
+  /**
+   * Adds `user` to `org`, or moves its existing membership on, as a plain member, and returns the
+   * stored membership. An existing membership keeps its account recovery enrollment.
+   */
   private join(
     org: OrganizationEntity,
     user: UserEntity,
     membership: Pick<
       OrganizationMember,
-      "status" | "organizationKeySealedToMember" | "accountRecoveryKey" | "defaultCollectionName"
+      "status" | "organizationKeySealedToMember" | "defaultCollectionName"
     >,
-  ): void {
+  ): OrganizationMember {
     const existing = this.memberOf(org, user);
     const member: OrganizationMember = {
+      ...existing,
       organizationUserId: existing?.organizationUserId ?? this.db.organizationUserIds.next(),
       userId: user.userId,
       type: existing?.type ?? OrganizationUserType.User,
       ...membership,
-      accountRecoveryKey: membership.accountRecoveryKey ?? existing?.accountRecoveryKey,
     };
 
     this.db.organizations.update(org.organizationId, {
@@ -602,5 +623,56 @@ export class OrganizationInviteLinkServer {
       members: [...org.members.filter((other) => other.userId !== user.userId), member],
     });
     this.db.revisions.next();
+
+    return member;
+  }
+
+  /**
+   * How joining `org` enrolls `user` into account recovery, or why it is refused.
+   *
+   * The server takes an account recovery key only while the organization's account recovery policy
+   * enrolls members automatically, and then requires one. Otherwise it ignores a posted key. Both
+   * refusals come before anything is written, so a refused invitee is not a member.
+   */
+  private accountRecovery(
+    org: OrganizationEntity,
+    user: UserEntity,
+    posted: AcceptInviteLinkRequest,
+  ): { reply: MockReply } | { enroll?: (member: OrganizationMember) => void } {
+    if (!isAccountRecoveryAutoEnrollEnabled(this.db, org.organizationId)) {
+      return {};
+    }
+
+    const accountRecoveryKey = posted.resetPasswordKey;
+    if (accountRecoveryKey == null) {
+      return {
+        reply: validationProblem(
+          "resetPasswordKey",
+          "reset_password_key_required",
+          RESET_PASSWORD_KEY_REQUIRED,
+        ),
+      };
+    }
+
+    const containedKeyId = checkContainedKeyId(user, posted.resetPasswordKeyContainedKeyId);
+    if (containedKeyId.outcome === "malformed") {
+      return {
+        reply: error(HTTP_BAD_REQUEST, `malformed key id ${posted.resetPasswordKeyContainedKeyId}`),
+      };
+    }
+    if (containedKeyId.outcome === "notCurrent") {
+      return {
+        reply: validationProblem(
+          "resetPasswordKeyContainedKeyId",
+          "reset_password_key_user_key_not_current",
+          USER_KEY_NOT_CURRENT,
+          HTTP_UNPROCESSABLE_ENTITY,
+        ),
+      };
+    }
+
+    return {
+      enroll: (member) => storeAccountRecoveryKey(member, accountRecoveryKey, containedKeyId.keyId),
+    };
   }
 }

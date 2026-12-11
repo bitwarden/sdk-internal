@@ -15,9 +15,10 @@ export class OrganizationKeyIdRequest {
 /**
  * The body of `PUT /organizations/{orgId}/users/{userId}/reset-password-enrollment`.
  *
- * Both fields are optional, and their absence is meaningful: a request with no
- * `resetPasswordKey` withdraws the member rather than enrolling it, and `masterPasswordHash`
- * carries either a master password hash or a one-time code, and is absent on withdrawal.
+ * Every field is optional, and absence is meaningful: a request with no `resetPasswordKey`
+ * withdraws the member rather than enrolling it, `masterPasswordHash` carries either a master
+ * password hash or a one-time code and is absent on withdrawal, and a request with no
+ * `resetPasswordKeyContainedKeyId` skips the server's check of which user key the key contains.
  *
  * Enrolling verifies `masterPasswordHash` against the account's stored hash, since enrollment
  * shares the member's user key. The one-time code a member without a master password would send
@@ -25,6 +26,8 @@ export class OrganizationKeyIdRequest {
  */
 export class ResetPasswordEnrollmentRequest {
   resetPasswordKey?: string | null;
+  /** The id of the user key that `resetPasswordKey` contains. */
+  resetPasswordKeyContainedKeyId?: string | null;
   masterPasswordHash?: string | null;
 }
 
