@@ -1,11 +1,12 @@
 use bitwarden_core::Client;
 
 use crate::{
-    Credentials, ImportError, ImportOptions, ImportSummary, OnePasswordImportSummary,
-    OnePasswordSignInMethods, OnePasswordSsoCredentials, OnePasswordSsoUi, OnePasswordTwoFactorUi,
-    SignInAddress,
+    Credentials, ImportError, ImportOptions, ImportSummary, OnePasswordAccount,
+    OnePasswordImportSummary, OnePasswordSignInMethods, OnePasswordSsoCredentials,
+    OnePasswordSsoUi, OnePasswordTwoFactorUi, SignInAddress,
     import::{
         import_kdbx, import_onepassword, import_onepassword_sso, onepassword_sign_in_methods,
+        open_onepassword_account, open_onepassword_account_sso, submit_onepassword_account,
     },
 };
 
@@ -49,11 +50,50 @@ impl ImporterClient {
     ) -> Result<OnePasswordSignInMethods, ImportError> {
         onepassword_sign_in_methods(&self.client, username, sign_in_address).await
     }
+
+    /// Submits an account returned by [`ImporterClient::open_onepassword_account`] or
+    /// [`ImporterClient::open_onepassword_account_sso`] to the import endpoint.
+    ///
+    /// Encrypts the converted items for the user's personal vault or the organization in
+    /// `options`, drops the types it restricts, and returns the counts of what was imported. The
+    /// account is consumed: a failure here ends it, so the caller opens a new one to try again.
+    /// It must be called on a client that is signed in and unlocked.
+    pub async fn submit_onepassword_account(
+        &self,
+        account: OnePasswordAccount,
+        options: ImportOptions,
+    ) -> Result<ImportSummary, ImportError> {
+        submit_onepassword_account(&self.client, account, options).await
+    }
 }
 
 #[cfg(feature = "wasm")]
 #[bitwarden_ffi::wasm_export]
 impl ImporterClient {
+    /// The same as [`ImporterClient::open_onepassword_account`], for JavaScript, which passes the
+    /// two-factor prompt as an object rather than a `&dyn` callback.
+    #[wasm_bindgen(js_name = open_onepassword_account)]
+    pub async fn open_onepassword_account_wasm(
+        &self,
+        credentials: Credentials,
+        two_factor: crate::wasm::RawJsOnePasswordTwoFactorUi,
+    ) -> Result<OnePasswordAccount, ImportError> {
+        let two_factor = crate::wasm::JsOnePasswordTwoFactorUi::new(two_factor);
+        open_onepassword_account(&self.client, credentials, &two_factor).await
+    }
+
+    /// The same as [`ImporterClient::open_onepassword_account_sso`], for JavaScript, which passes
+    /// the callbacks as objects rather than `&dyn` references.
+    #[wasm_bindgen(js_name = open_onepassword_account_sso)]
+    pub async fn open_onepassword_account_sso_wasm(
+        &self,
+        credentials: OnePasswordSsoCredentials,
+        ui: crate::wasm::RawJsOnePasswordSsoUi,
+    ) -> Result<OnePasswordAccount, ImportError> {
+        let ui = crate::wasm::JsOnePasswordSsoUi::new(ui);
+        open_onepassword_account_sso(&self.client, credentials, &ui).await
+    }
+
     /// The same import as [`ImporterClient::import_onepassword`], for JavaScript, which passes the
     /// two-factor prompt as an object rather than a `&dyn` callback.
     #[wasm_bindgen(js_name = import_onepassword)]
@@ -114,6 +154,32 @@ impl ImporterClient {
         options: ImportOptions,
     ) -> Result<OnePasswordImportSummary, ImportError> {
         import_onepassword_sso(&self.client, credentials, ui, options).await
+    }
+
+    /// Signs in to a 1Password account and downloads it, without choosing a destination.
+    ///
+    /// Signs in with the email, master password and Secret Key in `credentials`, asking
+    /// `two_factor` for a code when the account requires one, then downloads and decrypts every
+    /// vault the account can open and converts the items. The result waits in the returned
+    /// [`OnePasswordAccount`] until [`ImporterClient::submit_onepassword_account`] sends it to a
+    /// destination. [`ImporterClient::import_onepassword`] does the same in one step, on the
+    /// original download code (see the crate README).
+    pub async fn open_onepassword_account(
+        &self,
+        credentials: Credentials,
+        two_factor: &dyn OnePasswordTwoFactorUi,
+    ) -> Result<OnePasswordAccount, ImportError> {
+        open_onepassword_account(&self.client, credentials, two_factor).await
+    }
+
+    /// The same as [`ImporterClient::open_onepassword_account`], signing in with single sign-on
+    /// as [`ImporterClient::import_onepassword_sso`] does.
+    pub async fn open_onepassword_account_sso(
+        &self,
+        credentials: OnePasswordSsoCredentials,
+        ui: &dyn OnePasswordSsoUi,
+    ) -> Result<OnePasswordAccount, ImportError> {
+        open_onepassword_account_sso(&self.client, credentials, ui).await
     }
 }
 
