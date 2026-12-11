@@ -1,18 +1,29 @@
 // One client context with its own SDK instance, driven by `ClientContext` in the parent thread.
 // The parent delivers IPC messages and assigns each one's `Source`.
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 
-import {
+// Node loads this file itself, not vitest, so importing the SDK by its usual name would always get
+// the GPL build, even in a commercial run. The parent passes the name of the package to load.
+const {
   FlightRecorderClient,
   IncomingMessage,
   IpcClient,
   IpcCommunicationBackend,
   LogLevel,
+  ManagedSettingsClient,
+  PasswordManagerClient,
   enableFlightRecorderCollection,
   enableFlightRecorderForwarding,
   init_sdk,
   ipcRegisterDiscoverHandler,
-} from "@bitwarden/sdk-internal";
+} = await import(workerData.sdkPackage);
+
+// Reported to the parent, which checks that this is the build the run asked for.
+const version = new PasswordManagerClient(
+  { get_access_token: async () => undefined },
+  undefined,
+  new ManagedSettingsClient(),
+).version();
 
 init_sdk(LogLevel.Error);
 
@@ -30,6 +41,7 @@ const client = IpcClient.newWithSdkInMemorySessions(backend);
 const recorder = new FlightRecorderClient();
 
 const commands = {
+  version: () => version,
   start: () => client.start(),
   registerDiscoverHandler: () => ipcRegisterDiscoverHandler(client, { version: "e2e" }),
   enableCollection: ({ role }) => enableFlightRecorderCollection(client, role),

@@ -1,14 +1,19 @@
 use std::sync::Mutex;
 
 use bitwarden_core::Client;
-use bitwarden_crypto::CryptoError;
-use bitwarden_vault::{CipherError, CipherView, EncryptError, VaultClientExt};
+use bitwarden_vault::{
+    CipherError, CipherView, EncryptError, Fido2CredentialFullView, VaultClientExt,
+};
+use coset::iana;
 use itertools::Itertools;
 use passkey::{
-    authenticator::{Authenticator, DiscoverabilitySupport, StoreInfo, UiHint, UserCheck},
+    authenticator::{
+        Authenticator, DiscoverabilitySupport, PasskeyAccessor, StoreInfo, UiHint, UserCheck,
+    },
     types::{
         Passkey,
         ctap2::{self, Ctap2Error, StatusCode, VendorError},
+        webauthn,
     },
 };
 use thiserror::Error;
@@ -19,7 +24,8 @@ use super::{
     SelectedCredential, UnknownEnumError, try_from_credential_new_view, types::*,
 };
 use crate::{
-    Fido2CallbackError, FillCredentialError, InvalidGuidError, fill_with_credential,
+    Fido2CallbackError, Fido2Error, FillCredentialError, InvalidGuidError,
+    crypto::{BitwardenFidoCrypto, key_curve_for_algorithm},
     string_to_guid_bytes, try_from_credential_full,
 };
 
@@ -29,9 +35,6 @@ pub enum GetSelectedCredentialError {
     NoSelectedCredential,
     #[error("No fido2 credentials found")]
     NoCredentialFound,
-
-    #[error(transparent)]
-    Crypto(#[from] CryptoError),
 }
 
 #[allow(missing_docs)]
@@ -100,6 +103,9 @@ pub struct Fido2Authenticator<'a> {
 
     pub(crate) selected_cipher: Mutex<Option<CipherView>>,
     pub(crate) requested_uv: Mutex<Option<UV>>,
+    /// The `keyCurve` of the credential being created, shown to the user when picking the item to
+    /// save it to.
+    pub(crate) new_credential_key_curve: Mutex<Option<&'static str>>,
 }
 
 impl<'a> Fido2Authenticator<'a> {
@@ -115,6 +121,7 @@ impl<'a> Fido2Authenticator<'a> {
             credential_store,
             selected_cipher: Mutex::new(None),
             requested_uv: Mutex::new(None),
+            new_credential_key_curve: Mutex::new(None),
         }
     }
 
@@ -129,7 +136,14 @@ impl<'a> Fido2Authenticator<'a> {
             .expect("Mutex is not poisoned")
             .replace(request.options.uv);
 
-        let mut authenticator = self.get_authenticator(true);
+        let pub_key_cred_params: Vec<_> = request
+            .pub_key_cred_params
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<_, _>>()?;
+
+        let mut authenticator = self.get_authenticator(true).await;
+        self.set_new_credential_key_curve(&authenticator, &pub_key_cred_params);
 
         let response = authenticator
             .make_credential(ctap2::make_credential::Request {
@@ -143,11 +157,7 @@ impl<'a> Fido2Authenticator<'a> {
                     display_name: request.user.display_name,
                     name: request.user.name,
                 },
-                pub_key_cred_params: request
-                    .pub_key_cred_params
-                    .into_iter()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?,
+                pub_key_cred_params,
                 exclude_list: request
                     .exclude_list
                     .map(|x| x.into_iter().map(TryInto::try_into).collect())
@@ -201,7 +211,7 @@ impl<'a> Fido2Authenticator<'a> {
             .expect("Mutex is not poisoned")
             .replace(request.options.uv);
 
-        let mut authenticator = self.get_authenticator(false);
+        let mut authenticator = self.get_authenticator(false).await;
 
         let response = authenticator
             .get_assertion(ctap2::get_assertion::Request {
@@ -221,8 +231,7 @@ impl<'a> Fido2Authenticator<'a> {
                 extensions: request
                     .extensions
                     .map(passkey::types::ctap2::get_assertion::ExtensionInputs::from),
-                options: passkey::types::ctap2::make_credential::Options {
-                    rk: request.options.rk,
+                options: passkey::types::ctap2::get_assertion::Options {
                     up: true,
                     uv: self.convert_requested_uv(request.options.uv),
                 },
@@ -236,9 +245,13 @@ impl<'a> Fido2Authenticator<'a> {
             Err(e) => return Err(GetAssertionError::Other(format!("{e:?}"))),
         };
 
-        let selected_credential = self.get_selected_credential()?;
+        let credential_id: Vec<u8> = response
+            .credential
+            .as_ref()
+            .map(|c| c.id.to_vec())
+            .ok_or(GetSelectedCredentialError::NoCredentialFound)?;
+        let selected_credential = self.get_selected_credential(&credential_id)?;
         let authenticator_data = response.auth_data.to_vec();
-        let credential_id = string_to_guid_bytes(&selected_credential.credential.credential_id)?;
         let extensions = response.unsigned_extension_outputs.into();
 
         Ok(GetAssertionResult {
@@ -295,11 +308,12 @@ impl<'a> Fido2Authenticator<'a> {
             .collect()
     }
 
-    pub(super) fn get_authenticator(
+    pub(super) async fn get_authenticator(
         &self,
         create_credential: bool,
-    ) -> Authenticator<CredentialStoreImpl<'_>, UserValidationMethodImpl<'_>> {
-        Authenticator::new(
+    ) -> Authenticator<CredentialStoreImpl<'_>, UserValidationMethodImpl<'_>, BitwardenFidoCrypto>
+    {
+        let mut authenticator = Authenticator::new(
             AAGUID,
             CredentialStoreImpl {
                 authenticator: self,
@@ -308,7 +322,39 @@ impl<'a> Fido2Authenticator<'a> {
             UserValidationMethodImpl {
                 authenticator: self,
             },
-        )
+            BitwardenFidoCrypto,
+        );
+
+        // Creating ES384 passkeys is behind a feature flag. Signing with existing P-384 passkeys
+        // is not.
+        if create_credential && !self.client.flags().get().await.p384_passkeys {
+            authenticator
+                .set_algorithms(&[iana::Algorithm::ES256])
+                .expect("the crypto backend supports ES256");
+        }
+
+        authenticator
+    }
+
+    /// Records the curve of the key the authenticator will create for `params`, so the new
+    /// credential shown to the user carries it.
+    pub(super) fn set_new_credential_key_curve(
+        &self,
+        authenticator: &Authenticator<
+            CredentialStoreImpl<'_>,
+            UserValidationMethodImpl<'_>,
+            BitwardenFidoCrypto,
+        >,
+        params: &[webauthn::PublicKeyCredentialParameters],
+    ) {
+        let key_curve = authenticator
+            .choose_algorithm(params)
+            .ok()
+            .and_then(key_curve_for_algorithm);
+        *self
+            .new_credential_key_curve
+            .lock()
+            .expect("Mutex is not poisoned") = key_curve;
     }
 
     fn convert_requested_uv(&self, uv: UV) -> bool {
@@ -321,8 +367,10 @@ impl<'a> Fido2Authenticator<'a> {
         }
     }
 
+    /// Returns the selected cipher together with its credential that has the given ID.
     pub(super) fn get_selected_credential(
         &self,
+        credential_id: &[u8],
     ) -> Result<SelectedCredential, GetSelectedCredentialError> {
         let cipher = self
             .selected_cipher
@@ -331,12 +379,11 @@ impl<'a> Fido2Authenticator<'a> {
             .clone()
             .ok_or(GetSelectedCredentialError::NoSelectedCredential)?;
 
-        let creds = cipher.get_fido2_credentials();
-
-        let credential = creds
-            .first()
-            .ok_or(GetSelectedCredentialError::NoCredentialFound)?
-            .clone();
+        let credential = cipher
+            .get_fido2_credentials()
+            .into_iter()
+            .find(|c| string_to_guid_bytes(&c.credential_id).is_ok_and(|id| id == credential_id))
+            .ok_or(GetSelectedCredentialError::NoCredentialFound)?;
 
         Ok(SelectedCredential { cipher, credential })
     }
@@ -362,9 +409,7 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
         #[derive(Debug, Error)]
         enum InnerError {
             #[error(transparent)]
-            Cipher(#[from] CipherError),
-            #[error(transparent)]
-            Crypto(#[from] CryptoError),
+            Fido2(#[from] Fido2Error),
             #[error(transparent)]
             Fido2Callback(#[from] Fido2CallbackError),
         }
@@ -398,10 +443,17 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
 
             // When using the credential for authentication we have to ask the user to pick one.
             if this.create_credential {
+                // Skip credentials that can't be parsed rather than failing the whole lookup.
                 Ok(creds
                     .into_iter()
-                    .map(CipherViewContainer::new)
-                    .collect::<Result<_, _>>()?)
+                    .filter_map(|cipher| {
+                        CipherViewContainer::new(cipher)
+                            .inspect_err(|error| {
+                                error!(%error, "Skipping a FIDO2 credential that can't be read.")
+                            })
+                            .ok()
+                    })
+                    .collect())
             } else {
                 let picked = this
                     .authenticator
@@ -433,7 +485,7 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
         cred: Passkey,
         user: passkey::types::ctap2::make_credential::PublicKeyCredentialUserEntity,
         rp: passkey::types::ctap2::make_credential::PublicKeyCredentialRpEntity,
-        options: passkey::types::ctap2::get_assertion::Options,
+        options: passkey::types::ctap2::make_credential::Options,
     ) -> Result<(), StatusCode> {
         #[derive(Debug, Error)]
         enum InnerError {
@@ -441,8 +493,6 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
             FillCredential(#[from] FillCredentialError),
             #[error(transparent)]
             Cipher(#[from] CipherError),
-            #[error(transparent)]
-            Crypto(#[from] CryptoError),
             #[error(transparent)]
             Encrypt(#[from] EncryptError),
             #[error(transparent)]
@@ -458,7 +508,7 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
             cred: Passkey,
             user: passkey::types::ctap2::make_credential::PublicKeyCredentialUserEntity,
             rp: passkey::types::ctap2::make_credential::PublicKeyCredentialRpEntity,
-            options: passkey::types::ctap2::get_assertion::Options,
+            options: passkey::types::ctap2::make_credential::Options,
         ) -> Result<(), InnerError> {
             let cred = try_from_credential_full(cred, user, rp, options)?;
 
@@ -505,19 +555,11 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
         })
     }
 
-    async fn update_credential(&mut self, cred: Passkey) -> Result<(), StatusCode> {
+    async fn update_credential(&mut self, item: &Self::PasskeyItem) -> Result<(), StatusCode> {
         #[derive(Debug, Error)]
         enum InnerError {
             #[error(transparent)]
-            InvalidGuid(#[from] InvalidGuidError),
-            #[error("Credential ID does not match selected credential")]
-            CredentialIdMismatch,
-            #[error(transparent)]
-            FillCredential(#[from] FillCredentialError),
-            #[error(transparent)]
             Cipher(#[from] CipherError),
-            #[error(transparent)]
-            Crypto(#[from] CryptoError),
             #[error(transparent)]
             Encrypt(#[from] EncryptError),
             #[error(transparent)]
@@ -529,22 +571,30 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
         // This is just a wrapper around the actual implementation to allow for ? error handling
         async fn inner(
             this: &mut CredentialStoreImpl<'_>,
-            cred: Passkey,
+            item: &CipherViewContainer,
         ) -> Result<(), InnerError> {
-            // Get the previously selected cipher and update the credential
-            let selected = this.authenticator.get_selected_credential()?;
+            // Get the previously selected cipher. This fails if the credential being updated
+            // isn't on it.
+            let mut selected = this
+                .authenticator
+                .get_selected_credential(item.credential_id())?
+                .cipher;
 
-            // Check that the provided credential ID matches the selected credential
-            let new_id: &Vec<u8> = &cred.credential_id;
-            let selected_id = string_to_guid_bytes(&selected.credential.credential_id)?;
-            if new_id != &selected_id {
-                return Err(InnerError::CredentialIdMismatch);
-            }
-
-            let cred = fill_with_credential(&selected.credential, cred)?;
-
-            let mut selected = selected.cipher;
-            selected.set_new_fido2_credentials(vec![cred])?;
+            // Replace only the updated credential, keeping any others on the cipher.
+            let credentials = selected
+                .get_fido2_credentials()
+                .into_iter()
+                .map(|credential| {
+                    let is_updated = string_to_guid_bytes(&credential.credential_id)
+                        .is_ok_and(|id| id == item.credential_id());
+                    Fido2CredentialFullView::from(if is_updated {
+                        item.credential.clone()
+                    } else {
+                        credential
+                    })
+                })
+                .collect();
+            selected.set_new_fido2_credentials(credentials)?;
 
             // Store the updated credential for later use
             this.authenticator
@@ -570,7 +620,7 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
             Ok(())
         }
 
-        inner(self, cred).await.map_err(|error| {
+        inner(self, item).await.map_err(|error| {
             error!(%error, "Error updating credential.");
             VendorError::try_from(0xF2)
                 .expect("Valid vendor error code")
@@ -609,7 +659,13 @@ impl passkey::authenticator::UserValidationMethod for UserValidationMethodImpl<'
 
         let result = match hint {
             UiHint::RequestNewCredential(user, rp) => {
-                let new_credential = try_from_credential_new_view(user, rp)
+                let key_curve = self
+                    .authenticator
+                    .new_credential_key_curve
+                    .lock()
+                    .expect("Mutex is not poisoned")
+                    .ok_or(Ctap2Error::UnsupportedAlgorithm)?;
+                let new_credential = try_from_credential_new_view(user, rp, key_curve)
                     .map_err(|_| Ctap2Error::InvalidCredential)?;
 
                 let (cipher_view, user_check) = self
@@ -664,6 +720,9 @@ fn map_ui_hint(hint: UiHint<'_, CipherViewContainer>) -> UiHint<'_, CipherView> 
         RequestExistingCredential(c) => RequestExistingCredential(&c.cipher),
     }
 }
+
+#[cfg(test)]
+mod flow_tests;
 
 #[cfg(test)]
 mod tests {

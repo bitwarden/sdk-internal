@@ -53,7 +53,7 @@ pub trait CollectionsApi: Send + Sync {
     async fn get_all_with_access<'a>(
         &self,
         org_id: uuid::Uuid,
-    ) -> Result<models::CollectionAccessDetailsResponseModelListResponseModel, Error>;
+    ) -> Result<models::CollectionAssignmentsResponseModelListResponseModel, Error>;
 
     /// GET /organizations/{orgId}/collections/{id}/details
     async fn get_details<'a>(
@@ -85,7 +85,7 @@ pub trait CollectionsApi: Send + Sync {
         &self,
         org_id: uuid::Uuid,
         create_collection_request_model: Option<models::CreateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error>;
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error>;
 
     /// POST /organizations/{orgId}/collections/bulk-access
     async fn post_bulk_collection_access<'a>(
@@ -100,7 +100,7 @@ pub trait CollectionsApi: Send + Sync {
         org_id: uuid::Uuid,
         id: &'a str,
         update_collection_request_model: Option<models::UpdateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error>;
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error>;
 }
 
 pub struct CollectionsApiClient {
@@ -205,7 +205,7 @@ impl CollectionsApi for CollectionsApiClient {
     async fn get_all_with_access<'a>(
         &self,
         org_id: uuid::Uuid,
-    ) -> Result<models::CollectionAccessDetailsResponseModelListResponseModel, Error> {
+    ) -> Result<models::CollectionAssignmentsResponseModelListResponseModel, Error> {
         let local_var_configuration = &self.configuration;
 
         let local_var_client = &local_var_configuration.client;
@@ -310,7 +310,7 @@ impl CollectionsApi for CollectionsApiClient {
         &self,
         org_id: uuid::Uuid,
         create_collection_request_model: Option<models::CreateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error> {
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error> {
         let local_var_configuration = &self.configuration;
 
         let local_var_client = &local_var_configuration.client;
@@ -357,7 +357,7 @@ impl CollectionsApi for CollectionsApiClient {
         org_id: uuid::Uuid,
         id: &'a str,
         update_collection_request_model: Option<models::UpdateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error> {
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error> {
         let local_var_configuration = &self.configuration;
 
         let local_var_client = &local_var_configuration.client;

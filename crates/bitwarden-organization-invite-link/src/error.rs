@@ -102,6 +102,9 @@ pub enum AcceptInviteLinkError {
     /// The organization requires account recovery enrollment, but no reset password key was sent.
     #[error("Account recovery enrollment is required")]
     ResetPasswordKeyRequired,
+    /// The account recovery key does not contain the user's current user key.
+    #[error("The account recovery key does not contain the current user key")]
+    ResetPasswordKeyUserKeyNotCurrent,
     /// The organization's Single Organization policy requires the user to leave all other
     /// organizations first.
     #[error("The user must leave all other organizations before joining")]
@@ -139,10 +142,11 @@ impl AcceptInviteLinkError {
     /// Maps an error from an invite link endpoint (fetching the invite, accepting, or confirming)
     /// onto an [`AcceptInviteLinkError`].
     ///
-    /// A `400` [`ValidationProblem`] maps to the variant matching its error code. Responses in the
-    /// legacy error format carry no code and are left as [`AcceptInviteLinkError::Api`] so existing
-    /// clients that inspect the raw response keep working. A `404` always maps to
-    /// [`AcceptInviteLinkError::LinkNotFound`], regardless of body shape.
+    /// A `400` or `422` [`ValidationProblem`] maps to the variant matching its error code.
+    /// Responses in the legacy error format carry no code and are left as
+    /// [`AcceptInviteLinkError::Api`] so existing clients that inspect the raw response keep
+    /// working. A `404` always maps to [`AcceptInviteLinkError::LinkNotFound`], regardless of
+    /// body shape.
     ///
     /// Only use this for those endpoints: a `404` is interpreted as the invite link not existing.
     pub(crate) fn from_api_error(error: ApiError) -> Self {
@@ -172,6 +176,7 @@ impl AcceptInviteLinkError {
             "organization_has_no_available_seats" => Self::OrganizationHasNoAvailableSeats,
             "seat_add_failed" => Self::SeatAddFailed,
             "reset_password_key_required" => Self::ResetPasswordKeyRequired,
+            "reset_password_key_user_key_not_current" => Self::ResetPasswordKeyUserKeyNotCurrent,
             "member_of_another_organization" => Self::MemberOfAnotherOrganization,
             "single_organization_policy" => Self::SingleOrganizationPolicy,
             "auto_confirm_policy_violation_other_org" => Self::AutoConfirmPolicyViolationOtherOrg,
@@ -212,6 +217,10 @@ mod tests {
             ("code", "organization_has_no_available_seats"),
             ("code", "seat_add_failed"),
             ("resetPasswordKey", "reset_password_key_required"),
+            (
+                "resetPasswordKeyContainedKeyId",
+                "reset_password_key_user_key_not_current",
+            ),
             ("organizationId", "member_of_another_organization"),
             ("organizationId", "single_organization_policy"),
             ("organizationId", "auto_confirm_policy_violation_other_org"),
@@ -251,6 +260,21 @@ mod tests {
             &validation_problem("organizationId", "email_not_verified"),
         );
         assert!(matches!(error, AcceptInviteLinkError::EmailNotVerified));
+    }
+
+    #[test]
+    fn maps_reset_password_key_user_key_not_current() {
+        let error = map(
+            422,
+            &validation_problem(
+                "resetPasswordKeyContainedKeyId",
+                "reset_password_key_user_key_not_current",
+            ),
+        );
+        assert!(matches!(
+            error,
+            AcceptInviteLinkError::ResetPasswordKeyUserKeyNotCurrent
+        ));
     }
 
     #[test]

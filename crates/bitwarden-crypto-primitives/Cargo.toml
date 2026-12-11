@@ -35,12 +35,17 @@ ed25519-dalek = { workspace = true, features = ["rand_core", "zeroize"] }
 hkdf = { workspace = true }
 hmac = { workspace = true, features = ["zeroize"] }
 ml-dsa = { version = "0.1.2", features = ["zeroize"] }
+ml-kem = { version = "0.3.4", features = ["zeroize"] }
 p256 = { version = "=0.14.0", features = ["alloc", "ecdh", "pkcs8"], default-features = false }
+p384 = { version = "=0.14.0", features = ["alloc", "ecdh", "ecdsa", "pkcs8"], default-features = false }
+p521 = { version = "=0.14.0", features = ["alloc", "ecdh", "ecdsa", "pkcs8"], default-features = false }
 pbkdf2 = { workspace = true }
 rand = { workspace = true }
 rsa = { workspace = true }
+sec1 = { version = "0.8.1", features = ["alloc", "der"], default-features = false }
 sha1 = { workspace = true, features = ["zeroize"] }
 sha2 = { workspace = true, features = ["zeroize"] }
+sha3 = { version = "0.12.0", features = ["zeroize"] }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 xaes-256-gcm = { version = "=0.1.0", default-features = false, features = ["alloc"] }
@@ -53,6 +58,8 @@ getrandom4 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 [dev-dependencies]
 bitwarden-encoding = { workspace = true }
 hex = { version = ">=0.4.0, <0.5" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
