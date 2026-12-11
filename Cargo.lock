@@ -1347,10 +1347,24 @@ dependencies = [
 name = "bitwarden-organization-device-approvals"
 version = "4.0.0"
 dependencies = [
+ "bitwarden-api-api",
  "bitwarden-commercial-marker",
  "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-encoding",
+ "bitwarden-error",
  "bitwarden-ffi",
+ "bitwarden-organizations",
+ "bitwarden-uuid",
+ "chrono",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tsify",
+ "uuid",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
