@@ -17,7 +17,7 @@ import { commercialTestHarness, type CommercialTestHarness } from "../../test-ha
 
 const TIMEOUT = 120_000; // KDF + wasm is slow
 
-const ORGANIZATION = "example-org";
+const ORGANIZATION = "device-approval-org";
 /** A confirmed member of {@link ORGANIZATION}, made its owner. */
 const ADMIN = "v1-pbkdf2-password";
 /**
