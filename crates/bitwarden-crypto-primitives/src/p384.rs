@@ -77,84 +77,72 @@ mod tests {
     use super::*;
     use crate::test_vectors::{array, bytes};
 
-    const ZERO_SCALAR: &str = "0000000000000000000000000000000000000000000000000000000000000000\
-        00000000000000000000000000000000";
-
-    /// P-384 group order `n` (SEC 2 §2.5.1).
-    const ORDER: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf\
-        581a0db248b0a77aecec196accc52973";
-
     #[test]
     fn ecdh_works_in_both_directions() {
-        let (a, b) = (SecretKey::generate(), SecretKey::generate());
-        assert_eq!(
-            *a.diffie_hellman(&b.public_key()),
-            *b.diffie_hellman(&a.public_key())
-        );
+        let a = SecretKey::generate();
+        let b = SecretKey::generate();
+
+        let secret_ab = a.diffie_hellman(&b.public_key());
+        let secret_ba = b.diffie_hellman(&a.public_key());
+
+        assert_eq!(*secret_ab, *secret_ba);
     }
 
     #[test]
     fn encodings_roundtrip() {
         let key = SecretKey::generate();
-
         let pkcs8 = key.to_pkcs8_der().expect("encodes");
-        assert_eq!(
-            *SecretKey::from_pkcs8_der(&pkcs8)
-                .expect("parses")
-                .to_bytes(),
-            *key.to_bytes()
-        );
-
         let sec1 = key.to_sec1_der().expect("encodes");
-        assert_eq!(
-            *SecretKey::from_sec1_der(&sec1).expect("parses").to_bytes(),
-            *key.to_bytes()
-        );
-
         let point = key.public_key().to_sec1_uncompressed();
-        assert!(PublicKey::from_sec1_bytes(&point).expect("valid") == key.public_key());
+
+        let from_pkcs8 = SecretKey::from_pkcs8_der(&pkcs8).expect("parses");
+        let from_sec1 = SecretKey::from_sec1_der(&sec1).expect("parses");
+        let from_point = PublicKey::from_sec1_bytes(&point).expect("valid");
+
+        assert_eq!(*from_pkcs8.to_bytes(), *key.to_bytes());
+        assert_eq!(*from_sec1.to_bytes(), *key.to_bytes());
+        assert!(from_point == key.public_key());
     }
 
     /// Zero is not a valid scalar, and neither is the group order `n`.
     #[test]
     fn rejects_out_of_range_scalars() {
-        assert_eq!(
-            SecretKey::from_bytes(&array(ZERO_SCALAR)).err(),
-            Some(Error::InvalidKey)
-        );
-        assert_eq!(
-            SecretKey::from_bytes(&array(ORDER)).err(),
-            Some(Error::InvalidKey)
-        );
+        const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000\
+            00000000000000000000000000000000";
+        /// Group order `n` (SEC 2 §2.5.1).
+        const ORDER: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf\
+            581a0db248b0a77aecec196accc52973";
+
+        let zero = SecretKey::from_bytes(&array(ZERO));
+        let order = SecretKey::from_bytes(&array(ORDER));
+
+        assert_eq!(zero.err(), Some(Error::InvalidKey));
+        assert_eq!(order.err(), Some(Error::InvalidKey));
     }
 
     /// Scalar 1 yields the generator `G` (SEC 2 §2.5.1); `n - 1` is the largest valid
     /// scalar.
     #[test]
     fn known_answers_scalar_bounds() {
-        let one = {
-            let mut scalar = [0; SCALAR_LEN];
-            scalar[SCALAR_LEN - 1] = 1;
-            scalar
-        };
-
-        assert_eq!(
-            hex::encode(
-                SecretKey::from_bytes(&one)
-                    .expect("valid")
-                    .public_key()
-                    .to_sec1_uncompressed()
-            ),
-            "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a\
+        const ONE: &str = "0000000000000000000000000000000000000000000000000000000000000000\
+            00000000000000000000000000000001";
+        /// Generator `G`, SEC1 uncompressed.
+        const GENERATOR: &str = "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a\
             385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc\
             29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e\
-            5f"
-        );
-
+            5f";
         /// `n - 1`, the largest valid scalar.
         const ORDER_MINUS_1: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf\
             581a0db248b0a77aecec196accc52972";
-        assert!(SecretKey::from_bytes(&array(ORDER_MINUS_1)).is_ok());
+
+        let one = SecretKey::from_bytes(&array(ONE)).expect("valid");
+        let order_minus_1 = SecretKey::from_bytes(&array(ORDER_MINUS_1));
+
+        assert_eq!(
+            hex::encode(one.public_key().to_sec1_uncompressed()),
+            GENERATOR
+        );
+        assert!(order_minus_1.is_ok());
     }
 
     /// Public key, encodings both ways, and shared secret for two fixed scalars.
@@ -164,7 +152,10 @@ mod tests {
             42424242424242424242424242424242";
         const SCALAR_B: &str = "2424242424242424242424242424242424242424242424242424242424242424\
             24242424242424242424242424242424";
-
+        const PUBLIC_A: &str = "0472ccde33753762245e015da92e48fa028495522dc42356c7e3df51dcf56a5e\
+            19de742acd3a19f79af372dc9705f560d857b90511a0406ac137be61b69599ce\
+            4c86c1c5310aedcc4ff0b04abc93ae5c63d15e4a0157cf6ae7ba5fac85e7de66\
+            62";
         const PKCS8_A: &str = "3081b6020100301006072a8648ce3d020106052b8104002204819e30819b0201\
             0104304242424242424242424242424242424242424242424242424242424242\
             42424242424242424242424242424242424242a1640362000472ccde33753762\
@@ -173,34 +164,25 @@ mod tests {
             4ff0b04abc93ae5c63d15e4a0157cf6ae7ba5fac85e7de6662";
         const SEC1_A: &str = "303e020101043042424242424242424242424242424242424242424242424242\
             4242424242424242424242424242424242424242424242a00706052b81040022";
+        const SHARED_SECRET: &str = "f61a077c12d9d441430f06fe745e39e29639059b4ef9d9fbefea69dda0700838\
+            0c9069d349ba78d4a434cf88e17aafb4";
 
         let a = SecretKey::from_bytes(&array(SCALAR_A)).expect("valid");
         let b = SecretKey::from_bytes(&array(SCALAR_B)).expect("valid");
 
-        assert_eq!(
-            hex::encode(a.public_key().to_sec1_uncompressed()),
-            "0472ccde33753762245e015da92e48fa028495522dc42356c7e3df51dcf56a5e\
-            19de742acd3a19f79af372dc9705f560d857b90511a0406ac137be61b69599ce\
-            4c86c1c5310aedcc4ff0b04abc93ae5c63d15e4a0157cf6ae7ba5fac85e7de66\
-            62"
-        );
-        assert_eq!(
-            hex::encode(a.to_pkcs8_der().expect("encodes").as_slice()),
-            PKCS8_A
-        );
-        assert_eq!(
-            hex::encode(a.to_sec1_der().expect("encodes").as_slice()),
-            SEC1_A
-        );
-        assert_eq!(
-            hex::encode(a.diffie_hellman(&b.public_key()).as_slice()),
-            "f61a077c12d9d441430f06fe745e39e29639059b4ef9d9fbefea69dda0700838\
-            0c9069d349ba78d4a434cf88e17aafb4"
-        );
+        let public_a = hex::encode(a.public_key().to_sec1_uncompressed());
+        let pkcs8_a = hex::encode(a.to_pkcs8_der().expect("encodes").as_slice());
+        let sec1_a = hex::encode(a.to_sec1_der().expect("encodes").as_slice());
+        let shared_secret = hex::encode(a.diffie_hellman(&b.public_key()).as_slice());
 
         let from_pkcs8 = SecretKey::from_pkcs8_der(&bytes(PKCS8_A)).expect("parses");
-        assert_eq!(*from_pkcs8.to_bytes(), array(SCALAR_A));
         let from_sec1 = SecretKey::from_sec1_der(&bytes(SEC1_A)).expect("parses");
+
+        assert_eq!(public_a, PUBLIC_A);
+        assert_eq!(pkcs8_a, PKCS8_A);
+        assert_eq!(sec1_a, SEC1_A);
+        assert_eq!(shared_secret, SHARED_SECRET);
+        assert_eq!(*from_pkcs8.to_bytes(), array(SCALAR_A));
         assert_eq!(*from_sec1.to_bytes(), array(SCALAR_A));
     }
 
@@ -272,6 +254,8 @@ mod tests {
             000000000000000000000000000000000000000000000001";
         const ORDER_MINUS_1: &str = "ffffffffffffffffffffffffffffffffffffffffffffffff\
             c7634d81f4372ddf581a0db248b0a77aecec196accc52972";
+        const ORDER: &str = "ffffffffffffffffffffffffffffffffffffffffffffffff\
+            c7634d81f4372ddf581a0db248b0a77aecec196accc52973";
 
         assert_eq!(
             hex::encode(

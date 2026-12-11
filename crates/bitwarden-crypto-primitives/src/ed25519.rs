@@ -11,7 +11,7 @@ pub const PUBLIC_KEY_LEN: usize = 32;
 /// Signature length in bytes.
 pub const SIGNATURE_LEN: usize = 64;
 
-/// Ed25519 signing key. Zeroized on drop.
+/// Ed25519 signing key.
 #[derive(Clone)]
 pub struct SigningKey(backend::ed25519::SigningKey);
 
