@@ -11,9 +11,9 @@ use std::collections::HashMap;
 use bitwarden_api_api::models::AccountKeysRequestModel;
 use bitwarden_crypto::{
     CryptoError, DeviceKey, EncString, Kdf, KeyConnectorKey, KeyDecryptable, KeyEncryptable,
-    MasterKey, PrimitiveEncryptable, PublicKey, RotateableKeySet, SpkiPublicKeyBytes,
-    SymmetricCryptoKey, TrustDeviceResponse, UnsignedSharedKey, UnsignedSharedKeyNamespace,
-    derive_symmetric_key_from_prf,
+    MasterKey, PrimitiveEncryptable, PublicKey, PublicKeyEncryptionAlgorithm, RotateableKeySet,
+    SpkiPublicKeyBytes, SymmetricCryptoKey, TrustDeviceResponse, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace, derive_symmetric_key_from_prf,
     safe::{
         PasswordProtectedKeyEnvelope, PasswordProtectedKeyEnvelopeError,
         PasswordProtectedKeyEnvelopeNamespace,
@@ -806,14 +806,25 @@ pub enum MakeKeysError {
     Crypto(#[from] CryptoError),
 }
 
+/// Returns the user key pair algorithm selected by the `post-quantum-e2e-crypto-m1` flag.
+pub(crate) async fn user_key_pair_algorithm(client: &Client) -> PublicKeyEncryptionAlgorithm {
+    if client.flags().get().await.post_quantum_e2e_crypto_m1 {
+        PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+    } else {
+        PublicKeyEncryptionAlgorithm::RsaOaepSha1
+    }
+}
+
 /// Create the data needed to register for TDE (Trusted Device Enrollment)
 pub(crate) fn make_user_tde_registration(
     client: &Client,
     org_public_key: B64,
+    algorithm: PublicKeyEncryptionAlgorithm,
 ) -> Result<MakeTdeRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make_with_algorithm(&mut ctx, algorithm)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
     // TDE unlock method
     #[expect(deprecated)]
     let device_key = DeviceKey::trust_device(ctx.dangerous_get_symmetric_key(user_key_id)?)?;
@@ -859,10 +870,12 @@ pub struct MakeKeyConnectorRegistrationResponse {
 /// Create the data needed to register for Key Connector
 pub(crate) fn make_user_key_connector_registration(
     client: &Client,
+    algorithm: PublicKeyEncryptionAlgorithm,
 ) -> Result<MakeKeyConnectorRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make_with_algorithm(&mut ctx, algorithm)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
     #[expect(deprecated)]
     let user_key = ctx.dangerous_get_symmetric_key(user_key_id)?.to_owned();
 
@@ -955,10 +968,12 @@ pub(crate) fn make_user_jit_master_password_registration(
     master_password: String,
     salt: String,
     org_public_key: B64,
+    algorithm: PublicKeyEncryptionAlgorithm,
 ) -> Result<MakeJitMasterPasswordRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make_with_algorithm(&mut ctx, algorithm)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
 
     let kdf = ctx.cipher_suite().default_kdf_for_new_account();
 
@@ -1017,12 +1032,14 @@ pub(crate) fn make_user_password_registration(
     client: &Client,
     master_password: String,
     salt: String,
+    algorithm: PublicKeyEncryptionAlgorithm,
 ) -> Result<MakeUserMasterPasswordRegistrationResponse, MakeKeysError> {
-    // make_user_v2_crypto_state() - Creates user key (XAES-256-GCM), RSA key pair, ML-DSA
-    // signing key pair, and signed security state
+    // make_user_v2_crypto_state() - Creates user key (XAES-256-GCM), RSA or composite ML-KEM key
+    // pair, ML-DSA signing key pair, and signed security state
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make_with_algorithm(&mut ctx, algorithm)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
 
     let kdf = ctx.cipher_suite().default_kdf_for_new_account();
 
@@ -1895,6 +1912,7 @@ mod tests {
         let make_keys_response = registration_client
             .crypto()
             .make_user_tde_registration(org_public_key)
+            .await
             .expect("TDE registration should succeed");
 
         // Initialize a new client using the TDE device key
@@ -1953,7 +1971,10 @@ mod tests {
         let email = "test@bitwarden.com";
         let registration_client = Client::new(None);
 
-        let make_keys_response = make_user_key_connector_registration(&registration_client);
+        let make_keys_response = make_user_key_connector_registration(
+            &registration_client,
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+        );
         assert!(make_keys_response.is_ok());
         let make_keys_response = make_keys_response.unwrap();
 
@@ -2407,6 +2428,7 @@ mod tests {
                 TEST_USER_PASSWORD.to_string(),
                 TEST_USER_EMAIL.to_string(),
             )
+            .await
             .expect("user password registration should succeed");
 
         let unlock_client = Client::new_test(None);
@@ -2452,5 +2474,73 @@ mod tests {
             .expect("should decrypt user key");
 
         assert_eq!(retrieved_symmetric_key, decrypted_user_key);
+    }
+
+    #[tokio::test]
+    async fn test_user_key_pair_algorithm_follows_flag() {
+        let client = Client::new(None);
+        assert!(matches!(
+            user_key_pair_algorithm(&client).await,
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1
+        ));
+
+        let flags = HashMap::from([("post-quantum-e2e-crypto-m1".into(), true)]);
+        client.flags().load(flags).await;
+        assert!(matches!(
+            user_key_pair_algorithm(&client).await,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_make_user_password_registration_composite() {
+        let registration_client = Client::new(None);
+        let flags = HashMap::from([("post-quantum-e2e-crypto-m1".into(), true)]);
+        registration_client.flags().load(flags).await;
+
+        let make_keys_response = registration_client
+            .crypto()
+            .make_user_password_registration(
+                TEST_USER_PASSWORD.to_string(),
+                TEST_USER_EMAIL.to_string(),
+            )
+            .await
+            .expect("user password registration should succeed");
+
+        // The account public key is a composite ML-KEM COSE_Key.
+        let public_key: B64 = make_keys_response
+            .account_keys_request
+            .account_public_key
+            .expect("account public key present")
+            .parse()
+            .expect("account public key is base64");
+        let public_key =
+            PublicKey::from_encoded(public_key.as_bytes()).expect("account public key parses");
+        assert!(public_key.key_id().is_some());
+
+        let unlock_client = Client::new_test(None);
+        unlock_client
+            .crypto()
+            .initialize_user_crypto(InitUserCryptoRequest {
+                user_id: Some(UserId::new_v4()),
+                kdf_params: Kdf::default_argon2(),
+                email: TEST_USER_EMAIL.to_string(),
+                account_cryptographic_state: make_keys_response.account_cryptographic_state,
+                method: InitUserCryptoMethod::MasterPasswordUnlock {
+                    password: TEST_USER_PASSWORD.to_string(),
+                    master_password_unlock: make_keys_response.master_password_unlock_data,
+                },
+                upgrade_token: None,
+            })
+            .await
+            .expect("initializing user crypto with master password should succeed");
+
+        let key_store = unlock_client.internal.get_key_store();
+        let ctx = key_store.context();
+        assert_eq!(
+            ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
+                .expect("user private key is set"),
+            public_key
+        );
     }
 }

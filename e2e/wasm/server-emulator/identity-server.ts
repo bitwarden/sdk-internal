@@ -1,15 +1,24 @@
 // An in-memory model of the identity service, which issues and refreshes access tokens.
 
+import {
+  asAccountId,
+  asEncString,
+  asSignedPublicKey,
+  asSignedSecurityState,
+} from "../tests/type-assertion-helpers";
+
 import type { Database } from "./database";
 import {
   OAuth2ErrorResponse,
   PasswordPreloginRequest,
   PasswordPreloginResponse,
+  RegisterFinishRequest,
   TokenResponse,
 } from "./dto/identity";
+import { MasterPasswordUnlockDataModel } from "./dto/master-password";
 import type { MockReply, Routes } from "./http-mock";
 import type { UserEntity } from "./entities";
-import { HTTP_BAD_REQUEST, HTTP_NOT_FOUND } from "./replies";
+import { error, HTTP_BAD_REQUEST, HTTP_NOT_FOUND } from "./replies";
 
 /** The OAuth2 grant types the token endpoint answers. */
 const GRANT_TYPE_PASSWORD = "password";
@@ -19,12 +28,62 @@ export class IdentityServer {
 
   routes(): Routes {
     return {
+      "POST /accounts/register/finish": (request) =>
+        this.registerFinish(request.json<RegisterFinishRequest>()),
+
       "POST /accounts/prelogin/password": (request) =>
         this.prelogin(request.json<PasswordPreloginRequest>()),
 
       // Form-encoded per the OAuth2 spec, so this route reads the raw body rather than JSON.
       "POST /connect/token": (request) => this.token(new URLSearchParams(request.body)),
     };
+  }
+
+  /**
+   * Creates a master-password account from the keys the client generated.
+   *
+   * Email verification is out of scope: the account is created as verified.
+   */
+  private registerFinish(posted: RegisterFinishRequest): MockReply {
+    if (this.userFor(posted.email) !== undefined) {
+      return error(HTTP_BAD_REQUEST, `an account for ${posted.email} exists`);
+    }
+
+    const {
+      publicKeyEncryptionKeyPair: pair,
+      signatureKeyPair,
+      securityState,
+    } = posted.accountKeys;
+    if (pair.signedPublicKey === undefined) {
+      return error(HTTP_BAD_REQUEST, "signed public key required");
+    }
+
+    const masterPasswordUnlock = MasterPasswordUnlockDataModel.toStored(
+      posted.masterPasswordUnlock,
+    );
+    const user: UserEntity = {
+      userId: asAccountId(this.db.users.newId()),
+      email: posted.email,
+      accountCryptographicState: {
+        V2: {
+          private_key: asEncString(pair.wrappedPrivateKey),
+          signing_key: asEncString(signatureKeyPair.wrappedSigningKey),
+          security_state: asSignedSecurityState(securityState.securityState),
+          signed_public_key: asSignedPublicKey(pair.signedPublicKey),
+        },
+      },
+      publicKey: pair.publicKey,
+      verifyingKey: signatureKeyPair.verifyingKey,
+      securityVersion: securityState.securityVersion,
+      kdf: masterPasswordUnlock.kdf,
+      masterPasswordUnlock,
+      masterPasswordAuthenticationHash:
+        posted.masterPasswordAuthentication.masterPasswordAuthenticationHash,
+      organizationKeys: {},
+    };
+    this.db.users.set(user.userId, user);
+
+    return { json: { object: "registerFinish" } };
   }
 
   /**

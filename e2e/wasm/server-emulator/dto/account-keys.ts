@@ -38,6 +38,12 @@ export class WrappedAccountCryptographicStateRequest {
   securityState!: SecurityStateRequest;
 }
 
+/** `AccountKeysRequestModel`, as registration posts it. Registration always posts the V2 shape. */
+export class AccountKeysRequest extends WrappedAccountCryptographicStateRequest {
+  /** The account public key, also in {@link PublicKeyEncryptionKeyPairRequest.publicKey}. */
+  accountPublicKey!: string;
+}
+
 export class PublicKeyEncryptionKeyPairResponse {
   object!: "publicKeyEncryptionKeyPair";
   wrappedPrivateKey!: string;

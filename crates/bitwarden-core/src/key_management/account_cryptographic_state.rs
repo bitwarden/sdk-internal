@@ -234,7 +234,7 @@ impl WrappedAccountCryptographicState {
                     public_key_encryption_key_pair: Box::new(
                         bitwarden_api_api::models::PublicKeyEncryptionKeyPairRequestModel {
                             wrapped_private_key: Some(private_key.to_string()),
-                            public_key: Some(B64::from(public_key.to_der()?).to_string()),
+                            public_key: Some(B64::from(public_key.to_encoded()?).to_string()),
                             signed_public_key: Some(signed_public_key.clone().into()),
                         },
                     ),
@@ -281,7 +281,7 @@ impl WrappedAccountCryptographicState {
             // Note: This property is deprecated and should be removed after a transition period.
             user_key_encrypted_account_private_key: Some(private_key.to_string()),
             // Note: This property is deprecated and should be removed after a transition period.
-            account_public_key: Some(B64::from(public_key.to_der()?).to_string()),
+            account_public_key: Some(B64::from(public_key.to_encoded()?).to_string()),
             signature_key_pair: signature_keypair
                 .as_ref()
                 .map(|(signing_key, verifying_key)| {
@@ -299,7 +299,7 @@ impl WrappedAccountCryptographicState {
                             Some(private_key.to_string())
                         }
                     },
-                    public_key: Some(B64::from(public_key.to_der()?).to_string()),
+                    public_key: Some(B64::from(public_key.to_encoded()?).to_string()),
                     signed_public_key: match self.signed_public_key() {
                         Ok(Some(spk)) => Some(spk.clone().into()),
                         _ => None,
@@ -331,8 +331,18 @@ impl WrappedAccountCryptographicState {
     pub fn make(
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<(SymmetricKeySlotId, Self), AccountCryptographyInitializationError> {
+        Self::make_with_algorithm(ctx, PublicKeyEncryptionAlgorithm::RsaOaepSha1)
+    }
+
+    /// Creates a new V2 account cryptographic state with fresh keys and a private key of
+    /// `algorithm`. This does not change the user state, but does set some keys to the local
+    /// context.
+    pub fn make_with_algorithm(
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+        algorithm: PublicKeyEncryptionAlgorithm,
+    ) -> Result<(SymmetricKeySlotId, Self), AccountCryptographyInitializationError> {
         let user_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
-        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let private_key = ctx.make_private_key(algorithm);
         let signing_key = ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
         let signed_public_key = ctx.make_signed_public_key(private_key, signing_key)?;
 
@@ -807,6 +817,54 @@ mod tests {
         assert_eq!(
             security_state.version(),
             model.security_state.unwrap().security_version as u64
+        );
+    }
+
+    #[test]
+    fn test_make_composite_request_models() {
+        let store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let (user_key, wrapped) = WrappedAccountCryptographicState::make_with_algorithm(
+            &mut ctx,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+        )
+        .unwrap();
+
+        wrapped
+            .set_to_context(&RwLock::new(None), user_key, &store, ctx)
+            .unwrap();
+
+        let mut ctx = store.context_mut();
+        let public_key = B64::from(
+            ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
+                .unwrap()
+                .to_encoded()
+                .unwrap(),
+        )
+        .to_string();
+
+        let model = wrapped
+            .to_request_model(&SymmetricKeySlotId::User, &mut ctx)
+            .unwrap();
+        assert_eq!(model.account_public_key.unwrap(), public_key);
+        assert_eq!(
+            model
+                .public_key_encryption_key_pair
+                .unwrap()
+                .public_key
+                .unwrap(),
+            public_key
+        );
+
+        let wrapped_model = wrapped
+            .to_wrapped_request_model(&SymmetricKeySlotId::User, &mut ctx)
+            .unwrap();
+        assert_eq!(
+            wrapped_model
+                .public_key_encryption_key_pair
+                .public_key
+                .unwrap(),
+            public_key
         );
     }
 
