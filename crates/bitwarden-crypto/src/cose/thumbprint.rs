@@ -14,16 +14,16 @@
 //! its corresponding public key produce the same thumbprint. The same applies for signature key
 //! pairs / their verification key.
 
+use bitwarden_crypto_primitives::sha256;
 use ciborium::{Value, value::Integer};
-use sha2::{Digest, Sha256};
 
 /// An [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679) COSE Key Thumbprint.
 ///
 /// ```no_run
 /// use bitwarden_crypto::{CoseKeyThumbprintExt, SignatureAlgorithm, SigningKey};
 ///
-/// let key = SigningKey::make(SignatureAlgorithm::Ed25519);
-/// let thumbprint = key.thumbprint().expect("Ed25519 keys are always COSE-representable");
+/// let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
+/// let thumbprint = key.thumbprint().expect("ML-DSA-44 keys are always COSE-representable");
 /// println!("{}", thumbprint); // e.g. "SHA256:50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"
 /// ```
 #[derive(Clone, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub(crate) fn thumbprint_from_required_params(mut params: Vec<(i64, Value)>) -> 
     let mut buf = Vec::new();
     ciborium::into_writer(&map, &mut buf)
         .expect("CBOR serialization of a COSE key parameter map cannot fail");
-    CoseKeyThumbprint(Sha256::digest(&buf).into())
+    CoseKeyThumbprint(sha256::digest(&buf))
 }
 
 /// Returns the CBOR encoding of an integer label, used as the sort key for canonical ordering.

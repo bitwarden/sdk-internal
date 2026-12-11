@@ -20,9 +20,9 @@ using the [openapi-spec](https://openapis.org) from a remote server, you can eas
 client.
 
 - API version: v1
-- Package version: 3.0.0
+- Package version: 4.0.0
 - Server Git commit:
-  [`dd827fd9d56e59d4e29e826a818b4f631500668f`](https://github.com/bitwarden/server/commit/dd827fd9d56e59d4e29e826a818b4f631500668f)
+  [`174814f0989e23952d96226294e7b3c539c894d5`](https://github.com/bitwarden/server/commit/174814f0989e23952d96226294e7b3c539c894d5)
 - Generator version: 7.15.0
 - Build package: `org.openapitools.codegen.languages.RustClientCodegen`
 

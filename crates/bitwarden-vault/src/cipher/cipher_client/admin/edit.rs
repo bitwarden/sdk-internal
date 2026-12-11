@@ -1,6 +1,6 @@
 use bitwarden_api_api::{
     apis::ApiClient,
-    models::{CipherCollectionsRequestModel, CipherRequestModel},
+    models::{CipherRequestModel, CipherSharedFoldersRequestModel},
 };
 use bitwarden_collections::collection::CollectionId;
 use bitwarden_core::{
@@ -10,8 +10,6 @@ use bitwarden_crypto::{CryptoError, IdentifyKey, KeyStore};
 use bitwarden_error::bitwarden_error;
 use bitwarden_state::repository::RepositoryError;
 use thiserror::Error;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
 
 use super::CipherAdminClient;
 use crate::{
@@ -50,10 +48,6 @@ pub enum EditCipherAdminError {
     PartialOriginal,
 }
 
-// `use_strict_decryption`, `enable_cipher_key_encryption`, and `use_blob` are
-// short-lived feature-rollout flags that will be removed once their migrations
-// complete, at which point the argument count drops back under the limit.
-#[allow(clippy::too_many_arguments)]
 async fn edit_cipher(
     key_store: &KeyStore<KeySlotIds>,
     api_client: &bitwarden_api_api::apis::ApiClient,
@@ -61,7 +55,6 @@ async fn edit_cipher(
     original_cipher_view: CipherView,
     request: CipherEditRequest,
     use_strict_decryption: bool,
-    enable_cipher_key_encryption: bool,
     use_blob: bool,
 ) -> Result<CipherView, EditCipherAdminError> {
     let cipher_id = request.id;
@@ -79,12 +72,6 @@ async fn edit_cipher(
 
     let mut view: CipherView = convert_request_to_cipher_view(request);
     view.update_password_history(&original_cipher_view);
-
-    // TODO: Once this flag is removed, the key generation logic should be
-    // moved directly into the CompositeEncryptable implementation.
-    if view.key.is_none() && enable_cipher_key_encryption {
-        view.upgrade_to_cipher_key_encryption(&mut key_store.context())?;
-    }
 
     // Admin endpoints operate on organization-owned ciphers, which aren't
     // expected to use blob encryption yet — `should_use_blob_encryption`
@@ -136,8 +123,8 @@ pub async fn add_to_collections(
     key_store: &KeyStore<KeySlotIds>,
     use_strict_decryption: bool,
 ) -> Result<CipherView, EditCipherAdminError> {
-    let req = CipherCollectionsRequestModel {
-        collection_ids: collection_ids
+    let req = CipherSharedFoldersRequestModel {
+        shared_folder_ids: collection_ids
             .into_iter()
             .map(|id| id.to_string())
             .collect(),
@@ -145,7 +132,7 @@ pub async fn add_to_collections(
 
     let api = api_client.ciphers_api();
     let cipher: Cipher = api
-        .put_collections_admin(&cipher_id.to_string(), Some(req))
+        .put_shared_folders_admin(&cipher_id.to_string(), Some(req))
         .await?
         .merge_with_cipher(None)?;
 
@@ -157,7 +144,7 @@ pub async fn add_to_collections(
 }
 
 #[allow(deprecated)]
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 impl CipherAdminClient {
     /// Edit an existing [Cipher] and save it to the server.
     pub async fn edit(
@@ -174,9 +161,6 @@ impl CipherAdminClient {
             .get_user_id()
             .ok_or(NotAuthenticatedError)?;
 
-        let enable_cipher_key_encryption =
-            self.client.flags().get().await.enable_cipher_key_encryption;
-
         let use_blob = should_use_blob_encryption(&key_store.context(), request.organization_id);
 
         edit_cipher(
@@ -186,7 +170,6 @@ impl CipherAdminClient {
             original_cipher_view,
             request,
             self.is_strict_decrypt().await,
-            enable_cipher_key_encryption,
             use_blob,
         )
         .await
@@ -239,6 +222,7 @@ mod tests {
                 uris: None,
                 totp: None,
                 autofill_on_page_load: None,
+                http_authentication_enabled: None,
                 fido2_credentials: None,
             }),
             identity: None,
@@ -336,7 +320,6 @@ mod tests {
             request,
             false,
             false,
-            false,
         )
         .await
         .unwrap();
@@ -392,7 +375,6 @@ mod tests {
             original_cipher_view,
             request,
             false,
-            false,
             true, // use_blob
         )
         .await
@@ -431,7 +413,6 @@ mod tests {
             request,
             false,
             false,
-            false,
         )
         .await;
 
@@ -461,7 +442,6 @@ mod tests {
             TEST_USER_ID.parse().unwrap(),
             orig_cipher_view,
             request,
-            false,
             false,
             false,
         )

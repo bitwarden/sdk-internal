@@ -11,27 +11,27 @@ use bitwarden_core::{
     key_management::{KeySlotIds, PrivateKeySlotId, SymmetricKeySlotId},
     require,
 };
-use bitwarden_crypto::{
-    CoseKeyThumbprintExt, KeyStore, PrimitiveEncryptable, PublicKey, SpkiPublicKeyBytes,
-    UnsignedSharedKey,
-};
+use bitwarden_crypto::{KeyStore, PrimitiveEncryptable, PublicKey, SpkiPublicKeyBytes};
 use bitwarden_encoding::B64;
-use bitwarden_organization_crypto::invite::{Invite, InviteSecret};
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::wasm_bindgen;
+use bitwarden_organization_crypto::{
+    account_recovery::{AccountRecovery, AccountRecoveryMakeError},
+    invite::{Invite, InviteSecret},
+    organization_shared_key::OrganizationSharedKey,
+    trust_proof::{CryptographicProof, TrustProof},
+};
 
-use crate::{InviteLinkError, OrganizationInviteLinkStatusView};
+use crate::{AcceptInviteLinkError, InviteLinkError, OrganizationInviteLinkStatusView};
 
 /// Client for organization invite link invitee (user) operations: checking link status, validating
 /// email eligibility, and accepting or self-confirming an invite.
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_object]
 #[derive(FromClient)]
 pub struct InviteLinkUserClient {
     pub(crate) key_store: KeyStore<KeySlotIds>,
     pub(crate) api_configurations: Arc<ApiConfigurations>,
 }
 
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 impl InviteLinkUserClient {
     /// Retrieves the status of an invite link.
     /// Used to verify basic availability before attempting to accept.
@@ -85,6 +85,14 @@ impl InviteLinkUserClient {
     /// Accepts an organization invite for the current user, optionally enrolling into account
     /// recovery (when `enroll_into_account_recovery` is set) and — when the invite supports
     /// confirmation — self-confirming.
+    ///
+    /// # Errors
+    /// Server-reported failures are mapped onto typed variants: a `404` from any of the acceptance
+    /// endpoints becomes [`AcceptInviteLinkError::LinkNotFound`], and a `400` validation
+    /// problem becomes the variant matching its error code (or
+    /// [`AcceptInviteLinkError::Unknown`], carrying the server's English description, for an
+    /// unrecognized code). Responses in the legacy error format carry no code and remain
+    /// [`AcceptInviteLinkError::Api`].
     pub async fn accept_and_optionally_confirm(
         &self,
         organization_id: OrganizationId,
@@ -92,9 +100,9 @@ impl InviteLinkUserClient {
         invite_secret: InviteSecret,
         default_collection_name: String,
         enroll_into_account_recovery: bool,
-    ) -> Result<(), InviteLinkError> {
-        let code =
-            uuid::Uuid::parse_str(&code).map_err(|_| InviteLinkError::ParseFailure("code"))?;
+    ) -> Result<(), AcceptInviteLinkError> {
+        let code = uuid::Uuid::parse_str(&code)
+            .map_err(|_| AcceptInviteLinkError::ParseFailure("code"))?;
 
         // When enrolling into account recovery, fetch the organization's public key (which is the
         // account-recovery public key) from the server.
@@ -108,7 +116,7 @@ impl InviteLinkUserClient {
             Some(
                 require!(response.public_key)
                     .parse::<B64>()
-                    .map_err(|_| InviteLinkError::ParseFailure("public_key"))?,
+                    .map_err(|_| AcceptInviteLinkError::ParseFailure("public_key"))?,
             )
         } else {
             None
@@ -122,7 +130,8 @@ impl InviteLinkUserClient {
                 organization_id: organization_id.into(),
                 code,
             }))
-            .await?;
+            .await
+            .map_err(AcceptInviteLinkError::from_api_error)?;
 
         let invite: Invite = require!(invite_response.invite).parse()?;
 
@@ -135,37 +144,49 @@ impl InviteLinkUserClient {
             let invite_key =
                 invite.unseal_invite_key_with_invite_secret(&invite_secret, &mut ctx)?;
 
-            // Enroll into account recovery when requested. Verify the account-recovery public key
-            // against the organization public-key thumbprint bound into the invite before
-            // enrolling: a substituted recovery key would not match, so the organization key cannot
-            // be captured by an attacker-supplied key. Then encapsulate the user key to it.
-            let reset_password_key = match &recovery_public_key {
-                Some(recovery_public_key) => {
-                    let recovery_public_key =
-                        PublicKey::from_der(&SpkiPublicKeyBytes::from(recovery_public_key))?;
-                    let bound_thumbprint =
-                        invite.get_public_key_thumbprint(invite_key, &mut ctx)?;
-                    if bound_thumbprint != recovery_public_key.thumbprint()? {
-                        return Err(InviteLinkError::RecoveryKeyMismatch);
-                    }
-                    Some(
-                        UnsignedSharedKey::encapsulate(
+            // Enroll into account recovery when requested. The account-recovery public key must
+            // match the organization public-key thumbprint bound into the invite: a substituted
+            // recovery key would not match, so the user key cannot be captured by an
+            // attacker-supplied key.
+            let reset_password_key = recovery_public_key
+                .as_ref()
+                .map(
+                    |recovery_public_key| -> Result<String, AcceptInviteLinkError> {
+                        let recovery_public_key =
+                            PublicKey::from_der(&SpkiPublicKeyBytes::from(recovery_public_key))?;
+                        let bound_thumbprint =
+                            invite.get_public_key_thumbprint(invite_key, &mut ctx)?;
+                        let account_recovery = AccountRecovery::make(
                             SymmetricKeySlotId::User,
                             &recovery_public_key,
+                            &TrustProof::ManuallyTrustedThumbprint(bound_thumbprint),
                             &ctx,
-                        )?
-                        .to_string(),
-                    )
-                }
-                None => None,
-            };
+                        )
+                        .map_err(|error| match error {
+                            AccountRecoveryMakeError::UntrustedPublicKey => {
+                                AcceptInviteLinkError::RecoveryKeyMismatch
+                            }
+                            error @ (AccountRecoveryMakeError::PrivateKeyNotInContext
+                            | AccountRecoveryMakeError::EncapsulationFailed) => error.into(),
+                        })?;
+                        Ok(String::from(&account_recovery))
+                    },
+                )
+                .transpose()?;
 
             if invite.supports_confirmation() {
                 // Self-confirm: recover the organization key and encapsulate it to the user.
                 let org_key = invite.unseal_organization_key(invite_key, &mut ctx)?;
                 let user_public_key = ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)?;
-                let org_user_key =
-                    UnsignedSharedKey::encapsulate(org_key, &user_public_key, &ctx)?.to_string();
+                let organization_shared_key = OrganizationSharedKey::make(
+                    org_key,
+                    &user_public_key,
+                    &TrustProof::CryptographicallyTrusted(CryptographicProof::OwnPrivateKey(
+                        PrivateKeySlotId::UserPrivateKey,
+                    )),
+                    &ctx,
+                )?;
+                let org_user_key = String::from(&organization_shared_key);
                 let default_user_collection_name = default_collection_name
                     .encrypt(&mut ctx, org_key)?
                     .to_string();
@@ -174,6 +195,7 @@ impl InviteLinkUserClient {
                     code,
                     org_user_key,
                     reset_password_key,
+                    reset_password_key_contained_key_id: None,
                     default_user_collection_name,
                 })
             } else {
@@ -181,22 +203,21 @@ impl InviteLinkUserClient {
                     organization_id: organization_id.into(),
                     code,
                     reset_password_key,
+                    reset_password_key_contained_key_id: None,
                 })
             }
         };
 
         let organization_users_api = self.api_configurations.api_client.organization_users_api();
         match request {
-            PendingPost::Confirm(model) => {
-                organization_users_api
-                    .confirm_invite_link(Some(model))
-                    .await?
-            }
-            PendingPost::Accept(model) => {
-                organization_users_api
-                    .accept_invite_link(Some(model))
-                    .await?
-            }
+            PendingPost::Confirm(model) => organization_users_api
+                .confirm_invite_link(Some(model))
+                .await
+                .map_err(AcceptInviteLinkError::from_api_error)?,
+            PendingPost::Accept(model) => organization_users_api
+                .accept_invite_link(Some(model))
+                .await
+                .map_err(AcceptInviteLinkError::from_api_error)?,
         }
 
         Ok(())
@@ -228,6 +249,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::validation_problem::tests::response_error;
 
     fn make_client(org_id: OrganizationId, api_client: ApiClient) -> InviteLinkUserClient {
         let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
@@ -459,7 +481,10 @@ mod tests {
             )
             .await;
 
-        assert!(matches!(result, Err(InviteLinkError::RecoveryKeyMismatch)));
+        assert!(matches!(
+            result,
+            Err(AcceptInviteLinkError::RecoveryKeyMismatch)
+        ));
     }
 
     #[tokio::test]
@@ -529,5 +554,120 @@ mod tests {
             .unwrap();
 
         assert!(allowed);
+    }
+
+    /// Runs `accept_and_optionally_confirm` against a confirmable invite whose confirm request
+    /// fails with the given status and body.
+    async fn accept_with_confirm_failure(status: u16, body: &'static str) -> AcceptInviteLinkError {
+        let org_id = OrganizationId::new_v4();
+        let invite_cell = Arc::new(std::sync::Mutex::new(None::<String>));
+        let invite_mock = invite_cell.clone();
+        let client = make_client(
+            org_id,
+            ApiClient::new_mocked(move |mock| {
+                mock.organization_users_api
+                    .expect_get_invite()
+                    .returning(move |_model| {
+                        Ok(OrganizationInviteResponseModel {
+                            invite: invite_mock.lock().unwrap().clone(),
+                        })
+                    })
+                    .once();
+                mock.organization_users_api
+                    .expect_confirm_invite_link()
+                    .returning(move |_model| Err(response_error(status, body)))
+                    .once();
+            }),
+        );
+
+        let (secret, invite, _org_public_key) = build_invite(&client, org_id);
+        *invite_cell.lock().unwrap() = Some(String::from(&invite));
+
+        client
+            .accept_and_optionally_confirm(
+                org_id,
+                uuid::Uuid::new_v4().to_string(),
+                secret,
+                "Default".to_string(),
+                false,
+            )
+            .await
+            .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn confirm_maps_validation_code_to_variant() {
+        let error = accept_with_confirm_failure(
+            400,
+            r#"{"type":"validation_error","status":400,"errors":{"code":[{"type":"already_organization_member","detail":"You're already a member of Acme."}]}}"#,
+        )
+        .await;
+
+        assert!(matches!(
+            error,
+            AcceptInviteLinkError::AlreadyOrganizationMember
+        ));
+    }
+
+    #[tokio::test]
+    async fn confirm_maps_not_found_to_link_not_found() {
+        let error = accept_with_confirm_failure(
+            404,
+            r#"{"message":"Invite link not found.","object":"error"}"#,
+        )
+        .await;
+
+        assert!(matches!(error, AcceptInviteLinkError::LinkNotFound));
+    }
+
+    #[tokio::test]
+    async fn confirm_maps_unmapped_code_to_unknown() {
+        let error = accept_with_confirm_failure(
+            400,
+            r#"{"type":"validation_error","status":400,"errors":{"code":[{"type":"some_future_code","detail":"Something new."}]}}"#,
+        )
+        .await;
+
+        assert!(
+            matches!(error, AcceptInviteLinkError::Unknown(detail) if detail == "Something new.")
+        );
+    }
+
+    #[tokio::test]
+    async fn confirm_keeps_legacy_error_as_api_error() {
+        let error = accept_with_confirm_failure(
+            400,
+            r#"{"message":"You're already a member of Acme.","object":"error"}"#,
+        )
+        .await;
+
+        assert!(matches!(error, AcceptInviteLinkError::Api(_)));
+    }
+
+    #[tokio::test]
+    async fn get_invite_not_found_maps_to_link_not_found() {
+        let org_id = OrganizationId::new_v4();
+        let client = make_client(
+            org_id,
+            ApiClient::new_mocked(|mock| {
+                mock.organization_users_api
+                    .expect_get_invite()
+                    .returning(|_model| Err(response_error(404, "")))
+                    .once();
+            }),
+        );
+        let (secret, _invite, _org_public_key) = build_invite(&client, org_id);
+
+        let result = client
+            .accept_and_optionally_confirm(
+                org_id,
+                uuid::Uuid::new_v4().to_string(),
+                secret,
+                "Default".to_string(),
+                false,
+            )
+            .await;
+
+        assert!(matches!(result, Err(AcceptInviteLinkError::LinkNotFound)));
     }
 }

@@ -1,6 +1,4 @@
 use bitwarden_core::key_management::MasterPasswordAuthenticationData;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
 
 use crate::login::{
     LoginClient,
@@ -9,7 +7,7 @@ use crate::login::{
     models::LoginResponse,
 };
 
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 impl LoginClient {
     /// Authenticates a user via email and master password.
     ///
@@ -87,6 +85,7 @@ mod tests {
             device_identifier: None,
             bitwarden_client_version: None,
             bitwarden_package_type: None,
+            ..Default::default()
         };
         LoginClient::new(Client::new(Some(settings)))
     }
@@ -473,6 +472,7 @@ mod tests {
             device_identifier: None,
             bitwarden_client_version: None,
             bitwarden_package_type: None,
+            ..Default::default()
         };
         let login_client = LoginClient::new(Client::new(Some(settings)));
 
@@ -500,6 +500,7 @@ mod tests {
             device_identifier: None,
             bitwarden_client_version: None,
             bitwarden_package_type: None,
+            ..Default::default()
         };
         let login_client = LoginClient::new(Client::new(Some(settings)));
 

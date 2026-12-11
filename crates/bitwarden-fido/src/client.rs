@@ -63,10 +63,18 @@ impl Fido2Client<'_> {
             .get_mut()
             .expect("Mutex is not poisoned") = uv;
 
-        let rp_id = request.public_key.rp.id.clone();
-
-        let mut client = passkey::client::Client::new(self.authenticator.get_authenticator(true));
+        let authenticator = self.authenticator.get_authenticator(true).await;
+        // passkey-client substitutes the default algorithms when the RP lists none.
+        let pub_key_cred_params = if request.public_key.pub_key_cred_params.is_empty() {
+            passkey::types::webauthn::PublicKeyCredentialParameters::default_algorithms()
+        } else {
+            request.public_key.pub_key_cred_params.clone()
+        };
+        self.authenticator
+            .set_new_credential_key_curve(&authenticator, &pub_key_cred_params);
+        let mut client = passkey::client::Client::new(authenticator);
         let result = client.register(origin, request, client_data).await?;
+        let selected_credential = self.authenticator.get_selected_credential(&result.raw_id)?;
 
         Ok(PublicKeyCredentialAuthenticatorAttestationResponse {
             id: result.id,
@@ -85,13 +93,9 @@ impl Fido2Client<'_> {
                 public_key: result.response.public_key.map(|x| x.into()),
                 public_key_algorithm: result.response.public_key_algorithm,
                 attestation_object: result.response.attestation_object.into(),
-                transports: if rp_id.unwrap_or_default() == "https://google.com" {
-                    Some(vec!["internal".to_string(), "usb".to_string()])
-                } else {
-                    Some(vec!["internal".to_string()])
-                },
+                transports: Some(vec!["internal".to_string(), "hybrid".to_string()]),
             },
-            selected_credential: self.authenticator.get_selected_credential()?,
+            selected_credential,
         })
     }
 
@@ -114,8 +118,10 @@ impl Fido2Client<'_> {
             .expect("Mutex is not poisoned")
             .replace(uv);
 
-        let mut client = passkey::client::Client::new(self.authenticator.get_authenticator(false));
+        let mut client =
+            passkey::client::Client::new(self.authenticator.get_authenticator(false).await);
         let result = client.authenticate(origin, request, client_data).await?;
+        let selected_credential = self.authenticator.get_selected_credential(&result.raw_id)?;
 
         Ok(PublicKeyCredentialAuthenticatorAssertionResponse {
             id: result.id,
@@ -138,7 +144,7 @@ impl Fido2Client<'_> {
                 signature: result.response.signature.into(),
                 user_handle: result.response.user_handle.unwrap_or_default().into(),
             },
-            selected_credential: self.authenticator.get_selected_credential()?,
+            selected_credential,
         })
     }
 }

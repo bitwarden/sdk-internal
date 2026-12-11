@@ -5,22 +5,16 @@ use std::{
 };
 
 use bitwarden_crypto::CryptoError;
+use bitwarden_crypto_primitives::hmac::{HashAlg, hmac};
 use bitwarden_error::bitwarden_error;
 use chrono::{DateTime, Utc};
 use data_encoding::BASE32_NOPAD;
-use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, percent_encode};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-#[cfg(feature = "wasm")]
-use tsify::Tsify;
 
 use crate::CipherListView;
-
-type HmacSha1 = Hmac<sha1::Sha1>;
-type HmacSha256 = Hmac<sha2::Sha256>;
-type HmacSha512 = Hmac<sha2::Sha512>;
 
 const BASE32_CHARS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const STEAM_CHARS: &str = "23456789BCDFGHJKMNPQRTVWXY";
@@ -46,7 +40,7 @@ pub enum TotpError {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct TotpResponse {
     /// Generated TOTP code
     pub code: String,
@@ -108,28 +102,13 @@ pub enum TotpAlgorithm {
 impl TotpAlgorithm {
     // Derive the HMAC hash for the given algorithm
     fn derive_hash(&self, key: &[u8], time: &[u8]) -> Vec<u8> {
-        fn compute_digest<D: Mac>(digest: D, time: &[u8]) -> Vec<u8> {
-            digest.chain_update(time).finalize().into_bytes().to_vec()
-        }
-
-        match self {
-            TotpAlgorithm::Sha1 => compute_digest(
-                HmacSha1::new_from_slice(key).expect("hmac new_from_slice should not fail"),
-                time,
-            ),
-            TotpAlgorithm::Sha256 => compute_digest(
-                HmacSha256::new_from_slice(key).expect("hmac new_from_slice should not fail"),
-                time,
-            ),
-            TotpAlgorithm::Sha512 => compute_digest(
-                HmacSha512::new_from_slice(key).expect("hmac new_from_slice should not fail"),
-                time,
-            ),
-            TotpAlgorithm::Steam => compute_digest(
-                HmacSha1::new_from_slice(key).expect("hmac new_from_slice should not fail"),
-                time,
-            ),
-        }
+        // Steam codes are HMAC-SHA1 with a custom alphabet.
+        let alg = match self {
+            TotpAlgorithm::Sha1 | TotpAlgorithm::Steam => HashAlg::Sha1,
+            TotpAlgorithm::Sha256 => HashAlg::Sha256,
+            TotpAlgorithm::Sha512 => HashAlg::Sha512,
+        };
+        hmac(alg, key, time)
     }
 }
 
@@ -173,7 +152,7 @@ impl Totp {
         if let TotpAlgorithm::Steam = self.algorithm {
             derive_steam_otp(binary, self.digits)
         } else {
-            let otp = binary % 10_u32.pow(self.digits);
+            let otp = (binary as u64) % 10_u64.pow(self.digits);
             format!("{1:00$}", self.digits as usize, otp)
         }
     }
@@ -485,6 +464,33 @@ mod tests {
         let response = generate_totp(key, time).unwrap();
 
         assert_eq!(response.code, "842615".to_string());
+        assert_eq!(response.period, 30);
+    }
+
+    #[test]
+    fn test_generate_otpauth_algorithm_sha512_digits_10() {
+        let key =
+            "otpauth://totp/test-account?secret=F5ISM4FV3R2KRPEBTSUPDJAKXNNBUKQJ&algorithm=SHA512&digits=10".to_string();
+        let time = Some(
+            DateTime::parse_from_rfc3339("2026-09-13T14:11:41.000Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        );
+        let response = generate_totp(key, time).unwrap();
+
+        assert_eq!(response.code, "1592453751".to_string());
+        assert_eq!(response.period, 30);
+
+        let key =
+            "otpauth://totp/test-account?secret=F5ISM4FV3R2KRPEBTSUPDJAKXNNBUKQJ&algorithm=SHA512&digits=10".to_string();
+        let time = Some(
+            DateTime::parse_from_rfc3339("2026-09-13T14:12:11.000Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        );
+        let response = generate_totp(key, time).unwrap();
+
+        assert_eq!(response.code, "1375459528".to_string());
         assert_eq!(response.period, 30);
     }
 

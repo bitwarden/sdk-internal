@@ -3,9 +3,16 @@
 #[cfg(feature = "bitwarden-license")]
 mod commercial;
 
+/// Dev-only debug-capability tree rooted on the top-level client. Compiled only
+/// under the `debug-capabilities` feature.
+#[cfg(feature = "debug-capabilities")]
+pub mod debug;
+
 use std::sync::Arc;
 
 use bitwarden_auth::AuthClientExt as _;
+#[cfg(not(target_arch = "wasm32"))]
+use bitwarden_core::ClientCertificate;
 use bitwarden_core::{
     ClientBuilder, FromClient,
     auth::{ClientManagedTokenHandler, ClientManagedTokens},
@@ -15,13 +22,20 @@ use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClientExt as _;
 #[cfg(not(target_arch = "wasm32"))]
 use bitwarden_crypto_sync_handler::CryptoSyncHandler;
 use bitwarden_crypto_sync_handler::CryptoSyncHandlerClientExt as _;
+use bitwarden_emergency_access::EmergencyAccessClientExt as _;
 use bitwarden_exporters::ExporterClientExt as _;
 use bitwarden_generators::GeneratorClientsExt as _;
 use bitwarden_importers::ImporterClientExt as _;
 use bitwarden_managed_settings::{ManagedSettingsClient, ManagedSettingsClientExt as _};
 use bitwarden_member_administration::OrganizationUsersManagementClientExt as _;
+use bitwarden_organization_account_recovery::{
+    AccountRecoveryAdministratorClientExt as _, AccountRecoveryMemberClientExt as _,
+};
+use bitwarden_organization_crypto_management::OrganizationCryptoManagementClientExt as _;
+use bitwarden_organization_domains::OrganizationDomainsClientExt as _;
 use bitwarden_organization_invite_link::InviteLinkClientExt as _;
-use bitwarden_policies::PoliciesClientExt as _;
+use bitwarden_organizations::OrganizationsClientExt as _;
+use bitwarden_policies::{PoliciesClientExt as _, PolicySyncHandler};
 use bitwarden_send::{SendClientExt as _, SendSyncHandler, SendSyncHandlerClientExt as _};
 use bitwarden_sync::SyncClientExt as _;
 use bitwarden_unlock::UnlockClientExt as _;
@@ -38,11 +52,18 @@ pub mod clients {
     pub use bitwarden_core::key_management::CryptoClient;
     pub use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClient;
     pub use bitwarden_crypto_sync_handler::CryptoSyncHandlerClient;
+    pub use bitwarden_emergency_access::EmergencyAccessClient;
     pub use bitwarden_exporters::ExporterClient;
     pub use bitwarden_generators::GeneratorClient;
     pub use bitwarden_importers::ImporterClient;
     pub use bitwarden_member_administration::OrganizationUsersManagementClient;
+    pub use bitwarden_organization_account_recovery::{
+        AccountRecoveryAdministratorClient, AccountRecoveryMemberClient,
+    };
+    pub use bitwarden_organization_crypto_management::OrganizationCryptoManagementClient;
+    pub use bitwarden_organization_domains::OrganizationDomainsClient;
     pub use bitwarden_organization_invite_link::InviteLinkClient;
+    pub use bitwarden_organizations::OrganizationsClient;
     pub use bitwarden_policies::PolicyClient;
     pub use bitwarden_send::{SendClient, SendSyncHandlerClient};
     pub use bitwarden_sync::SyncClient;
@@ -59,6 +80,7 @@ pub use bitwarden_unlock::{SessionKey, UnlockError, UnlockMethod};
 pub use builder::PasswordManagerClientBuilder;
 
 /// The main entry point for the Bitwarden Password Manager SDK
+#[derive(Clone)]
 pub struct PasswordManagerClient(pub bitwarden_core::Client);
 
 impl PasswordManagerClient {
@@ -87,6 +109,33 @@ impl PasswordManagerClient {
         tokens: Arc<dyn ClientManagedTokens>,
         managed_settings: &ManagedSettingsClient,
     ) -> Self {
+        let client = Self::client_tokens_builder(settings, tokens, managed_settings).build();
+        #[cfg(feature = "wasm")]
+        bitwarden_encrypted_migrator::setup_encrypted_migrator(&client);
+        Self(client)
+    }
+
+    /// Like [`new_with_client_tokens`](Self::new_with_client_tokens), and presents
+    /// `client_certificate` when the identity or API server requests client authentication.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_with_client_tokens_and_certificate(
+        settings: Option<bitwarden_core::ClientSettings>,
+        tokens: Arc<dyn ClientManagedTokens>,
+        managed_settings: &ManagedSettingsClient,
+        client_certificate: Option<Arc<ClientCertificate>>,
+    ) -> Self {
+        let mut builder = Self::client_tokens_builder(settings, tokens, managed_settings);
+        if let Some(certificate) = client_certificate {
+            builder = builder.with_client_certificate(certificate);
+        }
+        Self(builder.build())
+    }
+
+    fn client_tokens_builder(
+        settings: Option<bitwarden_core::ClientSettings>,
+        tokens: Arc<dyn ClientManagedTokens>,
+        managed_settings: &ManagedSettingsClient,
+    ) -> ClientBuilder {
         let mut builder = ClientBuilder::new()
             .with_token_handler(ClientManagedTokenHandler::new(tokens))
             .with_middleware(vec![Arc::new(ReqwestTracingMiddleware)])
@@ -94,7 +143,7 @@ impl PasswordManagerClient {
         if let Some(s) = settings {
             builder = builder.with_settings(s);
         }
-        Self(builder.build())
+        builder
     }
 
     /// Initialize a new instance of the SDK client with SDK managed state and sync handlers
@@ -109,6 +158,7 @@ impl PasswordManagerClient {
         sync.register_sync_handler(Arc::new(CryptoSyncHandler::new(client.0.clone())));
         sync.register_sync_handler(Arc::new(FolderSyncHandler::from_client(&client.0)));
         sync.register_sync_handler(Arc::new(SendSyncHandler::from_client(&client.0)));
+        sync.register_sync_handler(Arc::new(PolicySyncHandler::from_client(&client.0)));
 
         // TODO: Add more sync handlers here!
 
@@ -163,6 +213,13 @@ impl PasswordManagerClient {
         self.0.user_crypto_management()
     }
 
+    /// Operations that manage the cryptographic state of the user's organizations
+    pub fn organization_crypto_management(
+        &self,
+    ) -> bitwarden_organization_crypto_management::OrganizationCryptoManagementClient {
+        self.0.organization_crypto_management()
+    }
+
     /// Vault item operations
     pub fn vault(&self) -> bitwarden_vault::VaultClient {
         self.0.vault()
@@ -207,9 +264,26 @@ impl PasswordManagerClient {
         self.0.policies()
     }
 
+    /// Operations on the current user's organizations
+    pub fn organizations(&self) -> bitwarden_organizations::OrganizationsClient {
+        self.0.organizations()
+    }
+
     /// Organization invite link operations
     pub fn invite_link(&self) -> bitwarden_organization_invite_link::InviteLinkClient {
         self.0.invite_link()
+    }
+
+    /// Organization verified domain operations.
+    pub fn organization_domains(
+        &self,
+    ) -> bitwarden_organization_domains::OrganizationDomainsClient {
+        self.0.organization_domains()
+    }
+
+    /// Emergency access operations, performed as the grantee.
+    pub fn emergency_access(&self) -> bitwarden_emergency_access::EmergencyAccessClient {
+        self.0.emergency_access()
     }
 
     /// Organization member administration operations.
@@ -217,6 +291,20 @@ impl PasswordManagerClient {
         &self,
     ) -> bitwarden_member_administration::OrganizationUsersManagementClient {
         self.0.organization_users_management()
+    }
+
+    /// Account recovery operations of the signed-in organization member.
+    pub fn account_recovery_member(
+        &self,
+    ) -> bitwarden_organization_account_recovery::AccountRecoveryMemberClient {
+        self.0.account_recovery_member()
+    }
+
+    /// Account recovery operations of an organization's administrator.
+    pub fn account_recovery_administrator(
+        &self,
+    ) -> bitwarden_organization_account_recovery::AccountRecoveryAdministratorClient {
+        self.0.account_recovery_administrator()
     }
 
     /// Sync operations

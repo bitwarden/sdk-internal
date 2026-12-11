@@ -1,0 +1,5 @@
+# kache reads this file when it runs in this repository and KACHE_CONFIG is not set. It keeps kache
+# local-only here, so it never reads from or writes to a remote cache. See "Developer tools" in the
+# README.
+[cache]
+local_only = true

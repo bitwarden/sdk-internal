@@ -27,12 +27,7 @@ use crate::{
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 pub trait CollectionsApi: Send + Sync {
     /// DELETE /organizations/{orgId}/collections/{id}
-    async fn delete<'a>(
-        &self,
-        org_id: uuid::Uuid,
-        id: &'a str,
-        collection: Option<models::Collection>,
-    ) -> Result<(), Error>;
+    async fn delete<'a>(&self, org_id: uuid::Uuid, id: &'a str) -> Result<(), Error>;
 
     /// DELETE /organizations/{orgId}/collections
     async fn delete_many<'a>(
@@ -46,7 +41,6 @@ pub trait CollectionsApi: Send + Sync {
         &self,
         org_id: uuid::Uuid,
         id: &'a str,
-        collection: Option<models::Collection>,
     ) -> Result<models::CollectionResponseModel, Error>;
 
     /// GET /organizations/{orgId}/collections
@@ -54,6 +48,12 @@ pub trait CollectionsApi: Send + Sync {
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::CollectionResponseModelListResponseModel, Error>;
+
+    /// GET /organizations/{orgId}/collections/access
+    async fn get_all_with_access<'a>(
+        &self,
+        org_id: uuid::Uuid,
+    ) -> Result<models::CollectionAssignmentsResponseModelListResponseModel, Error>;
 
     /// GET /organizations/{orgId}/collections/{id}/details
     async fn get_details<'a>(
@@ -78,7 +78,6 @@ pub trait CollectionsApi: Send + Sync {
         &self,
         org_id: uuid::Uuid,
         id: &'a str,
-        collection: Option<models::Collection>,
     ) -> Result<Vec<models::SelectionReadOnlyResponseModel>, Error>;
 
     /// POST /organizations/{orgId}/collections
@@ -86,7 +85,7 @@ pub trait CollectionsApi: Send + Sync {
         &self,
         org_id: uuid::Uuid,
         create_collection_request_model: Option<models::CreateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error>;
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error>;
 
     /// POST /organizations/{orgId}/collections/bulk-access
     async fn post_bulk_collection_access<'a>(
@@ -100,9 +99,8 @@ pub trait CollectionsApi: Send + Sync {
         &self,
         org_id: uuid::Uuid,
         id: &'a str,
-        collection: Option<models::Collection>,
         update_collection_request_model: Option<models::UpdateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error>;
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error>;
 }
 
 pub struct CollectionsApiClient {
@@ -118,12 +116,7 @@ impl CollectionsApiClient {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl CollectionsApi for CollectionsApiClient {
-    async fn delete<'a>(
-        &self,
-        org_id: uuid::Uuid,
-        id: &'a str,
-        collection: Option<models::Collection>,
-    ) -> Result<(), Error> {
+    async fn delete<'a>(&self, org_id: uuid::Uuid, id: &'a str) -> Result<(), Error> {
         let local_var_configuration = &self.configuration;
 
         let local_var_client = &local_var_configuration.client;
@@ -137,10 +130,6 @@ impl CollectionsApi for CollectionsApiClient {
         let mut local_var_req_builder =
             local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
 
-        if let Some(ref param_value) = collection {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("collection", &serde_json::to_value(param_value)?)]);
-        }
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
 
         bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
@@ -173,7 +162,6 @@ impl CollectionsApi for CollectionsApiClient {
         &self,
         org_id: uuid::Uuid,
         id: &'a str,
-        collection: Option<models::Collection>,
     ) -> Result<models::CollectionResponseModel, Error> {
         let local_var_configuration = &self.configuration;
 
@@ -188,10 +176,6 @@ impl CollectionsApi for CollectionsApiClient {
         let mut local_var_req_builder =
             local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
 
-        if let Some(ref param_value) = collection {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("collection", &serde_json::to_value(param_value)?)]);
-        }
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
 
         bitwarden_api_base::process_with_json_response(local_var_req_builder).await
@@ -207,6 +191,27 @@ impl CollectionsApi for CollectionsApiClient {
 
         let local_var_uri_str = format!(
             "{}/organizations/{orgId}/collections",
+            local_var_configuration.base_path,
+            orgId = org_id
+        );
+        let mut local_var_req_builder =
+            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
+
+        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
+
+        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+    }
+
+    async fn get_all_with_access<'a>(
+        &self,
+        org_id: uuid::Uuid,
+    ) -> Result<models::CollectionAssignmentsResponseModelListResponseModel, Error> {
+        let local_var_configuration = &self.configuration;
+
+        let local_var_client = &local_var_configuration.client;
+
+        let local_var_uri_str = format!(
+            "{}/organizations/{orgId}/collections/access",
             local_var_configuration.base_path,
             orgId = org_id
         );
@@ -282,7 +287,6 @@ impl CollectionsApi for CollectionsApiClient {
         &self,
         org_id: uuid::Uuid,
         id: &'a str,
-        collection: Option<models::Collection>,
     ) -> Result<Vec<models::SelectionReadOnlyResponseModel>, Error> {
         let local_var_configuration = &self.configuration;
 
@@ -297,10 +301,6 @@ impl CollectionsApi for CollectionsApiClient {
         let mut local_var_req_builder =
             local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
 
-        if let Some(ref param_value) = collection {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("collection", &serde_json::to_value(param_value)?)]);
-        }
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
 
         bitwarden_api_base::process_with_json_response(local_var_req_builder).await
@@ -310,7 +310,7 @@ impl CollectionsApi for CollectionsApiClient {
         &self,
         org_id: uuid::Uuid,
         create_collection_request_model: Option<models::CreateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error> {
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error> {
         let local_var_configuration = &self.configuration;
 
         let local_var_client = &local_var_configuration.client;
@@ -356,9 +356,8 @@ impl CollectionsApi for CollectionsApiClient {
         &self,
         org_id: uuid::Uuid,
         id: &'a str,
-        collection: Option<models::Collection>,
         update_collection_request_model: Option<models::UpdateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error> {
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error> {
         let local_var_configuration = &self.configuration;
 
         let local_var_client = &local_var_configuration.client;
@@ -372,10 +371,6 @@ impl CollectionsApi for CollectionsApiClient {
         let mut local_var_req_builder =
             local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
 
-        if let Some(ref param_value) = collection {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("collection", &serde_json::to_value(param_value)?)]);
-        }
         local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
         local_var_req_builder = local_var_req_builder.json(&update_collection_request_model);
 

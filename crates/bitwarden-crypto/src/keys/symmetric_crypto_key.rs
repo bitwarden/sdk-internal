@@ -13,12 +13,8 @@ use rand::SeedableRng;
 #[cfg(test)]
 use rand_chacha::ChaChaRng;
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use sha2::Digest;
 use subtle::{Choice, ConstantTimeEq};
 use typenum::{U32, U64};
-#[cfg(feature = "wasm")]
-use wasm_bindgen::convert::{FromWasmAbi, IntoWasmAbi, OptionFromWasmAbi};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::{
@@ -40,41 +36,14 @@ const TS_CUSTOM_TYPES: &'static str = r#"
 export type SymmetricKey = Tagged<string, "SymmetricKey">;
 "#;
 
-#[cfg(feature = "wasm")]
-impl wasm_bindgen::describe::WasmDescribe for SymmetricCryptoKey {
-    fn describe() {
-        <String as wasm_bindgen::describe::WasmDescribe>::describe();
-    }
-}
-
-#[cfg(feature = "wasm")]
-impl FromWasmAbi for SymmetricCryptoKey {
-    type Abi = <String as FromWasmAbi>::Abi;
-
-    unsafe fn from_abi(abi: Self::Abi) -> Self {
-        use wasm_bindgen::UnwrapThrowExt;
-        let string = unsafe { String::from_abi(abi) };
-        let b64 = B64::try_from(string).unwrap_throw();
-        SymmetricCryptoKey::try_from(b64).unwrap_throw()
-    }
-}
-
-#[cfg(feature = "wasm")]
-impl OptionFromWasmAbi for SymmetricCryptoKey {
-    fn is_none(abi: &Self::Abi) -> bool {
-        <String as OptionFromWasmAbi>::is_none(abi)
-    }
-}
-
-#[cfg(feature = "wasm")]
-impl IntoWasmAbi for SymmetricCryptoKey {
-    type Abi = <String as IntoWasmAbi>::Abi;
-
-    fn into_abi(self) -> Self::Abi {
-        let string: String = self.to_base64().to_string();
-        string.into_abi()
-    }
-}
+bitwarden_ffi::impl_wire_string!(
+    SymmetricCryptoKey,
+    parse = |wire: String| {
+        let b64 = B64::try_from(wire).map_err(|err| err.to_string())?;
+        SymmetricCryptoKey::try_from(b64).map_err(|err| err.to_string())
+    },
+    format = |key: SymmetricCryptoKey| key.to_base64().to_string(),
+);
 
 #[cfg(feature = "wasm")]
 impl TryFrom<wasm_bindgen::JsValue> for SymmetricCryptoKey {
@@ -87,7 +56,7 @@ impl TryFrom<wasm_bindgen::JsValue> for SymmetricCryptoKey {
 }
 
 /// The symmetric key algorithm to use when generating a new symmetric key.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SymmetricKeyAlgorithm {
     /// Used for V1 user keys and data encryption
     Aes256CbcHmac,
@@ -414,7 +383,9 @@ impl CoseKeyView<'_> {
             CoseKeyView::Aes256Gcm(_) => CoseContentEncryptionAlgorithm::Aes256Gcm,
             CoseKeyView::XChaCha20Poly1305(_) => CoseContentEncryptionAlgorithm::XChaCha20Poly1305,
             CoseKeyView::XAes256Gcm(_) => CoseContentEncryptionAlgorithm::XAes256Gcm,
-            CoseKeyView::Aes256CbcHmac(_) => CoseContentEncryptionAlgorithm::Aes256CbcHmacSha256,
+            CoseKeyView::Aes256CbcHmac(_) => {
+                CoseContentEncryptionAlgorithm::Aes256CbcHmacSha256Aead
+            }
         }
     }
 }
@@ -520,7 +491,8 @@ impl SymmetricCryptoKey {
     #[cfg(test)]
     pub fn generate_seeded_for_unit_tests(seed: &str) -> Self {
         // Keep this separate from the other generate function to not break test vectors.
-        let mut seeded_rng = ChaChaRng::from_seed(sha2::Sha256::digest(seed.as_bytes()).into());
+        let mut seeded_rng =
+            ChaChaRng::from_seed(bitwarden_crypto_primitives::sha256::digest(seed.as_bytes()));
         let mut key = Box::pin(Array::<u8, U64>::default());
         // Two separate 32-byte fills, as above, so the generated key is unchanged.
         let (enc_key, mac_key) = key.split_at_mut(AES256_CBC_HMAC_ENC_KEY_SIZE);

@@ -15,11 +15,21 @@ readme.workspace = true
 keywords.workspace = true
 
 [features]
-uniffi = ["bitwarden-core/uniffi", "dep:uniffi"]
-wasm = ["dep:tsify", "dep:wasm-bindgen"]
+uniffi = ["bitwarden-core/uniffi", "bitwarden-crypto/uniffi", "dep:uniffi"]
+wasm = [
+    "bitwarden-core/wasm",
+    "bitwarden-crypto/wasm",
+    "bitwarden-ffi/wasm",
+    "bitwarden-state/wasm",
+    "dep:tsify",
+    "dep:wasm-bindgen",
+]
 
 [dependencies]
-bitwarden-core = { workspace = true }
+bitwarden-core = { workspace = true, features = ["internal"] }
+bitwarden-crypto = { workspace = true }
+bitwarden-ffi = { workspace = true }
+bitwarden-state = { workspace = true }
 bitwarden-uuid = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
@@ -28,6 +38,11 @@ tsify = { workspace = true, optional = true }
 uniffi = { workspace = true, optional = true }
 uuid = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
+
+[dev-dependencies]
+bitwarden-test = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
 
 [lints]
 workspace = true

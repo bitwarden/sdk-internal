@@ -30,8 +30,8 @@ use crate::{
     },
     error::NotAuthenticatedError,
     key_management::{
-        MasterPasswordUnlockData, PrivateKeySlotId, SecurityState, SigningKeySlotId,
-        SymmetricKeySlotId, V2UpgradeToken,
+        CryptoSettings, MasterPasswordUnlockData, PrivateKeySlotId, SecurityState,
+        SigningKeySlotId, SymmetricKeySlotId, UnlockHandlers, V2UpgradeToken,
         account_cryptographic_state::WrappedAccountCryptographicState, state_bridge::StateBridge,
     },
 };
@@ -92,6 +92,8 @@ impl ApiConfigurations {
         self: &Arc<Self>,
         key_connector_url: String,
     ) -> bitwarden_api_key_connector::apis::ApiClient {
+        // Reuses the API client, so the customer-hosted Key Connector, usually behind the same mTLS
+        // gateway, also receives the client certificate.
         let api = self.api_config.clone();
 
         let key_connector = bitwarden_api_base::Configuration {
@@ -119,16 +121,23 @@ pub struct InternalClient {
     #[cfg(feature = "internal")]
     pub(crate) security_state: RwLock<Option<SecurityState>>,
 
-    // TODO: Flags have been migrated to Setting but this will have to stay temporarily until the
-    // feature flags are removed.
+    // TODO: Flags have been migrated to PersistedValue but this will have to stay temporarily
+    // until the feature flags are removed.
     #[cfg_attr(not(feature = "internal"), allow(dead_code))]
-    pub(crate) state_registry: StateRegistry,
+    pub(crate) state_registry: Arc<StateRegistry>,
 
     // A bridge used to map in KM state into the SDK, until a more robust solution is implemented
     // by platform. This is not a stable API and other teams should not use it. It will be
     // removed as soon as KM state can be mapped via the platform APIs.
     #[cfg(feature = "internal")]
     pub(crate) state_bridge: StateBridge,
+
+    /// Key-management settings the host sets after building the client.
+    #[cfg(feature = "internal")]
+    pub(crate) crypto_settings: CryptoSettings,
+
+    #[cfg(feature = "internal")]
+    pub(crate) unlock_handlers: UnlockHandlers,
 
     /// Administrator-forced settings acquired from the operating system's device-management
     /// channel. The host application owns this cell and pushes profiles into it. The SDK only
@@ -140,12 +149,10 @@ impl InternalClient {
     #[cfg(feature = "internal")]
     pub(crate) async fn get_login_method(&self) -> Option<UserLoginMethod> {
         self.state_registry
-            .setting(USER_LOGIN_METHOD)
-            .ok()?
+            .value::<USER_LOGIN_METHOD>()
             .get()
             .await
             .ok()
-            .flatten()
     }
 
     #[cfg(any(feature = "internal", feature = "secrets"))]
@@ -153,9 +160,11 @@ impl InternalClient {
         match login_method {
             #[cfg(feature = "internal")]
             LoginMethod::User(lm) => {
-                if let Ok(setting) = self.state_registry.setting(USER_LOGIN_METHOD) {
-                    setting.update(lm).await.ok();
-                }
+                self.state_registry
+                    .value::<USER_LOGIN_METHOD>()
+                    .set(lm)
+                    .await
+                    .ok();
             }
             #[cfg(feature = "secrets")]
             LoginMethod::ServiceAccount(lm) => {
@@ -209,6 +218,15 @@ impl InternalClient {
         self.managed_profile.clone()
     }
 
+    /// Shared handle to the SDK's state registry, for the dev-only debug browse.
+    ///
+    /// Prefer `bitwarden_state::debug::StateDebug` (reached through the client's
+    /// debug tree) over reading this handle directly.
+    #[cfg(feature = "debug-capabilities")]
+    pub fn state_registry(&self) -> Arc<StateRegistry> {
+        self.state_registry.clone()
+    }
+
     #[allow(missing_docs)]
     #[cfg(feature = "internal")]
     pub fn get_http_client(&self) -> &reqwest::Client {
@@ -232,6 +250,13 @@ impl InternalClient {
             .map_or(1, |state| state.version())
     }
 
+    /// Whether this client runs the migrations that must run once per application, see
+    /// [`CryptoClient::disable_local_unlock_migrations`](crate::key_management::CryptoClient::disable_local_unlock_migrations).
+    #[cfg(feature = "internal")]
+    pub fn perform_local_unlock_migrations(&self) -> bool {
+        self.crypto_settings.perform_local_unlock_migrations()
+    }
+
     #[allow(missing_docs)]
     pub async fn init_user_id(&self, user_id: UserId) -> Result<(), UserIdAlreadySetError> {
         let set_uuid = self.user_id.get_or_init(|| user_id);
@@ -244,11 +269,7 @@ impl InternalClient {
         }
 
         #[cfg(feature = "internal")]
-        if let Ok(setting) = self.state_registry.setting(USER_ID)
-            && let Err(e) = setting.update(user_id).await
-        {
-            tracing::warn!("Failed to persist user_id: {e}");
-        }
+        let _ = self.state_registry.value::<USER_ID>().set(user_id).await;
 
         Ok(())
     }
@@ -480,16 +501,15 @@ mod tests {
         assert!(client.internal.init_user_id(user_id).await.is_ok());
         assert_eq!(client.internal.get_user_id(), Some(user_id));
 
-        // The user ID should be persisted to the settings repository.
+        // The user ID should be persisted to the state registry.
         let persisted = client
             .internal
             .state_registry
-            .setting(USER_ID)
-            .unwrap()
+            .value::<USER_ID>()
             .get()
             .await
             .unwrap();
-        assert_eq!(persisted, Some(user_id));
+        assert_eq!(persisted, user_id);
 
         // Trying to set the same user_id again should not return an error.
         assert!(client.internal.init_user_id(user_id).await.is_ok());

@@ -1,19 +1,20 @@
 use std::{fmt::Display, pin::Pin, str::FromStr};
 
+use bitwarden_crypto_primitives::rsa::{
+    KeySize, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
+};
 use bitwarden_encoding::{B64, FromStrVisitor};
 use ciborium::{Value, value::Integer};
 use coset::iana::{EnumI64, KeyParameter, KeyType, RsaKeyParameter};
-use rsa::{RsaPrivateKey, RsaPublicKey, pkcs8::DecodePublicKey, traits::PublicKeyParts};
 use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
-#[cfg(feature = "wasm")]
-use wasm_bindgen::convert::FromWasmAbi;
 
 use super::key_encryptable::CryptoKey;
 use crate::{
     CoseKeyThumbprint, Pkcs8PrivateKeyBytes, SpkiPublicKeyBytes,
     cose::{CoseKeyThumbprintExt, thumbprint_from_required_params},
     error::{CryptoError, Result},
+    slow_crypto_span::{SlowCryptoOp, SlowCryptoSpan},
 };
 
 #[cfg(feature = "wasm")]
@@ -22,25 +23,16 @@ const TS_CUSTOM_TYPES: &'static str = r#"
 export type PublicKey = Tagged<string, "PublicKey">;
 "#;
 
-#[cfg(feature = "wasm")]
-impl wasm_bindgen::describe::WasmDescribe for PublicKey {
-    fn describe() {
-        <String as wasm_bindgen::describe::WasmDescribe>::describe();
-    }
-}
-
-#[cfg(feature = "wasm")]
-impl FromWasmAbi for PublicKey {
-    type Abi = <String as FromWasmAbi>::Abi;
-
-    unsafe fn from_abi(abi: Self::Abi) -> Self {
-        use wasm_bindgen::UnwrapThrowExt;
-
-        let s = unsafe { String::from_abi(abi) };
-        let bytes: Vec<u8> = s.parse::<bitwarden_encoding::B64>().unwrap_throw().into();
-        PublicKey::from_der(&SpkiPublicKeyBytes::from(bytes)).unwrap_throw()
-    }
-}
+bitwarden_ffi::impl_wire_string!(
+    PublicKey,
+    parse = |wire: String| {
+        let bytes: Vec<u8> = wire
+            .parse::<bitwarden_encoding::B64>()
+            .map_err(|err| err.to_string())?
+            .into();
+        PublicKey::from_der(&SpkiPublicKeyBytes::from(bytes)).map_err(|err| err.to_string())
+    },
+);
 
 /// Algorithm / public key encryption scheme used for encryption/decryption.
 #[derive(Debug, Serialize_repr, Deserialize_repr)]
@@ -89,8 +81,7 @@ impl PublicKey {
     pub fn from_der(der: &SpkiPublicKeyBytes) -> Result<Self> {
         Ok(PublicKey {
             inner: RawPublicKey::RsaOaepSha1(
-                RsaPublicKey::from_public_key_der(der.as_ref())
-                    .map_err(|_| CryptoError::InvalidKey)?,
+                RsaPublicKey::from_spki_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
             ),
         })
     }
@@ -98,13 +89,10 @@ impl PublicKey {
     /// Makes a SubjectPublicKeyInfo DER serialized version of the public key.
     #[bitwarden_logging::instrument(err)]
     pub fn to_der(&self) -> Result<SpkiPublicKeyBytes> {
-        use rsa::pkcs8::EncodePublicKey;
         match &self.inner {
             RawPublicKey::RsaOaepSha1(public_key) => Ok(public_key
-                .to_public_key_der()
+                .to_spki_der()
                 .map_err(|_| CryptoError::InvalidKey)?
-                .as_bytes()
-                .to_owned()
                 .into()),
         }
     }
@@ -119,16 +107,9 @@ impl CoseKeyThumbprintExt for PublicKey {
                     Value::Integer(Integer::from(KeyType::RSA.to_i64())),
                 ),
                 // Per RFC 8230, `n` and `e` are unsigned big-endian byte strings with no leading
-                // zero or sign byte. `to_be_bytes_trimmed_vartime` yields exactly this minimal
-                // form; variable-time is acceptable as `n` and `e` are public.
-                (
-                    RsaKeyParameter::N.to_i64(),
-                    Value::Bytes(key.n().to_be_bytes_trimmed_vartime().into_vec()),
-                ),
-                (
-                    RsaKeyParameter::E.to_i64(),
-                    Value::Bytes(key.e().to_be_bytes_trimmed_vartime().into_vec()),
-                ),
+                // zero or sign byte; `modulus` and `exponent` return exactly this minimal form.
+                (RsaKeyParameter::N.to_i64(), Value::Bytes(key.modulus())),
+                (RsaKeyParameter::E.to_i64(), Value::Bytes(key.exponent())),
             ],
         };
         Ok(thumbprint_from_required_params(params))
@@ -200,19 +181,15 @@ impl CryptoKey for PrivateKey {}
 impl PrivateKey {
     /// Generate a random PrivateKey (RSA-2048).
     pub fn make(algorithm: PublicKeyEncryptionAlgorithm) -> Self {
-        Self::make_internal(algorithm, &mut bitwarden_random::rng())
-    }
-
-    fn make_internal<R: rand::CryptoRng + rand::Rng>(
-        algorithm: PublicKeyEncryptionAlgorithm,
-        rng: &mut R,
-    ) -> Self {
         match algorithm {
-            PublicKeyEncryptionAlgorithm::RsaOaepSha1 => Self {
-                inner: RawPrivateKey::RsaOaepSha1(Box::pin(
-                    RsaPrivateKey::new(rng, 2048).expect("failed to generate a key"),
-                )),
-            },
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1 => {
+                let _span = SlowCryptoSpan::start(SlowCryptoOp::RsaKeyGeneration);
+                Self {
+                    inner: RawPrivateKey::RsaOaepSha1(Box::pin(RsaPrivateKey::generate(
+                        KeySize::Rsa2048,
+                    ))),
+                }
+            }
         }
     }
 
@@ -231,7 +208,6 @@ impl PrivateKey {
         bitwarden_logging::instrument(err)
     )]
     pub fn from_pem(pem: &str) -> Result<Self> {
-        use rsa::pkcs8::DecodePrivateKey;
         Ok(Self {
             inner: RawPrivateKey::RsaOaepSha1(Box::pin(
                 RsaPrivateKey::from_pkcs8_pem(pem).map_err(|_| CryptoError::InvalidKey)?,
@@ -250,7 +226,6 @@ impl PrivateKey {
         bitwarden_logging::instrument(err)
     )]
     pub fn from_der(der: &Pkcs8PrivateKeyBytes) -> Result<Self> {
-        use rsa::pkcs8::DecodePrivateKey;
         Ok(Self {
             inner: RawPrivateKey::RsaOaepSha1(Box::pin(
                 RsaPrivateKey::from_pkcs8_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
@@ -270,15 +245,11 @@ impl PrivateKey {
     )]
     pub fn to_der(&self) -> Result<Pkcs8PrivateKeyBytes> {
         match &self.inner {
-            RawPrivateKey::RsaOaepSha1(private_key) => {
-                use rsa::pkcs8::EncodePrivateKey;
-                Ok(private_key
-                    .to_pkcs8_der()
-                    .map_err(|_| CryptoError::InvalidKey)?
-                    .as_bytes()
-                    .to_owned()
-                    .into())
-            }
+            RawPrivateKey::RsaOaepSha1(private_key) => Ok(private_key
+                .to_pkcs8_der()
+                .map_err(|_| CryptoError::InvalidKey)?
+                .to_vec()
+                .into()),
         }
     }
 
@@ -287,7 +258,7 @@ impl PrivateKey {
     pub fn to_public_key(&self) -> PublicKey {
         match &self.inner {
             RawPrivateKey::RsaOaepSha1(private_key) => PublicKey {
-                inner: RawPublicKey::RsaOaepSha1(private_key.to_public_key()),
+                inner: RawPublicKey::RsaOaepSha1(private_key.public_key()),
             },
         }
     }

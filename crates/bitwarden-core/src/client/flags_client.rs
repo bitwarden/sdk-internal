@@ -2,10 +2,8 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use bitwarden_state::Setting;
+use bitwarden_state::PersistedValue;
 use chrono::{DateTime, Duration, Utc};
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
 
 use crate::{
     Client,
@@ -26,14 +24,14 @@ pub enum FetchFlagsError {
     Api(#[from] bitwarden_api_api::ApiError),
     /// Error persisting flags or fetched_at timestamp to state registry.
     #[error("state access error: {0}")]
-    State(#[from] bitwarden_state::SettingsError),
+    State(#[from] bitwarden_state::PersistedValueError),
 }
 
 /// A client for inspecting and refreshing feature flags.
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_object]
 pub struct FlagsClient {
-    flags: Setting<Flags>,
-    flags_fetched_at: Setting<DateTime<Utc>>,
+    flags: PersistedValue<FLAGS>,
+    flags_fetched_at: PersistedValue<FLAGS_FETCHED_AT>,
     api_configurations: Arc<ApiConfigurations>,
 }
 
@@ -41,20 +39,17 @@ impl FlagsClient {
     /// Persist a flag map (e.g. from `/config`) into the state registry.
     pub async fn load(&self, flags: HashMap<String, bool>) {
         let flags = Flags::load_from_map(flags);
-        if let Err(e) = self.flags.update(flags).await {
-            tracing::warn!("Failed to persist flags: {e}");
-        }
+        let _ = self.flags.set(flags).await;
     }
 
     /// Retrieve the active feature flags from the state registry.
     pub async fn get(&self) -> Flags {
-        match self.flags.get().await {
-            Ok(flags) => flags.unwrap_or_default(),
-            Err(e) => {
-                tracing::warn!("Failed to read flags, using defaults: {e}");
-                Flags::default()
-            }
-        }
+        self.flags
+            .try_get()
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     /// Fetch flags from `/config` and persist both the flag values and a `fetched_at` timestamp.
@@ -64,7 +59,7 @@ impl FlagsClient {
     /// [`Client::load_from_state`] calls this with `force = false` to honour the 1-hour TTL.
     pub async fn fetch(&self, force: bool) -> Result<(), FetchFlagsError> {
         if !force {
-            let last: Option<DateTime<Utc>> = self.flags_fetched_at.get().await?;
+            let last: Option<DateTime<Utc>> = self.flags_fetched_at.try_get().await?;
             if let Some(fetched_at) = last
                 && Utc::now().signed_duration_since(fetched_at) < FLAGS_TTL
             {
@@ -86,7 +81,7 @@ impl FlagsClient {
             .filter_map(|(k, v)| v.as_bool().map(|b| (k, b)))
             .collect();
         self.load(bool_map).await;
-        self.flags_fetched_at.update(Utc::now()).await?;
+        self.flags_fetched_at.set(Utc::now()).await?;
         Ok(())
     }
 }
@@ -96,12 +91,8 @@ impl Client {
     pub fn flags(&self) -> FlagsClient {
         let registry = &self.internal.state_registry;
         FlagsClient {
-            flags: registry
-                .setting(FLAGS)
-                .expect("Settings repository must be registered on the state registry"),
-            flags_fetched_at: registry
-                .setting(FLAGS_FETCHED_AT)
-                .expect("Settings repository must be registered on the state registry"),
+            flags: registry.value::<FLAGS>(),
+            flags_fetched_at: registry.value::<FLAGS_FETCHED_AT>(),
             api_configurations: self.internal.api_configurations.clone(),
         }
     }
@@ -127,6 +118,7 @@ mod tests {
             device_identifier: None,
             bitwarden_client_version: None,
             bitwarden_package_type: None,
+            ..Default::default()
         }
     }
 
@@ -134,9 +126,8 @@ mod tests {
         client
             .internal
             .state_registry
-            .setting(FLAGS_FETCHED_AT)
-            .unwrap()
-            .update(at)
+            .value::<FLAGS_FETCHED_AT>()
+            .set(at)
             .await
             .unwrap();
     }
@@ -145,44 +136,37 @@ mod tests {
         client
             .internal
             .state_registry
-            .setting(FLAGS_FETCHED_AT)
-            .unwrap()
-            .get()
+            .value::<FLAGS_FETCHED_AT>()
+            .try_get()
             .await
             .unwrap()
     }
 
     #[tokio::test]
-    async fn load_round_trips_through_setting() {
+    async fn load_round_trips_through_persisted_value() {
         let client = Client::new(None);
 
         // With no flags loaded yet, get should return defaults.
         let initial = client.flags().get().await;
-        assert!(!initial.enable_cipher_key_encryption);
         assert!(!initial.strict_cipher_decryption);
 
-        // Loading flags should persist them via the FLAGS setting.
+        // Loading flags should persist them via the FLAGS persisted value.
         let mut map = HashMap::new();
-        map.insert("enableCipherKeyEncryption".to_string(), true);
         map.insert("pm-34500-strict-cipher-decryption".to_string(), true);
         client.flags().load(map).await;
 
         // get should now return the loaded values.
         let loaded = client.flags().get().await;
-        assert!(loaded.enable_cipher_key_encryption);
         assert!(loaded.strict_cipher_decryption);
 
-        // The values should be readable directly from the setting too.
+        // The values should be readable directly from the persisted value too.
         let persisted = client
             .internal
             .state_registry
-            .setting(FLAGS)
-            .unwrap()
+            .value::<FLAGS>()
             .get()
             .await
-            .unwrap()
             .expect("flags should be persisted after load");
-        assert!(persisted.enable_cipher_key_encryption);
         assert!(persisted.strict_cipher_decryption);
     }
 
@@ -192,7 +176,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/config"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "featureStates": { "enableCipherKeyEncryption": true }
+                "featureStates": { "pm-34500-strict-cipher-decryption": true }
             })))
             .expect(1)
             .mount(&server)
@@ -202,7 +186,7 @@ mod tests {
         let before = Utc::now();
         client.flags().fetch(true).await.unwrap();
 
-        assert!(client.flags().get().await.enable_cipher_key_encryption);
+        assert!(client.flags().get().await.strict_cipher_decryption);
         let fetched_at = read_fetched_at(&client)
             .await
             .expect("fetched_at must be set after a successful fetch");
@@ -247,7 +231,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/config"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "featureStates": { "enableCipherKeyEncryption": true }
+                "featureStates": { "pm-34500-strict-cipher-decryption": true }
             })))
             .expect(1)
             .mount(&server)
@@ -259,7 +243,7 @@ mod tests {
 
         client.flags().fetch(false).await.unwrap();
 
-        assert!(client.flags().get().await.enable_cipher_key_encryption);
+        assert!(client.flags().get().await.strict_cipher_decryption);
         let fetched_at = read_fetched_at(&client).await.unwrap();
         assert!(fetched_at > stale);
     }
@@ -277,14 +261,14 @@ mod tests {
         client
             .flags()
             .load(HashMap::from([(
-                "enableCipherKeyEncryption".to_string(),
+                "pm-34500-strict-cipher-decryption".to_string(),
                 true,
             )]))
             .await;
 
         assert!(client.flags().fetch(true).await.is_err());
         assert!(
-            client.flags().get().await.enable_cipher_key_encryption,
+            client.flags().get().await.strict_cipher_decryption,
             "previously persisted flags must survive a failed fetch"
         );
     }

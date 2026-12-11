@@ -1,13 +1,13 @@
 use std::sync::{Arc, OnceLock, RwLock};
 
 use bitwarden_api_base::new_http_client_builder;
-use bitwarden_crypto::{CipherSuite, KeyStore};
+use bitwarden_crypto::KeyStore;
 use bitwarden_managed_settings_types::ManagementProfile;
 use bitwarden_state::registry::StateRegistry;
 use reqwest::header::{self, HeaderValue};
 
 #[cfg(feature = "internal")]
-use crate::key_management::state_bridge::StateBridge;
+use crate::key_management::{CryptoSettings, UnlockHandlers, state_bridge::StateBridge};
 use crate::{
     auth::auth_tokens::{NoopTokenHandler, TokenHandler},
     client::{
@@ -24,6 +24,8 @@ pub struct ClientBuilder {
     state_registry: Option<StateRegistry>,
     middleware: Vec<Arc<dyn reqwest_middleware::Middleware>>,
     managed_profile: Option<Arc<RwLock<Option<ManagementProfile>>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    client_certificate: Option<Arc<super::ClientCertificate>>,
     #[cfg(feature = "test-fixtures")]
     api_configurations: Option<Arc<ApiConfigurations>>,
 }
@@ -37,6 +39,8 @@ impl ClientBuilder {
             state_registry: None,
             middleware: Vec::new(),
             managed_profile: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            client_certificate: None,
             #[cfg(feature = "test-fixtures")]
             api_configurations: None,
         }
@@ -48,6 +52,17 @@ impl ClientBuilder {
     #[cfg(feature = "test-fixtures")]
     pub fn with_api_configurations(mut self, api_configurations: Arc<ApiConfigurations>) -> Self {
         self.api_configurations = Some(api_configurations);
+        self
+    }
+
+    /// Presents `client_certificate` when the identity or API server requests client
+    /// authentication (mTLS).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_client_certificate(
+        mut self,
+        client_certificate: Arc<super::ClientCertificate>,
+    ) -> Self {
+        self.client_certificate = Some(client_certificate);
         self
     }
 
@@ -93,7 +108,33 @@ impl ClientBuilder {
     pub fn build(self) -> Client {
         let settings = self.settings.unwrap_or_default();
 
-        let external_http_client = new_http_client_builder()
+        // Every HTTP client gets the transport settings, and only the identity and API clients
+        // present the client certificate.
+        #[cfg(not(target_arch = "wasm32"))]
+        let (external_builder, bitwarden_builder) = (
+            || {
+                super::transport::apply_transport(
+                    new_http_client_builder(),
+                    settings.transport.as_ref(),
+                )
+            },
+            || {
+                let builder = match self.client_certificate.as_deref() {
+                    Some(certificate) => {
+                        bitwarden_api_base::new_http_client_builder_with_client_certificate(
+                            certificate,
+                        )
+                    }
+                    None => new_http_client_builder(),
+                };
+                super::transport::apply_transport(builder, settings.transport.as_ref())
+            },
+        );
+        #[cfg(target_arch = "wasm32")]
+        let (external_builder, bitwarden_builder) =
+            (new_http_client_builder, new_http_client_builder);
+
+        let external_http_client = external_builder()
             .build()
             .expect("External HTTP Client build should not fail");
 
@@ -105,7 +146,7 @@ impl ClientBuilder {
             .unwrap_or_else(StateRegistry::new_with_memory_db);
 
         // Create the HTTP client for the Identity service, without authentication middleware.
-        let identity_http_client = new_http_client_builder()
+        let identity_http_client = bitwarden_builder()
             .default_headers(headers.clone())
             .build()
             .expect("Bw HTTP Client build should not fail");
@@ -127,12 +168,12 @@ impl ClientBuilder {
         // a proactive cookie strategy instead of reactive 302/307 detection.
         #[cfg(not(target_arch = "wasm32"))]
         let api_http_client = if self.middleware.is_empty() {
-            new_http_client_builder()
+            bitwarden_builder()
                 .default_headers(headers)
                 .build()
                 .expect("Bw HTTP Client build should not fail")
         } else {
-            new_http_client_builder()
+            bitwarden_builder()
                 .default_headers(headers)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
@@ -140,7 +181,7 @@ impl ClientBuilder {
         };
 
         #[cfg(target_arch = "wasm32")]
-        let api_http_client = new_http_client_builder()
+        let api_http_client = bitwarden_builder()
             .default_headers(headers)
             .build()
             .expect("Bw HTTP Client build should not fail");
@@ -178,17 +219,22 @@ impl ClientBuilder {
                 security_state: RwLock::new(None),
                 #[cfg(feature = "internal")]
                 state_bridge: StateBridge::new(),
-                state_registry,
+                #[cfg(feature = "internal")]
+                crypto_settings: CryptoSettings::new(),
+                #[cfg(feature = "internal")]
+                unlock_handlers: UnlockHandlers::default(),
+                state_registry: Arc::new(state_registry),
                 managed_profile,
             }),
         };
 
-        // Configure the key store's cipher suite from the client's environment, so all crypto
+        // Configure the key store's cipher suite from the client's deployment, so all crypto
         // operations (e.g. the KDF for a new account) pick compliant algorithms.
+        let cipher_suite = client.internal.deployment_type().cipher_suite();
         client
             .internal
             .get_key_store()
-            .set_cipher_suite(CipherSuite::from_gov_mode(client.gov_mode()));
+            .set_cipher_suite(cipher_suite);
 
         client
     }

@@ -1,14 +1,12 @@
 use bitwarden_core::key_management::{PinLockSystem, PinLockType, PinUnlockStatus};
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
 
 use crate::UserCryptoManagementClient;
 
 #[derive(Clone)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_object]
 /// Sub-client for configuring PIN unlock behavior.
 pub struct PinSettingsClient {
     pub(crate) client: bitwarden_core::Client,
@@ -29,7 +27,7 @@ impl PinSettingsClient {
     }
 }
 
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 #[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl PinSettingsClient {
     /// Sets or updates the account PIN and stores the corresponding unlock state.
@@ -66,6 +64,15 @@ impl PinSettingsClient {
             .await
     }
 
+    /// Returns the number of characters in the PIN, readable while locked, e.g. so the lock screen
+    /// can try the PIN as soon as it is fully typed. `None` when no PIN is set, or for a PIN set
+    /// before its length was stored that hasn't unlocked since.
+    pub async fn get_pin_length(&self) -> Option<u32> {
+        PinLockSystem::with_client(&self.client)
+            .get_pin_length()
+            .await
+    }
+
     /// Validates whether `pin` matches the currently configured unlock PIN.
     pub async fn validate_pin(&self, pin: String) -> bool {
         PinLockSystem::with_client(&self.client)
@@ -79,7 +86,7 @@ impl PinSettingsClient {
     }
 }
 
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 impl UserCryptoManagementClient {
     /// Returns the PIN settings sub-client.

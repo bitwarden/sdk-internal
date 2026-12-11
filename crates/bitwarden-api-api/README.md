@@ -20,9 +20,9 @@ using the [openapi-spec](https://openapis.org) from a remote server, you can eas
 client.
 
 - API version: latest
-- Package version: 3.0.0
+- Package version: 4.0.0
 - Server Git commit:
-  [`343b7a47c37be4eb21b1fc5702fdbab1e1cffb05`](https://github.com/bitwarden/server/commit/343b7a47c37be4eb21b1fc5702fdbab1e1cffb05)
+  [`dd86554ea52163bb912796456fcc012c2b06456d`](https://github.com/bitwarden/server/commit/dd86554ea52163bb912796456fcc012c2b06456d)
 - Generator version: 7.15.0
 - Build package: `org.openapitools.codegen.languages.RustClientCodegen`
 
@@ -46,6 +46,7 @@ All URIs are relative to *https://api.bitwarden.com*
 | _AccessPoliciesApi_                          | [**put_service_account_people_access_policies**](docs/AccessPoliciesApi.md#access_policies_put_service_account_people_access_policies)                           | **PUT** /service-accounts/{id}/access-policies/people                                                    |
 | _AccessRequestsApi_                          | [**activate**](docs/AccessRequestsApi.md#pam_access_requests_activate)                                                                                           | **POST** /access-requests/{id}/activate                                                                  |
 | _AccessRequestsApi_                          | [**decide**](docs/AccessRequestsApi.md#pam_access_requests_decide)                                                                                               | **POST** /access-requests/{id}/decision                                                                  |
+| _AccessRequestsApi_                          | [**get_approved**](docs/AccessRequestsApi.md#pam_access_requests_get_approved)                                                                                   | **GET** /access-requests/approved                                                                        |
 | _AccessRequestsApi_                          | [**get_details**](docs/AccessRequestsApi.md#pam_access_requests_get_details)                                                                                     | **GET** /access-requests/{id}                                                                            |
 | _AccessRequestsApi_                          | [**get_history**](docs/AccessRequestsApi.md#pam_access_requests_get_history)                                                                                     | **GET** /access-requests/history                                                                         |
 | _AccessRequestsApi_                          | [**get_inbox**](docs/AccessRequestsApi.md#pam_access_requests_get_inbox)                                                                                         | **GET** /access-requests/inbox                                                                           |
@@ -114,6 +115,8 @@ All URIs are relative to *https://api.bitwarden.com*
 | _AccountsKeyManagementApi_                   | [**post_user_key_id**](docs/AccountsKeyManagementApi.md#accounts_key_management_post_user_key_id)                                                                | **POST** /accounts/key-management/user-key-id                                                            | Reports the key id of the caller's current user key to the server.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | _AccountsKeyManagementApi_                   | [**regenerate_keys**](docs/AccountsKeyManagementApi.md#accounts_key_management_regenerate_keys)                                                                  | **POST** /accounts/key-management/regenerate-keys                                                        |
 | _AccountsKeyManagementApi_                   | [**rotate_user_keys**](docs/AccountsKeyManagementApi.md#accounts_key_management_rotate_user_keys)                                                                | **POST** /accounts/key-management/rotate-user-keys                                                       |
+| _AuditApi_                                   | [**get_items**](docs/AuditApi.md#pam_audit_get_items)                                                                                                            | **GET** /organizations/{orgId}/audit/items                                                               |
+| _AuditApi_                                   | [**get_trail**](docs/AuditApi.md#pam_audit_get_trail)                                                                                                            | **GET** /organizations/{orgId}/audit                                                                     |
 | _AuthRequestsApi_                            | [**get**](docs/AuthRequestsApi.md#auth_requests_get)                                                                                                             | **GET** /auth-requests/{id}                                                                              |
 | _AuthRequestsApi_                            | [**get_all**](docs/AuthRequestsApi.md#auth_requests_get_all)                                                                                                     | **GET** /auth-requests                                                                                   |
 | _AuthRequestsApi_                            | [**get_pending_auth_requests**](docs/AuthRequestsApi.md#auth_requests_get_pending_auth_requests)                                                                 | **GET** /auth-requests/pending                                                                           |
@@ -140,13 +143,14 @@ All URIs are relative to *https://api.bitwarden.com*
 | _CiphersApi_                                 | [**get_attachment_data_admin**](docs/CiphersApi.md#ciphers_get_attachment_data_admin)                                                                            | **GET** /ciphers/{id}/attachment/{attachmentId}/admin                                                    |
 | _CiphersApi_                                 | [**get_details**](docs/CiphersApi.md#ciphers_get_details)                                                                                                        | **GET** /ciphers/{id}/details                                                                            |
 | _CiphersApi_                                 | [**get_organization_ciphers**](docs/CiphersApi.md#ciphers_get_organization_ciphers)                                                                              | **GET** /ciphers/organization-details                                                                    |
+| _CiphersApi_                                 | [**get_organization_login_ciphers**](docs/CiphersApi.md#ciphers_get_organization_login_ciphers)                                                                  | **GET** /ciphers/organization-details/logins                                                             |
 | _CiphersApi_                                 | [**move_many**](docs/CiphersApi.md#ciphers_move_many)                                                                                                            | **PUT** /ciphers/move                                                                                    |
 | _CiphersApi_                                 | [**post**](docs/CiphersApi.md#ciphers_post)                                                                                                                      | **POST** /ciphers                                                                                        |
 | _CiphersApi_                                 | [**post_admin**](docs/CiphersApi.md#ciphers_post_admin)                                                                                                          | **POST** /ciphers/admin                                                                                  |
 | _CiphersApi_                                 | [**post_attachment**](docs/CiphersApi.md#ciphers_post_attachment)                                                                                                | **POST** /ciphers/{id}/attachment/v2                                                                     |
 | _CiphersApi_                                 | [**post_attachment_admin**](docs/CiphersApi.md#ciphers_post_attachment_admin)                                                                                    | **POST** /ciphers/{id}/attachment-admin                                                                  |
 | _CiphersApi_                                 | [**post_attachment_share**](docs/CiphersApi.md#ciphers_post_attachment_share)                                                                                    | **POST** /ciphers/{id}/attachment/{attachmentId}/share                                                   |
-| _CiphersApi_                                 | [**post_bulk_collections**](docs/CiphersApi.md#ciphers_post_bulk_collections)                                                                                    | **POST** /ciphers/bulk-collections                                                                       |
+| _CiphersApi_                                 | [**post_bulk_shared_folders**](docs/CiphersApi.md#ciphers_post_bulk_shared_folders)                                                                              | **POST** /ciphers/bulk-shared-folders                                                                    |
 | _CiphersApi_                                 | [**post_create**](docs/CiphersApi.md#ciphers_post_create)                                                                                                        | **POST** /ciphers/create                                                                                 |
 | _CiphersApi_                                 | [**post_file_for_existing_attachment**](docs/CiphersApi.md#ciphers_post_file_for_existing_attachment)                                                            | **POST** /ciphers/{id}/attachment/{attachmentId}                                                         |
 | _CiphersApi_                                 | [**post_purge**](docs/CiphersApi.md#ciphers_post_purge)                                                                                                          | **POST** /ciphers/purge                                                                                  |
@@ -154,9 +158,6 @@ All URIs are relative to *https://api.bitwarden.com*
 | _CiphersApi_                                 | [**put_admin**](docs/CiphersApi.md#ciphers_put_admin)                                                                                                            | **PUT** /ciphers/{id}/admin                                                                              |
 | _CiphersApi_                                 | [**put_archive**](docs/CiphersApi.md#ciphers_put_archive)                                                                                                        | **PUT** /ciphers/{id}/archive                                                                            |
 | _CiphersApi_                                 | [**put_archive_many**](docs/CiphersApi.md#ciphers_put_archive_many)                                                                                              | **PUT** /ciphers/archive                                                                                 |
-| _CiphersApi_                                 | [**put_collections**](docs/CiphersApi.md#ciphers_put_collections)                                                                                                | **PUT** /ciphers/{id}/collections                                                                        |
-| _CiphersApi_                                 | [**put_collections_admin**](docs/CiphersApi.md#ciphers_put_collections_admin)                                                                                    | **PUT** /ciphers/{id}/collections-admin                                                                  |
-| _CiphersApi_                                 | [**put_collections_v_next**](docs/CiphersApi.md#ciphers_put_collections_v_next)                                                                                  | **PUT** /ciphers/{id}/collections_v2                                                                     |
 | _CiphersApi_                                 | [**put_delete**](docs/CiphersApi.md#ciphers_put_delete)                                                                                                          | **PUT** /ciphers/{id}/delete                                                                             |
 | _CiphersApi_                                 | [**put_delete_admin**](docs/CiphersApi.md#ciphers_put_delete_admin)                                                                                              | **PUT** /ciphers/{id}/delete-admin                                                                       |
 | _CiphersApi_                                 | [**put_delete_many**](docs/CiphersApi.md#ciphers_put_delete_many)                                                                                                | **PUT** /ciphers/delete                                                                                  |
@@ -168,6 +169,9 @@ All URIs are relative to *https://api.bitwarden.com*
 | _CiphersApi_                                 | [**put_restore_many_admin**](docs/CiphersApi.md#ciphers_put_restore_many_admin)                                                                                  | **PUT** /ciphers/restore-admin                                                                           |
 | _CiphersApi_                                 | [**put_share**](docs/CiphersApi.md#ciphers_put_share)                                                                                                            | **PUT** /ciphers/{id}/share                                                                              |
 | _CiphersApi_                                 | [**put_share_many**](docs/CiphersApi.md#ciphers_put_share_many)                                                                                                  | **PUT** /ciphers/share                                                                                   |
+| _CiphersApi_                                 | [**put_shared_folders**](docs/CiphersApi.md#ciphers_put_shared_folders)                                                                                          | **PUT** /ciphers/{id}/shared-folders                                                                     |
+| _CiphersApi_                                 | [**put_shared_folders_admin**](docs/CiphersApi.md#ciphers_put_shared_folders_admin)                                                                              | **PUT** /ciphers/{id}/shared-folders-admin                                                               |
+| _CiphersApi_                                 | [**put_shared_folders_v_next**](docs/CiphersApi.md#ciphers_put_shared_folders_v_next)                                                                            | **PUT** /ciphers/{id}/shared-folders_v2                                                                  |
 | _CiphersApi_                                 | [**put_unarchive**](docs/CiphersApi.md#ciphers_put_unarchive)                                                                                                    | **PUT** /ciphers/{id}/unarchive                                                                          |
 | _CiphersApi_                                 | [**put_unarchive_many**](docs/CiphersApi.md#ciphers_put_unarchive_many)                                                                                          | **PUT** /ciphers/unarchive                                                                               |
 | _CiphersApi_                                 | [**renew_file_upload_url**](docs/CiphersApi.md#ciphers_renew_file_upload_url)                                                                                    | **GET** /ciphers/{id}/attachment/{attachmentId}/renew                                                    |
@@ -175,6 +179,7 @@ All URIs are relative to *https://api.bitwarden.com*
 | _CollectionsApi_                             | [**delete_many**](docs/CollectionsApi.md#collections_delete_many)                                                                                                | **DELETE** /organizations/{orgId}/collections                                                            |
 | _CollectionsApi_                             | [**get**](docs/CollectionsApi.md#collections_get)                                                                                                                | **GET** /organizations/{orgId}/collections/{id}                                                          |
 | _CollectionsApi_                             | [**get_all**](docs/CollectionsApi.md#collections_get_all)                                                                                                        | **GET** /organizations/{orgId}/collections                                                               |
+| _CollectionsApi_                             | [**get_all_with_access**](docs/CollectionsApi.md#collections_get_all_with_access)                                                                                | **GET** /organizations/{orgId}/collections/access                                                        | Returns all collections (of all types) in the organization with the users and groups assigned to each. Does not include the caller's own permissions.                                                                                                                                                                                                                                                                                                                                                                           |
 | _CollectionsApi_                             | [**get_details**](docs/CollectionsApi.md#collections_get_details)                                                                                                | **GET** /organizations/{orgId}/collections/{id}/details                                                  |
 | _CollectionsApi_                             | [**get_many_with_details**](docs/CollectionsApi.md#collections_get_many_with_details)                                                                            | **GET** /organizations/{orgId}/collections/details                                                       |
 | _CollectionsApi_                             | [**get_user**](docs/CollectionsApi.md#collections_get_user)                                                                                                      | **GET** /collections                                                                                     |
@@ -194,7 +199,6 @@ All URIs are relative to *https://api.bitwarden.com*
 | _DevicesApi_                                 | [**post**](docs/DevicesApi.md#devices_post)                                                                                                                      | **POST** /devices                                                                                        |
 | _DevicesApi_                                 | [**post_lost_trust**](docs/DevicesApi.md#devices_post_lost_trust)                                                                                                | **POST** /devices/lost-trust                                                                             |
 | _DevicesApi_                                 | [**post_untrust**](docs/DevicesApi.md#devices_post_untrust)                                                                                                      | **POST** /devices/untrust                                                                                |
-| _DevicesApi_                                 | [**post_update_trust**](docs/DevicesApi.md#devices_post_update_trust)                                                                                            | **POST** /devices/update-trust                                                                           |
 | _DevicesApi_                                 | [**put**](docs/DevicesApi.md#devices_put)                                                                                                                        | **PUT** /devices/{id}                                                                                    |
 | _DevicesApi_                                 | [**put_clear_token**](docs/DevicesApi.md#devices_put_clear_token)                                                                                                | **PUT** /devices/identifier/{identifier}/clear-token                                                     |
 | _DevicesApi_                                 | [**put_keys**](docs/DevicesApi.md#devices_put_keys)                                                                                                              | **PUT** /devices/{identifier}/keys                                                                       |
@@ -252,7 +256,6 @@ All URIs are relative to *https://api.bitwarden.com*
 | _InstallationsApi_                           | [**post**](docs/InstallationsApi.md#installations_post)                                                                                                          | **POST** /installations                                                                                  |
 | _LeasesApi_                                  | [**extend**](docs/LeasesApi.md#pam_leases_extend)                                                                                                                | **POST** /leases/{id}/extend                                                                             |
 | _LeasesApi_                                  | [**get_active**](docs/LeasesApi.md#pam_leases_get_active)                                                                                                        | **GET** /leases/active                                                                                   |
-| _LeasesApi_                                  | [**get_history**](docs/LeasesApi.md#pam_leases_get_history)                                                                                                      | **GET** /leases/history                                                                                  |
 | _LeasesApi_                                  | [**get_mine**](docs/LeasesApi.md#pam_leases_get_mine)                                                                                                            | **GET** /leases/mine                                                                                     |
 | _LeasesApi_                                  | [**revoke**](docs/LeasesApi.md#pam_leases_revoke)                                                                                                                | **POST** /leases/{id}/revoke                                                                             |
 | _LicensesApi_                                | [**get_user**](docs/LicensesApi.md#licenses_get_user)                                                                                                            | **GET** /licenses/user/{id}                                                                              |
@@ -313,6 +316,7 @@ All URIs are relative to *https://api.bitwarden.com*
 | _OrganizationInviteLinksApi_                 | [**update**](docs/OrganizationInviteLinksApi.md#organization_invite_links_update)                                                                                | **PUT** /organizations/{orgId}/invite-link                                                               |
 | _OrganizationInviteLinksApi_                 | [**update_invite_support_confirm**](docs/OrganizationInviteLinksApi.md#organization_invite_links_update_invite_support_confirm)                                  | **PUT** /organizations/{orgId}/invite-link/support-confirm                                               |
 | _OrganizationInviteLinksApi_                 | [**validate_email_domain**](docs/OrganizationInviteLinksApi.md#organization_invite_links_validate_email_domain)                                                  | **POST** /organizations/invite-link/validate-email-domain                                                |
+| _OrganizationKeysApi_                        | [**set_organization_key_id**](docs/OrganizationKeysApi.md#set_organization_key_id)                                                                               | **POST** /organizations/{orgId}/keys/organization-key-id                                                 |
 | _OrganizationReportsApi_                     | [**azure_validate_file**](docs/OrganizationReportsApi.md#organization_reports_azure_validate_file)                                                               | **POST** /reports/organizations/file/validate/azure                                                      | Handles Azure Event Grid webhook notifications for blob storage events. When a `Microsoft.Storage.BlobCreated` event is received, validates the uploaded report file against the corresponding organization report. Orphaned blobs (with no matching report) are deleted. Requires the Access Intelligence new-architecture feature flag. This endpoint is anonymous to allow Azure Event Grid to call it directly.                                                                                                             |
 | _OrganizationReportsApi_                     | [**create_organization_report**](docs/OrganizationReportsApi.md#organization_reports_create_organization_report)                                                 | **POST** /reports/organizations/{organizationId}                                                         | Creates a new organization report for the specified organization. When the new architecture is enabled and the request includes a file size, validates it and returns a presigned upload URL for the report file along with the created report metadata. Otherwise, creates the report with inline data.                                                                                                                                                                                                                        |
 | _OrganizationReportsApi_                     | [**delete_organization_report**](docs/OrganizationReportsApi.md#organization_reports_delete_organization_report)                                                 | **DELETE** /reports/organizations/{organizationId}/{reportId}                                            | Deletes an organization report and its associated file from storage. Removes the database record first, then cleans up any stored files.                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -334,10 +338,17 @@ All URIs are relative to *https://api.bitwarden.com*
 | _OrganizationSponsorshipsApi_                | [**pre_validate_sponsorship_token**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_pre_validate_sponsorship_token)                               | **POST** /organization/sponsorship/validate-token                                                        |
 | _OrganizationSponsorshipsApi_                | [**redeem_sponsorship**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_redeem_sponsorship)                                                       | **POST** /organization/sponsorship/redeem                                                                |
 | _OrganizationSponsorshipsApi_                | [**remove_sponsorship**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_remove_sponsorship)                                                       | **DELETE** /organization/sponsorship/sponsored/{sponsoredOrgId}                                          |
+| _OrganizationSponsorshipsApi_                | [**resend_own_sponsorship_offer**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_resend_own_sponsorship_offer)                                   | **POST** /organization/sponsorship/{organizationId}/families-for-enterprise/resend-self                  |
 | _OrganizationSponsorshipsApi_                | [**resend_sponsorship_offer**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_resend_sponsorship_offer)                                           | **POST** /organization/sponsorship/{organizationId}/families-for-enterprise/resend                       |
-| _OrganizationSponsorshipsApi_                | [**revoke_sponsorship**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_revoke_sponsorship)                                                       | **DELETE** /organization/sponsorship/{sponsoringOrganizationId}                                          |
+| _OrganizationSponsorshipsApi_                | [**revoke_sponsorship**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_revoke_sponsorship)                                                       | **DELETE** /organization/sponsorship/{organizationId}                                                    |
 | _OrganizationSponsorshipsApi_                | [**sync**](docs/OrganizationSponsorshipsApi.md#organization_sponsorships_sync)                                                                                   | **POST** /organization/sponsorship/sync                                                                  |
+| _OrganizationSubscriptionsApi_               | [**change_privileged_controls_seats**](docs/OrganizationSubscriptionsApi.md#change_privileged_controls_seats)                                                    | **PUT** /organizations/{organizationId}/billing/subscription/privileged-controls                         |
 | _OrganizationSubscriptionsApi_               | [**get_organization_subscription_preview**](docs/OrganizationSubscriptionsApi.md#get_organization_subscription_preview)                                          | **GET** /organizations/{organizationId}/billing/subscription/preview                                     |
+| _OrganizationSubscriptionsApi_               | [**preview_organization_plan_change**](docs/OrganizationSubscriptionsApi.md#preview_organization_plan_change)                                                    | **POST** /organizations/{organizationId}/billing/subscription/plan-change/preview                        |
+| _OrganizationSubscriptionsApi_               | [**preview_organization_restart**](docs/OrganizationSubscriptionsApi.md#preview_organization_restart)                                                            | **POST** /organizations/{organizationId}/billing/subscription/restart/preview                            |
+| _OrganizationSubscriptionsApi_               | [**preview_organization_subscription_purchase**](docs/OrganizationSubscriptionsApi.md#preview_organization_subscription_purchase)                                | **POST** /organizations/billing/subscription/purchase/preview                                            |
+| _OrganizationSubscriptionsApi_               | [**purchase_privileged_controls**](docs/OrganizationSubscriptionsApi.md#purchase_privileged_controls)                                                            | **POST** /organizations/{organizationId}/billing/subscription/privileged-controls/purchase               |
+| _OrganizationSubscriptionsApi_               | [**remove_privileged_controls**](docs/OrganizationSubscriptionsApi.md#remove_privileged_controls)                                                                | **DELETE** /organizations/{organizationId}/billing/subscription/privileged-controls                      |
 | _OrganizationUsersApi_                       | [**accept**](docs/OrganizationUsersApi.md#organization_users_accept)                                                                                             | **POST** /organizations/{orgId}/users/{organizationUserId}/accept                                        |
 | _OrganizationUsersApi_                       | [**accept_init**](docs/OrganizationUsersApi.md#organization_users_accept_init)                                                                                   | **POST** /organizations/{orgId}/users/{organizationUserId}/accept-init                                   |
 | _OrganizationUsersApi_                       | [**accept_invite_link**](docs/OrganizationUsersApi.md#organization_users_accept_invite_link)                                                                     | **POST** /organizations/users/invite-link/accept                                                         |
@@ -345,8 +356,10 @@ All URIs are relative to *https://api.bitwarden.com*
 | _OrganizationUsersApi_                       | [**bulk_automatically_confirm_organization_users**](docs/OrganizationUsersApi.md#organization_users_bulk_automatically_confirm_organization_users)               | **POST** /organizations/{orgId}/users/bulk-auto-confirm                                                  |
 | _OrganizationUsersApi_                       | [**bulk_confirm**](docs/OrganizationUsersApi.md#organization_users_bulk_confirm)                                                                                 | **POST** /organizations/{orgId}/users/confirm                                                            |
 | _OrganizationUsersApi_                       | [**bulk_delete_account**](docs/OrganizationUsersApi.md#organization_users_bulk_delete_account)                                                                   | **DELETE** /organizations/{orgId}/users/delete-account                                                   |
-| _OrganizationUsersApi_                       | [**bulk_enable_pam**](docs/OrganizationUsersApi.md#organization_users_bulk_enable_pam)                                                                           | **PUT** /organizations/{orgId}/users/enable-pam                                                          | Grants PAM access to the specified members. A plain field write: PAM has no seats, so there is no autoscale or billing step. Members who already have access are skipped.                                                                                                                                                                                                                                                                                                                                                       |
+| _OrganizationUsersApi_                       | [**bulk_enable_pam**](docs/OrganizationUsersApi.md#organization_users_bulk_enable_pam)                                                                           | **PUT** /organizations/{orgId}/users/enable-pam                                                          | Grants PAM access to the specified members. See Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.BulkEnablePam.IBulkEnablePamCommand.                                                                                                                                                                                                                                                                                                                                                                               |
+| _OrganizationUsersApi_                       | [**bulk_enable_pam_v_next**](docs/OrganizationUsersApi.md#organization_users_bulk_enable_pam_v_next)                                                             | **PUT** /organizations/{orgId}/users/enable-pam/vnext                                                    | Grants PAM access to the specified members, returning a result per member. See Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.BulkEnablePam.v2.IBulkEnablePamCommand.                                                                                                                                                                                                                                                                                                                                             |
 | _OrganizationUsersApi_                       | [**bulk_enable_secrets_manager**](docs/OrganizationUsersApi.md#organization_users_bulk_enable_secrets_manager)                                                   | **PUT** /organizations/{orgId}/users/enable-secrets-manager                                              |
+| _OrganizationUsersApi_                       | [**bulk_enable_secrets_manager_v_next**](docs/OrganizationUsersApi.md#organization_users_bulk_enable_secrets_manager_v_next)                                     | **PUT** /organizations/{orgId}/users/enable-secrets-manager/vnext                                        | Grants Secrets Manager access to the specified members, returning a result per member. See Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.BulkEnableSecretsManager.IBulkEnableSecretsManagerCommand.                                                                                                                                                                                                                                                                                                              |
 | _OrganizationUsersApi_                       | [**bulk_reinvite**](docs/OrganizationUsersApi.md#organization_users_bulk_reinvite)                                                                               | **POST** /organizations/{orgId}/users/reinvite                                                           |
 | _OrganizationUsersApi_                       | [**bulk_remove**](docs/OrganizationUsersApi.md#organization_users_bulk_remove)                                                                                   | **DELETE** /organizations/{orgId}/users                                                                  |
 | _OrganizationUsersApi_                       | [**bulk_restore**](docs/OrganizationUsersApi.md#organization_users_bulk_restore)                                                                                 | **PUT** /organizations/{orgId}/users/restore                                                             |
@@ -360,6 +373,7 @@ All URIs are relative to *https://api.bitwarden.com*
 | _OrganizationUsersApi_                       | [**get_invite**](docs/OrganizationUsersApi.md#organization_users_get_invite)                                                                                     | **POST** /organizations/users/invite-link/invite                                                         |
 | _OrganizationUsersApi_                       | [**get_mini_details**](docs/OrganizationUsersApi.md#organization_users_get_mini_details)                                                                         | **GET** /organizations/{orgId}/users/mini-details                                                        | Returns a set of basic information about all members of the organization. This is available to all members of the organization, since a broad range of features across the app depend on basic member lookups (collection management, group management, event logs, sponsorship, etc.) that are not specific to any one permission. For this reason, it contains as little information as possible and no cryptographic keys or other sensitive data.                                                                           |
 | _OrganizationUsersApi_                       | [**get_pending_auto_confirm_users**](docs/OrganizationUsersApi.md#organization_users_get_pending_auto_confirm_users)                                             | **GET** /organizations/{orgId}/users/pending-auto-confirm                                                |
+| _OrganizationUsersApi_                       | [**get_report_details**](docs/OrganizationUsersApi.md#organization_users_get_report_details)                                                                     | **GET** /organizations/{orgId}/users/report-details                                                      | Returns the member details that organization reports need, such as the Member Access Report and Access Intelligence. This is available to users who can access reports, including Custom users with the Access Reports permission who cannot manage users. It is separate from M:Bit.Api.AdminConsole.Controllers.OrganizationUsersController.GetAll(System.Guid,System.Boolean,System.Boolean) so that reports do not depend on the Members page rules, and it returns only the fields the reports read.                       |
 | _OrganizationUsersApi_                       | [**get_reset_password_details**](docs/OrganizationUsersApi.md#organization_users_get_reset_password_details)                                                     | **GET** /organizations/{orgId}/users/{id}/reset-password-details                                         |
 | _OrganizationUsersApi_                       | [**invite**](docs/OrganizationUsersApi.md#organization_users_invite)                                                                                             | **POST** /organizations/{orgId}/users/invite                                                             |
 | _OrganizationUsersApi_                       | [**put**](docs/OrganizationUsersApi.md#organization_users_put)                                                                                                   | **PUT** /organizations/{orgId}/users/{id}                                                                |
@@ -372,6 +386,8 @@ All URIs are relative to *https://api.bitwarden.com*
 | _OrganizationUsersApi_                       | [**revoke_self**](docs/OrganizationUsersApi.md#organization_users_revoke_self)                                                                                   | **PUT** /organizations/{orgId}/users/revoke-self                                                         |
 | _OrganizationUsersApi_                       | [**send_invite_to_staged_users**](docs/OrganizationUsersApi.md#organization_users_send_invite_to_staged_users)                                                   | **POST** /organizations/{orgId}/users/send-invite                                                        | Invites members who are currently in Staged status, without changing their access.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | _OrganizationUsersApi_                       | [**user_public_keys**](docs/OrganizationUsersApi.md#organization_users_user_public_keys)                                                                         | **POST** /organizations/{orgId}/users/public-keys                                                        |
+| _OrganizationUsersKeysApi_                   | [**get_pending_v2_upgrades**](docs/OrganizationUsersKeysApi.md#organization_users_keys_get_pending_v2_upgrades)                                                  | **GET** /organizations/{orgId}/users/keys/pending-v2-upgrades                                            | Reads up to Bit.Api.KeyManagement.Models.Requests.OrganizationUserV2UpgradesRequestModel.MaxUpgrades memberships whose account recovery key still wraps the member's V1 user key.                                                                                                                                                                                                                                                                                                                                               |
+| _OrganizationUsersKeysApi_                   | [**post_v2_upgrades**](docs/OrganizationUsersKeysApi.md#organization_users_keys_post_v2_upgrades)                                                                | **POST** /organizations/{orgId}/users/keys/v2-upgrades                                                   | Replaces the account recovery keys of members who upgraded to V2 encryption, or unenrolls the members whose entry carries no key.                                                                                                                                                                                                                                                                                                                                                                                               |
 | _OrganizationsApi_                           | [**api_key**](docs/OrganizationsApi.md#organizations_api_key)                                                                                                    | **POST** /organizations/{id}/api-key                                                                     |
 | _OrganizationsApi_                           | [**api_key_information**](docs/OrganizationsApi.md#organizations_api_key_information)                                                                            | **GET** /organizations/{id}/api-key-information/{type}                                                   |
 | _OrganizationsApi_                           | [**create_without_payment**](docs/OrganizationsApi.md#organizations_create_without_payment)                                                                      | **POST** /organizations/create-without-payment                                                           |
@@ -436,11 +452,6 @@ All URIs are relative to *https://api.bitwarden.com*
 | _PoliciesApi_                                | [**get_by_token**](docs/PoliciesApi.md#policies_get_by_token)                                                                                                    | **GET** /organizations/{orgId}/policies/token                                                            |
 | _PoliciesApi_                                | [**get_master_password_policy**](docs/PoliciesApi.md#policies_get_master_password_policy)                                                                        | **GET** /organizations/{orgId}/policies/master-password                                                  |
 | _PoliciesApi_                                | [**put**](docs/PoliciesApi.md#policies_put)                                                                                                                      | **PUT** /organizations/{orgId}/policies/{type}                                                           |
-| _PreviewInvoiceApi_                          | [**preview_organization_subscription_plan_change_tax**](docs/PreviewInvoiceApi.md#preview_invoice_preview_organization_subscription_plan_change_tax)             | **POST** /billing/preview-invoice/organizations/{organizationId}/subscription/plan-change                |
-| _PreviewInvoiceApi_                          | [**preview_organization_subscription_purchase_tax**](docs/PreviewInvoiceApi.md#preview_invoice_preview_organization_subscription_purchase_tax)                   | **POST** /billing/preview-invoice/organizations/subscriptions/purchase                                   |
-| _PreviewInvoiceApi_                          | [**preview_organization_subscription_update_tax**](docs/PreviewInvoiceApi.md#preview_invoice_preview_organization_subscription_update_tax)                       | **PUT** /billing/preview-invoice/organizations/{organizationId}/subscription/update                      |
-| _PreviewInvoiceApi_                          | [**preview_premium_subscription_purchase_tax**](docs/PreviewInvoiceApi.md#preview_invoice_preview_premium_subscription_purchase_tax)                             | **POST** /billing/preview-invoice/premium/subscriptions/purchase                                         |
-| _PreviewInvoiceApi_                          | [**preview_premium_upgrade_proration**](docs/PreviewInvoiceApi.md#preview_invoice_preview_premium_upgrade_proration)                                             | **POST** /billing/preview-invoice/premium/subscriptions/upgrade                                          |
 | _ProjectsApi_                                | [**bulk_delete**](docs/ProjectsApi.md#projects_bulk_delete)                                                                                                      | **POST** /projects/delete                                                                                |
 | _ProjectsApi_                                | [**create**](docs/ProjectsApi.md#projects_create)                                                                                                                | **POST** /organizations/{organizationId}/projects                                                        |
 | _ProjectsApi_                                | [**get**](docs/ProjectsApi.md#projects_get)                                                                                                                      | **GET** /projects/{id}                                                                                   |
@@ -546,14 +557,20 @@ All URIs are relative to *https://api.bitwarden.com*
 | _ServiceAccountsApi_                         | [**update**](docs/ServiceAccountsApi.md#service_accounts_update)                                                                                                 | **PUT** /service-accounts/{id}                                                                           |
 | _SettingsApi_                                | [**get_domains**](docs/SettingsApi.md#settings_get_domains)                                                                                                      | **GET** /settings/domains                                                                                |
 | _SettingsApi_                                | [**put_domains**](docs/SettingsApi.md#settings_put_domains)                                                                                                      | **PUT** /settings/domains                                                                                |
-| _SlackIntegrationApi_                        | [**create**](docs/SlackIntegrationApi.md#slack_integration_create)                                                                                               | **GET** /organizations/integrations/slack/create                                                         |
+| _SlackIntegrationApi_                        | [**complete**](docs/SlackIntegrationApi.md#slack_integration_complete)                                                                                           | **POST** /organizations/{organizationId}/integrations/slack/complete                                     |
+| _SlackIntegrationApi_                        | [**create**](docs/SlackIntegrationApi.md#slack_integration_create)                                                                                               | **GET** /organizations/integrations/slack/create                                                         | The OAuth callback Slack sends the browser to. It's a top-level navigation, so no bearer token is present and the endpoint is anonymous. It only validates the state and hands the code to the web vault, which finishes the setup through M:Bit.Api.Dirt.Controllers.SlackIntegrationController.CompleteAsync(System.Guid,Bit.Api.Dirt.Models.Request.OrganizationIntegrationOAuthCompleteRequestModel) as an authenticated Organization Owner.                                                                                |
 | _SlackIntegrationApi_                        | [**redirect**](docs/SlackIntegrationApi.md#slack_integration_redirect)                                                                                           | **GET** /organizations/{organizationId}/integrations/slack/redirect                                      |
 | _SsoCookieVendorApi_                         | [**get**](docs/SsoCookieVendorApi.md#sso_cookie_vendor_get)                                                                                                      | **GET** /sso-cookie-vendor                                                                               | Reads SSO cookie (shards supported) and redirects to the bitwarden:// URI with cookie value(s).                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| _SsoJitProvisionFinishApi_                   | [**finish_jit_provision_for_key_connector**](docs/SsoJitProvisionFinishApi.md#sso_jit_provision_finish_finish_jit_provision_for_key_connector)                   | **POST** /sso-jit-provision-finish/key-connector                                                         | Sets the Key Connector key wrapped user key and account keys for an SSO JIT provisioned user in an organization that uses Key Connector decryption. Accepts the organization membership only when Bit.Api.Auth.Models.Request.SsoJitProvisionFinish.SsoJitProvisionFinishSetKeyConnectorKeyRequestModel.AcceptOrganizationInvite is true.                                                                                                                                                                                       |
+| _SsoJitProvisionFinishApi_                   | [**finish_jit_provision_for_password**](docs/SsoJitProvisionFinishApi.md#sso_jit_provision_finish_finish_jit_provision_for_password)                             | **POST** /sso-jit-provision-finish/password                                                              | Sets the initial master password and account keys for an SSO JIT provisioned user in an organization that uses master password decryption. Accepts the pending organization invite only when Bit.Api.Auth.Models.Request.SsoJitProvisionFinish.SsoJitProvisionFinishPasswordRequestModel.AcceptOrganizationInvite is `true`.                                                                                                                                                                                                    |
+| _SsoJitProvisionFinishApi_                   | [**finish_trusted_device**](docs/SsoJitProvisionFinishApi.md#sso_jit_provision_finish_finish_trusted_device)                                                     | **POST** /sso-jit-provision-finish/trusted-device                                                        | Stores the account keys of an SSO JIT provisioned user in an organization that uses trusted device encryption, and trusts the device in the access token when device keys are sent. Enrolls in admin account recovery and accepts the organization invite only when `AcceptOrganizationInvite` is true.                                                                                                                                                                                                                         |
 | _StripeApi_                                  | [**create_setup_intent_for_bank_account**](docs/StripeApi.md#stripe_create_setup_intent_for_bank_account)                                                        | **POST** /setup-intent/bank-account                                                                      |
 | _StripeApi_                                  | [**create_setup_intent_for_card**](docs/StripeApi.md#stripe_create_setup_intent_for_card)                                                                        | **POST** /setup-intent/card                                                                              |
 | _StripeApi_                                  | [**is_country_supported**](docs/StripeApi.md#stripe_is_country_supported)                                                                                        | **GET** /tax/is-country-supported                                                                        |
 | _SyncApi_                                    | [**get**](docs/SyncApi.md#sync_get)                                                                                                                              | **GET** /sync                                                                                            |
-| _TeamsIntegrationApi_                        | [**create**](docs/TeamsIntegrationApi.md#teams_integration_create)                                                                                               | **GET** /organizations/integrations/teams/create                                                         |
+| _TeamsIntegrationApi_                        | [**complete**](docs/TeamsIntegrationApi.md#teams_integration_complete)                                                                                           | **POST** /organizations/{organizationId}/integrations/teams/complete                                     |
+| _TeamsIntegrationApi_                        | [**create**](docs/TeamsIntegrationApi.md#teams_integration_create)                                                                                               | **GET** /organizations/integrations/teams/create                                                         | The OAuth callback Microsoft sends the browser to. It's a top-level navigation, so no bearer token is present and the endpoint is anonymous. It only validates the state and hands the code to the web vault, which finishes the setup through M:Bit.Api.Dirt.Controllers.TeamsIntegrationController.CompleteAsync(System.Guid,Bit.Api.Dirt.Models.Request.OrganizationIntegrationOAuthCompleteRequestModel) as an authenticated Organization Owner.                                                                            |
+| _TeamsIntegrationApi_                        | [**get_channels**](docs/TeamsIntegrationApi.md#teams_integration_get_channels)                                                                                   | **GET** /organizations/{organizationId}/integrations/{integrationId}/teams/channels                      |
 | _TeamsIntegrationApi_                        | [**incoming_post**](docs/TeamsIntegrationApi.md#teams_integration_incoming_post)                                                                                 | **POST** /organizations/integrations/teams/incoming                                                      |
 | _TeamsIntegrationApi_                        | [**redirect**](docs/TeamsIntegrationApi.md#teams_integration_redirect)                                                                                           | **GET** /organizations/{organizationId}/integrations/teams/redirect                                      |
 | _TrashApi_                                   | [**empty_trash**](docs/TrashApi.md#trash_empty_trash)                                                                                                            | **POST** /secrets/{organizationId}/trash/empty                                                           |
@@ -583,6 +600,9 @@ All URIs are relative to *https://api.bitwarden.com*
 | _TwoFactorApi_                               | [**put_yubi_key**](docs/TwoFactorApi.md#two_factor_put_yubi_key)                                                                                                 | **PUT** /two-factor/yubikey                                                                              |
 | _TwoFactorApi_                               | [**send_email_login**](docs/TwoFactorApi.md#two_factor_send_email_login)                                                                                         | **POST** /two-factor/send-email-login                                                                    |
 | _TwoFactorApi_                               | [**send_email_setup**](docs/TwoFactorApi.md#two_factor_send_email_setup)                                                                                         | **POST** /two-factor/send-email                                                                          | This endpoint is only used to set-up email two factor authentication. The client must first call `get-email` to obtain a user-verification token, then replay that token here.                                                                                                                                                                                                                                                                                                                                                  |
+| _UserSubscriptionsApi_                       | [**get_account_subscription_preview**](docs/UserSubscriptionsApi.md#get_account_subscription_preview)                                                            | **GET** /account/billing/subscription/preview                                                            |
+| _UserSubscriptionsApi_                       | [**get_account_subscription_purchase_preview**](docs/UserSubscriptionsApi.md#get_account_subscription_purchase_preview)                                          | **GET** /account/billing/subscription/purchase/preview                                                   |
+| _UserSubscriptionsApi_                       | [**get_account_subscription_upgrade_preview**](docs/UserSubscriptionsApi.md#get_account_subscription_upgrade_preview)                                            | **GET** /account/billing/subscription/upgrade/preview                                                    |
 | _UsersApi_                                   | [**get_account_keys**](docs/UsersApi.md#users_get_account_keys)                                                                                                  | **GET** /users/{id}/keys                                                                                 |
 | _UsersApi_                                   | [**get_public_key**](docs/UsersApi.md#users_get_public_key)                                                                                                      | **GET** /users/{id}/public-key                                                                           |
 | _WebAuthnApi_                                | [**assertion_options**](docs/WebAuthnApi.md#web_authn_assertion_options)                                                                                         | **POST** /webauthn/assertion-options                                                                     |
@@ -596,6 +616,10 @@ All URIs are relative to *https://api.bitwarden.com*
 
 - [AcceptOrganizationInviteLinkRequestModel](docs/AcceptOrganizationInviteLinkRequestModel.md)
 - [AccessApprovalMode](docs/AccessApprovalMode.md)
+- [AccessAuditEventResponseModel](docs/AccessAuditEventResponseModel.md)
+- [AccessAuditEventResponseModelListResponseModel](docs/AccessAuditEventResponseModelListResponseModel.md)
+- [AccessAuditItemResponseModel](docs/AccessAuditItemResponseModel.md)
+- [AccessAuditItemResponseModelListResponseModel](docs/AccessAuditItemResponseModelListResponseModel.md)
 - [AccessDeciderKind](docs/AccessDeciderKind.md)
 - [AccessDecisionRequestModel](docs/AccessDecisionRequestModel.md)
 - [AccessDecisionVerdict](docs/AccessDecisionVerdict.md)
@@ -610,7 +634,10 @@ All URIs are relative to *https://api.bitwarden.com*
 - [AccessRequestDecisionResponseModel](docs/AccessRequestDecisionResponseModel.md)
 - [AccessRequestDetailsResponseModel](docs/AccessRequestDetailsResponseModel.md)
 - [AccessRequestDetailsResponseModelListResponseModel](docs/AccessRequestDetailsResponseModelListResponseModel.md)
+- [AccessRequestHistoryPageResponseModel](docs/AccessRequestHistoryPageResponseModel.md)
+- [AccessRequestHistoryRequesterResponseModel](docs/AccessRequestHistoryRequesterResponseModel.md)
 - [AccessRequestResultResponseModel](docs/AccessRequestResultResponseModel.md)
+- [AccessRequestRevokeRequestModel](docs/AccessRequestRevokeRequestModel.md)
 - [AccessRequestStatus](docs/AccessRequestStatus.md)
 - [AccessRuleRequestModel](docs/AccessRuleRequestModel.md)
 - [AccessRuleResponseModel](docs/AccessRuleResponseModel.md)
@@ -656,6 +683,7 @@ All URIs are relative to *https://api.bitwarden.com*
 - [BaseSecretResponseModel](docs/BaseSecretResponseModel.md)
 - [BaseSecretResponseModelListResponseModel](docs/BaseSecretResponseModelListResponseModel.md)
 - [BillingAddressRequest](docs/BillingAddressRequest.md)
+- [BillingAddressSelections](docs/BillingAddressSelections.md)
 - [BillingCustomerDiscount](docs/BillingCustomerDiscount.md)
 - [BillingHistoryResponseModel](docs/BillingHistoryResponseModel.md)
 - [BillingInvoice](docs/BillingInvoice.md)
@@ -683,6 +711,7 @@ All URIs are relative to *https://api.bitwarden.com*
 - [CipherBulkShareRequestModel](docs/CipherBulkShareRequestModel.md)
 - [CipherBulkUnarchiveRequestModel](docs/CipherBulkUnarchiveRequestModel.md)
 - [CipherBulkUpdateCollectionsRequestModel](docs/CipherBulkUpdateCollectionsRequestModel.md)
+- [CipherBulkUpdateSharedFoldersRequestModel](docs/CipherBulkUpdateSharedFoldersRequestModel.md)
 - [CipherCardModel](docs/CipherCardModel.md)
 - [CipherCollectionsRequestModel](docs/CipherCollectionsRequestModel.md)
 - [CipherCreateRequestModel](docs/CipherCreateRequestModel.md)
@@ -708,15 +737,17 @@ All URIs are relative to *https://api.bitwarden.com*
 - [CipherResponseModelListResponseModel](docs/CipherResponseModelListResponseModel.md)
 - [CipherSecureNoteModel](docs/CipherSecureNoteModel.md)
 - [CipherShareRequestModel](docs/CipherShareRequestModel.md)
+- [CipherSharedFoldersRequestModel](docs/CipherSharedFoldersRequestModel.md)
 - [CipherSshKeyModel](docs/CipherSshKeyModel.md)
 - [CipherType](docs/CipherType.md)
 - [CipherWithIdRequestModel](docs/CipherWithIdRequestModel.md)
 - [ClaimableRotationJobResponseModel](docs/ClaimableRotationJobResponseModel.md)
 - [ClaimableRotationJobResponseModelListResponseModel](docs/ClaimableRotationJobResponseModelListResponseModel.md)
 - [ClientType](docs/ClientType.md)
-- [Collection](docs/Collection.md)
 - [CollectionAccessDetailsResponseModel](docs/CollectionAccessDetailsResponseModel.md)
 - [CollectionAccessDetailsResponseModelListResponseModel](docs/CollectionAccessDetailsResponseModelListResponseModel.md)
+- [CollectionAssignmentsResponseModel](docs/CollectionAssignmentsResponseModel.md)
+- [CollectionAssignmentsResponseModelListResponseModel](docs/CollectionAssignmentsResponseModelListResponseModel.md)
 - [CollectionBulkDeleteRequestModel](docs/CollectionBulkDeleteRequestModel.md)
 - [CollectionDetailsResponseModel](docs/CollectionDetailsResponseModel.md)
 - [CollectionDetailsResponseModelListResponseModel](docs/CollectionDetailsResponseModelListResponseModel.md)
@@ -742,17 +773,15 @@ All URIs are relative to *https://api.bitwarden.com*
 - [DeviceAuthRequestResponseModel](docs/DeviceAuthRequestResponseModel.md)
 - [DeviceAuthRequestResponseModelListResponseModel](docs/DeviceAuthRequestResponseModelListResponseModel.md)
 - [DeviceKeysRequestModel](docs/DeviceKeysRequestModel.md)
-- [DeviceKeysUpdateRequestModel](docs/DeviceKeysUpdateRequestModel.md)
 - [DeviceRequestModel](docs/DeviceRequestModel.md)
 - [DeviceResponseModel](docs/DeviceResponseModel.md)
 - [DeviceTokenRequestModel](docs/DeviceTokenRequestModel.md)
 - [DeviceType](docs/DeviceType.md)
-- [DeviceVerificationRequestModel](docs/DeviceVerificationRequestModel.md)
-- [DeviceVerificationResponseModel](docs/DeviceVerificationResponseModel.md)
 - [DomainsResponseModel](docs/DomainsResponseModel.md)
 - [DropPasswordHealthReportApplicationRequest](docs/DropPasswordHealthReportApplicationRequest.md)
 - [EmailRequestModel](docs/EmailRequestModel.md)
 - [EmailTokenRequestModel](docs/EmailTokenRequestModel.md)
+- [EmergencyAccessAcceptRequestModel](docs/EmergencyAccessAcceptRequestModel.md)
 - [EmergencyAccessGranteeDetailsResponseModel](docs/EmergencyAccessGranteeDetailsResponseModel.md)
 - [EmergencyAccessGranteeDetailsResponseModelListResponseModel](docs/EmergencyAccessGranteeDetailsResponseModelListResponseModel.md)
 - [EmergencyAccessGrantorDetailsResponseModel](docs/EmergencyAccessGrantorDetailsResponseModel.md)
@@ -839,7 +868,6 @@ All URIs are relative to *https://api.bitwarden.com*
 - [NotificationResponseModelListResponseModel](docs/NotificationResponseModelListResponseModel.md)
 - [OpenIdConnectRedirectBehavior](docs/OpenIdConnectRedirectBehavior.md)
 - [OptionalCipherDetailsResponseModel](docs/OptionalCipherDetailsResponseModel.md)
-- [Organization](docs/Organization.md)
 - [OrganizationApiKeyInformation](docs/OrganizationApiKeyInformation.md)
 - [OrganizationApiKeyInformationListResponseModel](docs/OrganizationApiKeyInformationListResponseModel.md)
 - [OrganizationApiKeyRequestModel](docs/OrganizationApiKeyRequestModel.md)
@@ -858,8 +886,12 @@ All URIs are relative to *https://api.bitwarden.com*
 - [OrganizationDomainResponseModel](docs/OrganizationDomainResponseModel.md)
 - [OrganizationDomainResponseModelListResponseModel](docs/OrganizationDomainResponseModelListResponseModel.md)
 - [OrganizationDomainSsoDetailsRequestModel](docs/OrganizationDomainSsoDetailsRequestModel.md)
+- [OrganizationExportResponseModel](docs/OrganizationExportResponseModel.md)
 - [OrganizationIntegrationConfigurationRequestModel](docs/OrganizationIntegrationConfigurationRequestModel.md)
 - [OrganizationIntegrationConfigurationResponseModel](docs/OrganizationIntegrationConfigurationResponseModel.md)
+- [OrganizationIntegrationOAuthCompleteRequestModel](docs/OrganizationIntegrationOAuthCompleteRequestModel.md)
+- [OrganizationIntegrationOAuthCompleteResponseModel](docs/OrganizationIntegrationOAuthCompleteResponseModel.md)
+- [OrganizationIntegrationOAuthRedirectResponseModel](docs/OrganizationIntegrationOAuthRedirectResponseModel.md)
 - [OrganizationIntegrationRequestModel](docs/OrganizationIntegrationRequestModel.md)
 - [OrganizationIntegrationResponseModel](docs/OrganizationIntegrationResponseModel.md)
 - [OrganizationIntegrationStatus](docs/OrganizationIntegrationStatus.md)
@@ -893,14 +925,10 @@ All URIs are relative to *https://api.bitwarden.com*
 - [OrganizationSsoRequestModel](docs/OrganizationSsoRequestModel.md)
 - [OrganizationSsoResponseModel](docs/OrganizationSsoResponseModel.md)
 - [OrganizationStatusType](docs/OrganizationStatusType.md)
-- [OrganizationSubscriptionPlanChangeRequest](docs/OrganizationSubscriptionPlanChangeRequest.md)
-- [OrganizationSubscriptionPurchaseRequest](docs/OrganizationSubscriptionPurchaseRequest.md)
 - [OrganizationSubscriptionResponseModel](docs/OrganizationSubscriptionResponseModel.md)
-- [OrganizationSubscriptionUpdateRequest](docs/OrganizationSubscriptionUpdateRequest.md)
 - [OrganizationSubscriptionUpdateRequestModel](docs/OrganizationSubscriptionUpdateRequestModel.md)
 - [OrganizationUpdateRequestModel](docs/OrganizationUpdateRequestModel.md)
 - [OrganizationUpgradeRequestModel](docs/OrganizationUpgradeRequestModel.md)
-- [OrganizationUser](docs/OrganizationUser.md)
 - [OrganizationUserAcceptInitRequestModel](docs/OrganizationUserAcceptInitRequestModel.md)
 - [OrganizationUserAcceptRequestModel](docs/OrganizationUserAcceptRequestModel.md)
 - [OrganizationUserAccountRecoveryRequestModel](docs/OrganizationUserAccountRecoveryRequestModel.md)
@@ -914,29 +942,32 @@ All URIs are relative to *https://api.bitwarden.com*
 - [OrganizationUserInviteRequestModel](docs/OrganizationUserInviteRequestModel.md)
 - [OrganizationUserPendingAutoConfirmResponseModel](docs/OrganizationUserPendingAutoConfirmResponseModel.md)
 - [OrganizationUserPendingAutoConfirmResponseModelListResponseModel](docs/OrganizationUserPendingAutoConfirmResponseModelListResponseModel.md)
+- [OrganizationUserPendingV2UpgradeResponseModel](docs/OrganizationUserPendingV2UpgradeResponseModel.md)
+- [OrganizationUserPendingV2UpgradeResponseModelListResponseModel](docs/OrganizationUserPendingV2UpgradeResponseModelListResponseModel.md)
 - [OrganizationUserPublicKeyResponseModel](docs/OrganizationUserPublicKeyResponseModel.md)
 - [OrganizationUserPublicKeyResponseModelListResponseModel](docs/OrganizationUserPublicKeyResponseModelListResponseModel.md)
+- [OrganizationUserReportDetailsResponseModel](docs/OrganizationUserReportDetailsResponseModel.md)
+- [OrganizationUserReportDetailsResponseModelListResponseModel](docs/OrganizationUserReportDetailsResponseModelListResponseModel.md)
 - [OrganizationUserResetPasswordDetailsResponseModel](docs/OrganizationUserResetPasswordDetailsResponseModel.md)
 - [OrganizationUserResetPasswordDetailsResponseModelListResponseModel](docs/OrganizationUserResetPasswordDetailsResponseModelListResponseModel.md)
 - [OrganizationUserResetPasswordEnrollmentRequestModel](docs/OrganizationUserResetPasswordEnrollmentRequestModel.md)
 - [OrganizationUserResetPasswordRequestModel](docs/OrganizationUserResetPasswordRequestModel.md)
 - [OrganizationUserRestoreRequest](docs/OrganizationUserRestoreRequest.md)
 - [OrganizationUserStatusType](docs/OrganizationUserStatusType.md)
-- [OrganizationUserStatusTypeNew](docs/OrganizationUserStatusTypeNew.md)
 - [OrganizationUserType](docs/OrganizationUserType.md)
 - [OrganizationUserUpdateRequestModel](docs/OrganizationUserUpdateRequestModel.md)
 - [OrganizationUserUserDetailsResponseModel](docs/OrganizationUserUserDetailsResponseModel.md)
 - [OrganizationUserUserDetailsResponseModelListResponseModel](docs/OrganizationUserUserDetailsResponseModelListResponseModel.md)
 - [OrganizationUserUserMiniDetailsResponseModel](docs/OrganizationUserUserMiniDetailsResponseModel.md)
 - [OrganizationUserUserMiniDetailsResponseModelListResponseModel](docs/OrganizationUserUserMiniDetailsResponseModelListResponseModel.md)
+- [OrganizationUserV2UpgradeRequestModel](docs/OrganizationUserV2UpgradeRequestModel.md)
+- [OrganizationUserV2UpgradesRequestModel](docs/OrganizationUserV2UpgradesRequestModel.md)
 - [OrganizationVerifyDeleteRecoverRequestModel](docs/OrganizationVerifyDeleteRecoverRequestModel.md)
 - [OtherDeviceKeysUpdateRequestModel](docs/OtherDeviceKeysUpdateRequestModel.md)
 - [PamAccessConnectorDetailResponseModel](docs/PamAccessConnectorDetailResponseModel.md)
 - [PamAccessConnectorResponseModel](docs/PamAccessConnectorResponseModel.md)
 - [PamAccessConnectorResponseModelListResponseModel](docs/PamAccessConnectorResponseModelListResponseModel.md)
 - [PamAccessConnectorStatus](docs/PamAccessConnectorStatus.md)
-- [PamPasswordPolicyRequestModel](docs/PamPasswordPolicyRequestModel.md)
-- [PamPasswordPolicyResponseModel](docs/PamPasswordPolicyResponseModel.md)
 - [PamRotationAttemptResponseModel](docs/PamRotationAttemptResponseModel.md)
 - [PamRotationAttemptStatus](docs/PamRotationAttemptStatus.md)
 - [PamRotationConfigDetailResponseModel](docs/PamRotationConfigDetailResponseModel.md)
@@ -947,7 +978,6 @@ All URIs are relative to *https://api.bitwarden.com*
 - [PamRotationSource](docs/PamRotationSource.md)
 - [PamRotationSyncState](docs/PamRotationSyncState.md)
 - [PamSessionTerminationOutcome](docs/PamSessionTerminationOutcome.md)
-- [PamTargetSystemKind](docs/PamTargetSystemKind.md)
 - [PamTargetSystemMethod](docs/PamTargetSystemMethod.md)
 - [PamTargetSystemResponseModel](docs/PamTargetSystemResponseModel.md)
 - [PamTargetSystemResponseModelListResponseModel](docs/PamTargetSystemResponseModelListResponseModel.md)
@@ -959,8 +989,7 @@ All URIs are relative to *https://api.bitwarden.com*
 - [PasswordHintRequestModel](docs/PasswordHintRequestModel.md)
 - [PasswordManagerInvoiceItems](docs/PasswordManagerInvoiceItems.md)
 - [PasswordManagerPlanFeaturesResponseModel](docs/PasswordManagerPlanFeaturesResponseModel.md)
-- [PasswordManagerPurchaseSelections](docs/PasswordManagerPurchaseSelections.md)
-- [PasswordManagerUpdateSelections](docs/PasswordManagerUpdateSelections.md)
+- [PasswordManagerSelections](docs/PasswordManagerSelections.md)
 - [PasswordRequestModel](docs/PasswordRequestModel.md)
 - [PaymentMethodType](docs/PaymentMethodType.md)
 - [PaymentResponseModel](docs/PaymentResponseModel.md)
@@ -989,13 +1018,15 @@ All URIs are relative to *https://api.bitwarden.com*
 - [PotentialGranteeResponseModelListResponseModel](docs/PotentialGranteeResponseModelListResponseModel.md)
 - [PreValidateSponsorshipResponseModel](docs/PreValidateSponsorshipResponseModel.md)
 - [PremiumCloudHostedSubscriptionRequest](docs/PremiumCloudHostedSubscriptionRequest.md)
-- [PreviewOrganizationSubscriptionPlanChangeTaxRequest](docs/PreviewOrganizationSubscriptionPlanChangeTaxRequest.md)
-- [PreviewOrganizationSubscriptionPurchaseTaxRequest](docs/PreviewOrganizationSubscriptionPurchaseTaxRequest.md)
-- [PreviewOrganizationSubscriptionUpdateTaxRequest](docs/PreviewOrganizationSubscriptionUpdateTaxRequest.md)
-- [PreviewPremiumSubscriptionPurchaseTaxRequest](docs/PreviewPremiumSubscriptionPurchaseTaxRequest.md)
-- [PreviewPremiumUpgradeProrationRequest](docs/PreviewPremiumUpgradeProrationRequest.md)
+- [PreviewOrganizationPlanChangeRequest](docs/PreviewOrganizationPlanChangeRequest.md)
+- [PreviewOrganizationRestartRequest](docs/PreviewOrganizationRestartRequest.md)
+- [PreviewOrganizationSubscriptionPurchaseRequest](docs/PreviewOrganizationSubscriptionPurchaseRequest.md)
 - [Priority](docs/Priority.md)
 - [PrivateKeysResponseModel](docs/PrivateKeysResponseModel.md)
+- [PrivilegedControlsInvoiceItems](docs/PrivilegedControlsInvoiceItems.md)
+- [PrivilegedControlsPlanFeaturesResponseModel](docs/PrivilegedControlsPlanFeaturesResponseModel.md)
+- [PrivilegedControlsSeatsRequest](docs/PrivilegedControlsSeatsRequest.md)
+- [PrivilegedControlsSelections](docs/PrivilegedControlsSelections.md)
 - [ProductTierType](docs/ProductTierType.md)
 - [ProfileOrganizationResponseModel](docs/ProfileOrganizationResponseModel.md)
 - [ProfileOrganizationResponseModelListResponseModel](docs/ProfileOrganizationResponseModelListResponseModel.md)
@@ -1047,6 +1078,8 @@ All URIs are relative to *https://api.bitwarden.com*
 - [PublicKeyEncryptionKeyPairResponseModel](docs/PublicKeyEncryptionKeyPairResponseModel.md)
 - [PublicKeysResponseModel](docs/PublicKeysResponseModel.md)
 - [PurchasableProration](docs/PurchasableProration.md)
+- [PurchasePrivilegedControlsRequest](docs/PurchasePrivilegedControlsRequest.md)
+- [PurchaseSelections](docs/PurchaseSelections.md)
 - [PushDeviceRequestModel](docs/PushDeviceRequestModel.md)
 - [PushRegistrationRequestModel](docs/PushRegistrationRequestModel.md)
 - [PushSettings](docs/PushSettings.md)
@@ -1064,11 +1097,11 @@ All URIs are relative to *https://api.bitwarden.com*
 - [ResidentKeyRequirement](docs/ResidentKeyRequirement.md)
 - [RestartSubscriptionRequest](docs/RestartSubscriptionRequest.md)
 - [RestoreSecretVersionRequestModel](docs/RestoreSecretVersionRequestModel.md)
+- [ReversePremiumTrialGroup](docs/ReversePremiumTrialGroup.md)
 - [RevocationReason](docs/RevocationReason.md)
 - [RevokeAccessTokensRequest](docs/RevokeAccessTokensRequest.md)
 - [RotateUserAccountKeysAndDataRequestModel](docs/RotateUserAccountKeysAndDataRequestModel.md)
 - [RotateUserKeysRequestModel](docs/RotateUserKeysRequestModel.md)
-- [RotationCipherResponseModel](docs/RotationCipherResponseModel.md)
 - [RotationClaimResponseModel](docs/RotationClaimResponseModel.md)
 - [Saml2BindingType](docs/Saml2BindingType.md)
 - [Saml2NameIdFormat](docs/Saml2NameIdFormat.md)
@@ -1087,10 +1120,9 @@ All URIs are relative to *https://api.bitwarden.com*
 - [SecretWithProjectsListResponseModel](docs/SecretWithProjectsListResponseModel.md)
 - [SecretsManagerInvoiceItems](docs/SecretsManagerInvoiceItems.md)
 - [SecretsManagerPlanFeaturesResponseModel](docs/SecretsManagerPlanFeaturesResponseModel.md)
-- [SecretsManagerPurchaseSelections](docs/SecretsManagerPurchaseSelections.md)
+- [SecretsManagerSelections](docs/SecretsManagerSelections.md)
 - [SecretsManagerSubscribeRequestModel](docs/SecretsManagerSubscribeRequestModel.md)
 - [SecretsManagerSubscriptionUpdateRequestModel](docs/SecretsManagerSubscriptionUpdateRequestModel.md)
-- [SecretsManagerUpdateSelections](docs/SecretsManagerUpdateSelections.md)
 - [SecretsSyncResponseModel](docs/SecretsSyncResponseModel.md)
 - [SecretsWithProjectsInnerSecret](docs/SecretsWithProjectsInnerSecret.md)
 - [SecureNoteType](docs/SecureNoteType.md)
@@ -1110,6 +1142,7 @@ All URIs are relative to *https://api.bitwarden.com*
 - [SendFileDownloadDataResponseModel](docs/SendFileDownloadDataResponseModel.md)
 - [SendFileModel](docs/SendFileModel.md)
 - [SendFileUploadDataResponseModel](docs/SendFileUploadDataResponseModel.md)
+- [SendItemMetadataModel](docs/SendItemMetadataModel.md)
 - [SendRequestModel](docs/SendRequestModel.md)
 - [SendResponseModel](docs/SendResponseModel.md)
 - [SendResponseModelListResponseModel](docs/SendResponseModelListResponseModel.md)
@@ -1130,6 +1163,7 @@ All URIs are relative to *https://api.bitwarden.com*
 - [ServiceAccountUpdateRequestModel](docs/ServiceAccountUpdateRequestModel.md)
 - [SetInitialPasswordRequestModel](docs/SetInitialPasswordRequestModel.md)
 - [SetKeyConnectorKeyRequestModel](docs/SetKeyConnectorKeyRequestModel.md)
+- [SetOrganizationKeyIdRequest](docs/SetOrganizationKeyIdRequest.md)
 - [SetUserKeyIdRequestModel](docs/SetUserKeyIdRequestModel.md)
 - [SetVerifyDevicesRequestModel](docs/SetVerifyDevicesRequestModel.md)
 - [SetupBusinessUnitRequestBody](docs/SetupBusinessUnitRequestBody.md)
@@ -1139,18 +1173,23 @@ All URIs are relative to *https://api.bitwarden.com*
 - [SmImportRequestModel](docs/SmImportRequestModel.md)
 - [SsoConfigurationData](docs/SsoConfigurationData.md)
 - [SsoConfigurationDataRequest](docs/SsoConfigurationDataRequest.md)
+- [SsoJitProvisionFinishPasswordRequestModel](docs/SsoJitProvisionFinishPasswordRequestModel.md)
+- [SsoJitProvisionFinishSetKeyConnectorKeyRequestModel](docs/SsoJitProvisionFinishSetKeyConnectorKeyRequestModel.md)
+- [SsoJitProvisionFinishTrustedDeviceRequestModel](docs/SsoJitProvisionFinishTrustedDeviceRequestModel.md)
 - [SsoType](docs/SsoType.md)
 - [SsoUrls](docs/SsoUrls.md)
 - [Storage](docs/Storage.md)
 - [StorageRequestModel](docs/StorageRequestModel.md)
 - [StorageUpdateRequest](docs/StorageUpdateRequest.md)
 - [StringAuthenticationExtensionsPrfValuesKeyValuePair](docs/StringAuthenticationExtensionsPrfValuesKeyValuePair.md)
-- [SubmitCipherUpdateRequestModel](docs/SubmitCipherUpdateRequestModel.md)
 - [SubscriptionCancellationRequestModel](docs/SubscriptionCancellationRequestModel.md)
 - [SubscriptionPreview](docs/SubscriptionPreview.md)
 - [SubscriptionResponseModel](docs/SubscriptionResponseModel.md)
 - [SyncResponseModel](docs/SyncResponseModel.md)
 - [TaxIdRequest](docs/TaxIdRequest.md)
+- [TaxIdSelection](docs/TaxIdSelection.md)
+- [TeamsChannelResponseModel](docs/TeamsChannelResponseModel.md)
+- [TeamsChannelResponseModelListResponseModel](docs/TeamsChannelResponseModelListResponseModel.md)
 - [TokenizedPaymentMethodRequest](docs/TokenizedPaymentMethodRequest.md)
 - [TransactionType](docs/TransactionType.md)
 - [TrustedDeviceKeyDataResponseModel](docs/TrustedDeviceKeyDataResponseModel.md)
@@ -1198,7 +1237,6 @@ All URIs are relative to *https://api.bitwarden.com*
 - [UpdateAvatarRequestModel](docs/UpdateAvatarRequestModel.md)
 - [UpdateClientOrganizationRequestBody](docs/UpdateClientOrganizationRequestBody.md)
 - [UpdateCollectionRequestModel](docs/UpdateCollectionRequestModel.md)
-- [UpdateDevicesTrustRequestModel](docs/UpdateDevicesTrustRequestModel.md)
 - [UpdateDomainsRequestModel](docs/UpdateDomainsRequestModel.md)
 - [UpdateInviteSupportConfirmRequestModel](docs/UpdateInviteSupportConfirmRequestModel.md)
 - [UpdateOrganizationInviteLinkRequestModel](docs/UpdateOrganizationInviteLinkRequestModel.md)
@@ -1211,6 +1249,7 @@ All URIs are relative to *https://api.bitwarden.com*
 - [UpdateTdeOffboardingPasswordRequestModel](docs/UpdateTdeOffboardingPasswordRequestModel.md)
 - [UpdateTempPasswordRequestModel](docs/UpdateTempPasswordRequestModel.md)
 - [UpgradePremiumToOrganizationRequest](docs/UpgradePremiumToOrganizationRequest.md)
+- [UpgradePremiumToOrganizationResponseModel](docs/UpgradePremiumToOrganizationResponseModel.md)
 - [UriMatchType](docs/UriMatchType.md)
 - [UserAccessPolicyResponseModel](docs/UserAccessPolicyResponseModel.md)
 - [UserDecryptionResponseModel](docs/UserDecryptionResponseModel.md)

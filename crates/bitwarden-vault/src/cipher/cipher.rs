@@ -19,10 +19,6 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 use thiserror::Error;
-#[cfg(feature = "wasm")]
-use tsify::Tsify;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::wasm_bindgen;
 
 use super::{
     attachment, bank_account,
@@ -89,7 +85,7 @@ pub(super) trait CipherKind {
 #[derive(Clone, Copy, Serialize_repr, Deserialize_repr, Debug, PartialEq)]
 #[repr(u8)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_object]
 pub enum CipherType {
     Login = 1,
     SecureNote = 2,
@@ -105,18 +101,19 @@ pub enum CipherType {
 #[derive(Clone, Copy, Default, Serialize_repr, Deserialize_repr, Debug, PartialEq)]
 #[repr(u8)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_object]
 pub enum CipherRepromptType {
     #[default]
     None = 0,
     Password = 1,
 }
 
+#[serde_with::skip_serializing_none]
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct EncryptionContext {
     /// The Id of the user that encrypted the cipher. It should always represent a UserId, even for
     /// Organization-owned ciphers
@@ -285,33 +282,57 @@ impl From<EncryptionContext> for CipherRequestModel {
     }
 }
 
+/// Encrypted cipher, as stored and synced.
+///
+/// # Encryption-format internal fields
+///
+/// Only metadata fields (ids, `key`, `type`, flags, permissions, dates, `attachments`,
+/// `local_data`) are stable to read. Fields marked "encryption-format internal" depend on the
+/// encryption format and must not be read or filtered on by clients:
+/// - Legacy field-level format: each field is individually encrypted.
+/// - Blob format: these fields are `None`; all sensitive data is sealed in `data`.
+///
+/// Decrypt to [`CipherView`] or [`CipherListView`] to inspect item contents (e.g. whether a
+/// login has a TOTP or passkey).
+#[serde_with::skip_serializing_none]
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct Cipher {
     pub id: Option<CipherId>,
     pub organization_id: Option<OrganizationId>,
     pub folder_id: Option<FolderId>,
     pub collection_ids: Vec<CollectionId>,
-    /// More recent ciphers uses individual encryption keys to encrypt the other fields of the
-    /// Cipher.
+    /// Per-cipher key, wrapped under the owning user or organization key, that protects the
+    /// cipher's fields. Always set on ciphers the SDK encrypts; `None` only on legacy
+    /// ciphers that predates per-cipher keys.
     pub key: Option<EncString>,
 
     /// Encrypted item name. `None` for blob-encrypted ciphers, where the name lives inside
     /// the sealed `data` blob; required on the legacy field-level format.
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub name: Option<EncString>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub notes: Option<EncString>,
 
     pub r#type: CipherType,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub login: Option<Login>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub identity: Option<identity::Identity>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub card: Option<card::Card>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub secure_note: Option<secure_note::SecureNote>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub ssh_key: Option<ssh_key::SshKey>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub bank_account: Option<bank_account::BankAccount>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub drivers_license: Option<drivers_license::DriversLicense>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub passport: Option<passport::Passport>,
 
     pub favorite: bool,
@@ -323,13 +344,17 @@ pub struct Cipher {
     pub local_data: Option<LocalData>,
 
     pub attachments: Option<Vec<attachment::Attachment>>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub fields: Option<Vec<field::Field>>,
+    /// Encryption-format internal, not public API. See [`Cipher`].
     pub password_history: Option<Vec<password_history::PasswordHistory>>,
 
     pub creation_date: DateTime<Utc>,
     pub deleted_date: Option<DateTime<Utc>>,
     pub revision_date: DateTime<Utc>,
     pub archived_date: Option<DateTime<Utc>>,
+    /// Sealed blob holding all sensitive data in the blob format; `None` on the legacy format.
+    /// Opaque, not public API. See [`Cipher`].
     pub data: Option<String>,
 
     /// Raw JSON envelope for a server-restricted (PAM-gated) cipher: only contains a sub-set of
@@ -440,11 +465,12 @@ impl TryFrom<Cipher> for CipherRequestModel {
     }
 }
 
+#[serde_with::skip_serializing_none]
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct CipherView {
     pub id: Option<CipherId>,
     pub organization_id: Option<OrganizationId>,
@@ -500,7 +526,7 @@ pub struct CipherView {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub enum CipherListViewType {
     Login(LoginListView),
     SecureNote,
@@ -514,7 +540,7 @@ pub enum CipherListViewType {
 
 /// Available fields on a cipher and can be copied from a the list view in the UI.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum CopyableCipherFields {
     LoginUsername,
@@ -545,11 +571,12 @@ pub enum CopyableCipherFields {
     DriversLicenseLicenseNumber,
 }
 
+#[serde_with::skip_serializing_none]
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct CipherListView {
     pub id: Option<CipherId>,
     pub organization_id: Option<OrganizationId>,
@@ -609,7 +636,7 @@ pub struct CipherListView {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct DecryptCipherListResult {
     /// The decrypted `CipherListView` objects.
     pub successes: Vec<CipherListView>,
@@ -625,7 +652,7 @@ pub struct DecryptCipherListResult {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct DecryptCipherResult {
     /// The decrypted `CipherView` objects.
     pub successes: Vec<CipherView>,
@@ -639,7 +666,7 @@ pub struct DecryptCipherResult {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct ListOrganizationCiphersResult {
     /// All encrypted ciphers returned from the API.
     pub ciphers: Vec<Cipher>,
@@ -657,19 +684,8 @@ impl CipherListView {
 }
 
 impl CipherView {
-    pub(crate) fn load_cipher_key_slot(
-        &self,
-        ctx: &mut KeyStoreContext<KeySlotIds>,
-        wrapping_key: SymmetricKeySlotId,
-    ) -> Result<SymmetricKeySlotId, CryptoError> {
-        match &self.key {
-            Some(key) => Ok(ctx.add_local_symmetric_key(key.clone())),
-            None => Ok(wrapping_key),
-        }
-    }
-
     fn encrypt_legacy_field_encryption(
-        &self,
+        &mut self,
         ctx: &mut KeyStoreContext<KeySlotIds>,
         key: SymmetricKeySlotId,
     ) -> Result<Cipher, CryptoError> {
@@ -680,57 +696,42 @@ impl CipherView {
             return Err(CryptoError::EncryptRestrictedView);
         }
 
-        let ciphers_key = self.load_cipher_key_slot(ctx, key)?;
+        let ciphers_key = self.load_cipher_key_slot(ctx)?;
 
-        let mut cipher_view = self.clone();
-        cipher_view.generate_checksums();
+        self.generate_checksums();
 
         Ok(Cipher {
             partial_data: None,
-            id: cipher_view.id,
-            organization_id: cipher_view.organization_id,
-            folder_id: cipher_view.folder_id,
-            collection_ids: cipher_view.collection_ids,
-            key: cipher_view
-                .key
-                .as_ref()
-                .map(|_| ctx.wrap_symmetric_key(key, ciphers_key))
-                .transpose()?,
-            name: Some(cipher_view.name.encrypt(ctx, ciphers_key)?),
-            notes: cipher_view.notes.encrypt(ctx, ciphers_key)?,
-            r#type: cipher_view.r#type,
-            login: cipher_view.login.encrypt_composite(ctx, ciphers_key)?,
-            identity: cipher_view.identity.encrypt_composite(ctx, ciphers_key)?,
-            card: cipher_view.card.encrypt_composite(ctx, ciphers_key)?,
-            secure_note: cipher_view
-                .secure_note
-                .encrypt_composite(ctx, ciphers_key)?,
-            ssh_key: cipher_view.ssh_key.encrypt_composite(ctx, ciphers_key)?,
-            bank_account: cipher_view
-                .bank_account
-                .encrypt_composite(ctx, ciphers_key)?,
-            drivers_license: cipher_view
-                .drivers_license
-                .encrypt_composite(ctx, ciphers_key)?,
-            passport: cipher_view.passport.encrypt_composite(ctx, ciphers_key)?,
-            favorite: cipher_view.favorite,
-            reprompt: cipher_view.reprompt,
-            organization_use_totp: cipher_view.organization_use_totp,
-            edit: cipher_view.edit,
-            view_password: cipher_view.view_password,
-            local_data: cipher_view.local_data.encrypt_composite(ctx, ciphers_key)?,
-            attachments: cipher_view
-                .attachments
-                .encrypt_composite(ctx, ciphers_key)?,
-            fields: cipher_view.fields.encrypt_composite(ctx, ciphers_key)?,
-            password_history: cipher_view
-                .password_history
-                .encrypt_composite(ctx, ciphers_key)?,
-            creation_date: cipher_view.creation_date,
-            deleted_date: cipher_view.deleted_date,
-            revision_date: cipher_view.revision_date,
-            permissions: cipher_view.permissions,
-            archived_date: cipher_view.archived_date,
+            id: self.id,
+            organization_id: self.organization_id,
+            folder_id: self.folder_id,
+            collection_ids: self.collection_ids.clone(),
+            key: Some(ctx.wrap_symmetric_key(key, ciphers_key)?),
+            name: Some(self.name.encrypt(ctx, ciphers_key)?),
+            notes: self.notes.encrypt(ctx, ciphers_key)?,
+            r#type: self.r#type,
+            login: self.login.encrypt_composite(ctx, ciphers_key)?,
+            identity: self.identity.encrypt_composite(ctx, ciphers_key)?,
+            card: self.card.encrypt_composite(ctx, ciphers_key)?,
+            secure_note: self.secure_note.encrypt_composite(ctx, ciphers_key)?,
+            ssh_key: self.ssh_key.encrypt_composite(ctx, ciphers_key)?,
+            bank_account: self.bank_account.encrypt_composite(ctx, ciphers_key)?,
+            drivers_license: self.drivers_license.encrypt_composite(ctx, ciphers_key)?,
+            passport: self.passport.encrypt_composite(ctx, ciphers_key)?,
+            favorite: self.favorite,
+            reprompt: self.reprompt,
+            organization_use_totp: self.organization_use_totp,
+            edit: self.edit,
+            view_password: self.view_password,
+            local_data: self.local_data.encrypt_composite(ctx, ciphers_key)?,
+            attachments: self.attachments.encrypt_composite(ctx, ciphers_key)?,
+            fields: self.fields.encrypt_composite(ctx, ciphers_key)?,
+            password_history: self.password_history.encrypt_composite(ctx, ciphers_key)?,
+            creation_date: self.creation_date,
+            deleted_date: self.deleted_date,
+            revision_date: self.revision_date,
+            permissions: self.permissions,
+            archived_date: self.archived_date,
             data: None, // TODO: Do we need to repopulate this on this on the cipher?
         })
     }
@@ -930,18 +931,21 @@ impl Cipher {
     }
 }
 impl CipherView {
-    /// Upgrades the cipher to cipher-key encryption: generates a fresh per-item cipher key and
-    /// re-wraps the cipher's attachment and FIDO2 sub-keys under it. The existing sub-keys are
-    /// assumed to be wrapped under [`self.key_identifier()`](IdentifyKey::key_identifier).
-    pub fn upgrade_to_cipher_key_encryption(
+    /// Returns the context slot holding the cipher's own key, generating and storing one if the
+    /// view doesn't have it yet. Every cipher the SDK encrypts carries its own key.
+    pub fn load_cipher_key_slot(
         &mut self,
         ctx: &mut KeyStoreContext<KeySlotIds>,
-    ) -> Result<(), CryptoError> {
+    ) -> Result<SymmetricKeySlotId, CryptoError> {
+        if let Some(key) = &self.key {
+            return Ok(ctx.add_local_symmetric_key(key.clone()));
+        }
+
         let new_key = ctx.generate_symmetric_key();
         #[allow(deprecated)]
         let new_key_raw = ctx.dangerous_get_symmetric_key(new_key)?.clone();
         self.key = Some(new_key_raw);
-        Ok(())
+        Ok(new_key)
     }
 
     #[allow(missing_docs)]
@@ -1512,6 +1516,7 @@ fn decrypt_restricted_cipher_view(
             uris: decrypt_restricted_uris(&restricted, ctx, ciphers_key, strict)?,
             totp: None,
             autofill_on_page_load: None,
+            http_authentication_enabled: None,
             fido2_credentials: None,
         })
     } else {
@@ -1989,16 +1994,18 @@ impl CompositeEncryptable<KeySlotIds, SymmetricKeySlotId, Cipher> for EncryptMod
         key: SymmetricKeySlotId,
     ) -> Result<Cipher, CryptoError> {
         match self {
+            // Both paths take `&mut CipherView` to generate a cipher key when the view lacks one,
+            // so we hand them a local clone. Both wrap it under the explicit `key`, letting
+            // callers target a non-`User`/`Organization` slot (e.g. rotation's `Local` slot).
             Self::Blob(view) => {
-                // `encrypt_blob_cipher_with_wrapping_key` takes `&mut CipherView` because it may
-                // generate a cipher key; so we operate on a local clone. The explicit `key` is
-                // respected here so callers can target a non-`User`/`Organization` slot (e.g.
-                // a `Local` slot during key rotation).
                 let mut owned = view.clone();
                 encrypt_blob_cipher_with_wrapping_key(&mut owned, ctx, key)
                     .map_err(CryptoError::from)
             }
-            Self::Legacy(view) => view.encrypt_legacy_field_encryption(ctx, key),
+            Self::Legacy(view) => {
+                let mut owned = view.clone();
+                owned.encrypt_legacy_field_encryption(ctx, key)
+            }
         }
     }
 }
@@ -2012,8 +2019,11 @@ impl TryFrom<CipherDetailsResponseModel> for Cipher {
             id: cipher.id.map(CipherId::new),
             organization_id: cipher.organization_id.map(OrganizationId::new),
             folder_id: cipher.folder_id.map(FolderId::new),
+            // The server may send the IDs under the shared-folder name instead of
+            // `collectionIds` (see `UseSharedFolderTerms`); accept either.
             collection_ids: cipher
                 .collection_ids
+                .or(cipher.shared_folder_ids)
                 .unwrap_or_default()
                 .into_iter()
                 .map(CollectionId::new)
@@ -2194,6 +2204,23 @@ impl PartialCipher for CipherResponseModel {
     }
 }
 
+/// Converts a response for a cipher without local state, e.g. one fetched through emergency access.
+impl TryFrom<CipherResponseModel> for Cipher {
+    type Error = VaultParseError;
+
+    fn try_from(cipher: CipherResponseModel) -> Result<Self, Self::Error> {
+        cipher.merge_with_cipher(None)
+    }
+}
+
+impl TryFrom<CipherMiniResponseModel> for Cipher {
+    type Error = VaultParseError;
+
+    fn try_from(cipher: CipherMiniResponseModel) -> Result<Self, Self::Error> {
+        cipher.merge_with_cipher(None)
+    }
+}
+
 impl PartialCipher for CipherMiniResponseModel {
     fn merge_with_cipher(self, cipher: Option<Cipher>) -> Result<Cipher, VaultParseError> {
         let cipher = cipher.as_ref();
@@ -2303,8 +2330,11 @@ impl PartialCipher for CipherMiniDetailsResponseModel {
             revision_date: require!(self.revision_date)
                 .parse()
                 .map_err(Into::<VaultParseError>::into)?,
+            // The server may send the IDs under the shared-folder name instead of
+            // `collectionIds` (see `UseSharedFolderTerms`); accept either.
             collection_ids: self
                 .collection_ids
+                .or(self.shared_folder_ids)
                 .into_iter()
                 .flatten()
                 .map(CollectionId::new)
@@ -2380,6 +2410,7 @@ mod tests {
                 uris: None,
                 totp: None,
                 autofill_on_page_load: None,
+                http_authentication_enabled: None,
                 fido2_credentials: None,
             }),
             id: Some(test_id),
@@ -2693,6 +2724,7 @@ mod tests {
                 uris: None,
                 totp: Some("2.hqdioUAc81FsKQmO1XuLQg==|oDRdsJrQjoFu9NrFVy8tcJBAFKBx95gHaXZnWdXbKpsxWnOr2sKipIG43pKKUFuq|3gKZMiboceIB5SLVOULKg2iuyu6xzos22dfJbvx0EHk=".parse().unwrap()),
                 autofill_on_page_load: None,
+                http_authentication_enabled: None,
                 fido2_credentials: Some(vec![generate_fido2(&mut key_store.context(), SymmetricKeySlotId::User)]),
             }),
             identity: None,
@@ -2884,8 +2916,7 @@ mod tests {
         let key_store = create_test_crypto_with_user_key(user_key);
 
         let mut view = generate_cipher();
-        view.upgrade_to_cipher_key_encryption(&mut key_store.context())
-            .unwrap();
+        let _ = view.load_cipher_key_slot(&mut key_store.context()).unwrap();
         assert!(view.key.is_some());
 
         let actual = key_store
@@ -3036,54 +3067,7 @@ mod tests {
     }
 
     #[test]
-    fn test_upgrade_to_cipher_key_encryption() {
-        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let key_store = create_test_crypto_with_user_key(key);
-
-        let original_cipher = generate_cipher();
-
-        // Check that the cipher gets encrypted correctly without it's own key
-        let cipher = generate_cipher();
-        let no_key_cipher_enc = key_store.encrypt(EncryptMode::Legacy(cipher)).unwrap();
-        let no_key_cipher_dec: CipherView = key_store.decrypt(&no_key_cipher_enc).unwrap();
-        assert!(no_key_cipher_dec.key.is_none());
-        assert_eq!(no_key_cipher_dec.name, original_cipher.name);
-
-        let mut cipher = generate_cipher();
-        cipher
-            .upgrade_to_cipher_key_encryption(&mut key_store.context())
-            .unwrap();
-
-        // Check that the cipher gets encrypted correctly when it's assigned it's own key
-        let key_cipher_enc = key_store.encrypt(EncryptMode::Legacy(cipher)).unwrap();
-        let key_cipher_dec: CipherView = key_store.decrypt(&key_cipher_enc).unwrap();
-        assert!(key_cipher_dec.key.is_some());
-        assert_eq!(key_cipher_dec.name, original_cipher.name);
-    }
-
-    #[test]
-    fn test_upgrade_to_cipher_key_encryption_when_a_cipher_key_already_exists() {
-        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let key_store = create_test_crypto_with_user_key(key);
-
-        let mut original_cipher = generate_cipher();
-        {
-            let mut ctx = key_store.context();
-            let cipher_key = ctx.generate_symmetric_key();
-            #[allow(deprecated)]
-            let raw = ctx.dangerous_get_symmetric_key(cipher_key).unwrap().clone();
-            original_cipher.key = Some(raw);
-        }
-
-        original_cipher
-            .upgrade_to_cipher_key_encryption(&mut key_store.context())
-            .unwrap();
-
-        assert!(original_cipher.key.is_some());
-    }
-
-    #[test]
-    fn test_upgrade_to_cipher_key_encryption_ignores_attachments_without_key() {
+    fn test_load_cipher_key_slot_ignores_attachments_without_key() {
         let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
         let key_store = create_test_crypto_with_user_key(key);
 
@@ -3098,35 +3082,34 @@ mod tests {
         };
         cipher.attachments = Some(vec![attachment]);
 
-        cipher
-            .upgrade_to_cipher_key_encryption(&mut key_store.context())
+        let _ = cipher
+            .load_cipher_key_slot(&mut key_store.context())
             .unwrap();
         assert!(cipher.attachments.unwrap()[0].key.is_none());
     }
 
     #[test]
-    fn test_reencrypt_cipher_key() {
+    fn test_validate_attachment_keys_with_cipher_key() {
         let old_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
         let key_store = create_test_crypto_with_user_key(old_key);
         let mut ctx = key_store.context_mut();
 
         let mut cipher = generate_cipher();
-        cipher.upgrade_to_cipher_key_encryption(&mut ctx).unwrap();
+        let _ = cipher.load_cipher_key_slot(&mut ctx).unwrap();
 
         cipher.validate_attachment_keys().unwrap();
 
         assert!(cipher.key.is_some());
     }
 
+    /// A keyless cipher with no attachments has nothing to orphan, so it must stay rotatable.
     #[test]
-    fn test_reencrypt_cipher_key_ignores_missing_key() {
+    fn test_validate_attachment_keys_without_attachments() {
         let mut cipher = generate_cipher();
-
-        // The cipher does not have a key, so validation should pass without error
-        cipher.validate_attachment_keys().unwrap();
-
-        // Check that the cipher key is still None
         assert!(cipher.key.is_none());
+        assert!(cipher.attachments.is_none());
+
+        cipher.validate_attachment_keys().unwrap();
     }
 
     #[test]
@@ -3138,8 +3121,8 @@ mod tests {
 
         // Create a cipher with a user key
         let mut cipher = generate_cipher();
-        cipher
-            .upgrade_to_cipher_key_encryption(&mut key_store.context())
+        let _ = cipher
+            .load_cipher_key_slot(&mut key_store.context())
             .unwrap();
 
         cipher.move_to_organization(org).unwrap();
@@ -3161,8 +3144,8 @@ mod tests {
 
         // Create a cipher with a user key
         let mut cipher = generate_cipher();
-        cipher
-            .upgrade_to_cipher_key_encryption(&mut key_store.context())
+        let _ = cipher
+            .load_cipher_key_slot(&mut key_store.context())
             .unwrap();
 
         cipher.organization_id = Some(org);
@@ -4095,6 +4078,42 @@ mod tests {
     }
 
     #[test]
+    fn test_try_from_cipher_mini_response_model_login() {
+        use bitwarden_api_api::models::CipherLoginModel;
+        use chrono::Utc;
+
+        let mini_response = CipherMiniResponseModel {
+            id: Some(TEST_UUID.parse().unwrap()),
+            organization_id: Some(TEST_UUID.parse().unwrap()),
+            name: Some(TEST_CIPHER_NAME.to_string()),
+            r#type: Some(bitwarden_api_api::models::CipherType::Login),
+            login: Some(Box::new(CipherLoginModel {
+                username: Some(TEST_CIPHER_NAME.to_string()),
+                ..Default::default()
+            })),
+            creation_date: Some(Utc::now().to_rfc3339()),
+            revision_date: Some(Utc::now().to_rfc3339()),
+            ..Default::default()
+        };
+
+        let cipher = Cipher::try_from(mini_response).unwrap();
+
+        assert_eq!(cipher.id, Some(TEST_UUID.parse().unwrap()));
+        assert_eq!(
+            cipher.organization_id,
+            Some(TEST_UUID.parse::<OrganizationId>().unwrap())
+        );
+        assert_eq!(cipher.r#type, CipherType::Login);
+        assert_eq!(cipher.name, Some(TEST_CIPHER_NAME.parse().unwrap()));
+        assert_eq!(
+            cipher.login.as_ref().unwrap().username,
+            Some(TEST_CIPHER_NAME.parse().unwrap())
+        );
+        assert!(cipher.view_password);
+        assert!(cipher.key.is_none());
+    }
+
+    #[test]
     fn test_mini_response_model_view_password_defaults_to_true() {
         use chrono::Utc;
 
@@ -4130,6 +4149,63 @@ mod tests {
             cipher.view_password,
             "view_password should default to true for CipherMiniDetailsResponseModel"
         );
+    }
+
+    /// The shared-folder write endpoints send the IDs as `sharedFolderIds` and omit
+    /// `collectionIds`. Both names must populate `Cipher::collection_ids`.
+    #[test]
+    fn test_details_response_collection_ids_accept_shared_folder_name() {
+        use chrono::Utc;
+
+        let a = uuid::Uuid::new_v4();
+        let b = uuid::Uuid::new_v4();
+        let now = Utc::now().to_rfc3339();
+        let ids = vec![CollectionId::new(a), CollectionId::new(b)];
+
+        macro_rules! assert_ids {
+            ($model:ident) => {{
+                let base = $model {
+                    id: Some(TEST_UUID.parse().unwrap()),
+                    r#type: Some(bitwarden_api_api::models::CipherType::Login),
+                    creation_date: Some(now.clone()),
+                    revision_date: Some(now.clone()),
+                    ..Default::default()
+                };
+                let shared = $model {
+                    shared_folder_ids: Some(vec![a, b]),
+                    ..base.clone()
+                };
+                assert_eq!(
+                    shared.merge_with_cipher(None).unwrap().collection_ids,
+                    ids,
+                    concat!(stringify!($model), ": sharedFolderIds")
+                );
+                let legacy = $model {
+                    collection_ids: Some(vec![a, b]),
+                    ..base.clone()
+                };
+                assert_eq!(
+                    legacy.merge_with_cipher(None).unwrap().collection_ids,
+                    ids,
+                    concat!(stringify!($model), ": collectionIds")
+                );
+                // An explicit empty set from the server is respected.
+                let empty = $model {
+                    shared_folder_ids: Some(vec![]),
+                    ..base
+                };
+                assert!(
+                    empty
+                        .merge_with_cipher(None)
+                        .unwrap()
+                        .collection_ids
+                        .is_empty()
+                );
+            }};
+        }
+
+        assert_ids!(CipherDetailsResponseModel);
+        assert_ids!(CipherMiniDetailsResponseModel);
     }
 
     /// PAM gating is authoritative from the server response: `merge_with_cipher` takes
@@ -4232,6 +4308,7 @@ mod tests {
                 uris: None,
                 totp: Some("otpauth://totp/test?secret=SECRET".to_string()),
                 autofill_on_page_load: None,
+                http_authentication_enabled: None,
                 fido2_credentials: None,
             });
             view
@@ -4755,6 +4832,7 @@ mod tests {
                 uris: None,
                 totp: None,
                 autofill_on_page_load: None,
+                http_authentication_enabled: None,
                 fido2_credentials: None,
             });
             view
@@ -4794,6 +4872,74 @@ mod tests {
             assert!(try_parse_blob(&cipher).is_none());
             assert!(cipher.data.is_none());
             assert!(cipher.login.is_some());
+            assert!(
+                cipher.key.is_some(),
+                "legacy encrypt must always emit a cipher key"
+            );
+        }
+
+        /// Legacy encryption must wrap the generated cipher key under the wrapping key it is
+        /// handed, not the view's own `User`/`Organization` slot — key rotation passes a `Local`
+        /// slot holding the new user key.
+        #[test]
+        fn legacy_variant_wraps_cipher_key_under_explicit_key() {
+            let key_store = make_key_store();
+            let view = base_login_view();
+            let mut ctx = key_store.context();
+
+            let new_key = ctx.add_local_symmetric_key(SymmetricCryptoKey::make(
+                SymmetricKeyAlgorithm::Aes256CbcHmac,
+            ));
+            let cipher = EncryptMode::Legacy(view.clone())
+                .encrypt_composite(&mut ctx, new_key)
+                .unwrap();
+
+            // The cipher key unwraps under the explicitly supplied key, and the data it protects
+            // round-trips.
+            let decrypted = lenient_decrypt_cipher_view(&cipher, &mut ctx, new_key).unwrap();
+            assert_eq!(decrypted.name, view.name);
+            assert_eq!(
+                decrypted.login.as_ref().unwrap().password,
+                view.login.as_ref().unwrap().password
+            );
+
+            // It does not unwrap under the view's natural slot.
+            assert!(
+                lenient_decrypt_cipher_view(&cipher, &mut ctx, view.key_identifier()).is_err(),
+                "cipher key must not be wrapped under the view's own slot"
+            );
+        }
+
+        /// An already-keyed view keeps its cipher key through encryption.
+        #[test]
+        fn legacy_variant_preserves_existing_cipher_key() {
+            let key_store = make_key_store();
+            let mut view = base_login_view();
+            let mut ctx = key_store.context();
+
+            let _ = view.load_cipher_key_slot(&mut ctx).unwrap();
+            let original_key = view
+                .key
+                .clone()
+                .expect("load_cipher_key_slot stores the key");
+
+            let wrapping_key = ctx.add_local_symmetric_key(SymmetricCryptoKey::make(
+                SymmetricKeyAlgorithm::Aes256CbcHmac,
+            ));
+            let cipher = EncryptMode::Legacy(view)
+                .encrypt_composite(&mut ctx, wrapping_key)
+                .unwrap();
+
+            let unwrapped = ctx
+                .unwrap_symmetric_key(wrapping_key, &cipher.key.expect("cipher key is emitted"))
+                .unwrap();
+            #[allow(deprecated)]
+            let unwrapped_raw = ctx.dangerous_get_symmetric_key(unwrapped).unwrap().clone();
+
+            assert_eq!(
+                unwrapped_raw, original_key,
+                "encryption must wrap the view's existing cipher key, not a new one"
+            );
         }
 
         /// Blob variant round-trips through decryption
@@ -4810,6 +4956,109 @@ mod tests {
             let login = restored.login.expect("round-trip should restore login");
             assert_eq!(login.username, original.login.as_ref().unwrap().username);
             assert_eq!(login.password, original.login.as_ref().unwrap().password);
+        }
+
+        fn with_http_authentication(enabled: Option<bool>) -> CipherView {
+            let mut view = base_login_view();
+            if let Some(login) = view.login.as_mut() {
+                login.http_authentication_enabled = enabled;
+            }
+            view
+        }
+
+        /// The HTTP authentication setting is sealed in the blob and restored on decryption.
+        #[test]
+        fn blob_variant_round_trips_http_authentication_enabled() {
+            let key_store = make_key_store();
+
+            let cipher: Cipher = key_store
+                .encrypt(EncryptMode::Blob(with_http_authentication(Some(true))))
+                .unwrap();
+            let restored: CipherView = key_store.decrypt(&cipher).unwrap();
+
+            assert_eq!(
+                restored.login.unwrap().http_authentication_enabled,
+                Some(true)
+            );
+        }
+
+        /// A login without the HTTP authentication setting is stored with it turned off.
+        #[test]
+        fn blob_variant_stores_missing_http_authentication_enabled_as_off() {
+            let key_store = make_key_store();
+
+            let cipher: Cipher = key_store
+                .encrypt(EncryptMode::Blob(with_http_authentication(None)))
+                .unwrap();
+            let restored: CipherView = key_store.decrypt(&cipher).unwrap();
+
+            assert_eq!(
+                restored.login.unwrap().http_authentication_enabled,
+                Some(false)
+            );
+        }
+
+        /// The legacy field-level format stores the HTTP authentication setting unencrypted on the
+        /// login, and both the lenient and strict decryption paths restore it.
+        #[test]
+        fn legacy_variant_round_trips_http_authentication_enabled() {
+            let key_store = make_key_store();
+
+            let cipher: Cipher = key_store
+                .encrypt(EncryptMode::Legacy(with_http_authentication(Some(true))))
+                .unwrap();
+
+            assert_eq!(
+                cipher.login.as_ref().unwrap().http_authentication_enabled,
+                Some(true)
+            );
+
+            let lenient: CipherView = key_store.decrypt(&cipher).unwrap();
+            assert_eq!(
+                lenient.login.unwrap().http_authentication_enabled,
+                Some(true)
+            );
+
+            let strict: CipherView = key_store.decrypt(&StrictDecrypt(cipher)).unwrap();
+            assert_eq!(
+                strict.login.unwrap().http_authentication_enabled,
+                Some(true)
+            );
+        }
+
+        /// The legacy format keeps an unset HTTP authentication setting unset, unlike the blob.
+        #[test]
+        fn legacy_variant_keeps_missing_http_authentication_enabled_unset() {
+            let key_store = make_key_store();
+
+            let cipher: Cipher = key_store
+                .encrypt(EncryptMode::Legacy(with_http_authentication(None)))
+                .unwrap();
+            let restored: CipherView = key_store.decrypt(&cipher).unwrap();
+
+            assert_eq!(restored.login.unwrap().http_authentication_enabled, None);
+        }
+
+        /// A legacy cipher re-encrypted in the blob format carries its HTTP authentication setting
+        /// into the blob, through the decrypted view.
+        #[test]
+        fn legacy_http_authentication_enabled_survives_conversion_to_blob() {
+            let key_store = make_key_store();
+
+            let legacy_cipher: Cipher = key_store
+                .encrypt(EncryptMode::Legacy(with_http_authentication(Some(true))))
+                .unwrap();
+            let legacy_view: CipherView = key_store.decrypt(&legacy_cipher).unwrap();
+
+            let blob_cipher: Cipher = key_store.encrypt(EncryptMode::Blob(legacy_view)).unwrap();
+            assert!(try_parse_blob(&blob_cipher).is_some());
+            assert!(blob_cipher.login.is_none());
+
+            let restored: CipherView = key_store.decrypt(&blob_cipher).unwrap();
+            assert_eq!(
+                restored.login.unwrap().http_authentication_enabled,
+                Some(true)
+            );
         }
 
         /// `key_identifier` must delegate to the inner view so `encrypt_list`

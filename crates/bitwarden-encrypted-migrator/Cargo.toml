@@ -1,0 +1,45 @@
+[package]
+name = "bitwarden-encrypted-migrator"
+description = """
+Internal crate for the bitwarden crate. Do not use.
+"""
+
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
+keywords.workspace = true
+
+[features]
+default = []
+wasm = [
+    "bitwarden-core/wasm",
+    "bitwarden-organization-account-recovery/wasm",
+    "bitwarden-organizations/wasm",
+    "bitwarden-threading/wasm",
+]
+
+# Note: dependencies must be alphabetized to pass the cargo sort check in the CI pipeline.
+[dependencies]
+async-trait = { workspace = true }
+bitwarden-core = { workspace = true, features = ["internal"] }
+bitwarden-organization-account-recovery = { workspace = true }
+bitwarden-organizations = { workspace = true }
+bitwarden-sensitive-value = { workspace = true }
+bitwarden-threading = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bitwarden-api-api = { workspace = true, features = ["mockall"] }
+bitwarden-core = { workspace = true, features = ["internal", "test-fixtures"] }
+bitwarden-crypto = { workspace = true }
+bitwarden-state = { workspace = true }
+bitwarden-test = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util"] }
+
+[lints]
+workspace = true

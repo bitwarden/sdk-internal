@@ -19,9 +19,7 @@ use crate::{CipherTypeCount, ImportError, ImportOptions, ImportSummary, ImportTa
 
 /// Format-agnostic parse result: the ciphers, the folder paths, and which cipher belongs to which
 /// folder (by index). Every importer parser produces this for the pipeline to submit.
-// `pub` only so the `test-utils` re-export can reach it for the out-of-tree CLI.
-// TODO: Back to `pub(crate)` once the re-export goes.
-pub struct ParsedImport {
+pub(crate) struct ParsedImport {
     /// The ciphers to submit, index-aligned with [`Self::folder_relationships`].
     pub ciphers: Vec<ImportingCipher>,
     /// Folder paths (e.g. `"Parent/Child"`), index-aligned with [`Self::folder_relationships`].
@@ -129,6 +127,7 @@ pub(crate) async fn submit_import(
                         read_only: false,
                         manage: true,
                         r#type: CollectionType::DefaultUserCollection,
+                        has_enabled_access_rule: None,
                     };
                     let collection_relationships =
                         (0..cipher_count).map(|c| (c, 0)).collect::<Vec<_>>();
@@ -359,6 +358,7 @@ fn build_org_collections(
         read_only: false,
         manage: true,
         r#type: CollectionType::SharedCollection,
+        has_enabled_access_rule: None,
     };
     let collections = match target {
         Some((id, target_name)) => {
@@ -617,6 +617,8 @@ mod tests {
             encrypt_import(&mut ctx, importing("GitHub", login), None, user_id).unwrap();
 
         assert_eq!(encrypted.encrypted_for, user_id);
+        // Imported ciphers carry their own cipher key
+        assert!(encrypted.cipher.key.is_some());
         assert_ne!(encrypted.cipher.name.unwrap().to_string(), "GitHub");
     }
 }

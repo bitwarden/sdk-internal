@@ -1,0 +1,193 @@
+// No Kotlin or Swift counterpart: account recovery enrollment is only exported to WASM, and these
+// tests need the server and client emulators, which only `e2e/wasm` has.
+import { isAccountRecoveryMemberError } from "@bitwarden/sdk-internal";
+
+import { LoginMethod } from "../../client-emulator/client-emulator";
+import { testHarness, type TestHarness } from "../../test-harness";
+import { testVectors } from "../../vectors/test-vectors";
+import { rejection } from "../utils";
+
+const TIMEOUT = 120_000;
+
+/** The organization whose members enroll here; its recorded public key is the one trusted. */
+const ORGANIZATION = testVectors.organizations.get("example-org");
+
+/**
+ * The member acting in each test, and its password.
+ *
+ * `withMasterPassword` because enrollment derives the authentication hash from the member's KDF
+ * settings and salt, which only a master-password account has. This particular member is the one
+ * the organization vector seeds *without* an account recovery key, so an absent key means not
+ * enrolled rather than merely matching what was seeded — the other two members start enrolled,
+ * and would make every assertion here pass vacuously.
+ */
+const MEMBER = "v1-argon2id-password";
+const MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(MEMBER).account.password;
+
+// The Rust unit tests cover the crypto and the request building in detail. These tests exist for
+// what only the full stack can show: that the enums cross the FFI boundary in their TypeScript
+// shape, that the key the member enrolled is the one the organization ends up holding, and that
+// withdrawal clears it on the server rather than merely posting an empty request.
+describe("account recovery", () => {
+  let harness: TestHarness;
+
+  beforeEach(() => {
+    harness = testHarness();
+  }, TIMEOUT);
+
+  afterEach(() => harness.restore());
+
+  /** Seeds the organization, then logs the member in and unlocks it. */
+  async function signedInMember() {
+    const seeded = harness.server.seedOrganizationTestVector(ORGANIZATION);
+    const member = seeded.members[MEMBER];
+
+    const client = harness.newClientEmulator();
+    await client.login(member.email, LoginMethod.Password, MEMBER_PASSWORD);
+    await client.unlock(MEMBER_PASSWORD);
+
+    const userId = member.userId as unknown as string;
+    // The precondition every test here depends on: this member starts unenrolled.
+    expect(hasNoStoredKey(seeded.organizationId as unknown as string, userId)).toBe(true);
+
+    return { seeded, client, userId };
+  }
+
+  /** The account recovery key the organization holds for this member, if any. */
+  function storedKey(organizationId: string, userId: string): string | undefined {
+    return memberRecord(organizationId, userId).accountRecoveryKey;
+  }
+
+  /**
+   * Whether the organization holds no key at all for this member.
+   *
+   * Checked as the absence of the property rather than an `undefined` value: a withdrawal that
+   * assigned `undefined` instead of removing the key would read back identically through
+   * {@link storedKey}, and the assertion would pass on a withdrawal that stored nothing.
+   */
+  function hasNoStoredKey(organizationId: string, userId: string): boolean {
+    return !("accountRecoveryKey" in memberRecord(organizationId, userId));
+  }
+
+  function memberRecord(organizationId: string, userId: string) {
+    const member = harness.server
+      .getOrganization(organizationId)
+      .members.find((candidate) => candidate.userId === userId);
+    if (member === undefined) {
+      throw new Error(`no member ${userId} in organization ${organizationId}`);
+    }
+    return member;
+  }
+
+  it(
+    "enrolls the member against the fingerprint it was shown",
+    async () => {
+      const { seeded, client, userId } = await signedInMember();
+      const organizationId = seeded.organizationId;
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
+
+      // 1. Read the fingerprint the member would be shown and asked to confirm.
+      const phrase = await sdk.get_organization_public_key_fingerprint(organizationId);
+
+      // 2. Enroll, passing that phrase back as the trust proof.
+      await sdk.enroll_in_account_recovery(
+        organizationId,
+        { masterPassword: MEMBER_PASSWORD },
+        { manuallyTrustedFingerprint: { fingerprintPhrase: phrase } },
+      );
+
+      // 3. Verify server state: the organization now holds an encapsulation of the user key.
+      const stored = storedKey(organizationId as unknown as string, userId);
+      expect(stored).toMatch(/^4\./);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "refuses to enroll against a fingerprint that is not the organization's",
+    async () => {
+      const { seeded, client, userId } = await signedInMember();
+      const organizationId = seeded.organizationId;
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
+
+      // 1. Enroll against a phrase the organization's key does not derive. The phrase is
+      //    well-formed, so this fails the trust check rather than failing to parse — which is
+      //    what proves the trust proof is doing the work.
+      const error = await rejection(
+        sdk.enroll_in_account_recovery(
+          organizationId,
+          { masterPassword: MEMBER_PASSWORD },
+          { manuallyTrustedFingerprint: { fingerprintPhrase: "not-this-organizations-phrase" } },
+        ),
+        isAccountRecoveryMemberError,
+      );
+
+      expect(error.variant).toBe("AccountRecoveryMake");
+
+      // 2. Verify server state: the user key never reached a key the member did not confirm.
+      expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "enrolls without a fingerprint when the flow cannot show one",
+    async () => {
+      const { seeded, client, userId } = await signedInMember();
+      const organizationId = seeded.organizationId;
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
+
+      // Auto-enrollment shows the member no prompt, so it has nothing to trust against.
+      await sdk.enroll_in_account_recovery(
+        organizationId,
+        { masterPassword: MEMBER_PASSWORD },
+        "untrusted",
+      );
+
+      expect(storedKey(organizationId as unknown as string, userId)).toMatch(/^4\./);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "withdraws the member, clearing the key the organization held",
+    async () => {
+      const { seeded, client, userId } = await signedInMember();
+      const organizationId = seeded.organizationId;
+      const organization = organizationId as unknown as string;
+      const sdk = client.getPasswordManagerClient().account_recovery_member();
+
+      // 1. Enroll, so there is a key to remove.
+      await sdk.enroll_in_account_recovery(
+        organizationId,
+        { masterPassword: MEMBER_PASSWORD },
+        "untrusted",
+      );
+      // The round trip is only meaningful if the first half actually stored something.
+      expect(storedKey(organization, userId)).toMatch(/^4\./);
+
+      // 2. Withdraw.
+      await sdk.withdraw_from_account_recovery(organizationId);
+
+      // 3. Verify server state: the key is gone, not replaced with an empty or unusable one.
+      expect(hasNoStoredKey(organization, userId)).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "withdraws a member that was never enrolled without storing anything",
+    async () => {
+      const { seeded, client, userId } = await signedInMember();
+      const organizationId = seeded.organizationId;
+
+      await client
+        .getPasswordManagerClient()
+        .account_recovery_member()
+        .withdraw_from_account_recovery(organizationId);
+
+      expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
+    },
+    TIMEOUT,
+  );
+});

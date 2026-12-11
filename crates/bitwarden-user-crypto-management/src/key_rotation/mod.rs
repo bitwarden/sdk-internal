@@ -12,10 +12,6 @@ mod unlock_method;
 use bitwarden_error::bitwarden_error;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-#[cfg(feature = "wasm")]
-use tsify::Tsify;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
 
 use crate::{
     UserCryptoManagementClient,
@@ -29,13 +25,13 @@ use crate::{
 /// Response model for untrusted memberships, containing both organization and emergency access
 /// memberships.
 #[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct UntrustedMembershipsResponse {
     emergency_access_memberships: Vec<V1EmergencyAccessMembership>,
     organization_memberships: Vec<V1OrganizationMembership>,
 }
 
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 impl UserCryptoManagementClient {
     /// The organization public keys the user has to confirm as trusted before a key rotation.
     ///
@@ -125,4 +121,6 @@ pub enum RotateUserKeysError {
     UntrustedKey,
     #[error("Vault contains old attachments that must be re-uploaded before key rotation")]
     OldAttachments,
+    #[error("This key rotation requires upgrading the V1 user key to V2")]
+    UpgradeRequired,
 }

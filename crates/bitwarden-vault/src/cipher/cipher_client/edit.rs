@@ -1,5 +1,5 @@
 use bitwarden_api_api::models::{
-    CipherCollectionsRequestModel, CipherPartialRequestModel, CipherRequestModel,
+    CipherPartialRequestModel, CipherRequestModel, CipherSharedFoldersRequestModel,
 };
 use bitwarden_collections::collection::CollectionId;
 use bitwarden_core::{
@@ -12,10 +12,6 @@ use bitwarden_state::repository::{Repository, RepositoryError};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-#[cfg(feature = "wasm")]
-use tsify::Tsify;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
 
 use super::CiphersClient;
 use crate::{
@@ -61,21 +57,34 @@ pub enum EditCipherError {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct CipherEditRequest {
+    /// ID of the cipher to edit.
     pub id: CipherId,
 
+    /// Organization that owns the cipher, or `None` for the user's individual vault.
     pub organization_id: Option<OrganizationId>,
+    /// Folder to place the cipher in, if any.
     pub folder_id: Option<FolderId>,
+    /// Whether the cipher is marked as a favorite.
     pub favorite: bool,
+    /// Whether the user must re-enter their master password to view the cipher.
     pub reprompt: CipherRepromptType,
+    /// Display name of the cipher.
     pub name: String,
+    /// Free-form notes.
     pub notes: Option<String>,
+    /// Custom fields.
     pub fields: Vec<FieldView>,
+    /// Type of the cipher and its type-specific data.
     pub r#type: CipherViewType,
+    /// Revision date of the cipher being edited, as last seen by the client.
     pub revision_date: DateTime<Utc>,
+    /// When the cipher was archived, or `None` if it is not archived.
     pub archived_date: Option<DateTime<Utc>>,
+    /// Attachments on the cipher.
     pub attachments: Vec<AttachmentView>,
+    /// The cipher's own encryption key, if it has one.
     #[cfg_attr(feature = "wasm", tsify(type = "SymmetricKey | undefined"))]
     pub key: Option<SymmetricCryptoKey>,
 }
@@ -120,10 +129,13 @@ impl TryFrom<CipherView> for CipherEditRequest {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 pub struct CipherPartialEditRequest {
+    /// ID of the cipher to edit.
     pub id: CipherId,
+    /// Folder to place the cipher in, if any.
     pub folder_id: Option<FolderId>,
+    /// Whether the cipher is marked as a favorite.
     pub favorite: bool,
 }
 
@@ -171,10 +183,6 @@ pub(crate) fn convert_request_to_cipher_view(r: CipherEditRequest) -> CipherView
     }
 }
 
-// `use_strict_decryption`, `enable_cipher_key_encryption`, and `use_blob` are
-// short-lived feature-rollout flags that will be removed once their migrations
-// complete, at which point the argument count drops back under the limit.
-#[allow(clippy::too_many_arguments)]
 async fn edit_cipher<R: Repository<Cipher> + ?Sized>(
     key_store: &KeyStore<KeySlotIds>,
     api_client: &bitwarden_api_api::apis::ApiClient,
@@ -182,7 +190,6 @@ async fn edit_cipher<R: Repository<Cipher> + ?Sized>(
     encrypted_for: UserId,
     request: CipherEditRequest,
     use_strict_decryption: bool,
-    enable_cipher_key_encryption: bool,
     use_blob: bool,
 ) -> Result<CipherView, EditCipherError> {
     let cipher_id = request.id;
@@ -214,7 +221,6 @@ async fn edit_cipher<R: Repository<Cipher> + ?Sized>(
         &original_cipher_view,
         original_cipher,
         use_strict_decryption,
-        enable_cipher_key_encryption,
         use_blob,
     )
     .await
@@ -227,7 +233,7 @@ async fn edit_cipher<R: Repository<Cipher> + ?Sized>(
 /// The paths differ only in where the original comes from — local state for [`edit_cipher`], the
 /// caller for [`edit_gated_cipher`], because a gated cipher has no full copy in state — so that is
 /// all either one is left holding.
-// `use_strict_decryption`, `enable_cipher_key_encryption`, and `use_blob` are
+// `use_strict_decryption` and `use_blob` are
 // short-lived feature-rollout flags that will be removed once their migrations
 // complete, at which point the argument count drops back under the limit.
 #[allow(clippy::too_many_arguments)]
@@ -240,7 +246,6 @@ async fn submit_cipher_edit<R: Repository<Cipher> + ?Sized>(
     original_cipher_view: &CipherView,
     stored_cipher: Cipher,
     use_strict_decryption: bool,
-    enable_cipher_key_encryption: bool,
     use_blob: bool,
 ) -> Result<CipherView, EditCipherError> {
     let cipher_id = request.id;
@@ -248,12 +253,6 @@ async fn submit_cipher_edit<R: Repository<Cipher> + ?Sized>(
 
     let mut view: CipherView = convert_request_to_cipher_view(request);
     view.update_password_history(original_cipher_view);
-
-    // TODO: Once this flag is removed, the key generation logic should be
-    // moved directly into the CompositeEncryptable implementation.
-    if view.key.is_none() && enable_cipher_key_encryption {
-        view.upgrade_to_cipher_key_encryption(&mut key_store.context())?;
-    }
 
     let encrypted_by_key_id = key_store
         .context()
@@ -304,7 +303,7 @@ async fn submit_cipher_edit<R: Repository<Cipher> + ?Sized>(
 /// lease-authorised single-cipher read instead, so password history carries forward correctly.
 /// It mirrors the admin edit path, which takes its original as an argument for the same reason:
 /// no usable copy exists in local state.
-// `use_strict_decryption`, `enable_cipher_key_encryption`, and `use_blob` are
+// `use_strict_decryption` and `use_blob` are
 // short-lived feature-rollout flags that will be removed once their migrations
 // complete, at which point the argument count drops back under the limit.
 #[allow(clippy::too_many_arguments)]
@@ -316,7 +315,6 @@ async fn edit_gated_cipher<R: Repository<Cipher> + ?Sized>(
     request: CipherEditRequest,
     original_cipher_view: CipherView,
     use_strict_decryption: bool,
-    enable_cipher_key_encryption: bool,
     use_blob: bool,
 ) -> Result<CipherView, EditCipherError> {
     let cipher_id = request.id;
@@ -340,7 +338,6 @@ async fn edit_gated_cipher<R: Repository<Cipher> + ?Sized>(
         &original_cipher_view,
         stored_cipher,
         use_strict_decryption,
-        enable_cipher_key_encryption,
         use_blob,
     )
     .await
@@ -380,7 +377,7 @@ async fn partial_edit_cipher<R: Repository<Cipher> + ?Sized>(
 }
 
 #[allow(deprecated)]
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 impl CiphersClient {
     /// Edit an existing [Cipher] and save it to the server.
     pub async fn edit(&self, request: CipherEditRequest) -> Result<CipherView, EditCipherError> {
@@ -394,9 +391,6 @@ impl CiphersClient {
             .get_user_id()
             .ok_or(NotAuthenticatedError)?;
 
-        let enable_cipher_key_encryption =
-            self.client.flags().get().await.enable_cipher_key_encryption;
-
         let use_blob = self.should_use_blob_encryption(request.organization_id);
 
         edit_cipher(
@@ -406,7 +400,6 @@ impl CiphersClient {
             user_id,
             request,
             self.is_strict_decrypt().await,
-            enable_cipher_key_encryption,
             use_blob,
         )
         .await
@@ -436,9 +429,6 @@ impl CiphersClient {
             .get_user_id()
             .ok_or(NotAuthenticatedError)?;
 
-        let enable_cipher_key_encryption =
-            self.client.flags().get().await.enable_cipher_key_encryption;
-
         let use_blob = self.should_use_blob_encryption(request.organization_id);
 
         edit_gated_cipher(
@@ -449,7 +439,6 @@ impl CiphersClient {
             request,
             original_cipher_view,
             self.is_strict_decrypt().await,
-            enable_cipher_key_encryption,
             use_blob,
         )
         .await
@@ -482,10 +471,9 @@ impl CiphersClient {
         &self,
         cipher_id: CipherId,
         collection_ids: Vec<CollectionId>,
-        is_admin: bool,
     ) -> Result<CipherView, EditCipherError> {
-        let req = CipherCollectionsRequestModel {
-            collection_ids: collection_ids
+        let req = CipherSharedFoldersRequestModel {
+            shared_folder_ids: collection_ids
                 .into_iter()
                 .map(|id| id.to_string())
                 .collect(),
@@ -495,21 +483,14 @@ impl CiphersClient {
         let api_config = self.client.internal.get_api_configurations();
         let api = api_config.api_client.ciphers_api();
         let orig_cipher = repository.get(cipher_id).await?;
-        let cipher = if is_admin {
-            api.put_collections_admin(&cipher_id.to_string(), Some(req))
-                .await?
-                .merge_with_cipher(orig_cipher)?
-        } else {
-            let cipher_response = api
-                .put_collections_v_next(cipher_id.into(), Some(req))
-                .await?
-                .cipher
-                .map(|c| *c)
-                .ok_or(MissingFieldError("cipher"))?;
-            let response: Cipher = cipher_response.merge_with_cipher(orig_cipher)?;
-            repository.set(cipher_id, response.clone()).await?;
-            response
-        };
+        let cipher_response = api
+            .put_shared_folders_v_next(cipher_id.into(), Some(req))
+            .await?
+            .cipher
+            .map(|c| *c)
+            .ok_or(MissingFieldError("cipher"))?;
+        let cipher: Cipher = cipher_response.merge_with_cipher(orig_cipher)?;
+        repository.set(cipher_id, cipher.clone()).await?;
 
         Ok(self
             .decrypt(cipher)
@@ -557,6 +538,7 @@ mod tests {
                 uris: None,
                 totp: None,
                 autofill_on_page_load: None,
+                http_authentication_enabled: None,
                 fido2_credentials: None,
             }),
             identity: None,
@@ -624,6 +606,7 @@ mod tests {
                     uris: None,
                     totp: None,
                     autofill_on_page_load: None,
+                    http_authentication_enabled: None,
                     fido2_credentials: None,
                 }),
                 identity: None,
@@ -735,7 +718,6 @@ mod tests {
             request,
             false,
             false,
-            false,
         )
         .await
         .unwrap();
@@ -843,7 +825,6 @@ mod tests {
             cipher_view.try_into().unwrap(),
             false,
             false,
-            false,
         )
         .await;
 
@@ -876,7 +857,6 @@ mod tests {
             TEST_USER_ID.parse().unwrap(),
             cipher_view.try_into().unwrap(),
             original,
-            false,
             false,
             false,
         )
@@ -922,7 +902,6 @@ mod tests {
             TEST_USER_ID.parse().unwrap(),
             cipher_view.try_into().unwrap(),
             gated_original_view(org),
-            false,
             false,
             false,
         )
@@ -976,7 +955,6 @@ mod tests {
             TEST_USER_ID.parse().unwrap(),
             cipher_view.try_into().unwrap(),
             gated_original_view(org),
-            false,
             false,
             false,
         )
@@ -1164,7 +1142,6 @@ mod tests {
             request,
             false,
             false,
-            false,
         )
         .await;
 
@@ -1205,7 +1182,6 @@ mod tests {
             &repository,
             TEST_USER_ID.parse().unwrap(),
             request,
-            false,
             false,
             false,
         )

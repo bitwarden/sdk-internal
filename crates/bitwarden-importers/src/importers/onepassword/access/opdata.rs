@@ -1,14 +1,12 @@
 //! AES-256-GCM "opdata" envelope with the tag appended after the ciphertext.
 //!
-//! Built on the `aes-gcm` crate and validated below against the IEEE 802.1 GCM test vectors. The
-//! tag is the trailing 16 bytes of the ciphertext, exactly as `aes-gcm` lays it out.
+//! Built on `bitwarden-crypto-primitives` and validated below against the IEEE 802.1 GCM test
+//! vectors. The tag is the trailing 16 bytes of the ciphertext, exactly as the primitive lays it
+//! out.
 
-use aes_gcm::{
-    Aes256Gcm, KeyInit,
-    aead::{Aead, Nonce, Payload},
-};
+use bitwarden_crypto_primitives::aes_gcm;
 use data_encoding::BASE64URL_NOPAD;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{error::OnePasswordError, wire::EncryptedEnvelope};
 
@@ -22,19 +20,8 @@ pub(super) fn encrypt(
     iv: &[u8],
     aad: &[u8],
 ) -> Result<Vec<u8>, OnePasswordError> {
-    let cipher = Aes256Gcm::new_from_slice(key)
-        .map_err(|_| OnePasswordError::Internal("the key must be 32 bytes long".into()))?;
-    let nonce = Nonce::<Aes256Gcm>::try_from(iv)
-        .map_err(|_| OnePasswordError::Internal("the iv must be 12 bytes long".into()))?;
-    cipher
-        .encrypt(
-            &nonce,
-            Payload {
-                msg: plaintext,
-                aad,
-            },
-        )
-        .map_err(|_| OnePasswordError::Internal("AES-GCM encryption failed".into()))
+    let (key, nonce) = gcm_params(key, iv)?;
+    Ok(aes_gcm::encrypt(key, nonce, aad, plaintext))
 }
 
 /// AES-256-GCM decrypt of `ciphertext || tag`.
@@ -49,19 +36,23 @@ pub(super) fn decrypt(
             "the ciphertext must be at least 16 bytes long".into(),
         ));
     }
-    let cipher = Aes256Gcm::new_from_slice(key)
-        .map_err(|_| OnePasswordError::Internal("the key must be 32 bytes long".into()))?;
-    let nonce = Nonce::<Aes256Gcm>::try_from(iv)
-        .map_err(|_| OnePasswordError::Internal("the iv must be 12 bytes long".into()))?;
-    cipher
-        .decrypt(
-            &nonce,
-            Payload {
-                msg: ciphertext,
-                aad,
-            },
-        )
+    let (key, nonce) = gcm_params(key, iv)?;
+    aes_gcm::decrypt(key, nonce, aad, ciphertext)
         .map_err(|_| OnePasswordError::Internal("the auth tag doesn't match".into()))
+}
+
+/// Checks the key and iv lengths, key first, so callers get the same error for the same bad input.
+fn gcm_params<'a>(
+    key: &'a [u8],
+    iv: &'a [u8],
+) -> Result<(&'a [u8; aes_gcm::KEY_LEN], &'a [u8; aes_gcm::NONCE_LEN]), OnePasswordError> {
+    let key = key
+        .try_into()
+        .map_err(|_| OnePasswordError::Internal("the key must be 32 bytes long".into()))?;
+    let nonce = iv
+        .try_into()
+        .map_err(|_| OnePasswordError::Internal("the iv must be 12 bytes long".into()))?;
+    Ok((key, nonce))
 }
 
 /// A decoded envelope: base64 fields turned into bytes.
@@ -124,8 +115,35 @@ impl AesKey {
         })
     }
 
+    /// Encrypts `plaintext` into a wire envelope using the given 12-byte IV, authenticating `aad`.
+    #[cfg(test)]
+    pub(super) fn encrypt_with_aad(
+        &self,
+        plaintext: &[u8],
+        iv: &[u8],
+        aad: &[u8],
+    ) -> Result<EncryptedEnvelope, OnePasswordError> {
+        let ciphertext = encrypt(&self.key, plaintext, iv, aad)?;
+        Ok(EncryptedEnvelope {
+            kid: self.id.clone(),
+            enc: ENCRYPTION_SCHEME.to_string(),
+            cty: CONTAINER_TYPE.to_string(),
+            iv: Some(BASE64URL_NOPAD.encode(iv)),
+            data: BASE64URL_NOPAD.encode(&ciphertext),
+        })
+    }
+
     /// Decrypts an envelope encrypted for this key, with empty associated data.
     pub(super) fn decrypt(&self, encrypted: &Encrypted) -> Result<Vec<u8>, OnePasswordError> {
+        self.decrypt_with_aad(encrypted, &[])
+    }
+
+    /// Decrypts an envelope encrypted for this key, verifying `aad`.
+    pub(super) fn decrypt_with_aad(
+        &self,
+        encrypted: &Encrypted,
+        aad: &[u8],
+    ) -> Result<Vec<u8>, OnePasswordError> {
         if encrypted.key_id != self.id {
             return Err(OnePasswordError::Internal("mismatching key id".into()));
         }
@@ -135,21 +153,21 @@ impl AesKey {
                 encrypted.scheme
             )));
         }
-        decrypt(&self.key, &encrypted.ciphertext, &encrypted.iv, &[])
+        decrypt(&self.key, &encrypted.ciphertext, &encrypted.iv, aad)
     }
 }
 
 /// Decodes URL-safe, standard, or mixed base64 with or without padding.
 pub(super) fn decode64_loose(s: &str) -> Result<Vec<u8>, OnePasswordError> {
-    let normalized: String = s
-        .trim_end_matches('=')
-        .chars()
-        .map(|c| match c {
-            '-' => '+',
-            '_' => '/',
-            other => other,
-        })
-        .collect();
+    // Wiped because the input is often key material. Sized up front so growing never leaves a copy
+    // behind.
+    let unpadded = s.trim_end_matches('=');
+    let mut normalized = Zeroizing::new(String::with_capacity(unpadded.len()));
+    normalized.extend(unpadded.chars().map(|c| match c {
+        '-' => '+',
+        '_' => '/',
+        other => other,
+    }));
     data_encoding::BASE64_NOPAD
         .decode(normalized.as_bytes())
         .map_err(|_| OnePasswordError::Parse)
@@ -240,6 +258,33 @@ mod tests {
         assert!(msg(decrypt(&[0; 32], &[0; 13], &[0; 12], &[])).contains("ciphertext must"));
         assert!(msg(decrypt(&[0; 13], &[0; 16], &[0; 12], &[])).contains("key must"));
         assert!(msg(decrypt(&[0; 32], &[0; 16], &[0; 13], &[])).contains("iv must"));
+    }
+
+    #[test]
+    fn envelope_round_trips_with_aad() {
+        let key = AesKey::new("kid", vec![7; 32]);
+        let envelope = key
+            .encrypt_with_aad(b"secret", &[9; 12], b"context")
+            .expect("encrypts");
+        let encrypted = Encrypted::parse(&envelope).expect("decodes envelope");
+
+        assert_eq!(
+            key.decrypt_with_aad(&encrypted, b"context")
+                .expect("decrypts"),
+            b"secret"
+        );
+        assert!(key.decrypt_with_aad(&encrypted, b"other").is_err());
+        assert!(key.decrypt(&encrypted).is_err());
+    }
+
+    #[test]
+    fn decode64_loose_accepts_either_alphabet_with_or_without_padding() {
+        for input in ["+/+/", "-_-_", "+_-/"] {
+            assert_eq!(decode64_loose(input).expect("decodes"), [0xfb, 0xff, 0xbf]);
+        }
+        for input in ["+/8=", "-_8=", "-_8"] {
+            assert_eq!(decode64_loose(input).expect("decodes"), [0xfb, 0xff]);
+        }
     }
 
     #[test]

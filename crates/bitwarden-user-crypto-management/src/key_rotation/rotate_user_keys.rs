@@ -1,15 +1,15 @@
 //! Client implementation for rotating user keys without a password change.
 use bitwarden_api_api::models::RotateUserKeysRequestModel;
+#[cfg(any(feature = "uniffi", feature = "wasm"))]
+use bitwarden_core::key_management::crypto::ReinitUserCryptoRequest;
 use bitwarden_core::key_management::{
     KeySlotIds, V2UpgradeToken, account_cryptographic_state::WrappedAccountCryptographicState,
 };
 use bitwarden_crypto::{KeyConnectorKey, KeyStore, PublicKey, SymmetricCryptoKey};
 use serde::{Deserialize, Serialize};
 use tracing::info;
-#[cfg(feature = "wasm")]
-use tsify::Tsify;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
+#[cfg(any(feature = "uniffi", feature = "wasm"))]
+use tracing::warn;
 
 use crate::{
     UserCryptoManagementClient,
@@ -19,7 +19,9 @@ use crate::{
             account_cryptographic_state_to_wrapped_model, rotate_account_cryptographic_state,
         },
         data::{check_for_old_attachments, reencrypt_data},
-        rotation_context::make_rotation_context,
+        rotation_context::{
+            UserKeyUpgrade, ensure_rotates_to_v2, make_rotation_context, user_key_upgrade,
+        },
         sync::{SyncedAccountData, sync_current_account_data},
         unlock::{ReencryptCommonUnlockDataInput, reencrypt_common_unlock_data},
         unlock_method::{PrimaryUnlockMethod, reencrypt_unlock_method_data},
@@ -27,7 +29,7 @@ use crate::{
 };
 
 #[derive(Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum KeyRotationMethod {
     /// Master password user, key rotation without a password change.
@@ -39,7 +41,7 @@ pub enum KeyRotationMethod {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum UpgradeTokenAction {
     /// Skip creating and sending an upgrade token to the server.
@@ -50,7 +52,7 @@ pub enum UpgradeTokenAction {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct RotateUserKeysRequest {
     pub key_rotation_method: KeyRotationMethod,
@@ -61,15 +63,22 @@ pub struct RotateUserKeysRequest {
     pub upgrade_token_action: UpgradeTokenAction,
 }
 
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 impl UserCryptoManagementClient {
     /// Rotates the user's encryption keys without a password change.
+    ///
+    /// The server takes only a V2 account here. A V1 user is refused with
+    /// `RotateUserKeysError::UpgradeRequired` unless `force-upgrade-v2-encryption` is on.
     pub async fn rotate_user_keys(
         &self,
         request: RotateUserKeysRequest,
     ) -> Result<(), RotateUserKeysError> {
         let api_client = &self.client.internal.get_api_configurations().api_client;
         let key_store = self.client.internal.get_key_store();
+
+        // Checked before any request, so a refused rotation leaves the account untouched
+        let user_key_upgrade = user_key_upgrade(&self.client).await;
+        ensure_rotates_to_v2(key_store, user_key_upgrade)?;
 
         let sync = sync_current_account_data(api_client)
             .await
@@ -94,7 +103,7 @@ impl UserCryptoManagementClient {
                 None
             };
 
-        internal_rotate_user_keys(
+        let upgrade = internal_rotate_user_keys(
             key_store,
             api_client,
             &self.client.km_state_bridge(),
@@ -103,8 +112,46 @@ impl UserCryptoManagementClient {
             wrapped_account_cryptographic_state,
             sync,
         )
-        .await
+        .await?;
+
+        if let Some(upgrade) = upgrade {
+            self.apply_v2_upgrade(upgrade).await;
+        }
+
+        Ok(())
     }
+}
+
+impl UserCryptoManagementClient {
+    /// Moves this unlocked client from the V1 user key to the V2 key it just rotated to. Without
+    /// this the SDK keeps the V1 key in memory until the next sync, while state already holds V2.
+    #[cfg(any(feature = "uniffi", feature = "wasm"))]
+    async fn apply_v2_upgrade(&self, upgrade: V2Upgrade) {
+        let result = self
+            .client
+            .crypto()
+            .reinit_user_crypto(ReinitUserCryptoRequest {
+                account_cryptographic_state: upgrade.account_cryptographic_state,
+                upgrade_token: upgrade.upgrade_token,
+            })
+            .await;
+
+        // The server already rotated, so failing the call would make the client retry a
+        // rotation that cannot be repeated. The next sync re-initializes the client.
+        if let Err(e) = result {
+            warn!(error = ?e, "Failed to apply the V2 upgrade to the rotating client");
+        }
+    }
+
+    #[cfg(not(any(feature = "uniffi", feature = "wasm")))]
+    async fn apply_v2_upgrade(&self, _upgrade: V2Upgrade) {}
+}
+
+/// What a V1 to V2 rotation hands the rotating client to re-initialize itself from.
+#[cfg_attr(not(any(feature = "uniffi", feature = "wasm")), allow(dead_code))]
+struct V2Upgrade {
+    account_cryptographic_state: WrappedAccountCryptographicState,
+    upgrade_token: V2UpgradeToken,
 }
 
 /// Data that needs to be written to local state after the key rotation
@@ -124,7 +171,7 @@ async fn internal_rotate_user_keys(
     request: RotateUserKeysRequest,
     wrapped_account_cryptographic_state: WrappedAccountCryptographicState,
     sync: SyncedAccountData,
-) -> Result<(), RotateUserKeysError> {
+) -> Result<Option<V2Upgrade>, RotateUserKeysError> {
     // Fail early if any cipher has old attachments that would become irrecoverable
     check_for_old_attachments(&sync.ciphers)?;
 
@@ -158,6 +205,9 @@ async fn internal_rotate_user_keys(
             request.trusted_organization_public_keys.as_slice(),
             request.trusted_emergency_access_public_keys.as_slice(),
             request.upgrade_token_action.clone(),
+            // The server takes only a V2 account here. `rotate_user_keys` refuses a V1 user
+            // without the upgrade before calling this.
+            UserKeyUpgrade::UpgradeToV2,
             &mut ctx,
         )?;
 
@@ -224,7 +274,12 @@ async fn internal_rotate_user_keys(
                 account_data: Box::new(account_data_model),
                 unlock_data: Box::new(common_unlock_data.clone()),
                 unlock_method_data: Box::new(unlock_method_data),
-                // Only V2 (COSE-encoded) user keys carry a key id; V1 rotations omit the field.
+                // Only V2 (COSE-encoded) user keys carry a key id; V1 keys omit the fields. The
+                // server rejects the rotation if `old_user_key_id` is not the user's current key
+                // id.
+                old_user_key_id: ctx
+                    .get_symmetric_key_id(rotation_context.current_user_key_id)
+                    .map(|id| id.to_string()),
                 new_user_key_id: ctx
                     .get_symmetric_key_id(rotation_context.new_user_key_id)
                     .map(|id| id.to_string()),
@@ -254,20 +309,25 @@ async fn internal_rotate_user_keys(
         .map_err(|_| RotateUserKeysError::Api)?;
     info!("Successfully rotated user account keys and data");
 
-    if let Some(upgrade_token) = state_bridge_update.upgrade_token.as_ref() {
-        info!("Writing new cryptographic data to state");
-        state_bridge
-            .set_account_cryptographic_state(&state_bridge_update.account_cryptographic_state)
-            .await;
-        state_bridge.set_v2_upgrade_token(upgrade_token).await;
-        state_bridge
-            .set_user_key(&state_bridge_update.user_key)
-            .await;
-        // Important: A full sync MUST be triggered after the key rotation to make sure all unlock
-        // methods are accurate
-    }
+    let Some(upgrade_token) = state_bridge_update.upgrade_token else {
+        return Ok(None);
+    };
 
-    Ok(())
+    info!("Writing new cryptographic data to state");
+    state_bridge
+        .set_account_cryptographic_state(&state_bridge_update.account_cryptographic_state)
+        .await;
+    state_bridge.set_v2_upgrade_token(&upgrade_token).await;
+    state_bridge
+        .set_user_key(&state_bridge_update.user_key)
+        .await;
+    // Important: A full sync MUST be triggered after the key rotation to make sure all unlock
+    // methods are accurate
+
+    Ok(Some(V2Upgrade {
+        account_cryptographic_state: state_bridge_update.account_cryptographic_state,
+        upgrade_token,
+    }))
 }
 
 #[cfg(test)]

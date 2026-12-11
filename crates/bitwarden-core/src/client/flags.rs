@@ -9,10 +9,6 @@
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Flags {
-    /// Enable cipher key encryption.
-    #[serde(alias = "enableCipherKeyEncryption", alias = "cipher-key-encryption")]
-    pub enable_cipher_key_encryption: bool,
-
     /// Enable strict cipher field decryption (propagates errors instead of nulling fields).
     #[serde(alias = "pm-34500-strict-cipher-decryption")]
     pub strict_cipher_decryption: bool,
@@ -20,6 +16,18 @@ pub struct Flags {
     /// Enable FedRAMP government region behavior.
     #[serde(alias = "fedrampGovRegion")]
     pub fedramp_gov_region: bool,
+
+    /// Finish SSO JIT provisioning through the `sso-jit-provision-finish` endpoints. These
+    /// endpoints let the client choose whether the organization membership stays Invited.
+    #[serde(alias = "pm-34429-invite-link-auto-confirm")]
+    pub invite_link_auto_confirm: bool,
+
+    /// Upgrade V1 user keys to V2 on key rotation. While off, a V1 user key rotates to a new V1
+    /// user key, so older devices that cannot read V2 data keep working.
+    pub force_upgrade_v2_encryption: bool,
+
+    /// Allow creating ES384 (P-384) passkeys. Signing with existing P-384 passkeys is not gated.
+    pub p384_passkeys: bool,
 }
 
 impl Flags {
@@ -41,23 +49,31 @@ mod tests {
     fn test_load_empty_map() {
         let map = std::collections::HashMap::new();
         let flags = Flags::load_from_map(map);
-        assert!(!flags.enable_cipher_key_encryption);
+        assert!(!flags.strict_cipher_decryption);
     }
 
     #[test]
     fn test_load_valid_map() {
         let mut map = std::collections::HashMap::new();
-        map.insert("enableCipherKeyEncryption".into(), true);
+        map.insert("strict-cipher-decryption".into(), true);
         let flags = Flags::load_from_map(map);
-        assert!(flags.enable_cipher_key_encryption);
+        assert!(flags.strict_cipher_decryption);
     }
 
     #[test]
     fn test_load_valid_map_alias() {
         let mut map = std::collections::HashMap::new();
-        map.insert("cipher-key-encryption".into(), true);
+        map.insert("pm-34500-strict-cipher-decryption".into(), true);
         let flags = Flags::load_from_map(map);
-        assert!(flags.enable_cipher_key_encryption);
+        assert!(flags.strict_cipher_decryption);
+    }
+
+    #[test]
+    fn test_load_invite_link_auto_confirm_alias() {
+        let mut map = std::collections::HashMap::new();
+        map.insert("pm-34429-invite-link-auto-confirm".into(), true);
+        let flags = Flags::load_from_map(map);
+        assert!(flags.invite_link_auto_confirm);
     }
 
     #[test]
@@ -65,6 +81,6 @@ mod tests {
         let mut map = std::collections::HashMap::new();
         map.insert("thisIsNotAFlag".into(), true);
         let flags = Flags::load_from_map(map);
-        assert!(!flags.enable_cipher_key_encryption);
+        assert!(!flags.strict_cipher_decryption);
     }
 }

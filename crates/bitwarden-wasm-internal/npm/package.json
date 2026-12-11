@@ -11,6 +11,8 @@
     "bitwarden_wasm_internal_bg.wasm.d.ts",
     "bitwarden_wasm_internal_bg.wasm.js",
     "bitwarden_wasm_internal_bg.wasm",
+    "bitwarden_wasm_internal_bg.mvp.wasm.d.ts",
+    "bitwarden_wasm_internal_bg.mvp.wasm",
     "bitwarden_wasm_internal.d.ts",
     "bitwarden_wasm_internal.js",
     "index.js",
@@ -28,7 +30,7 @@
     "./bitwarden_wasm_internal.js"
   ],
   "dependencies": {
-    "type-fest": "^5.0.0"
+    "type-fest": "^6.0.0"
   },
   "devDependencies": {
     "typescript": "6.0.2"

@@ -5,7 +5,7 @@ use credential_exchange_format::{
 };
 use uuid::Uuid;
 #[cfg(feature = "wasm")]
-use {tsify::Tsify, wasm_bindgen::prelude::*};
+use wasm_bindgen::prelude::*;
 
 use crate::{
     Cipher, CipherType, Login,
@@ -15,13 +15,9 @@ use crate::{
 /// Temporary struct to hold metadata related to current account
 ///
 /// Eventually the SDK itself should have this state and we get rid of this struct.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[cfg_attr(
-    feature = "wasm",
-    derive(serde::Serialize, serde::Deserialize, Tsify),
-    tsify(into_wasm_abi, from_wasm_abi)
-)]
+#[bitwarden_ffi::wasm_record]
 pub struct Account {
     id: Uuid,
     email: String,
@@ -58,7 +54,14 @@ impl TryFrom<Cipher> for Item {
     type Error = CxfError;
 
     fn try_from(value: Cipher) -> Result<Self, Self::Error> {
-        let mut credentials: Vec<Credential> = value.r#type.clone().into();
+        let mut credentials: Vec<Credential> = match value.r#type.clone() {
+            // Keys without a PKCS#8 form (e.g. post-quantum keys) cannot be carried by CXF. Failing
+            // here makes `build_cxf` skip the item instead of exporting it without its key.
+            CipherType::SshKey(ssh) => (*ssh)
+                .try_into()
+                .map_err(|_| CxfError::Internal("Unsupported SSH key type".into()))?,
+            other => other.into(),
+        };
 
         if let Some(note) = value.notes {
             credentials.push(Credential::Note(Box::new(NoteCredential {
@@ -166,8 +169,54 @@ fn convert_totp(totp: Totp) -> TotpCredential {
 #[cfg(test)]
 mod tests {
 
+    use bitwarden_ssh::generator::{KeyAlgorithm, generate_sshkey};
+
     use super::*;
-    use crate::{Fido2Credential, Field, LoginUri};
+    use crate::{Fido2Credential, Field, LoginUri, SshKey};
+
+    fn ssh_cipher(name: &str, algorithm: KeyAlgorithm) -> Cipher {
+        let key = generate_sshkey(algorithm).unwrap();
+
+        Cipher {
+            id: Uuid::new_v4(),
+            folder_id: None,
+            name: name.to_string(),
+            notes: None,
+            r#type: CipherType::SshKey(Box::new(SshKey {
+                private_key: key.private_key,
+                public_key: key.public_key,
+                fingerprint: key.fingerprint,
+            })),
+            favorite: false,
+            reprompt: 0,
+            fields: vec![],
+            password_history: None,
+            revision_date: "2024-01-30T14:09:33.753Z".parse().unwrap(),
+            creation_date: "2024-01-30T11:23:54.416Z".parse().unwrap(),
+            deleted_date: None,
+        }
+    }
+
+    #[test]
+    fn test_build_cxf_skips_unsupported_ssh_keys() {
+        let account = Account {
+            id: Uuid::new_v4(),
+            email: "test@bitwarden.com".to_string(),
+            name: None,
+        };
+        let ciphers = vec![
+            ssh_cipher("ed25519", KeyAlgorithm::Ed25519),
+            ssh_cipher("mldsa44-ed25519", KeyAlgorithm::MlDsa44Ed25519),
+            ssh_cipher("mldsa87-p384", KeyAlgorithm::MlDsa87P384),
+        ];
+
+        let cxf = build_cxf(account, ciphers).unwrap();
+
+        let cxf: serde_json::Value = serde_json::from_str(&cxf).unwrap();
+        let items = cxf["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], "ed25519");
+    }
 
     #[test]
     fn test_convert_totp() {
@@ -286,11 +335,14 @@ mod tests {
         match credential {
             Credential::BasicAuth(basic_auth) => {
                 let username = basic_auth.username.as_ref().unwrap();
-                assert_eq!(username.value.0, "test@bitwarden.com");
+                assert_eq!(
+                    username.value.as_expected().unwrap().0,
+                    "test@bitwarden.com"
+                );
                 assert!(username.label.is_none());
 
                 let password = basic_auth.password.as_ref().unwrap();
-                assert_eq!(password.value.0, "asdfasdfasdf");
+                assert_eq!(password.value.as_expected().unwrap().0, "asdfasdfasdf");
                 assert!(password.label.is_none());
             }
             _ => panic!("Expected Credential::BasicAuth"),
@@ -329,7 +381,7 @@ mod tests {
 
         match credential {
             Credential::Note(n) => {
-                assert_eq!(n.content.value.0, "My note");
+                assert_eq!(n.content.value.as_expected().unwrap().0, "My note");
             }
             _ => panic!("Expected Credential::Note"),
         }
@@ -344,7 +396,7 @@ mod tests {
                 match &custom_fields.fields[0] {
                     EditableFieldValue::String(field) => {
                         assert_eq!(field.label.as_ref().unwrap(), "Text");
-                        assert_eq!(field.value.0, "A");
+                        assert_eq!(field.value.as_expected().unwrap().0, "A");
                     }
                     _ => panic!("Expected String field"),
                 }
@@ -353,7 +405,7 @@ mod tests {
                 match &custom_fields.fields[1] {
                     EditableFieldValue::ConcealedString(field) => {
                         assert_eq!(field.label.as_ref().unwrap(), "Hidden");
-                        assert_eq!(field.value.0, "B");
+                        assert_eq!(field.value.as_expected().unwrap().0, "B");
                     }
                     _ => panic!("Expected ConcealedString field"),
                 }
@@ -362,7 +414,7 @@ mod tests {
                 match &custom_fields.fields[2] {
                     EditableFieldValue::Boolean(field) => {
                         assert_eq!(field.label.as_ref().unwrap(), "Boolean (true)");
-                        assert!(field.value.0);
+                        assert!(field.value.as_expected().unwrap().0);
                     }
                     _ => panic!("Expected Boolean field"),
                 }
@@ -371,7 +423,7 @@ mod tests {
                 match &custom_fields.fields[3] {
                     EditableFieldValue::Boolean(field) => {
                         assert_eq!(field.label.as_ref().unwrap(), "Boolean (false)");
-                        assert!(!field.value.0);
+                        assert!(!field.value.as_expected().unwrap().0);
                     }
                     _ => panic!("Expected Boolean field"),
                 }
@@ -380,7 +432,7 @@ mod tests {
                 match &custom_fields.fields[4] {
                     EditableFieldValue::String(field) => {
                         assert_eq!(field.label.as_ref().unwrap(), "Linked");
-                        assert_eq!(field.value.0, "101"); // linked_id as string
+                        assert_eq!(field.value.as_expected().unwrap().0, "101"); // linked_id as string
                     }
                     _ => panic!("Expected String field for Linked"),
                 }

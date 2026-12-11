@@ -2,10 +2,9 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use bitwarden_crypto_primitives::hmac;
 use data_encoding::BASE64URL_NOPAD;
-use hmac::{Hmac, KeyInit, Mac};
 use rand::Rng;
-use sha2::Sha256;
 use url::Url;
 
 use super::{error::OnePasswordError, opdata::AesKey};
@@ -25,7 +24,8 @@ impl MacSigner {
         Self::with_request_id(session_key, bitwarden_random::rng().next_u32())
     }
 
-    fn with_request_id(session_key: &AesKey, request_id: u32) -> MacSigner {
+    /// Creates a signer whose first request id is `request_id`. The SSO login starts from 1.
+    pub(super) fn with_request_id(session_key: &AesKey, request_id: u32) -> MacSigner {
         MacSigner {
             session_id: session_key.id.clone(),
             salt: calculate_session_hmac_salt(&session_key.key),
@@ -81,10 +81,9 @@ fn calculate_session_hmac_salt(session_key: &[u8]) -> [u8; 32] {
 }
 
 fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut mac =
-        <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC accepts any key length");
-    mac.update(message);
-    mac.finalize().into_bytes().into()
+    hmac::hmac(hmac::HashAlg::Sha256, key, message)
+        .try_into()
+        .expect("HMAC-SHA256 tags are 32 bytes")
 }
 
 #[cfg(test)]
@@ -163,5 +162,24 @@ mod tests {
             .map(|_| MacSigner::new(&key).request_id.into_inner())
             .collect();
         assert!(ids.iter().any(|id| *id != ids[0]));
+    }
+
+    #[test]
+    fn with_request_id_signs_from_the_given_id() {
+        let key = AesKey::new(
+            "PBXONDZUWVCJFAV25C7XR7IYDQ",
+            decode64_loose(SESSION_KEY).expect("valid key"),
+        );
+        let signer = MacSigner::with_request_id(&key, 1);
+
+        let first = signer
+            .sign("https://my.1password.com/api/v1/auth/verify", "POST")
+            .expect("signs");
+        let second = signer
+            .sign("https://my.1password.com/api/v1/auth/verify", "POST")
+            .expect("signs");
+
+        assert!(first.starts_with("v1|1|"));
+        assert!(second.starts_with("v1|2|"));
     }
 }

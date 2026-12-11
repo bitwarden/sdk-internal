@@ -27,10 +27,18 @@ pub use bitwarden_core_macro::FromClient;
 pub use bitwarden_crypto::ZeroizingAllocator;
 pub use client::{
     Client, ClientBuilder, ClientName, ClientSettings, DeviceType, FromClient, HostPlatformInfo,
-    get_host_platform_info, init_host_platform_info,
+    ProxyCredentials, ProxySettings, TimeoutSettings, TransportSettings, get_host_platform_info,
+    init_host_platform_info,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use client::{
+    ClientCertSigner, ClientCertSignerError, ClientCertificate, ClientCertificateError,
+    TlsSigScheme,
 };
 #[cfg(feature = "internal")]
 pub use client::{FetchFlagsError, FlagsClient, RehydrationError, SaveStateData};
+#[cfg(not(target_arch = "wasm32"))]
+pub use client::{ValidateClientSettingsError, validate_client_settings};
 pub use global::GlobalClient;
 
 mod ids;

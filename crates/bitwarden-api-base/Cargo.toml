@@ -24,6 +24,8 @@ reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
 uniffi = { workspace = true, optional = true }
 url = ">=2.5, <3"
 
@@ -33,6 +35,7 @@ url = ">=2.5, <3"
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls = { workspace = true }
 rustls-platform-verifier = { workspace = true }
+rustls-webpki = { workspace = true, features = ["alloc"] }
 
 [lints]
 workspace = true

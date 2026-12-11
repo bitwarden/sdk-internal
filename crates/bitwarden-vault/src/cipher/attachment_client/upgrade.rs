@@ -12,8 +12,6 @@ use futures::TryStreamExt;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::StreamReader;
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
 
 use super::{
     create::{
@@ -66,7 +64,7 @@ pub enum CipherUpgradeAttachmentError {
     Upload,
 }
 
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[bitwarden_ffi::wasm_export]
 impl AttachmentsClient {
     /// Upgrades a legacy v1 attachment to `CipherKey(AttachmentKey(Contents))`.
     ///
@@ -145,7 +143,6 @@ impl AttachmentsClient {
             file_name: material.encrypted_file_name,
             file_size: reencrypted.len() as u64,
             last_known_revision_date: cipher.revision_date,
-            as_admin: false,
         };
         let created = self.create_attachment(cipher_id, request).await?;
 
@@ -187,7 +184,9 @@ impl AttachmentsClient {
         download_url: &str,
     ) -> Result<Vec<u8>, CipherUpgradeAttachmentError> {
         let response = self
-            .http_client
+            .api_configurations
+            .api_config
+            .client
             .get(download_url)
             .send()
             .await
@@ -229,9 +228,8 @@ impl AttachmentsClient {
     /// Uploads the re-encrypted bytes to the newly created attachment slot.
     ///
     /// Transport depends on [`AttachmentFileUploadType`]: `Azure` PUTs to the presigned blob URL
-    /// on the unauthenticated client (the SAS token in the URL authorizes it; a Bearer token must
-    /// not be attached), while `Direct` POSTs to the authenticated Bitwarden API endpoint
-    /// (`POST /ciphers/{id}/attachment/{attachmentId}`) using the configured API client.
+    /// without a Bearer token (the SAS token in the URL authorizes it), while `Direct` POSTs to the
+    /// authenticated Bitwarden API endpoint (`POST /ciphers/{id}/attachment/{attachmentId}`).
     async fn upload_reencrypted(
         &self,
         cipher_id: CipherId,
@@ -241,7 +239,9 @@ impl AttachmentsClient {
         match created.file_upload_type {
             AttachmentFileUploadType::Azure => {
                 let response = self
-                    .http_client
+                    .api_configurations
+                    .api_config
+                    .client
                     .put(&created.upload_url)
                     .header("x-ms-blob-type", "BlockBlob")
                     .body(reencrypted)
@@ -323,7 +323,6 @@ mod tests {
             key_store,
             api_configurations: Arc::new(api_configurations),
             repository: Some(Arc::new(repository)),
-            http_client: reqwest::Client::new(),
         }
     }
 

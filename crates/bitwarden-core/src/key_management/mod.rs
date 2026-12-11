@@ -37,8 +37,6 @@ pub use security_state::{
 #[cfg(feature = "internal")]
 mod user_decryption;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "wasm")]
-use tsify::Tsify;
 #[cfg(feature = "internal")]
 pub use user_decryption::UserDecryptionData;
 #[cfg(feature = "internal")]
@@ -58,6 +56,11 @@ pub use webauthn_prf::{WebAuthnPrfError, WebAuthnPrfUnlockData, WebAuthnPrfUnloc
 mod wasm_unlock_state;
 
 #[cfg(feature = "internal")]
+mod crypto_settings;
+#[cfg(feature = "internal")]
+pub(crate) use crypto_settings::CryptoSettings;
+
+#[cfg(feature = "internal")]
 mod pin_lock_system;
 #[cfg(feature = "internal")]
 pub use pin_lock_system::{PinLockSystem, PinLockType, PinUnlockStatus};
@@ -71,12 +74,19 @@ mod local_user_data_key_state;
 #[cfg(feature = "internal")]
 pub mod state_bridge;
 
+#[cfg(feature = "internal")]
+mod unlock_handler;
+#[cfg(feature = "internal")]
+pub use unlock_handler::UnlockHandler;
+#[cfg(feature = "internal")]
+pub(crate) use unlock_handler::UnlockHandlers;
+
 use crate::{OrganizationId, UserId};
 
 /// Represents the local user data key, wrapped by user key.
 /// This key is used to encrypt local user data (e.g., password generator history).
 #[derive(Serialize, Deserialize, Debug, Clone)]
-#[cfg_attr(feature = "wasm", derive(Tsify), tsify(into_wasm_abi, from_wasm_abi))]
+#[bitwarden_ffi::wasm_record]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct LocalUserDataKeyState {
     wrapped_key: EncString,
@@ -97,6 +107,7 @@ key_slot_ids! {
 
     #[private]
     pub enum PrivateKeySlotId {
+        Organization(OrganizationId),
         UserPrivateKey,
         #[local]
         Local(LocalId),

@@ -3,7 +3,7 @@
 Bitwarden's internal cross-platform SDK: core business logic in Rust (edition 2024), consumed by web
 and desktop clients through WASM bindings and by mobile through UniFFI. Not for public use — the API
 is unstable and changes without warning. Two license zones: `crates/` (OSS) and `bitwarden_license/`
-(commercial: `bitwarden-sm`, `bitwarden-commercial-vault`).
+(commercial; every crate in that directory — see `bitwarden_license/CLAUDE.md` for the rules).
 
 Path-scoped rules live in `.claude/rules/` and load automatically when you touch matching files
 (crypto crates, generated API crates, binding crates, repo-wide Rust conventions). Several crates
@@ -59,8 +59,10 @@ Four layers; dependencies point strictly downward:
 
 1. **Foundation** — `bitwarden-crypto`, `bitwarden-organization-crypto`, `bitwarden-state`,
    `bitwarden-threading`, `bitwarden-ipc`, `bitwarden-error`, `bitwarden-random` (the SDK's single
-   CRNG source — use it instead of calling `rand::rng()` directly), plus small utilities. These must
-   not depend on `bitwarden-core` or anything that does.
+   CRNG source — use it instead of calling `rand::rng()` directly), `bitwarden-crypto-primitives`
+   (the backend implementation of crypto primitives; never import crypto algorithm implementations
+   other than this), plus small utilities. These must not depend on `bitwarden-core` or anything
+   that does.
 2. **Core** — `bitwarden-core` defines `Client`, a dependency-injection container (user identity,
    key store, API configuration, state). **Do not add features here** — feature crates extend
    `Client` via extension traits.
