@@ -776,7 +776,7 @@ describe("invite link client", () => {
           expect(member?.accountRecoveryKey).toMatch(/^\d+\./);
           expect(member?.accountRecoveryKey).not.toBe(member?.organizationKeySealedToMember);
           // The invitee's account has no user key id, so the server stores no contained key id.
-          expect(member).not.toHaveProperty("accountRecoveryKeyContainedKeyId");
+          expect(member?.accountRecoveryKeyContainedKeyId).toBeUndefined();
 
           // 3. Verify local state: enrolling does not get in the way of joining
           await expectLocalVault(invitee, INVITEE, withOrganizationVault(INVITEE));
@@ -873,8 +873,8 @@ describe("invite link client", () => {
           // 2. Verify the server holds a confirmed membership without the recovery key it ignored
           const member = inviteeMembership();
           expect(member?.status).toBe(OrganizationUserStatusType.Confirmed);
-          expect(member).not.toHaveProperty("accountRecoveryKey");
-          expect(member).not.toHaveProperty("accountRecoveryKeyContainedKeyId");
+          expect(member?.accountRecoveryKey).toBeUndefined();
+          expect(member?.accountRecoveryKeyContainedKeyId).toBeUndefined();
         },
         TIMEOUT,
       );

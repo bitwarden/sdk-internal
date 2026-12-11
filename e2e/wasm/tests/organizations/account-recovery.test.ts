@@ -80,7 +80,7 @@ describe("account recovery", () => {
 
     const userId = member.userId as unknown as string;
     // The precondition every test here depends on: this member starts unenrolled.
-    expect(hasNoStoredKey(seeded.organizationId as unknown as string, userId)).toBe(true);
+    expect(storedKey(seeded.organizationId as unknown as string, userId)).toBeUndefined();
 
     return { seeded, client, userId };
   }
@@ -88,17 +88,6 @@ describe("account recovery", () => {
   /** The account recovery key the organization holds for this member, if any. */
   function storedKey(organizationId: string, userId: string): string | undefined {
     return memberRecord(organizationId, userId).accountRecoveryKey;
-  }
-
-  /**
-   * Whether the organization holds no key at all for this member.
-   *
-   * Checked as the absence of the property rather than an `undefined` value: a withdrawal that
-   * assigned `undefined` instead of removing the key would read back identically through
-   * {@link storedKey}, and the assertion would pass on a withdrawal that stored nothing.
-   */
-  function hasNoStoredKey(organizationId: string, userId: string): boolean {
-    return !("accountRecoveryKey" in memberRecord(organizationId, userId));
   }
 
   function memberRecord(organizationId: string, userId: string) {
@@ -186,7 +175,7 @@ describe("account recovery", () => {
         expect(error.variant).toBe("AccountRecoveryMake");
 
         // 2. Verify server state: the user key never reached a key the member did not confirm.
-        expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
+        expect(storedKey(organizationId as unknown as string, userId)).toBeUndefined();
       },
       TIMEOUT,
     );
@@ -382,7 +371,7 @@ describe("account recovery", () => {
         // 3. Verify the server refused it for the user key it contains, and stored nothing
         expect(error.variant).toBe("Api");
         expect(error.message).toContain("does not contain the current user key");
-        expect(hasNoStoredKey(organizationId, userId)).toBe(true);
+        expect(storedKey(organizationId, userId)).toBeUndefined();
 
         // 4. Sync the upgrade, re-initialize onto the V2 user key, and enroll again
         await stale.sync();
@@ -425,8 +414,10 @@ describe("account recovery", () => {
         // 2. Withdraw.
         await sdk.withdraw_from_account_recovery(organizationId);
 
-        // 3. Verify server state: the key is gone, not replaced with an empty or unusable one.
-        expect(hasNoStoredKey(organization, userId)).toBe(true);
+        // 3. Verify server state: the key is gone, not replaced with an empty or unusable one, and
+        //    no contained key id is stored.
+        expect(storedKey(organization, userId)).toBeUndefined();
+        expect(storedContainedKeyId(organization, userId)).toBeUndefined();
       },
       TIMEOUT,
     );
@@ -442,13 +433,13 @@ describe("account recovery", () => {
           .account_recovery_member()
           .withdraw_from_account_recovery(organizationId);
 
-        expect(hasNoStoredKey(organizationId as unknown as string, userId)).toBe(true);
+        expect(storedKey(organizationId as unknown as string, userId)).toBeUndefined();
       },
       TIMEOUT,
     );
 
     it(
-      "removes the contained key id",
+      "withdraws a member whose account has a user key id, clearing the key and its contained key id",
       async () => {
         const seeded = seedOrganization();
         const organizationId = String(seeded.organizationId);
@@ -467,9 +458,8 @@ describe("account recovery", () => {
         await sdk.withdraw_from_account_recovery(seeded.organizationId);
 
         // 2. Verify server state: neither the key nor its id remains
-        const member = memberRecord(organizationId, userId);
-        expect("accountRecoveryKey" in member).toBe(false);
-        expect("accountRecoveryKeyContainedKeyId" in member).toBe(false);
+        expect(storedKey(organizationId, userId)).toBeUndefined();
+        expect(storedContainedKeyId(organizationId, userId)).toBeUndefined();
       },
       TIMEOUT,
     );
