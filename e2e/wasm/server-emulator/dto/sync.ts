@@ -263,8 +263,6 @@ export class SyncResponse {
   domains!: null;
   /** The policies of the organizations the account is a confirmed member of. */
   policies!: PolicyResponse[];
-  /** The policies of the organizations the account is an accepted or confirmed member of. */
-  policiesNew!: PolicyResponse[];
   sends!: [];
 
   /** `GET /sync` for one account, over the vault and the policies the caller can reach. */
@@ -272,7 +270,7 @@ export class SyncResponse {
     user: UserEntity,
     vault: { ciphers: Cipher[]; folders: Folder[] },
     organizations: ProfileOrganizationResponse[],
-    policies: { confirmed: PolicyEntity[]; acceptedOrConfirmed: PolicyEntity[] },
+    policies: PolicyEntity[],
   ): SyncResponse {
     return {
       object: "sync",
@@ -282,8 +280,7 @@ export class SyncResponse {
       collections: [],
       ciphers: vault.ciphers.map(CipherResponse.fromCipher),
       domains: null,
-      policies: policies.confirmed.map(PolicyResponse.fromPolicy),
-      policiesNew: policies.acceptedOrConfirmed.map(PolicyResponse.fromPolicy),
+      policies: policies.map(PolicyResponse.fromPolicy),
       sends: [],
     };
   }
