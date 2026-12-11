@@ -1056,7 +1056,7 @@ mod tests {
 
     use bitwarden_crypto::{
         Decryptable, KeyStore, Pkcs8PrivateKeyBytes, PrivateKey, PublicKeyEncryptionAlgorithm,
-        SymmetricKeyAlgorithm,
+        SymmetricKeyAlgorithm, compat::LegacyCompatSymmetricKeyEnvelope,
     };
 
     use super::*;
@@ -2217,7 +2217,7 @@ mod tests {
         assert!(
             matches!(
                 v1_user_data_key.wrapped_key,
-                EncString::Aes256Cbc_HmacSha256_B64 { .. }
+                LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Aes256Cbc_HmacSha256_B64 { .. })
             ),
             "Initial local user data key should use be wrapped with a V1 user key"
         );
@@ -2266,11 +2266,14 @@ mod tests {
         assert!(
             matches!(
                 rewrapped_state.wrapped_key,
-                EncString::Cose_Encrypt0_B64 { .. }
+                LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Cose_Encrypt0_B64 { .. })
             ),
             "Rewrapped key should be sealed with the V2 user key"
         );
-        assert_ne!(rewrapped_state.wrapped_key, v1_user_data_key.wrapped_key);
+        assert_ne!(
+            rewrapped_state.wrapped_key.to_string(),
+            v1_user_data_key.wrapped_key.to_string()
+        );
 
         // Data encrypted before the upgrade must remain decryptable.
         let mut ctx = client_v2.internal.get_key_store().context_mut();
@@ -2320,7 +2323,7 @@ mod tests {
             .expect("LocalUserDataKey should be created on init");
         assert!(matches!(
             new_state.wrapped_key,
-            EncString::Cose_Encrypt0_B64 { .. }
+            LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Cose_Encrypt0_B64 { .. })
         ));
     }
 
@@ -2351,7 +2354,8 @@ mod tests {
 
         let after = repo.get(user_id).await.unwrap().unwrap();
         assert_eq!(
-            after.wrapped_key, before.wrapped_key,
+            after.wrapped_key.to_string(),
+            before.wrapped_key.to_string(),
             "without an upgrade token the wrapped key must not change"
         );
     }
@@ -2375,7 +2379,7 @@ mod tests {
         let before = repo.get(user_id).await.unwrap().unwrap();
         assert!(matches!(
             before.wrapped_key,
-            EncString::Cose_Encrypt0_B64 { .. }
+            LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Cose_Encrypt0_B64 { .. })
         ));
 
         migrate_local_user_data_key_for_user_key_upgrade(&client, user_id)
@@ -2385,7 +2389,8 @@ mod tests {
 
         let after = repo.get(user_id).await.unwrap().unwrap();
         assert_eq!(
-            after.wrapped_key, before.wrapped_key,
+            after.wrapped_key.to_string(),
+            before.wrapped_key.to_string(),
             "an already-V2-wrapped key must not be rewrapped"
         );
     }

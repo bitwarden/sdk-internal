@@ -168,7 +168,10 @@ pub(crate) async fn reinit_user_crypto(
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey, SymmetricKeyAlgorithm};
+    use bitwarden_crypto::{
+        EncString, KeyStore, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        compat::LegacyCompatSymmetricKeyEnvelope,
+    };
 
     use super::*;
     use crate::{
@@ -518,7 +521,7 @@ mod tests {
         assert!(
             matches!(
                 v1_user_data_key.wrapped_key,
-                EncString::Aes256Cbc_HmacSha256_B64 { .. }
+                LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Aes256Cbc_HmacSha256_B64 { .. })
             ),
             "initial local user data key should be V1-wrapped"
         );
@@ -553,10 +556,13 @@ mod tests {
         assert!(
             matches!(
                 rewrapped_state.wrapped_key,
-                EncString::Cose_Encrypt0_B64 { .. }
+                LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Cose_Encrypt0_B64 { .. })
             ),
             "rewrapped key should be sealed with the V2 user key"
         );
-        assert_ne!(rewrapped_state.wrapped_key, v1_user_data_key.wrapped_key);
+        assert_ne!(
+            rewrapped_state.wrapped_key.to_string(),
+            v1_user_data_key.wrapped_key.to_string()
+        );
     }
 }

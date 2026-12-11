@@ -6,6 +6,7 @@ use bitwarden_uniffi_error::convert_result;
 use crate::{
     CryptoError, EncString, EncodingError, KeyId, PublicKey, SignedPublicKey, SymmetricCryptoKey,
     UnsignedSharedKey,
+    compat::LegacyCompatSymmetricKeyEnvelope,
     safe::{
         DataEnvelope, HighEntropySecret, PasswordProtectedKeyEnvelope, SecretProtectedKeyEnvelope,
     },
@@ -68,6 +69,13 @@ uniffi::custom_type!(DataEnvelope, String, {
     lower: |obj| obj.to_string(),
 });
 
+// Parsing cannot fail: input that matches no known format becomes `Unparseable` and fails on
+// unseal, not at the FFI boundary.
+uniffi::custom_type!(LegacyCompatSymmetricKeyEnvelope, String, {
+    try_lift: |val| Ok(LegacyCompatSymmetricKeyEnvelope::from(val)),
+    lower: |obj| obj.to_string(),
+});
+
 uniffi::custom_type!(PasswordProtectedKeyEnvelope, String, {
     remote,
     try_lift: |val| convert_result(PasswordProtectedKeyEnvelope::from_str(&val)),
@@ -87,3 +95,29 @@ uniffi::custom_type!(HighEntropySecret, Vec<u8>, {
     // sure the secret is not logged.
     lower: |obj| obj.as_bytes().expose_owned().to_vec(),
 });
+
+#[cfg(test)]
+mod tests {
+    use uniffi::{FfiConverter, Lift, Lower};
+
+    use super::*;
+
+    #[test]
+    fn test_legacy_compat_symmetric_key_envelope_lift_accepts_any_string() {
+        for input in ["", "not base64!", "9.garbage", "2.bad"] {
+            let lowered = <String as Lower<crate::UniFfiTag>>::lower(input.to_string());
+            let lifted =
+                <LegacyCompatSymmetricKeyEnvelope as Lift<crate::UniFfiTag>>::try_lift(lowered)
+                    .unwrap();
+            assert!(matches!(
+                lifted,
+                LegacyCompatSymmetricKeyEnvelope::Unparseable { .. }
+            ));
+            let lowered_again =
+                <LegacyCompatSymmetricKeyEnvelope as Lower<crate::UniFfiTag>>::lower(lifted);
+            let round_trip =
+                <String as FfiConverter<crate::UniFfiTag>>::try_lift(lowered_again).unwrap();
+            assert_eq!(round_trip, input);
+        }
+    }
+}

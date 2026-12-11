@@ -1,7 +1,10 @@
 use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
 use bitwarden_crypto::{
-    EncString, KeyStoreContext,
-    safe::{DataEnvelope, DataEnvelopeError},
+    KeyStoreContext,
+    compat::LegacyCompatSymmetricKeyEnvelope,
+    safe::{
+        DataEnvelope, DataEnvelopeError, SymmetricKeyEnvelopeError, SymmetricKeyEnvelopeNamespace,
+    },
 };
 use bitwarden_logging::instrument;
 use serde::{Deserialize, Serialize};
@@ -26,6 +29,9 @@ pub enum SealedCipherBlobError {
     /// The inner `DataEnvelope` could not be sealed or opened.
     #[error(transparent)]
     DataEnvelope(#[from] DataEnvelopeError),
+    /// The content-encryption key could not be sealed or unsealed.
+    #[error(transparent)]
+    SymmetricKeyEnvelope(#[from] SymmetricKeyEnvelopeError),
 }
 
 /// Sealed container that packages a wrapped CEK and encrypted `DataEnvelope` together.
@@ -34,20 +40,24 @@ pub enum SealedCipherBlobError {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub(crate) struct SealedCipherBlob {
     format_version: u8,
-    wrapped_cek: EncString,
+    /// The content-encryption key, sealed with the wrapping key. A legacy `EncString` or a
+    /// `SymmetricKeyEnvelope`; the format is detected from the string, not `format_version`.
+    wrapped_cek: LegacyCompatSymmetricKeyEnvelope,
     envelope: DataEnvelope,
 }
 
 impl SealedCipherBlob {
     /// Seals a `CipherBlob` into a `SealedCipherBlob` by encrypting it with a new CEK
-    /// wrapped by the provided wrapping key.
+    /// sealed with the provided wrapping key in `namespace`.
     pub(super) fn seal(
         data: CipherBlob,
         wrapping_key: &SymmetricKeySlotId,
+        namespace: SymmetricKeyEnvelopeNamespace,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<Self, SealedCipherBlobError> {
-        let (envelope, wrapped_cek) =
-            DataEnvelope::seal_with_wrapping_key(data, wrapping_key, ctx)?;
+        let (envelope, cek) = DataEnvelope::seal(data, ctx)?;
+        let wrapped_cek =
+            LegacyCompatSymmetricKeyEnvelope::seal_legacy(cek, *wrapping_key, namespace, ctx)?;
         Ok(Self {
             format_version: FORMAT_VERSION,
             wrapped_cek,
@@ -55,11 +65,13 @@ impl SealedCipherBlob {
         })
     }
 
-    /// Unseals the `CipherBlob` from this container using the provided wrapping key.
+    /// Unseals the `CipherBlob` from this container using the provided wrapping key. `namespace`
+    /// must match the one used to seal.
     #[instrument(err, fields(format_version = self.format_version))]
     pub(super) fn unseal(
         &self,
         wrapping_key: &SymmetricKeySlotId,
+        namespace: SymmetricKeyEnvelopeNamespace,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<CipherBlob, SealedCipherBlobError> {
         if self.format_version != FORMAT_VERSION {
@@ -67,9 +79,8 @@ impl SealedCipherBlob {
                 self.format_version,
             ));
         }
-        Ok(self
-            .envelope
-            .unseal_with_wrapping_key(wrapping_key, &self.wrapped_cek, ctx)?)
+        let cek = self.wrapped_cek.unseal(*wrapping_key, namespace, ctx)?;
+        Ok(self.envelope.unseal(cek, ctx)?)
     }
 
     /// Serializes this container into an opaque JSON string.
@@ -103,6 +114,9 @@ mod tests {
     use super::*;
     use crate::cipher::{blob::v1::*, secure_note::SecureNoteType};
 
+    const NAMESPACE: SymmetricKeyEnvelopeNamespace =
+        SymmetricKeyEnvelopeNamespace::VaultItemDataCek;
+
     fn test_cipher_blob() -> CipherBlob {
         CipherBlobV1 {
             name: "Test Cipher".to_string(),
@@ -122,8 +136,8 @@ mod tests {
         let mut ctx = store.context_mut();
         let wrapping_key = ctx.generate_symmetric_key();
 
-        let sealed = SealedCipherBlob::seal(test_cipher_blob(), &wrapping_key, &mut ctx).unwrap();
-        let unsealed = sealed.unseal(&wrapping_key, &mut ctx).unwrap();
+        let sealed = SealedCipherBlob::seal(test_cipher_blob(), &wrapping_key, NAMESPACE, &mut ctx).unwrap();
+        let unsealed = sealed.unseal(&wrapping_key, NAMESPACE, &mut ctx).unwrap();
 
         assert_eq!(test_cipher_blob(), unsealed);
     }
@@ -134,11 +148,11 @@ mod tests {
         let mut ctx = store.context_mut();
         let wrapping_key = ctx.generate_symmetric_key();
 
-        let sealed = SealedCipherBlob::seal(test_cipher_blob(), &wrapping_key, &mut ctx).unwrap();
+        let sealed = SealedCipherBlob::seal(test_cipher_blob(), &wrapping_key, NAMESPACE, &mut ctx).unwrap();
 
         let opaque = sealed.to_opaque_string().unwrap();
         let restored = SealedCipherBlob::from_opaque_string(&opaque).unwrap();
-        let unsealed = restored.unseal(&wrapping_key, &mut ctx).unwrap();
+        let unsealed = restored.unseal(&wrapping_key, NAMESPACE, &mut ctx).unwrap();
 
         assert_eq!(test_cipher_blob(), unsealed);
     }
@@ -150,13 +164,73 @@ mod tests {
         let wrapping_key = ctx.generate_symmetric_key();
 
         let blob = test_cipher_blob();
-        let mut sealed = SealedCipherBlob::seal(blob, &wrapping_key, &mut ctx).unwrap();
+        let mut sealed = SealedCipherBlob::seal(blob, &wrapping_key, NAMESPACE, &mut ctx).unwrap();
         sealed.format_version = 99;
 
-        let result = sealed.unseal(&wrapping_key, &mut ctx);
+        let result = sealed.unseal(&wrapping_key, NAMESPACE, &mut ctx);
         assert!(matches!(
             result,
             Err(SealedCipherBlobError::UnsupportedFormatVersion(99))
+        ));
+    }
+
+    #[test]
+    fn test_unseal_envelope_wrapped_cek() {
+        let store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let wrapping_key = ctx.generate_symmetric_key();
+
+        // The format written from release N+3 on.
+        let (envelope, cek) = DataEnvelope::seal(test_cipher_blob(), &mut ctx).unwrap();
+        let sealed = SealedCipherBlob {
+            format_version: FORMAT_VERSION,
+            wrapped_cek: LegacyCompatSymmetricKeyEnvelope::seal(
+                cek,
+                wrapping_key,
+                NAMESPACE,
+                &ctx,
+            )
+            .unwrap(),
+            envelope,
+        };
+        let restored =
+            SealedCipherBlob::from_opaque_string(&sealed.to_opaque_string().unwrap()).unwrap();
+
+        let unsealed = restored
+            .unseal(&wrapping_key, NAMESPACE, &mut ctx)
+            .unwrap();
+        assert_eq!(test_cipher_blob(), unsealed);
+
+        assert!(matches!(
+            restored.unseal(
+                &wrapping_key,
+                SymmetricKeyEnvelopeNamespace::SendItemDataCek,
+                &mut ctx
+            ),
+            Err(SealedCipherBlobError::SymmetricKeyEnvelope(
+                SymmetricKeyEnvelopeError::InvalidNamespace
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_unparseable_wrapped_cek_fails_on_unseal() {
+        let store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let wrapping_key = ctx.generate_symmetric_key();
+
+        let mut sealed =
+            SealedCipherBlob::seal(test_cipher_blob(), &wrapping_key, NAMESPACE, &mut ctx)
+                .unwrap();
+        sealed.wrapped_cek = LegacyCompatSymmetricKeyEnvelope::from("not a wrapped key");
+        let restored =
+            SealedCipherBlob::from_opaque_string(&sealed.to_opaque_string().unwrap()).unwrap();
+
+        assert!(matches!(
+            restored.unseal(&wrapping_key, NAMESPACE, &mut ctx),
+            Err(SealedCipherBlobError::SymmetricKeyEnvelope(
+                SymmetricKeyEnvelopeError::Parsing(_)
+            ))
         ));
     }
 
@@ -179,7 +253,7 @@ mod tests {
         let mut ctx = store.context_mut();
         let wrapping_key = ctx.generate_symmetric_key();
 
-        let sealed = SealedCipherBlob::seal(test_cipher_blob(), &wrapping_key, &mut ctx).unwrap();
+        let sealed = SealedCipherBlob::seal(test_cipher_blob(), &wrapping_key, NAMESPACE, &mut ctx).unwrap();
         let opaque = sealed.to_opaque_string().unwrap();
 
         #[allow(deprecated)]
@@ -208,7 +282,7 @@ mod tests {
             "SealedCipherBlob container format has changed in a backwards-incompatible way. \
              Existing sealed data must remain deserializable.",
         );
-        let unsealed = sealed.unseal(&wrapping_key_id, &mut ctx).expect(
+        let unsealed = sealed.unseal(&wrapping_key_id, NAMESPACE, &mut ctx).expect(
             "SealedCipherBlob container format has changed in a backwards-incompatible way. \
              Existing sealed data must remain deserializable.",
         );

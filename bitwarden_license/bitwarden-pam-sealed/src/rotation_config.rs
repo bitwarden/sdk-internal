@@ -1,13 +1,13 @@
 use bitwarden_crypto::{
-    EncString, KeySlotIds, KeyStoreContext, generate_versioned_sealable,
-    safe::{
-        DataEnvelope, DataEnvelopeError, DataEnvelopeNamespace, SealableData, SealableVersionedData,
-    },
+    KeySlotIds, KeyStoreContext,
+    compat::LegacyCompatSymmetricKeyEnvelope,
+    generate_versioned_sealable,
+    safe::{DataEnvelope, DataEnvelopeNamespace, SealableData, SealableVersionedData},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Sealed;
+use crate::{Sealed, SealedError};
 
 /// Security-relevant fields of a PAM rotation config. Sealed by the admin client so a hostile
 /// server can't choose the account, cipher, or session-termination behavior.
@@ -37,24 +37,18 @@ pub fn seal_rotation_config<Ids: KeySlotIds>(
     data: RotationConfigSealedV1,
     org_key: &Ids::Symmetric,
     ctx: &mut KeyStoreContext<Ids>,
-) -> Result<Sealed, DataEnvelopeError> {
-    let versioned: RotationConfigSealed = data.into();
-    let (envelope, wrapped_key) = DataEnvelope::seal_with_wrapping_key(versioned, org_key, ctx)?;
-    Ok(Sealed {
-        envelope,
-        wrapped_key,
-    })
+) -> Result<Sealed, SealedError> {
+    crate::seal::<Ids, RotationConfigSealed>(data.into(), org_key, ctx)
 }
 
 /// Unseals a [`RotationConfigSealedV1`] from the output of [`seal_rotation_config`].
 pub fn unseal_rotation_config<Ids: KeySlotIds>(
     envelope: &DataEnvelope,
-    wrapped_key: &EncString,
+    wrapped_key: &LegacyCompatSymmetricKeyEnvelope,
     org_key: &Ids::Symmetric,
     ctx: &mut KeyStoreContext<Ids>,
-) -> Result<RotationConfigSealedV1, DataEnvelopeError> {
-    let versioned: RotationConfigSealed =
-        envelope.unseal_with_wrapping_key(org_key, wrapped_key, ctx)?;
+) -> Result<RotationConfigSealedV1, SealedError> {
+    let versioned: RotationConfigSealed = crate::unseal(envelope, wrapped_key, org_key, ctx)?;
     let RotationConfigSealed::RotationConfigSealedV1(data) = versioned;
     Ok(data)
 }
@@ -106,7 +100,7 @@ mod tests {
             wrapped_key,
         } = seal_rotation_config(data.clone(), &org_key, &mut ctx).unwrap();
         let envelope: DataEnvelope = envelope.to_string().parse().unwrap();
-        let wrapped_key: EncString = wrapped_key.to_string().parse().unwrap();
+        let wrapped_key = LegacyCompatSymmetricKeyEnvelope::from(wrapped_key.to_string());
 
         let unsealed = unseal_rotation_config(&envelope, &wrapped_key, &org_key, &mut ctx).unwrap();
         assert_eq!(unsealed, data);
@@ -167,7 +161,7 @@ mod tests {
         let org_key_id = ctx.add_local_symmetric_key(org_key);
 
         let envelope = DataEnvelope::from_str(TEST_VECTOR_ROTATION_CONFIG_SEALED_DATA).unwrap();
-        let wrapped_key = EncString::from_str(TEST_VECTOR_ROTATION_CONFIG_WRAPPED_KEY).unwrap();
+        let wrapped_key = LegacyCompatSymmetricKeyEnvelope::from(TEST_VECTOR_ROTATION_CONFIG_WRAPPED_KEY);
         let unsealed = unseal_rotation_config(&envelope, &wrapped_key, &org_key_id, &mut ctx)
             .expect(
                 "RotationConfigSealed wire format has changed in a backwards-incompatible \

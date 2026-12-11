@@ -1,4 +1,6 @@
-use bitwarden_crypto::{EncString, KeyStoreContext};
+use bitwarden_crypto::{
+    KeyStoreContext, compat::LegacyCompatSymmetricKeyEnvelope, safe::SymmetricKeyEnvelopeNamespace,
+};
 use key_management::LocalUserDataKeyState;
 use thiserror::Error;
 
@@ -11,7 +13,9 @@ use crate::{
 /// Enables offline decryption of local data after a key rotation: only the wrapped key is
 /// re-encrypted; the local user data key itself stays intact.
 #[derive(Debug, Clone)]
-pub(crate) struct WrappedLocalUserDataKey(pub(crate) EncString);
+pub(crate) struct WrappedLocalUserDataKey(pub(crate) LegacyCompatSymmetricKeyEnvelope);
+
+const NAMESPACE: SymmetricKeyEnvelopeNamespace = SymmetricKeyEnvelopeNamespace::LocalUserDataKey;
 
 impl WrappedLocalUserDataKey {
     /// Create a user key, wrapped by the user key.
@@ -19,9 +23,13 @@ impl WrappedLocalUserDataKey {
     pub(crate) fn from_context_user_key(
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<Self, LocalUserDataKeyError> {
-        let wrapped_local_user_data_key = ctx
-            .wrap_symmetric_key(SymmetricKeySlotId::User, SymmetricKeySlotId::User)
-            .map_err(|_| LocalUserDataKeyError::EncryptionFailed)?;
+        let wrapped_local_user_data_key = LegacyCompatSymmetricKeyEnvelope::seal_legacy(
+            SymmetricKeySlotId::User,
+            SymmetricKeySlotId::User,
+            NAMESPACE,
+            ctx,
+        )
+        .map_err(|_| LocalUserDataKeyError::EncryptionFailed)?;
         Ok(WrappedLocalUserDataKey(wrapped_local_user_data_key))
     }
 
@@ -38,12 +46,17 @@ impl WrappedLocalUserDataKey {
         old_wrapping_key_id: SymmetricKeySlotId,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<Self, LocalUserDataKeyError> {
-        let local_id = ctx
-            .unwrap_symmetric_key(old_wrapping_key_id, &self.0)
+        let local_id = self
+            .0
+            .unseal(old_wrapping_key_id, NAMESPACE, ctx)
             .map_err(|_| LocalUserDataKeyError::DecryptionFailed)?;
-        let new_wrapped = ctx
-            .wrap_symmetric_key(SymmetricKeySlotId::User, local_id)
-            .map_err(|_| LocalUserDataKeyError::EncryptionFailed)?;
+        let new_wrapped = LegacyCompatSymmetricKeyEnvelope::seal_legacy(
+            local_id,
+            SymmetricKeySlotId::User,
+            NAMESPACE,
+            ctx,
+        )
+        .map_err(|_| LocalUserDataKeyError::EncryptionFailed)?;
         Ok(WrappedLocalUserDataKey(new_wrapped))
     }
 
@@ -54,8 +67,9 @@ impl WrappedLocalUserDataKey {
         &self,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<(), LocalUserDataKeyError> {
-        let local_id = ctx
-            .unwrap_symmetric_key(SymmetricKeySlotId::User, &self.0)
+        let local_id = self
+            .0
+            .unseal(SymmetricKeySlotId::User, NAMESPACE, ctx)
             .map_err(|_| LocalUserDataKeyError::DecryptionFailed)?;
         ctx.persist_symmetric_key(local_id, SymmetricKeySlotId::LocalUserData)
             .map_err(|_| LocalUserDataKeyError::DecryptionFailed)?;
@@ -155,8 +169,9 @@ mod tests {
         // Save v1 to a fresh local id before overwriting the User slot with v2.
         // Mirrors the production path where the V1→V2 upgrade token re-materializes
         // v1 into a local slot at rewrap time.
-        let v1_old_wrapping_id = ctx
-            .unwrap_symmetric_key(SymmetricKeySlotId::User, &wrapped_v1_local_key.0)
+        let v1_old_wrapping_id = wrapped_v1_local_key
+            .0
+            .unseal(SymmetricKeySlotId::User, NAMESPACE, &mut ctx)
             .expect("unwrap with v1 user key should succeed");
 
         // Rewrap
