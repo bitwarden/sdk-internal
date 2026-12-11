@@ -1,3 +1,7 @@
+/**
+ * The encrypted migrator is only in the WASM bindings, so the Swift and Kotlin suites have no
+ * counterpart of these tests.
+ */
 import {
   reset_test_encrypted_migrator_scheduler,
   set_test_encrypted_migrator_scheduler,
@@ -168,7 +172,6 @@ describe("encrypted migrator", () => {
     TIMEOUT,
   );
 
-  /** The encrypted migrator is only in the WASM bindings, so the Swift and Kotlin suites have no counterpart. */
   it(
     "runs after the host triggers it",
     async () => {
