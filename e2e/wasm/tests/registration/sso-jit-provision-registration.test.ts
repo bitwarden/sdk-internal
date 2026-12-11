@@ -31,7 +31,7 @@ const PASSWORD = "sso-provisioned-master-password";
 
 /**
  * The flag that sends a registration through `POST /sso-jit-provision-finish/*`. New registrations
- * always create a V2 account, so these tests cover that flow only.
+ * always create an encryption V2 account, so these tests cover that flow only.
  */
 const INVITE_LINK_AUTO_CONFIRM = new Map([["pm-34429-invite-link-auto-confirm", true]]);
 
@@ -104,22 +104,24 @@ describe("registration after an SSO login", () => {
     return member;
   }
 
-  /** Checks the server holds a V2 account for the member, with the id of its user key. */
-  function expectRegisteredV2Account(): void {
+  /**
+   * Checks the server holds an encryption V2 account for the member, with the id of its user key.
+   */
+  function expectRegisteredEncryptionV2Account(): void {
     const user = harness.server.getUser(EMAIL);
     expect(user.accountCryptographicState).toHaveProperty("V2");
     expect(user.userKeyId).toMatch(/^[0-9a-f]{32}$/);
   }
 
   /** Checks the server holds an account recovery key containing the member's current user key. */
-  function expectEnrolledWithCurrentUserKey(): void {
+  function expectEnrolledIntoAccountRecoveryWithCurrentUserKey(): void {
     const member = membership();
     expect(member.accountRecoveryKey).toMatch(/^\d+\./);
     expect(member.accountRecoveryKeyContainedKeyId).toBe(harness.server.getUser(EMAIL).userKeyId);
   }
 
   /** Checks the server holds no account recovery key for the member. */
-  function expectNotEnrolled(): void {
+  function expectNotEnrolledIntoAccountRecovery(): void {
     const member = membership();
     expect(member.accountRecoveryKey).toBeUndefined();
     expect(member.accountRecoveryKeyContainedKeyId).toBeUndefined();
@@ -155,11 +157,11 @@ describe("registration after an SSO login", () => {
           .registration()
           .post_keys_for_jit_password_registration(request());
 
-        // 2. Verify server state: a V2 account, an accepted membership, and an account recovery
-        //    key that contains the user key the account registered
-        expectRegisteredV2Account();
+        // 2. Verify server state: an encryption V2 account, an accepted membership, and an account
+        //    recovery key that contains the user key the account registered
+        expectRegisteredEncryptionV2Account();
         expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
-        expectEnrolledWithCurrentUserKey();
+        expectEnrolledIntoAccountRecoveryWithCurrentUserKey();
 
         // 3. Verify local state: the client unlocks with the user key the registration returned,
         //    and then with the master password it registered
@@ -190,9 +192,9 @@ describe("registration after an SSO login", () => {
           .post_keys_for_jit_password_registration(request({ reset_password_enroll: false }));
 
         // 2. Verify server state: an accepted membership without an account recovery key
-        expectRegisteredV2Account();
+        expectRegisteredEncryptionV2Account();
         expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
-        expectNotEnrolled();
+        expectNotEnrolledIntoAccountRecovery();
       },
       TIMEOUT,
     );
@@ -211,9 +213,9 @@ describe("registration after an SSO login", () => {
           .post_keys_for_jit_password_registration(request({ accept_organization_invite: false }));
 
         // 2. Verify server state: an invited membership without an account recovery key
-        expectRegisteredV2Account();
+        expectRegisteredEncryptionV2Account();
         expect(membership().status).toBe(OrganizationUserStatusType.Invited);
-        expectNotEnrolled();
+        expectNotEnrolledIntoAccountRecovery();
       },
       TIMEOUT,
     );
@@ -244,11 +246,11 @@ describe("registration after an SSO login", () => {
           .registration()
           .post_keys_for_tde_registration(request());
 
-        // 2. Verify server state: a V2 account, an accepted membership, and an account recovery
-        //    key that contains the user key the account registered
-        expectRegisteredV2Account();
+        // 2. Verify server state: an encryption V2 account, an accepted membership, and an account
+        //    recovery key that contains the user key the account registered
+        expectRegisteredEncryptionV2Account();
         expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
-        expectEnrolledWithCurrentUserKey();
+        expectEnrolledIntoAccountRecoveryWithCurrentUserKey();
 
         // 3. Verify local state: the client unlocks with the user key the registration returned
         await client.sync();
@@ -284,9 +286,10 @@ describe("registration after an SSO login", () => {
           .registration()
           .post_keys_for_tde_registration(request({ trust_device: false }));
 
-        // 2. Verify server state: an enrolled member on a device that holds no keys
-        expectRegisteredV2Account();
-        expectEnrolledWithCurrentUserKey();
+        // 2. Verify server state: an accepted, enrolled member on a device that holds no keys
+        expectRegisteredEncryptionV2Account();
+        expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
+        expectEnrolledIntoAccountRecoveryWithCurrentUserKey();
         const device = harness.server.getDevice(EMAIL, LOGIN_REQUEST.device.deviceIdentifier);
         expect(device.encryptedUserKey).toBeUndefined();
         expect(device.encryptedPublicKey).toBeUndefined();
@@ -309,9 +312,9 @@ describe("registration after an SSO login", () => {
           .post_keys_for_tde_registration(request({ accept_organization_invite: false }));
 
         // 2. Verify server state: an invited membership without an account recovery key
-        expectRegisteredV2Account();
+        expectRegisteredEncryptionV2Account();
         expect(membership().status).toBe(OrganizationUserStatusType.Invited);
-        expectNotEnrolled();
+        expectNotEnrolledIntoAccountRecovery();
       },
       TIMEOUT,
     );
