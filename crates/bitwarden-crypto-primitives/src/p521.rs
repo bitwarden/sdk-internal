@@ -1,6 +1,76 @@
-//! NIST P-521 keys and ECDH.
+//! NIST P-521 keys, ECDH, and ECDSA signatures with SHA-512 (FIPS 186-5, COSE `ES512`).
 
 nist_curve_module!(p521, 66);
+
+/// P-521 ECDSA signing key. Zeroized on drop.
+#[derive(Clone)]
+pub struct SigningKey(backend::p521::SigningKey);
+
+impl zeroize::ZeroizeOnDrop for SigningKey where backend::p521::SigningKey: zeroize::ZeroizeOnDrop {}
+
+impl SigningKey {
+    /// Generates a fresh key.
+    pub fn generate() -> Self {
+        Self(backend::p521::SigningKey::generate())
+    }
+
+    /// Builds a key from a big-endian scalar.
+    pub fn from_bytes(scalar: &[u8; SCALAR_LEN]) -> Result<Self, Error> {
+        backend::p521::SigningKey::from_bytes(scalar).map(Self)
+    }
+
+    /// Returns the big-endian scalar.
+    pub fn to_bytes(&self) -> Zeroizing<[u8; SCALAR_LEN]> {
+        self.0.to_bytes()
+    }
+
+    /// Parses a PKCS#8 `PrivateKeyInfo`.
+    pub fn from_pkcs8_der(der: &[u8]) -> Result<Self, Error> {
+        backend::p521::SigningKey::from_pkcs8_der(der).map(Self)
+    }
+
+    /// Serializes as PKCS#8 `PrivateKeyInfo`.
+    pub fn to_pkcs8_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.0.to_pkcs8_der()
+    }
+
+    /// Returns the matching verifying key.
+    pub fn verifying_key(&self) -> VerifyingKey {
+        VerifyingKey(self.0.verifying_key())
+    }
+
+    /// Hashes `msg` with SHA-512 and signs it (deterministic, RFC 6979). Returns the ASN.1 DER
+    /// encoded signature.
+    pub fn sign_der(&self, msg: &[u8]) -> Vec<u8> {
+        self.0.sign_der(msg)
+    }
+}
+
+/// P-521 ECDSA verifying key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VerifyingKey(backend::p521::VerifyingKey);
+
+impl VerifyingKey {
+    /// Parses a SEC1 point (compressed or uncompressed).
+    pub fn from_sec1_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        backend::p521::VerifyingKey::from_sec1_bytes(bytes).map(Self)
+    }
+
+    /// Returns the uncompressed SEC1 encoding.
+    pub fn to_sec1_uncompressed(&self) -> [u8; SEC1_UNCOMPRESSED_LEN] {
+        self.0.to_sec1_uncompressed()
+    }
+
+    /// Serializes as an X.509 `SubjectPublicKeyInfo`.
+    pub fn to_spki_der(&self) -> Result<Vec<u8>, Error> {
+        self.0.to_spki_der()
+    }
+
+    /// Verifies the ASN.1 DER encoded signature `sig` over the SHA-512 hash of `msg`.
+    pub fn verify_der(&self, msg: &[u8], sig: &[u8]) -> Result<(), Error> {
+        self.0.verify_der(msg, sig)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -127,5 +197,148 @@ mod tests {
         assert_eq!(shared_secret, SHARED_SECRET);
         assert_eq!(*from_pkcs8.to_bytes(), array(SCALAR_A));
         assert_eq!(*from_sec1.to_bytes(), array(SCALAR_A));
+    }
+
+    #[test]
+    fn sign_and_verify() {
+        let key = SigningKey::generate();
+        let sig = key.sign_der(b"message");
+
+        assert!(key.verifying_key().verify_der(b"message", &sig).is_ok());
+        assert_eq!(
+            key.verifying_key().verify_der(b"other", &sig).err(),
+            Some(Error::InvalidSignature)
+        );
+        assert_eq!(
+            SigningKey::generate()
+                .verifying_key()
+                .verify_der(b"message", &sig)
+                .err(),
+            Some(Error::InvalidSignature)
+        );
+        assert_eq!(
+            key.verifying_key().verify_der(b"message", b"not der").err(),
+            Some(Error::InvalidSignature)
+        );
+    }
+
+    #[test]
+    fn signing_key_encodings_roundtrip() {
+        let key = SigningKey::generate();
+
+        let der = key.to_pkcs8_der().expect("encodes");
+        let parsed = SigningKey::from_pkcs8_der(&der).expect("parses");
+        assert_eq!(*parsed.to_bytes(), *key.to_bytes());
+        assert!(
+            SigningKey::from_bytes(&key.to_bytes())
+                .expect("valid")
+                .verifying_key()
+                == key.verifying_key()
+        );
+
+        let sec1 = key.verifying_key().to_sec1_uncompressed();
+        assert!(VerifyingKey::from_sec1_bytes(&sec1).expect("valid") == key.verifying_key());
+
+        assert_eq!(
+            SigningKey::from_bytes(&[0; SCALAR_LEN]).err(),
+            Some(Error::InvalidKey)
+        );
+        assert_eq!(
+            VerifyingKey::from_sec1_bytes(&[4; SEC1_UNCOMPRESSED_LEN]).err(),
+            Some(Error::InvalidKey)
+        );
+    }
+
+    #[test]
+    fn rejects_p256_pkcs8() {
+        let p256 = crate::p256::SecretKey::generate()
+            .to_pkcs8_der()
+            .expect("encodes");
+        assert_eq!(
+            SigningKey::from_pkcs8_der(&p256).err(),
+            Some(Error::InvalidKey)
+        );
+    }
+
+    #[test]
+    fn rejects_p384_pkcs8() {
+        let p384 = crate::p384::SigningKey::generate()
+            .to_pkcs8_der()
+            .expect("encodes");
+        assert_eq!(
+            SigningKey::from_pkcs8_der(&p384).err(),
+            Some(Error::InvalidKey)
+        );
+    }
+
+    /// Scalar 1 yields the generator `G`; `n - 1` is the largest valid scalar; `n` is rejected.
+    #[test]
+    fn signing_key_scalar_bounds() {
+        const ONE: &str = "0000000000000000000000000000000000000000000000000000000000000000\
+            0000000000000000000000000000000000000000000000000000000000000000\
+            0001";
+        const ORDER_MINUS_1: &str = "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\
+            fffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e9138\
+            6408";
+
+        assert_eq!(
+            hex::encode(
+                SigningKey::from_bytes(&array(ONE))
+                    .expect("valid")
+                    .verifying_key()
+                    .to_sec1_uncompressed()
+            ),
+            "04\
+            00c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d\
+            3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5\
+            bd66\
+            011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e\
+            662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd1\
+            6650"
+        );
+
+        assert!(SigningKey::from_bytes(&array(ORDER_MINUS_1)).is_ok());
+        assert_eq!(
+            SigningKey::from_bytes(&array(ORDER)).err(),
+            Some(Error::InvalidKey)
+        );
+    }
+
+    /// RFC 6979 §A.2.7, P-521 with SHA-512, message "sample".
+    #[test]
+    fn known_answer_rfc6979() {
+        const PRIVATE: &str = "00fad06daa62ba3b25d2fb40133da757205de67f5bb0018fee8c86e1b68c7e75\
+            caa896eb32f1f47c70855836a6d16fcc1466f6d8fbec67db89ec0c08b0e996b8\
+            3538";
+        const PUBLIC: &str = "04\
+            01894550d0785932e00eaa23b694f213f8c3121f86dc97a04e5a7167db4e5bcd\
+            371123d46e45db6b5d5370a7f20fb633155d38ffa16d2bd761dcac474b9a2f50\
+            23a4\
+            00493101c962cd4d2fddf782285e64584139c2f91b47f87ff82354d6630f746a\
+            28a0db25741b5b34a828008b22acc23f924faafbd4d33f81ea66956dfeaa2bfd\
+            fcf5";
+        // SEQUENCE { INTEGER r, INTEGER s }. `r` needs a leading zero byte for the sign bit, `s`
+        // fits in 65 bytes.
+        const SIGNATURE: &str = "308187\
+            024200\
+            c328fafcbd79dd77850370c46325d987cb525569fb63c5d3bc53950e6d4c5f17\
+            4e25a1ee9017b5d450606add152b534931d7d4e8455cc91f9b15bf05ec36e377\
+            fa\
+            0241\
+            617cce7cf5064806c467f678d3b4080d6f1cc50af26ca209417308281b68af28\
+            2623eaa63e5b5c0723d8b8c37ff0777b1a20f8ccb1dccc43997f1ee0e44da4a6\
+            7a";
+
+        let key = SigningKey::from_bytes(&array(PRIVATE)).expect("valid");
+        assert_eq!(
+            hex::encode(key.verifying_key().to_sec1_uncompressed()),
+            PUBLIC
+        );
+
+        let sig = key.sign_der(b"sample");
+        assert_eq!(hex::encode(&sig), SIGNATURE);
+
+        let verifying_key = VerifyingKey::from_sec1_bytes(&bytes(PUBLIC)).expect("valid");
+        assert!(verifying_key.verify_der(b"sample", &sig).is_ok());
     }
 }
