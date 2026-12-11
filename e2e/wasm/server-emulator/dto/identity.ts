@@ -2,7 +2,7 @@
 
 import type { UserEntity } from "../entities";
 import { AccountKeysResponse } from "./account-keys";
-import { KdfModel, type KdfTypeValue } from "./kdf";
+import { DEFAULT_KDF, KdfModel, type KdfTypeValue } from "./kdf";
 import { MasterPasswordUnlockResponse } from "./master-password";
 
 /** How long an issued access token stays valid, as the identity service reports it. */
@@ -26,7 +26,7 @@ export class PasswordPreloginResponse {
 
   /** The server echoes the request email as salt until PM-28143. */
   static fromUser(user: UserEntity, email: string): PasswordPreloginResponse {
-    const kdfSettings = KdfModel.fromKdf(user.kdf);
+    const kdfSettings = KdfModel.fromKdf(user.kdf ?? DEFAULT_KDF);
 
     return {
       kdf: kdfSettings.kdfType,
@@ -59,8 +59,8 @@ export class TokenResponse {
       token_type: "Bearer",
       scope: "api offline_access",
       Key: unlock?.masterKeyWrappedUserKey,
-      PrivateKey: AccountKeysResponse.wrappedPrivateKeyOf(user),
-      AccountKeys: AccountKeysResponse.fromUser(user),
+      PrivateKey: AccountKeysResponse.wrappedPrivateKeyOf(user) ?? undefined,
+      AccountKeys: AccountKeysResponse.fromUser(user) ?? undefined,
       UserDecryptionOptions: {
         MasterPasswordUnlock: unlock ? MasterPasswordUnlockResponse.fromStored(unlock) : undefined,
       },

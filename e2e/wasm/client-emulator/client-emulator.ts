@@ -95,6 +95,9 @@ export class ClientEmulator {
     const unlock = synced.userDecryption.masterPasswordUnlock;
     const { v2UpgradeToken, userKeyId } = synced.userDecryption;
 
+    if (synced.profile.accountKeys == null) {
+      throw new Error("the synced account has no keys; register them before syncing");
+    }
     const accountKeys = AccountKeysResponse.fromAccountKeysResponse(synced.profile.accountKeys);
 
     // A login syncs before there is any client, so start from a locked one.
@@ -170,10 +173,30 @@ export class ClientEmulator {
       // Prelogin still runs: it is unauthenticated, so a client with no master password reaches it
       // too, and it is the only place an account learns its KDF.
       this.preloginKdf = (await this.loginClient().get_password_prelogin(email)).kdf;
-      this.local.setAccessToken(this.server.identity.issueToken(email));
+      this.local.setAccessToken(
+        this.server.identity.issueToken(email, this.loginRequest.device.deviceIdentifier),
+      );
     }
 
     await this.sync();
+  }
+
+  /**
+   * Logs in an account that an SSO login provisioned without keys, and leaves it as that login
+   * does: authenticated on this device, with nothing to sync or unlock until the client registers
+   * the account's keys. The client loads the host's feature flags, as it does from `/config`.
+   */
+  async loginWithoutKeys(email: string): Promise<void> {
+    if (this.server == null) {
+      throw new Error("an SSO login needs the server emulator; a real server cannot mint a token");
+    }
+
+    this.preloginKdf = (await this.loginClient().get_password_prelogin(email)).kdf;
+    this.local.setAccessToken(
+      this.server.identity.issueToken(email, this.loginRequest.device.deviceIdentifier),
+    );
+    this.client = this.local.locked();
+    await this.client.platform().load_flags(this.local.featureFlags);
   }
 
   /**

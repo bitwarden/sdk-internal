@@ -74,9 +74,13 @@ export class AccountKeysResponse {
     return Object.assign(new AccountKeysResponse(), body);
   }
 
-  /** The account's wrapped private key, whichever generation it is. */
-  static wrappedPrivateKeyOf(user: UserEntity): string {
+  /** The account's wrapped private key, whichever generation it is, or `null` if it has none. */
+  static wrappedPrivateKeyOf(user: UserEntity): string | null {
     const state = user.accountCryptographicState;
+    if (state == null) {
+      return null;
+    }
+
     return "V1" in state ? state.V1.private_key : state.V2.private_key;
   }
 
@@ -107,9 +111,12 @@ export class AccountKeysResponse {
     };
   }
 
-  /** The account's keys as the server serves them. */
-  static fromUser(user: UserEntity): AccountKeysResponse {
+  /** The account's keys as the server serves them, or `null` for an account with none yet. */
+  static fromUser(user: UserEntity): AccountKeysResponse | null {
     const state = user.accountCryptographicState;
+    if (state == null || user.publicKey == null) {
+      return null;
+    }
 
     if ("V1" in state) {
       return AccountKeysResponse.fromAccountKeysResponse({

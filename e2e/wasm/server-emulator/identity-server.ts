@@ -60,23 +60,37 @@ export class IdentityServer {
       return oauth2Error(HTTP_BAD_REQUEST, "invalid_grant", "invalid_username_or_password");
     }
 
-    return { json: TokenResponse.forUser(user, this.issueToken(user.email)) };
+    const deviceIdentifier = form.get("deviceIdentifier");
+    if (deviceIdentifier == null) {
+      return oauth2Error(HTTP_BAD_REQUEST, "invalid_request", "no device identifier");
+    }
+
+    return { json: TokenResponse.forUser(user, this.issueToken(user.email, deviceIdentifier)) };
   }
 
   /**
-   * An access token for an account, without going through the password grant.
+   * An access token for an account on the device `deviceIdentifier`, without going through the
+   * password grant. The server records the device the first time the account logs in from it.
    *
    * For a test that drives an account real login cannot reach. A client against a real server has
    * no equivalent, so this is emulator-only.
    */
-  issueToken(email: string): string {
+  issueToken(email: string, deviceIdentifier: string): string {
     const user = this.userFor(email);
     if (user === undefined) {
       throw new Error(`no seeded account with email ${email}`);
     }
 
+    const [device] = this.db.devices.filter(
+      (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
+    );
+    if (device == null) {
+      const id = this.db.devices.newId();
+      this.db.devices.set(id, { id, userId: user.userId, identifier: deviceIdentifier });
+    }
+
     const token = this.db.sessions.newId();
-    this.db.sessions.set(token, user.userId);
+    this.db.sessions.set(token, { userId: user.userId, deviceIdentifier });
 
     return token;
   }
