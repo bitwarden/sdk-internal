@@ -101,7 +101,7 @@ jobs:
 
       - name: Cache cargo registry
         if: matrix.needs_rust
-        uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
           # The build output cache below restores target/ for the checks that compile the
@@ -164,7 +164,7 @@ jobs:
 
       - name: Upload clippy results to GitHub
         if: always() && matrix.check == 'clippy' && hashFiles('clippy_result.sarif') != ''
-        uses: github/codeql-action/upload-sarif@6bc82e05fd0ea64601dd4b465378bbcf57de0314 # v4.32.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: clippy_result.sarif
           sha: ${{ contains(github.event_name, 'pull_request') && github.event.pull_request.head.sha || github.sha }}
@@ -172,7 +172,7 @@ jobs:
 
       - name: Set up Node
         if: matrix.needs_node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "16"
           # A restored npm cache would let npm ci skip the Aikido proxy.
@@ -213,7 +213,7 @@ jobs:
           toolchain: "${{ steps.toolchain.outputs.RUST_TOOLCHAIN }}"
 
       - name: Cache cargo registry
-        uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
           cache-targets: false
