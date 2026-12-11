@@ -55,3 +55,12 @@ crates/bitwarden-uniffi/kotlin/jvm
 
 # Personal cargo settings, included from .cargo/config.toml
 .cargo/config.local.toml
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+.abacus-runs/
+.claude/worktrees/
