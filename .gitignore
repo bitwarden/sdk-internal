@@ -52,3 +52,6 @@ crates/bitwarden-uniffi/kotlin/jvm
 
 # Claude
 .claude/settings.local.json
+
+# Personal cargo settings, included from .cargo/config.toml
+.cargo/config.local.toml

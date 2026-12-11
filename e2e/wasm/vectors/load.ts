@@ -129,7 +129,6 @@ export interface OrganizationMemberVector {
   /** Name of the user vector this member is. */
   userVectorName: string;
   organizationKeySealedToMember: UnsignedSharedKey;
-  accountRecoveryKey?: UnsignedSharedKey;
 }
 
 export interface OrganizationVector {
@@ -156,6 +155,18 @@ export interface EmergencyAccessVector {
   grantorUserKeySealedToGrantee: UnsignedSharedKey;
 }
 
+/** An organization member's enrollment in the organization's account recovery. */
+export interface AccountRecoveryVector {
+  name: string;
+  description: string;
+  /** Name of the organization vector the member is enrolled in. */
+  organizationVectorName: string;
+  /** Name of the user vector of the enrolled member. */
+  memberVectorName: string;
+  /** The member's user key, sealed to the organization's public key. */
+  accountRecoveryKey: UnsignedSharedKey;
+}
+
 function loadDir<T extends { name: string }>(subdir: string): T[] {
   const directory = join(VECTORS_DIR, subdir);
   const files = readdirSync(directory)
@@ -174,6 +185,8 @@ export const loadOrganizationVectors = (): OrganizationVector[] =>
   loadDir<OrganizationVector>("organizations");
 export const loadEmergencyAccessVectors = (): EmergencyAccessVector[] =>
   loadDir<EmergencyAccessVector>("emergency-access");
+export const loadAccountRecoveryVectors = (): AccountRecoveryVector[] =>
+  loadDir<AccountRecoveryVector>("account-recovery");
 
 /** The named vector, or a listing of what is available. */
 function userVector(vectors: UserVector[], name: string): UserVector {
@@ -248,7 +261,6 @@ export function toSeedOrganization(
     members: vector.members.map((member) => ({
       userEmail: userVector(users, member.userVectorName).account.email,
       organizationKeySealedToMember: member.organizationKeySealedToMember,
-      accountRecoveryKey: member.accountRecoveryKey ?? undefined,
     })),
     vault: { ciphers: vector.vault.ciphers },
   };
