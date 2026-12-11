@@ -41,11 +41,13 @@ import {
 } from "./dto/key-rotation";
 import { MasterPasswordUnlockDataModel } from "./dto/master-password";
 import { ListResponse } from "./dto/common";
-import type {
-  OrganizationKeyIdRequest,
-  OrganizationUserPendingV2UpgradeResponse,
-  OrganizationUserV2UpgradesRequest,
-  ResetPasswordEnrollmentRequest,
+import {
+  type OrganizationKeyIdRequest,
+  type OrganizationUserPendingV2UpgradeResponse,
+  OrganizationUserResetPasswordDetailsResponse,
+  type OrganizationUserResetPasswordRequest,
+  type OrganizationUserV2UpgradesRequest,
+  type ResetPasswordEnrollmentRequest,
 } from "./dto/organization-keys";
 import {
   KeysResponse,
@@ -128,6 +130,21 @@ export class ApiServer {
             request.params.orgId,
             request.params.userId,
             request.json<ResetPasswordEnrollmentRequest>(),
+          ),
+      ),
+
+      "GET /organizations/:orgId/users/:id/reset-password-details": authenticatedRoute(
+        this.db,
+        (user, request) => this.resetPasswordDetails(user, request.params.orgId, request.params.id),
+      ),
+      "PUT /organizations/:orgId/users/:id/recover-account": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.recoverAccount(
+            user,
+            request.params.orgId,
+            request.params.id,
+            request.json<OrganizationUserResetPasswordRequest>(),
           ),
       ),
 
@@ -755,6 +772,116 @@ export class ApiServer {
     }
 
     member.accountRecoveryKey = posted.resetPasswordKey;
+    return {};
+  }
+
+  /**
+   * The confirmed membership `organizationUserId` that `user`, an Owner or Admin of the
+   * organization, may recover, or the refusal.
+   *
+   * The real server answers 404 for a membership outside the organization, or one with no
+   * account behind it, so an admin cannot probe other organizations' members.
+   */
+  private recoverableMember(
+    user: UserEntity,
+    organizationId: string,
+    organizationUserId: string,
+  ): { member: OrganizationMember; account: UserEntity } | { reply: MockReply } {
+    const organization = this.db.organizations.get(organizationId);
+    if (
+      organization === undefined ||
+      this.accountRecoveryAdministrator(user, organization) === undefined
+    ) {
+      return {
+        reply: error(HTTP_FORBIDDEN, `not an owner or admin of organization ${organizationId}`),
+      };
+    }
+
+    const member = organization.members.find(
+      (candidate) => candidate.organizationUserId === organizationUserId,
+    );
+    const account = member === undefined ? undefined : this.db.users.get(member.userId);
+    if (member === undefined || account === undefined) {
+      return { reply: error(HTTP_NOT_FOUND, `no member ${organizationUserId}`) };
+    }
+
+    return { member, account };
+  }
+
+  /**
+   * What an admin needs to set a member a new master password.
+   *
+   * A member who is not enrolled still gets details, with no `resetPasswordKey`: the real server
+   * leaves the refusal to the client, which has nothing to open.
+   */
+  private resetPasswordDetails(
+    user: UserEntity,
+    organizationId: string,
+    organizationUserId: string,
+  ): MockReply {
+    const found = this.recoverableMember(user, organizationId, organizationUserId);
+    if ("reply" in found) {
+      return found.reply;
+    }
+
+    const { member, account } = found;
+    if (account.masterPasswordUnlock === null) {
+      return error(HTTP_BAD_REQUEST, "the member has no master password to reset");
+    }
+
+    return {
+      json: OrganizationUserResetPasswordDetailsResponse.from(
+        member.organizationUserId,
+        account.masterPasswordUnlock,
+        member.accountRecoveryKey,
+        this.db.organizations.get(organizationId)?.wrappedPrivateKey,
+      ),
+    };
+  }
+
+  /**
+   * Resets a member's master password, two-step login, or both.
+   *
+   * The new password replaces both the unlock data and the authentication hash the identity
+   * server compares a login against, as the emergency access takeover does. Two-step login is not
+   * modelled, so resetting it changes nothing stored; the request is still validated.
+   */
+  private recoverAccount(
+    user: UserEntity,
+    organizationId: string,
+    organizationUserId: string,
+    posted: OrganizationUserResetPasswordRequest,
+  ): MockReply {
+    const found = this.recoverableMember(user, organizationId, organizationUserId);
+    if ("reply" in found) {
+      return found.reply;
+    }
+
+    const { member, account } = found;
+    // The server refuses to recover a member who has not enrolled.
+    if (member.accountRecoveryKey === undefined) {
+      return error(HTTP_BAD_REQUEST, "the member is not enrolled in account recovery");
+    }
+    if (posted.resetMasterPassword !== true && posted.resetTwoFactor !== true) {
+      return error(HTTP_BAD_REQUEST, "nothing to recover");
+    }
+    if (posted.resetMasterPassword !== true) {
+      return {};
+    }
+
+    const { unlockData, authenticationData } = posted;
+    if (unlockData == null || authenticationData == null) {
+      return error(HTTP_BAD_REQUEST, "unlock and authentication data required");
+    }
+    if (unlockData.salt !== authenticationData.salt) {
+      return error(HTTP_BAD_REQUEST, "unlock and authentication data disagree on the salt");
+    }
+
+    account.masterPasswordUnlock = MasterPasswordUnlockDataModel.toStored(unlockData);
+    account.kdf = account.masterPasswordUnlock.kdf;
+    account.masterPasswordAuthenticationHash = authenticationData.masterPasswordAuthenticationHash;
+    this.db.revisions.next();
+
     return {};
   }
 
