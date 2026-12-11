@@ -85,7 +85,6 @@ jobs:
         run: |
           rustup target install aarch64-apple-ios-sim
           rustup target install aarch64-apple-ios
-          rustup target install x86_64-apple-ios
 
       # The build output cache also holds the workspace crates, so a run only recompiles the crates
       # that changed and the crates that depend on them. Without any match, the run builds

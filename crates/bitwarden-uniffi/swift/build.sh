@@ -5,6 +5,23 @@ cd "$(dirname "$0")"
 
 # Generate an xcframework for the Swift bindings.
 
+# Parse flags
+# Also builds the x86_64 simulator slice, for Intel Macs. Off by default to save build time.
+X86_SIM=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --x86)
+      X86_SIM="1"
+      ;;
+  esac
+  shift
+done
+
+if [ -n "$X86_SIM" ]; then
+  echo "Build will include the x86_64 simulator"
+fi
+
 # Cleanup dirs
 rm -rf BitwardenFFI.xcframework
 rm -rf tmp
@@ -21,19 +38,28 @@ else
   PROFILE_FLAG="--release"
 fi
 echo "$PROFILE_FLAG"
+
+X86_SIM_TARGET=""
+if [ -n "$X86_SIM" ]; then
+  X86_SIM_TARGET="--target x86_64-apple-ios"
+fi
+
 # One invocation for all targets, so Cargo can build them in parallel.
 cargo build --package bitwarden-uniffi \
   --target aarch64-apple-ios-sim \
   --target aarch64-apple-ios \
-  --target x86_64-apple-ios \
+  $X86_SIM_TARGET \
   $PROFILE_FLAG
 
-mkdir -p tmp/target/universal-ios-sim/$PROFILE
-
-# Create universal libraries
-lipo -create ../../../target/aarch64-apple-ios-sim/$PROFILE/libbitwarden_uniffi.a \
-  ../../../target/x86_64-apple-ios/$PROFILE/libbitwarden_uniffi.a \
-  -output ./tmp/target/universal-ios-sim/$PROFILE/libbitwarden_uniffi.a
+SIM_LIB=../../../target/aarch64-apple-ios-sim/$PROFILE/libbitwarden_uniffi.a
+if [ -n "$X86_SIM" ]; then
+  # Create universal simulator library
+  mkdir -p tmp/target/universal-ios-sim/$PROFILE
+  SIM_LIB=./tmp/target/universal-ios-sim/$PROFILE/libbitwarden_uniffi.a
+  lipo -create ../../../target/aarch64-apple-ios-sim/$PROFILE/libbitwarden_uniffi.a \
+    ../../../target/x86_64-apple-ios/$PROFILE/libbitwarden_uniffi.a \
+    -output $SIM_LIB
+fi
 
 # Generate swift bindings
 cargo run -p uniffi-bindgen generate \
@@ -54,7 +80,7 @@ cat ./tmp/bindings/*.modulemap > ./tmp/Headers/module.modulemap
 xcodebuild -create-xcframework \
   -library ../../../target/aarch64-apple-ios/$PROFILE/libbitwarden_uniffi.a \
   -headers ./tmp/Headers \
-  -library ./tmp/target/universal-ios-sim/$PROFILE/libbitwarden_uniffi.a \
+  -library $SIM_LIB \
   -headers ./tmp/Headers \
   -output ./BitwardenFFI.xcframework
 
