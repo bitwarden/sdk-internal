@@ -22,6 +22,13 @@ pass `--x86`:
 ./build.sh --x86
 ```
 
+By default, both the simulator and device slices are built. To speed up local builds, you can build for just one slice with `--simulator-only` or `--device-only`.
+
+```bash
+./build.sh --simulator-only
+./build.sh --device-only
+```
+
 ## Deploy
 
 Checkout `https://github.com/bitwarden/sdk-swift`.
