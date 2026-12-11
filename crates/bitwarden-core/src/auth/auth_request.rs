@@ -6,6 +6,7 @@ use bitwarden_crypto::{
 use bitwarden_crypto::{EncString, SymmetricCryptoKey};
 #[cfg(feature = "internal")]
 use bitwarden_encoding::B64;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[cfg(feature = "internal")]
@@ -13,7 +14,10 @@ use crate::client::encryption_settings::EncryptionSettingsError;
 use crate::{Client, key_management::SymmetricKeySlotId};
 
 /// Response for `new_auth_request`.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[bitwarden_ffi::wasm_record]
 pub struct AuthRequestResponse {
     /// Base64 encoded private key
     /// This key is temporarily passed back and will most likely not be available in the future
