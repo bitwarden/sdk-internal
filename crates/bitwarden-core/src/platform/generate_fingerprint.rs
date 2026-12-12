@@ -68,8 +68,11 @@ pub(crate) fn generate_user_fingerprint(
     #[allow(deprecated)]
     let private_key = ctx.dangerous_get_private_key(PrivateKeySlotId::UserPrivateKey)?;
 
-    let public_key = private_key.to_public_key().to_der()?;
-    let fingerprint = fingerprint(&fingerprint_material, &public_key)?;
+    let public_key = private_key.to_public_key().to_encoded()?;
+    let fingerprint = fingerprint(
+        &fingerprint_material,
+        &SpkiPublicKeyBytes::from(public_key.as_slice()),
+    )?;
 
     Ok(fingerprint)
 }

@@ -2542,5 +2542,13 @@ mod tests {
                 .expect("user private key is set"),
             public_key
         );
+        drop(ctx);
+
+        assert!(
+            unlock_client
+                .platform()
+                .user_fingerprint("a09726a0-9590-49d1-a5f5-afe300b6a515".to_string())
+                .is_ok()
+        );
     }
 }
