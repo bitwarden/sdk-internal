@@ -234,7 +234,7 @@ impl WrappedAccountCryptographicState {
                     public_key_encryption_key_pair: Box::new(
                         bitwarden_api_api::models::PublicKeyEncryptionKeyPairRequestModel {
                             wrapped_private_key: Some(private_key.to_string()),
-                            public_key: Some(B64::from(public_key.to_der()?).to_string()),
+                            public_key: Some(B64::from(public_key.to_encoded()?).to_string()),
                             signed_public_key: Some(signed_public_key.clone().into()),
                         },
                     ),
@@ -281,7 +281,7 @@ impl WrappedAccountCryptographicState {
             // Note: This property is deprecated and should be removed after a transition period.
             user_key_encrypted_account_private_key: Some(private_key.to_string()),
             // Note: This property is deprecated and should be removed after a transition period.
-            account_public_key: Some(B64::from(public_key.to_der()?).to_string()),
+            account_public_key: Some(B64::from(public_key.to_encoded()?).to_string()),
             signature_key_pair: signature_keypair
                 .as_ref()
                 .map(|(signing_key, verifying_key)| {
@@ -299,7 +299,7 @@ impl WrappedAccountCryptographicState {
                             Some(private_key.to_string())
                         }
                     },
-                    public_key: Some(B64::from(public_key.to_der()?).to_string()),
+                    public_key: Some(B64::from(public_key.to_encoded()?).to_string()),
                     signed_public_key: match self.signed_public_key() {
                         Ok(Some(spk)) => Some(spk.clone().into()),
                         _ => None,
@@ -326,13 +326,21 @@ impl WrappedAccountCryptographicState {
         })
     }
 
-    /// Creates a new V2 account cryptographic state with fresh keys. This does not change the user
-    /// state, but does set some keys to the local context.
+    /// Creates a new V2 account cryptographic state with fresh keys. The key pair is composite
+    /// ML-KEM when `is_pq_flag_enabled`, else RSA. This does not change the user state, but does
+    /// set some keys to the local context.
     pub fn make(
         ctx: &mut KeyStoreContext<KeySlotIds>,
+        is_pq_flag_enabled: bool,
     ) -> Result<(SymmetricKeySlotId, Self), AccountCryptographyInitializationError> {
+        let algorithm = if is_pq_flag_enabled {
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        } else {
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1
+        };
+
         let user_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
-        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let private_key = ctx.make_private_key(algorithm);
         let signing_key = ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
         let signed_public_key = ctx.make_signed_public_key(private_key, signing_key)?;
 
@@ -633,7 +641,7 @@ mod tests {
         let v1 = format!("{v1:?}");
         assert!(!v1.contains("private_key"));
 
-        let (_, v2) = WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+        let (_, v2) = WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
         println!("{:?}", v2);
 
         let v2 = format!("{v2:?}");
@@ -753,7 +761,7 @@ mod tests {
         let temp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut temp_ctx = temp_store.context_mut();
         let (user_key, wrapped_account_cryptography_state) =
-            WrappedAccountCryptographicState::make(&mut temp_ctx).unwrap();
+            WrappedAccountCryptographicState::make(&mut temp_ctx, false).unwrap();
 
         wrapped_account_cryptography_state
             .set_to_context(&RwLock::new(None), user_key, &temp_store, temp_ctx)
@@ -811,6 +819,50 @@ mod tests {
     }
 
     #[test]
+    fn test_make_composite_request_models() {
+        let store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let (user_key, wrapped) = WrappedAccountCryptographicState::make(&mut ctx, true).unwrap();
+
+        wrapped
+            .set_to_context(&RwLock::new(None), user_key, &store, ctx)
+            .unwrap();
+
+        let mut ctx = store.context_mut();
+        let public_key = B64::from(
+            ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
+                .unwrap()
+                .to_encoded()
+                .unwrap(),
+        )
+        .to_string();
+
+        let model = wrapped
+            .to_request_model(&SymmetricKeySlotId::User, &mut ctx)
+            .unwrap();
+        assert_eq!(model.account_public_key.unwrap(), public_key);
+        assert_eq!(
+            model
+                .public_key_encryption_key_pair
+                .unwrap()
+                .public_key
+                .unwrap(),
+            public_key
+        );
+
+        let wrapped_model = wrapped
+            .to_wrapped_request_model(&SymmetricKeySlotId::User, &mut ctx)
+            .unwrap();
+        assert_eq!(
+            wrapped_model
+                .public_key_encryption_key_pair
+                .public_key
+                .unwrap(),
+            public_key
+        );
+    }
+
+    #[test]
     fn test_set_to_context_v1_corrupt_private_key() {
         // Test that a V1 account with a corrupt private key (valid EncString but invalid key data)
         // can still initialize, but skips setting the private key
@@ -863,7 +915,7 @@ mod tests {
         let temp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut temp_ctx = temp_store.context_mut();
         let (user_key, wrapped_state) =
-            WrappedAccountCryptographicState::make(&mut temp_ctx).unwrap();
+            WrappedAccountCryptographicState::make(&mut temp_ctx, false).unwrap();
 
         wrapped_state
             .set_to_context(&RwLock::new(None), user_key, &temp_store, temp_ctx)
@@ -972,7 +1024,7 @@ mod tests {
         let temp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut temp_ctx = temp_store.context_mut();
         let (user_key, wrapped_state) =
-            WrappedAccountCryptographicState::make(&mut temp_ctx).unwrap();
+            WrappedAccountCryptographicState::make(&mut temp_ctx, false).unwrap();
 
         wrapped_state
             .set_to_context(&RwLock::new(None), user_key, &temp_store, temp_ctx)
@@ -1016,7 +1068,7 @@ mod tests {
         let temp_store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut temp_ctx = temp_store.context_mut();
         let (user_key, wrapped_state) =
-            WrappedAccountCryptographicState::make(&mut temp_ctx).unwrap();
+            WrappedAccountCryptographicState::make(&mut temp_ctx, false).unwrap();
 
         wrapped_state
             .set_to_context(&RwLock::new(None), user_key, &temp_store, temp_ctx)
@@ -1170,7 +1222,7 @@ mod tests {
 
         // Create a V2-style user key and add to context
         let (old_user_key_id, wrapped_state) =
-            WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+            WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
         let new_user_key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         #[allow(deprecated)]
         let new_user_key_owned = ctx
@@ -1251,7 +1303,8 @@ mod tests {
     fn test_to_wrapped_request_model_v2() {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut ctx = store.context_mut();
-        let (user_key_id, wrapped) = WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+        let (user_key_id, wrapped) =
+            WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
         let result = wrapped
             .to_wrapped_request_model(&user_key_id, &mut ctx)
             .unwrap();
@@ -1333,7 +1386,8 @@ mod tests {
     fn test_to_wrapped_request_model_wrong_user_key_returns_error() {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut ctx = store.context_mut();
-        let (_user_key_id, wrapped) = WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+        let (_user_key_id, wrapped) =
+            WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
 
         // Create a different XAES-256-GCM user key that wasn't used to wrap these keys
         let wrong_user_key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
@@ -1369,7 +1423,7 @@ mod tests {
     fn test_get_from_key_store_v2_returns_error() {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut ctx = store.context_mut();
-        let (user_key, state) = WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+        let (user_key, state) = WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
         state
             .set_to_context(&RwLock::new(None), user_key, &store, ctx)
             .unwrap();
