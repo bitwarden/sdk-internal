@@ -812,7 +812,7 @@ pub(crate) fn make_user_tde_registration(
     org_public_key: B64,
 ) -> Result<MakeTdeRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
+    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx, false)
         .map_err(MakeKeysError::AccountCryptographyInitialization)?;
     // TDE unlock method
     #[expect(deprecated)]
@@ -861,7 +861,7 @@ pub(crate) fn make_user_key_connector_registration(
     client: &Client,
 ) -> Result<MakeKeyConnectorRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
+    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx, false)
         .map_err(MakeKeysError::AccountCryptographyInitialization)?;
     #[expect(deprecated)]
     let user_key = ctx.dangerous_get_symmetric_key(user_key_id)?.to_owned();
@@ -957,7 +957,7 @@ pub(crate) fn make_user_jit_master_password_registration(
     org_public_key: B64,
 ) -> Result<MakeJitMasterPasswordRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
+    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx, false)
         .map_err(MakeKeysError::AccountCryptographyInitialization)?;
 
     let kdf = ctx.cipher_suite().default_kdf_for_new_account();
@@ -1021,7 +1021,7 @@ pub(crate) fn make_user_password_registration(
     // make_user_v2_crypto_state() - Creates user key (XAES-256-GCM), RSA key pair, ML-DSA
     // signing key pair, and signed security state
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
+    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx, false)
         .map_err(MakeKeysError::AccountCryptographyInitialization)?;
 
     let kdf = ctx.cipher_suite().default_kdf_for_new_account();
