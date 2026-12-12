@@ -365,6 +365,10 @@ pub enum UnsignedSharedKeyNamespace {
     AccountRecovery = 3,
     /// A user key shared with a trusted device or passkey key pair.
     RotateableKeySet = 4,
+    /// A user key shared with a device that requested login.
+    AuthRequest = 5,
+    /// A provider key shared with a provider member.
+    ProviderKey = 6,
     #[cfg(test)]
     /// Example namespace for testing purposes.
     ExampleNamespace = -3,
@@ -382,6 +386,8 @@ impl TryFrom<i128> for UnsignedSharedKeyNamespace {
             2 => Ok(UnsignedSharedKeyNamespace::EmergencyAccess),
             3 => Ok(UnsignedSharedKeyNamespace::AccountRecovery),
             4 => Ok(UnsignedSharedKeyNamespace::RotateableKeySet),
+            5 => Ok(UnsignedSharedKeyNamespace::AuthRequest),
+            6 => Ok(UnsignedSharedKeyNamespace::ProviderKey),
             #[cfg(test)]
             -3 => Ok(UnsignedSharedKeyNamespace::ExampleNamespace),
             #[cfg(test)]
