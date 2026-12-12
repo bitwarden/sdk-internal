@@ -1000,6 +1000,15 @@ impl TryFrom<UnverifiedAssetLink> for passkey::client::UnverifiedAssetLink<'_> {
     type Error = InvalidOriginError;
 
     fn try_from(value: UnverifiedAssetLink) -> Result<Self, Self::Error> {
+        // The host must be a bare host (e.g. `example.com`), not a URL or a host with a port or
+        // path. Validate it before it is used to build the default asset link URL.
+        if !matches!(url::Host::parse(&value.host), Ok(url::Host::Domain(_))) {
+            return Err(InvalidOriginError(format!(
+                "Invalid asset link host: {}",
+                value.host
+            )));
+        }
+
         let asset_link_url = {
             let url = value
                 .asset_link_url
@@ -1032,7 +1041,7 @@ mod tests {
     use super::{
         AndroidClientData, GetAssertionExtensionsInput, GetAssertionExtensionsOutput,
         GetAssertionPrfInput, MakeCredentialExtensionsInput, MakeCredentialExtensionsOutput,
-        MakeCredentialPrfInput, PrfInputValues,
+        MakeCredentialPrfInput, PrfInputValues, UnverifiedAssetLink,
     };
 
     /// Raw PRF input for testing.
@@ -1196,6 +1205,44 @@ mod tests {
         };
         let transformed = GetAssertionExtensionsOutput::from(output);
         assert_eq!(prf1, transformed.prf.unwrap().results.first);
+    }
+
+    fn asset_link(host: &str) -> UnverifiedAssetLink {
+        UnverifiedAssetLink {
+            package_name: "com.example.app".to_owned(),
+            sha256_cert_fingerprint: "B0:2E:53:B7:F4:3B:8E:5B:4F:8B:E0:69:E7:7A:3E:B5:1E:3C:36:0C:F2:B6:4C:2D:6A:46:63:F5:6A:8E:2C:3F".to_owned(),
+            host: host.to_owned(),
+            asset_link_url: None,
+        }
+    }
+
+    #[test]
+    fn test_asset_link_accepts_valid_host() {
+        let link: passkey::client::UnverifiedAssetLink<'_> =
+            asset_link("example.com").try_into().unwrap();
+        assert_eq!(link.host(), "example.com");
+        assert_eq!(
+            link.asset_link_url().as_str(),
+            "https://example.com/.well-known/assetlinks.json"
+        );
+    }
+
+    #[test]
+    fn test_asset_link_rejects_invalid_host() {
+        for host in [
+            "",
+            "https://example.com",
+            "example.com:443",
+            "example.com/path",
+            "user@example.com",
+            "exa mple.com",
+            "127.0.0.1",
+            "[::1]",
+        ] {
+            let result: Result<passkey::client::UnverifiedAssetLink<'_>, _> =
+                asset_link(host).try_into();
+            assert!(result.is_err(), "expected host {host:?} to be rejected");
+        }
     }
 }
 
