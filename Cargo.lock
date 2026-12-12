@@ -1236,8 +1236,8 @@ dependencies = [
  "bitwarden-sensitive-value",
  "bitwarden-uniffi-error",
  "serde",
- "serde_json",
  "thiserror",
+ "tracing",
  "uniffi",
  "wasm-bindgen",
 ]

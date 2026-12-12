@@ -11,12 +11,11 @@ use crate::{
     scheduler::{self, SchedulerBuilder},
 };
 
-/// Checks whether the account needs the test migration. [`MigrationNeed::NeedsMasterPassword`]
-/// means that the account needs the migration, and the migration needs the master password.
+/// Checks whether the account needs the test migration.
 pub type TestMigrationNeedsMigration =
     Arc<dyn Fn() -> BoxMaybeSendFuture<'static, MigrationNeed> + Send + Sync>;
 
-/// Runs the test migration, with the master password from the local account settings.
+/// Runs the test migration.
 pub type TestMigrationRun =
     Arc<dyn Fn(Option<&MasterPassword>) -> BoxMaybeSendFuture<'static, ()> + Send + Sync>;
 

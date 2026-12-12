@@ -67,6 +67,7 @@ actor InMemoryStateBridge: StateBridgeForeignImpl {
     private var webauthnPrfUnlockData: WebAuthnPrfUnlockData?
     private var kdfConfig: Kdf?
     private var v2EncryptedMigrationsGracePeriodStart: V2EncryptedMigrationsGracePeriodStart?
+    private var localAccountSettings: SealedLocalAccountSettings?
 
     func setUserKey(value: SymmetricCryptoKey) { userKey = value }
     func getUserKey() -> SymmetricCryptoKey? { userKey }
@@ -115,6 +116,10 @@ actor InMemoryStateBridge: StateBridgeForeignImpl {
     func setV2EncryptedMigrationsGracePeriodStart(value: V2EncryptedMigrationsGracePeriodStart) { v2EncryptedMigrationsGracePeriodStart = value }
     func getV2EncryptedMigrationsGracePeriodStart() -> V2EncryptedMigrationsGracePeriodStart? { v2EncryptedMigrationsGracePeriodStart }
     func clearV2EncryptedMigrationsGracePeriodStart() { v2EncryptedMigrationsGracePeriodStart = nil }
+
+    func setLocalAccountSettings(value: SealedLocalAccountSettings) { localAccountSettings = value }
+    func getLocalAccountSettings() -> SealedLocalAccountSettings? { localAccountSettings }
+    func clearLocalAccountSettings() { localAccountSettings = nil }
 }
 
 final class MockTokenProvider: ClientManagedTokens {

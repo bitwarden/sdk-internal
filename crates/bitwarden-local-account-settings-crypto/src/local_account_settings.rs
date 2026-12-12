@@ -10,6 +10,7 @@ use bitwarden_crypto::{
 use bitwarden_sensitive_value::MasterPassword;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use thiserror::Error;
+use tracing::warn;
 
 /// The settings of a user's account on one device.
 #[derive(Debug, Default, PartialEq)]
@@ -41,14 +42,6 @@ pub struct SealedLocalAccountSettings {
     wrapping_key_sealed_settings_cek: SymmetricKeyEnvelope,
 }
 
-/// The JSON object in the string form of [`SealedLocalAccountSettings`].
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SealedLocalAccountSettingsJson {
-    sealed_settings: DataEnvelope,
-    wrapping_key_sealed_settings_cek: SymmetricKeyEnvelope,
-}
-
 /// The string is not the string form of [`SealedLocalAccountSettings`].
 #[derive(Debug, Error)]
 #[error("The sealed local account settings are malformed")]
@@ -56,12 +49,12 @@ pub struct MalformedSealedLocalAccountSettingsError;
 
 impl fmt::Display for SealedLocalAccountSettings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let json = serde_json::to_string(&SealedLocalAccountSettingsJson {
-            sealed_settings: self.sealed_settings.clone(),
-            wrapping_key_sealed_settings_cek: self.wrapping_key_sealed_settings_cek.clone(),
-        })
-        .map_err(|_| fmt::Error)?;
-        f.write_str(&json)
+        write!(
+            f,
+            "{}|{}",
+            self.sealed_settings,
+            String::from(self.wrapping_key_sealed_settings_cek.clone())
+        )
     }
 }
 
@@ -69,11 +62,16 @@ impl FromStr for SealedLocalAccountSettings {
     type Err = MalformedSealedLocalAccountSettingsError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let json: SealedLocalAccountSettingsJson =
-            serde_json::from_str(s).map_err(|_| MalformedSealedLocalAccountSettingsError)?;
+        let (sealed_settings, wrapping_key_sealed_settings_cek) = s
+            .split_once('|')
+            .ok_or(MalformedSealedLocalAccountSettingsError)?;
         Ok(Self {
-            sealed_settings: json.sealed_settings,
-            wrapping_key_sealed_settings_cek: json.wrapping_key_sealed_settings_cek,
+            sealed_settings: sealed_settings
+                .parse()
+                .map_err(|_| MalformedSealedLocalAccountSettingsError)?,
+            wrapping_key_sealed_settings_cek: wrapping_key_sealed_settings_cek
+                .parse()
+                .map_err(|_| MalformedSealedLocalAccountSettingsError)?,
         })
     }
 }
@@ -158,6 +156,29 @@ impl SealedLocalAccountSettings {
         })
     }
 
+    /// Unseals `sealed_settings` with `wrapping_key`, applies `update`, and seals the result with a
+    /// new content-encryption key. Starts from the default settings if `sealed_settings` is `None`
+    /// or does not unseal.
+    pub fn reseal<Ids: KeySlotIds>(
+        sealed_settings: Option<&Self>,
+        update: impl FnOnce(&mut LocalAccountSettings),
+        wrapping_key: Ids::Symmetric,
+        ctx: &mut KeyStoreContext<Ids>,
+    ) -> Result<Self, SealLocalAccountSettingsError> {
+        let mut settings = sealed_settings
+            .and_then(|sealed_settings| {
+                sealed_settings
+                    .unseal(wrapping_key, ctx)
+                    .inspect_err(|error| {
+                        warn!(%error, "Replaced the local account settings with the default settings");
+                    })
+                    .ok()
+            })
+            .unwrap_or_default();
+        update(&mut settings);
+        Self::seal(settings, wrapping_key, ctx)
+    }
+
     /// Unseals the content-encryption key with `wrapping_key`, and the settings with the
     /// content-encryption key.
     pub fn unseal<Ids: KeySlotIds>(
@@ -195,9 +216,9 @@ mod tests {
 
     const TEST_VECTOR_AES256_CBC_HMAC_KEY: &str =
         "NrYTkMXFanjv1Ad+8oO8GjmmDKU/hweCSbBCEp3cE+7eltSDx/y4avPSuaAIcvJeSHzbDetLgdNQVRqfKuwcIQ==";
-    const TEST_VECTOR_AES256_CBC_HMAC_SEALED: &str = r#"{"sealedSettings":"g1hHpQEDA3gjYXBwbGljYXRpb24veC5iaXR3YXJkZW4uY2Jvci1wYWRkZWQEUMBw8DtzzNReY6wl0ZVlapE6AAE4gQI6AAE4gAahBUyqKQPNEUcKnWEQJ0JYUK3Rk9Fh9czFuKHu6VoCCAQR2PG1LIbxG0NwMxnKEV969Oau83W07V+bIh6QQ6rQumNBCRB4gSyl+G98ay60QXTx6BIgxICMnqh349yAWLOH","wrappingKeySealedSettingsCek":"g1g+pgE6AAERegMYZQRQDMiRNNd8ESH5P7uJYvVPjjoAARVcUMBw8DtzzNReY6wl0ZVlapE6AAE4gQM6AAE4gAOhBVDimCyPI8g1qhicPWPjTMR4WGD32XNEneB8h9XE4DUBJ9jSFUT2W0Td1ME+H+LHOwf13Gz9rsU/KfG+tHj2uPuLHAMZe8OVH/M1lhihRwJ7GJ3H7zG8FSmaYn3oRTg3dV9mctVBLZMcpFl0o2IDotrMEzw="}"#;
+    const TEST_VECTOR_AES256_CBC_HMAC_SEALED: &str = "g1hHpQEDA3gjYXBwbGljYXRpb24veC5iaXR3YXJkZW4uY2Jvci1wYWRkZWQEUMBw8DtzzNReY6wl0ZVlapE6AAE4gQI6AAE4gAahBUyqKQPNEUcKnWEQJ0JYUK3Rk9Fh9czFuKHu6VoCCAQR2PG1LIbxG0NwMxnKEV969Oau83W07V+bIh6QQ6rQumNBCRB4gSyl+G98ay60QXTx6BIgxICMnqh349yAWLOH|g1g+pgE6AAERegMYZQRQDMiRNNd8ESH5P7uJYvVPjjoAARVcUMBw8DtzzNReY6wl0ZVlapE6AAE4gQM6AAE4gAOhBVDimCyPI8g1qhicPWPjTMR4WGD32XNEneB8h9XE4DUBJ9jSFUT2W0Td1ME+H+LHOwf13Gz9rsU/KfG+tHj2uPuLHAMZe8OVH/M1lhihRwJ7GJ3H7zG8FSmaYn3oRTg3dV9mctVBLZMcpFl0o2IDotrMEzw=";
     const TEST_VECTOR_XAES256_GCM_KEY: &str = "pQEEAlAHdPVKzs8+79VreUySrMnEAzoAARF5BIQDBAUGIFggU3VOxaFqVfWhd+WO7alI1M0gSPailu0bKtzeT+A/kPgB";
-    const TEST_VECTOR_XAES256_GCM_SEALED: &str = r#"{"sealedSettings":"g1hHpQEDA3gjYXBwbGljYXRpb24veC5iaXR3YXJkZW4uY2Jvci1wYWRkZWQEUHaRt8WrRzKm6Xv+4MtlGzo6AAE4gQI6AAE4gAahBUwS71/j23E5ph2FNe5YUGyceKYhHhQ3wYgaLfTEXDjJv8aB0D2kIY/X0ueAHWsCIhcgUrxoUnmY6OylsLKvffSrHT1DuwsBD+JS2ldLpJvWw2tOjuDDjMVcIW9ILR6B","wrappingKeySealedSettingsCek":"g1g+pgE6AAEReQMYZQRQB3T1Ss7PPu/Va3lMkqzJxDoAARVcUHaRt8WrRzKm6Xv+4MtlGzo6AAE4gQM6AAE4gAOhBVgYF9sAQ6CjjCsOp+Paf6ffOx7g9QTA9fJ4WE0ec616NghL79NWd/QJnRmHvpNhhDkdJrvvMZKYhfyuO9CV1jgyf0Xsnnvd4UwCo0FxIHLQNuX8IQAuXMdA/ZMFP7a7HttmdVt07jwohw=="}"#;
+    const TEST_VECTOR_XAES256_GCM_SEALED: &str = "g1hHpQEDA3gjYXBwbGljYXRpb24veC5iaXR3YXJkZW4uY2Jvci1wYWRkZWQEUHaRt8WrRzKm6Xv+4MtlGzo6AAE4gQI6AAE4gAahBUwS71/j23E5ph2FNe5YUGyceKYhHhQ3wYgaLfTEXDjJv8aB0D2kIY/X0ueAHWsCIhcgUrxoUnmY6OylsLKvffSrHT1DuwsBD+JS2ldLpJvWw2tOjuDDjMVcIW9ILR6B|g1g+pgE6AAEReQMYZQRQB3T1Ss7PPu/Va3lMkqzJxDoAARVcUHaRt8WrRzKm6Xv+4MtlGzo6AAE4gQM6AAE4gAOhBVgYF9sAQ6CjjCsOp+Paf6ffOx7g9QTA9fJ4WE0ec616NghL79NWd/QJnRmHvpNhhDkdJrvvMZKYhfyuO9CV1jgyf0Xsnnvd4UwCo0FxIHLQNuX8IQAuXMdA/ZMFP7a7HttmdVt07jwohw==";
 
     key_slot_ids! {
         #[symmetric]
@@ -322,5 +343,70 @@ mod tests {
             result,
             Err(MalformedSealedLocalAccountSettingsError)
         ));
+    }
+
+    #[test]
+    fn test_reseal_applies_the_update_to_the_sealed_settings() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+        let wrapping_key = KeyEncryptionKey::make(&mut ctx);
+        let sealed = SealedLocalAccountSettings::seal(
+            settings_with_master_password(),
+            wrapping_key,
+            &mut ctx,
+        )
+        .unwrap();
+
+        let resealed =
+            SealedLocalAccountSettings::reseal(Some(&sealed), |_| {}, wrapping_key, &mut ctx)
+                .unwrap();
+
+        assert_eq!(
+            resealed.unseal(wrapping_key, &mut ctx).unwrap(),
+            settings_with_master_password()
+        );
+    }
+
+    #[test]
+    fn test_reseal_without_sealed_settings_applies_the_update_to_the_default_settings() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+        let wrapping_key = KeyEncryptionKey::make(&mut ctx);
+
+        let resealed = SealedLocalAccountSettings::reseal(
+            None,
+            |settings| *settings = settings_with_master_password(),
+            wrapping_key,
+            &mut ctx,
+        )
+        .unwrap();
+
+        assert_eq!(
+            resealed.unseal(wrapping_key, &mut ctx).unwrap(),
+            settings_with_master_password()
+        );
+    }
+
+    #[test]
+    fn test_reseal_with_settings_sealed_with_another_key_starts_from_the_default_settings() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+        let wrapping_key = KeyEncryptionKey::make(&mut ctx);
+        let other_wrapping_key = KeyEncryptionKey::make(&mut ctx);
+        let sealed = SealedLocalAccountSettings::seal(
+            settings_with_master_password(),
+            other_wrapping_key,
+            &mut ctx,
+        )
+        .unwrap();
+
+        let resealed =
+            SealedLocalAccountSettings::reseal(Some(&sealed), |_| {}, wrapping_key, &mut ctx)
+                .unwrap();
+
+        assert_eq!(
+            resealed.unseal(wrapping_key, &mut ctx).unwrap(),
+            LocalAccountSettings::default()
+        );
     }
 }

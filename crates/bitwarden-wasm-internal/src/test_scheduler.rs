@@ -27,8 +27,7 @@ pub enum TestMigrationNeed {
     NotNeeded,
     /// The account needs the migration.
     Needed,
-    /// The account needs the migration, and the migration needs the master password. Without a
-    /// master password in the local account settings, the run skips the migration.
+    /// The account needs the migration, and the migration needs the master password.
     NeedsMasterPassword,
 }
 

@@ -1,7 +1,6 @@
 use bitwarden_local_account_settings_crypto::{
     LocalAccountSettings, SealLocalAccountSettingsError, SealedLocalAccountSettings,
 };
-use tracing::warn;
 
 use crate::{
     Client,
@@ -36,9 +35,8 @@ pub(crate) async fn record_unlock_in_local_account_settings(
     }
 }
 
-/// Applies `update` to the stored [`LocalAccountSettings`] and stores the result. Starts from the
-/// default settings if no settings are stored, or if the stored settings do not unseal with the
-/// local user data key.
+/// Applies `update` to the stored [`LocalAccountSettings`] with
+/// [`SealedLocalAccountSettings::reseal`], and stores the result.
 ///
 /// Without a registered state bridge, stores nothing.
 async fn update_local_account_settings(
@@ -51,21 +49,12 @@ async fn update_local_account_settings(
     }
 
     let sealed_settings = state_bridge.get_local_account_settings().await;
-    let sealed_settings = {
-        let mut ctx = client.internal.get_key_store().context();
-        let mut settings = sealed_settings
-            .and_then(|sealed_settings| {
-                sealed_settings
-                    .unseal(SymmetricKeySlotId::LocalUserData, &mut ctx)
-                    .inspect_err(|error| {
-                        warn!(%error, "Replaced the local account settings with the default settings");
-                    })
-                    .ok()
-            })
-            .unwrap_or_default();
-        update(&mut settings);
-        SealedLocalAccountSettings::seal(settings, SymmetricKeySlotId::LocalUserData, &mut ctx)?
-    };
+    let sealed_settings = SealedLocalAccountSettings::reseal(
+        sealed_settings.as_ref(),
+        update,
+        SymmetricKeySlotId::LocalUserData,
+        &mut client.internal.get_key_store().context(),
+    )?;
     state_bridge
         .set_local_account_settings(&sealed_settings)
         .await;
@@ -137,43 +126,6 @@ mod tests {
         .unwrap();
 
         assert!(stored_settings(&client).await.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_update_applies_the_update_to_the_stored_settings() {
-        let client = unlocked_client();
-        update_local_account_settings(&client, set_master_password)
-            .await
-            .unwrap();
-
-        update_local_account_settings(&client, |_| {})
-            .await
-            .unwrap();
-
-        assert_eq!(
-            stored_settings(&client).await,
-            Some(LocalAccountSettings {
-                master_password: Some(MasterPassword::from("master password")),
-            })
-        );
-    }
-
-    #[tokio::test]
-    async fn test_update_replaces_settings_that_do_not_unseal_with_the_default_settings() {
-        let client = unlocked_client();
-        update_local_account_settings(&client, set_master_password)
-            .await
-            .unwrap();
-        set_local_user_data_key(&client);
-
-        update_local_account_settings(&client, |_| {})
-            .await
-            .unwrap();
-
-        assert_eq!(
-            stored_settings(&client).await,
-            Some(LocalAccountSettings::default())
-        );
     }
 
     #[tokio::test]

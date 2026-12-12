@@ -57,7 +57,7 @@ impl LocalAccountSettingsClient {
         }
     }
 
-    /// Applies `update` to the stored settings, or to the default settings if none are stored, and
+    /// Applies `update` to the stored settings with [`SealedLocalAccountSettings::reseal`], and
     /// stores the result.
     ///
     /// The update reads and then writes the settings. Of two updates at the same time, the later
@@ -70,12 +70,13 @@ impl LocalAccountSettingsClient {
             return Ok(());
         }
 
-        let mut settings = self.get().await.unwrap_or_default();
-        update(&mut settings);
-        let sealed_settings = {
-            let mut ctx = self.key_store.context();
-            SealedLocalAccountSettings::seal(settings, SymmetricKeySlotId::LocalUserData, &mut ctx)?
-        };
+        let sealed_settings = self.state_bridge.get_local_account_settings().await;
+        let sealed_settings = SealedLocalAccountSettings::reseal(
+            sealed_settings.as_ref(),
+            update,
+            SymmetricKeySlotId::LocalUserData,
+            &mut self.key_store.context(),
+        )?;
         self.state_bridge
             .set_local_account_settings(&sealed_settings)
             .await;
@@ -143,27 +144,6 @@ mod tests {
         client
             .local_account_settings()
             .update(set_master_password)
-            .await
-            .unwrap();
-
-        assert_eq!(
-            client.local_account_settings().get().await,
-            Some(settings_with_master_password())
-        );
-    }
-
-    #[tokio::test]
-    async fn test_update_applies_the_update_to_the_stored_settings() {
-        let client = unlocked_client();
-        client
-            .local_account_settings()
-            .update(set_master_password)
-            .await
-            .unwrap();
-
-        client
-            .local_account_settings()
-            .update(|_| {})
             .await
             .unwrap();
 

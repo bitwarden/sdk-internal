@@ -1,3 +1,6 @@
+// The UniFFI suites have no counterpart of these tests: the SDK sets up the encrypted migrator only
+// for WASM clients, and those suites have no server or client emulator.
+
 import {
   reset_test_encrypted_migrator_scheduler,
   set_test_encrypted_migrator_scheduler,
@@ -217,10 +220,6 @@ describe("encrypted migrator", () => {
     TIMEOUT,
   );
 
-  /**
-   * The UniFFI suites have no counterpart: the SDK sets up the encrypted migrator only for WASM
-   * clients, and those suites have no server or client emulator.
-   */
   describe("migration that needs the master password", () => {
     beforeEach(() => {
       migration.need = "NeedsMasterPassword";
