@@ -9,12 +9,17 @@
 //! BWAC_AD_LIVE_BIND_PASSWORD='…' \
 //! BWAC_AD_LIVE_ACCOUNT='svc-app' \
 //! BWAC_AD_LIVE_ACCOUNT_PASSWORD='current password of that account' \
+//! BWAC_AD_LIVE_DISABLED_ACCOUNT='svc-app-disabled' \
 //! BWAC_AD_LIVE_CA=/path/to/dc-ca.pem \
 //!   cargo test -p bitwarden-access-connector --all-features \
 //!   --test active_directory_integration -- --ignored --test-threads=1
 //! ```
 //!
-//! The run **changes the password of `BWAC_AD_LIVE_ACCOUNT`**, so use a disposable account.
+//! The run **changes the passwords of `BWAC_AD_LIVE_ACCOUNT` and `BWAC_AD_LIVE_DISABLED_ACCOUNT`**,
+//! so use disposable accounts. The second one must be disabled and below the base DN.
+//!
+//! CI runs them against the Samba domain controller in `tests/samba-ad-dc/`. The connector's
+//! README shows how to start it locally.
 
 mod common;
 
@@ -29,7 +34,7 @@ use bitwarden_pam_sealed::{
     TargetSystemSealedV1,
 };
 use common::*;
-use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry, ldap_escape};
+use ldap3::{Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry, ldap_escape};
 use rustls::{
     ClientConfig, RootCertStore,
     pki_types::{CertificateDer, pem::PemObject as _},
@@ -209,6 +214,11 @@ async fn rotate(target: &LiveTarget) -> Result<String, serde_json::Value> {
             .find(|r| r.method.as_str() == verb && r.url.path().ends_with(suffix))
     };
     if let Some(failure) = find("POST", "/failure") {
+        // Every mocked call succeeds, so only a failure before the cipher write gets here.
+        assert!(
+            find("PUT", "/cipher").is_none(),
+            "a failed rotation must not write the vault item"
+        );
         return Err(failure.body_json().expect("the failure report is JSON"));
     }
     assert!(
@@ -249,9 +259,8 @@ fn tls_config(ca_path: &str) -> Arc<ClientConfig> {
     Arc::new(config)
 }
 
-/// The result code of a simple bind as the account with `password`. The service account looks up
-/// the account's DN first, as the connector does.
-async fn bind_as_account(target: &LiveTarget, password: &str) -> u32 {
+/// An LDAPS session bound as the service account.
+async fn service_account_session(target: &LiveTarget) -> Ldap {
     let mut settings = LdapConnSettings::new().set_conn_timeout(Duration::from_secs(15));
     if let Some(ca) = &target.ca_certificate {
         settings = settings.set_config(tls_config(ca));
@@ -268,23 +277,34 @@ async fn bind_as_account(target: &LiveTarget, password: &str) -> u32 {
         .await
         .and_then(|r| r.success())
         .expect("the service account binds");
+    ldap
+}
+
+/// The one user below the base DN that matches the target's account, as the connector finds it.
+async fn find_account(ldap: &mut Ldap, target: &LiveTarget, attrs: Vec<&str>) -> SearchEntry {
     let account = ldap_escape(target.account.as_str());
     let filter = format!(
         "(&(objectClass=user)(objectCategory=person)(|(sAMAccountName={account})(userPrincipalName={account})))"
     );
     let (entries, _) = ldap
-        .search(&target.base_dn, Scope::Subtree, &filter, vec!["1.1"])
+        .search(&target.base_dn, Scope::Subtree, &filter, attrs)
         .await
         .and_then(|r| r.success())
         .expect("the account lookup succeeds");
-    let mut dns = entries
+    let mut accounts = entries
         .into_iter()
         .filter(|e| !e.is_ref() && !e.is_intermediate())
-        .map(|e| SearchEntry::construct(e).dn);
-    let (Some(dn), None) = (dns.next(), dns.next()) else {
-        panic!("exactly one user must match BWAC_AD_LIVE_ACCOUNT");
+        .map(SearchEntry::construct);
+    let (Some(entry), None) = (accounts.next(), accounts.next()) else {
+        panic!("exactly one user must match {}", target.account);
     };
+    entry
+}
 
+/// The result code of a simple bind as the account with `password`.
+async fn bind_as_account(target: &LiveTarget, password: &str) -> u32 {
+    let mut ldap = service_account_session(target).await;
+    let dn = find_account(&mut ldap, target, vec!["1.1"]).await.dn;
     let rc = ldap
         .simple_bind(&dn, password)
         .await
@@ -292,6 +312,19 @@ async fn bind_as_account(target: &LiveTarget, password: &str) -> u32 {
         .rc;
     let _ = ldap.unbind().await;
     rc
+}
+
+/// The account's `pwdLastSet`, which every password reset moves forward.
+async fn password_last_set(target: &LiveTarget) -> String {
+    let mut ldap = service_account_session(target).await;
+    let entry = find_account(&mut ldap, target, vec!["pwdLastSet"]).await;
+    let _ = ldap.unbind().await;
+    entry
+        .attrs
+        .get("pwdLastSet")
+        .and_then(|values| values.first())
+        .cloned()
+        .expect("the service account can read pwdLastSet")
 }
 
 /// Rotates twice, then checks that no password reaches the log stream, that the password written
@@ -388,5 +421,36 @@ async fn live_rotation_without_the_trust_anchor_is_refused() {
     assert_eq!(
         report["syncState"], 0,
         "the target must be reported unchanged: {report}"
+    );
+}
+
+/// A disabled account takes the reset but refuses the bind that verifies it. The connector must
+/// report the target as updated and leave the vault item alone.
+#[tokio::test]
+#[ignore = "requires a live Active Directory domain controller; see the module docs"]
+async fn live_rotation_of_a_disabled_account_reports_the_target_updated() {
+    let mut target = LiveTarget::from_env()
+        .expect("BWAC_AD_LIVE_* environment variables must be set for the live test");
+    target.account = std::env::var("BWAC_AD_LIVE_DISABLED_ACCOUNT")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .expect("BWAC_AD_LIVE_DISABLED_ACCOUNT must name a disabled account for the live test");
+    let reset_before = password_last_set(&target).await;
+
+    let Err(report) = rotate(&target).await else {
+        panic!("a disabled account must not pass verification");
+    };
+    assert_eq!(report["errorCode"], "verification_failed", "{report}");
+    assert_eq!(report["detail"], "LDAP result code 49", "{report}");
+    assert_eq!(
+        report["syncState"], 1,
+        "the target must be reported updated: {report}"
+    );
+
+    // The sync state is the connector's own claim. This checks the directory agrees.
+    assert_ne!(
+        password_last_set(&target).await,
+        reset_before,
+        "the reset must have reached the directory"
     );
 }

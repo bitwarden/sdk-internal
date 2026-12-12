@@ -1026,6 +1026,39 @@ That exceeds the cloud's per-IP limits of 10 token requests and 200 API GETs a m
 The failure tests assume the default `globalSettings:pam:rotation` retry options (`MaxAttempts` 5,
 `RetryBaseDelay` 1 s). Don't override them on the server under test.
 
+### Active Directory tests
+
+The `active_directory_integration` tests rotate accounts on a real domain controller. `cargo test`
+skips them. CI runs them against a disposable Samba AD domain controller, `corp.example`, defined in
+`tests/samba-ad-dc/`. To run them locally, start it with three passwords of your choice. Each needs
+at least 7 characters and three of: uppercase, lowercase, digits and symbols.
+
+```sh
+cd bitwarden_license/bitwarden-access-connector/tests/samba-ad-dc
+export ADMIN_PASSWORD='…' SVC_PASSWORD='…' MANAGED_PASSWORD='…'
+docker compose up -d --build --wait
+docker compose cp dc:/var/lib/samba/private/tls-custom/ca.pem /tmp/samba-ca.pem
+cd -
+
+BWAC_AD_LIVE_HOST=localhost:6360 \
+BWAC_AD_LIVE_BIND_DN='CN=svc-bitwarden-rotation,OU=Service Accounts,DC=corp,DC=example' \
+BWAC_AD_LIVE_BASE_DN='OU=Managed Accounts,DC=corp,DC=example' \
+BWAC_AD_LIVE_BIND_PASSWORD="$SVC_PASSWORD" \
+BWAC_AD_LIVE_ACCOUNT=jdoe-admin \
+BWAC_AD_LIVE_ACCOUNT_PASSWORD="$MANAGED_PASSWORD" \
+BWAC_AD_LIVE_DISABLED_ACCOUNT=jdoe-disabled \
+BWAC_AD_LIVE_CA=/tmp/samba-ca.pem \
+  cargo test -p bitwarden-access-connector --all-features \
+  --test active_directory_integration -- --ignored --test-threads=1
+```
+
+`svc-bitwarden-rotation` can reset passwords only in `OU=Managed Accounts`. That OU also holds
+`svc-splunk`, a second account to rotate. The tests change the passwords of `jdoe-admin` and
+`jdoe-disabled`. Before running them again, run
+`docker compose exec dc entrypoint.sh reset-passwords`, or start a new domain with
+`docker compose down -v`. Samba doesn't cover Windows-only behaviour such as `AdminSDHolder`, so
+test that on a Windows Server domain controller.
+
 Test scripts used by the integration tests are in `tests/fixtures/`. The build workflow in
 `.github/workflows/build-access-connector.yml` produces release binaries for each supported
 platform.
