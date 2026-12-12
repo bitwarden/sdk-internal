@@ -1,6 +1,7 @@
 use bitwarden_local_account_settings_crypto::{
     LocalAccountSettings, SealLocalAccountSettingsError, SealedLocalAccountSettings,
 };
+use tracing::warn;
 
 use crate::{
     Client,
@@ -56,6 +57,9 @@ async fn update_local_account_settings(
             .and_then(|sealed_settings| {
                 sealed_settings
                     .unseal(SymmetricKeySlotId::LocalUserData, &mut ctx)
+                    .inspect_err(|error| {
+                        warn!(%error, "Replaced the local account settings with the default settings");
+                    })
                     .ok()
             })
             .unwrap_or_default();
