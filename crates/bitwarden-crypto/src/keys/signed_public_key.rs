@@ -29,6 +29,7 @@ export type SignedPublicKey = Tagged<string, "SignedPublicKey">;
 #[repr(u8)]
 enum PublicKeyFormat {
     Spki = 0,
+    CoseKey = 1,
 }
 
 /// [`SignedPublicKeyMessage`] is a message that once signed, makes a claim towards owning a
@@ -58,6 +59,11 @@ impl SignedPublicKeyMessage {
                 algorithm: PublicKeyEncryptionAlgorithm::RsaOaepSha1,
                 content_format: PublicKeyFormat::Spki,
                 public_key: ByteBuf::from(public_key.to_der()?.as_ref()),
+            }),
+            RawPublicKey::MlKem1024EcdhP384 { .. } => Ok(SignedPublicKeyMessage {
+                algorithm: PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+                content_format: PublicKeyFormat::CoseKey,
+                public_key: ByteBuf::from(public_key.to_encoded()?),
             }),
         }
     }
@@ -135,6 +141,17 @@ impl SignedPublicKey {
                 ))
                 .map_err(|_| EncodingError::InvalidValue("public key"))?)
             }
+            (PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384, PublicKeyFormat::CoseKey) => {
+                let public_key = PublicKey::from_encoded(&public_key_message.public_key)
+                    .map_err(|_| EncodingError::InvalidValue("public key"))?;
+                match public_key.inner() {
+                    RawPublicKey::MlKem1024EcdhP384 { .. } => Ok(public_key),
+                    RawPublicKey::RsaOaepSha1(_) => {
+                        Err(EncodingError::InvalidValue("public key").into())
+                    }
+                }
+            }
+            _ => Err(EncodingError::InvalidValue("public key format").into()),
         }
     }
 }
@@ -205,6 +222,37 @@ mod tests {
         assert_eq!(
             public_key.to_der().unwrap(),
             verified_public_key.to_der().unwrap()
+        );
+    }
+
+    #[test]
+    fn test_signed_composite_public_key() {
+        let public_key =
+            PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384).to_public_key();
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
+        let message = SignedPublicKeyMessage::from_public_key(&public_key).unwrap();
+        let signed_public_key = message.sign(&signing_key).unwrap();
+        let verifying_key = signing_key.to_verifying_key();
+        let verified_public_key = signed_public_key.verify_and_unwrap(&verifying_key).unwrap();
+        assert_eq!(public_key, verified_public_key);
+    }
+
+    #[test]
+    fn test_signed_public_key_rejects_algorithm_format_mismatch() {
+        let rsa_public_key =
+            PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1).to_public_key();
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
+        let message = SignedPublicKeyMessage {
+            algorithm: PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+            content_format: PublicKeyFormat::CoseKey,
+            public_key: ByteBuf::from(rsa_public_key.to_der().unwrap().as_ref()),
+        };
+        let signed_public_key = message.sign(&signing_key).unwrap();
+
+        assert!(
+            signed_public_key
+                .verify_and_unwrap(&signing_key.to_verifying_key())
+                .is_err()
         );
     }
 }

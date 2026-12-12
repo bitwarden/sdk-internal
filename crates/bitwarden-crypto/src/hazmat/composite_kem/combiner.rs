@@ -70,6 +70,21 @@ pub(crate) struct CompositeEncapsulationKey<A: CompositeMlKem> {
     classical: <A::Classical as ClassicalKem>::EncapsulationKey,
 }
 
+impl<A: CompositeMlKem> Clone for CompositeEncapsulationKey<A> {
+    fn clone(&self) -> Self {
+        Self {
+            pq: self.pq.clone(),
+            classical: self.classical.clone(),
+        }
+    }
+}
+
+impl<A: CompositeMlKem> PartialEq for CompositeEncapsulationKey<A> {
+    fn eq(&self, other: &Self) -> bool {
+        self.pq == other.pq && self.classical == other.classical
+    }
+}
+
 impl<A: CompositeMlKem> CompositeEncapsulationKey<A> {
     /// Total serialized length.
     pub(crate) const LEN: usize =
@@ -104,6 +119,18 @@ pub(crate) struct CompositeDecapsulationKey<A: CompositeMlKem> {
     pq: <A::Pq as PostQuantumKem>::DecapsulationKey,
     classical: <A::Classical as ClassicalKem>::DecapsulationKey,
 }
+
+impl<A: CompositeMlKem> Clone for CompositeDecapsulationKey<A> {
+    fn clone(&self) -> Self {
+        Self {
+            pq_seed: self.pq_seed.clone(),
+            pq: self.pq.clone(),
+            classical: self.classical.clone(),
+        }
+    }
+}
+
+impl<A: CompositeMlKem> zeroize::ZeroizeOnDrop for CompositeDecapsulationKey<A> {}
 
 impl<A: CompositeMlKem> CompositeDecapsulationKey<A> {
     /// Parses `mlkemSeed || tradSK`. The classical private key is the remainder; its decoder

@@ -195,6 +195,7 @@ impl UnsignedSharedKey {
                     )?,
                 })
             }
+            RawPublicKey::MlKem1024EcdhP384 { .. } => Err(CryptoError::InvalidKey),
         }
     }
 
@@ -274,6 +275,7 @@ impl UnsignedSharedKey {
                 .map_err(|_| CryptoError::KeyDecrypt)?;
                 SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(key_data.as_slice()))
             }
+            RawPrivateKey::MlKem1024EcdhP384 { .. } => Err(CryptoError::KeyDecrypt),
         }
     }
 }
