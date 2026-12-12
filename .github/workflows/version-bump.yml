@@ -59,6 +59,9 @@ jobs:
       - name: Generate GH App token
         uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
         id: app-token
+        env:
+          # The post step revokes the token after Aikido has set HTTPS_PROXY, which fails without this.
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ steps.retrieve-secrets.outputs.BW-GHAPP-ID }}
           private-key: ${{ steps.retrieve-secrets.outputs.BW-GHAPP-KEY }}
