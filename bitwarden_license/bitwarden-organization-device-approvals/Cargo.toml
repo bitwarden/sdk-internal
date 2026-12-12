@@ -17,6 +17,8 @@ keywords.workspace = true
 [features]
 wasm = [
     "bitwarden-core/wasm",
+    "bitwarden-crypto/wasm",
+    "bitwarden-encoding/wasm",
     "bitwarden-error/wasm",
     "bitwarden-ffi/wasm",
     "bitwarden-organizations/wasm",
@@ -33,6 +35,8 @@ bitwarden-crypto = { workspace = true }
 bitwarden-encoding = { workspace = true }
 bitwarden-error = { workspace = true }
 bitwarden-ffi = { workspace = true }
+bitwarden-organization-account-recovery = { workspace = true }
+bitwarden-organization-crypto = { workspace = true }
 bitwarden-organizations = { workspace = true }
 bitwarden-uuid = { workspace = true }
 chrono = { workspace = true }

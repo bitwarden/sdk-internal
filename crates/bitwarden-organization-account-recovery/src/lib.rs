@@ -20,3 +20,4 @@ pub use account_recovery_new_master_password::{
     AccountRecoveryMasterPasswordResponse,
 };
 pub use account_recovery_v2_upgrade::AccountRecoveryV2UpgradeError;
+pub use member_user_key::{MemberUserKeyError, unseal_member_user_key};
