@@ -48,6 +48,24 @@ describe("device-approval-org vector", () => {
     expect(withoutMasterPassword).toEqual(["v1-argon2id-tde", "v2-argon2id-tde"]);
   });
 
+  it("has an account recovery enrollment for every member, which seeding stores", () => {
+    const enrollments = testVectors.accountRecovery
+      .all()
+      .filter((vector) => vector.organizationVectorName === ORGANIZATION.name);
+
+    expect(enrollments.map((vector) => vector.memberVectorName).sort()).toEqual(
+      ORGANIZATION.members.map((member) => member.userVectorName).sort(),
+    );
+
+    for (const enrollment of enrollments) {
+      harness.server.seedAccountRecoveryTestVector(enrollment);
+      const email = org.members[enrollment.memberVectorName].email;
+      expect(
+        harness.server.getOrganizationMember(org.organizationId, email).accountRecoveryKey,
+      ).toBe(enrollment.accountRecoveryKey);
+    }
+  });
+
   it.each(MEMBER_UNLOCKS)(
     "$name decrypts the organization's vault after unlocking via $methodName",
     async ({ vector, method }) => {
