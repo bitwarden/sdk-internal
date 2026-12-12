@@ -105,7 +105,7 @@ mod tests {
         key_management::{
             MasterPasswordUnlockData, SymmetricKeySlotId,
             account_cryptographic_state::WrappedAccountCryptographicState,
-            crypto::{AuthRequestMethod, InitUserCryptoMethod, InitUserCryptoRequest},
+            crypto::{InitUserCryptoMethod, InitUserCryptoRequest},
         },
     };
 
@@ -231,9 +231,7 @@ mod tests {
                 account_cryptographic_state: WrappedAccountCryptographicState::V1 { private_key },
                 method: InitUserCryptoMethod::AuthRequest {
                     request_private_key: auth_req.private_key,
-                    method: AuthRequestMethod::UserKey {
-                        protected_user_key: approved_req,
-                    },
+                    protected_user_key: approved_req,
                 },
                 upgrade_token: None,
             })
