@@ -303,6 +303,7 @@ mod tests {
             object: Some("folder".to_string()),
             id: Some(id),
             name: Some(TEST_ENC_STRING.to_string()),
+            icon: None,
             revision_date: Some("2024-01-01T00:00:00Z".to_string()),
         }
     }
