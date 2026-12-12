@@ -121,7 +121,7 @@ pub(crate) async fn reinit_user_crypto(
                 debug!("Active user key is already V2, skipping re-initialization.");
                 return Ok(());
             }
-            SymmetricKeyAlgorithm::XChaCha20Poly1305 | SymmetricKeyAlgorithm::Aes256Gcm => {
+            SymmetricKeyAlgorithm::Aes256Gcm => {
                 error!(
                     ?current_algorithm,
                     "Unexpected user key algorithm during reinit_user_crypto"

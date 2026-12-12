@@ -604,22 +604,22 @@ mod tests {
     // capturing the encoded key + the serialized envelope bytes (see the password-protected
     // envelope for the same approach).
     const TEST_UNSEALED_COSEKEY_ENCODED: &[u8] = &[
-        165, 1, 4, 2, 80, 214, 124, 137, 200, 1, 180, 227, 27, 77, 48, 119, 198, 210, 9, 149, 144,
-        3, 58, 0, 1, 17, 111, 4, 132, 3, 4, 5, 6, 32, 88, 32, 111, 105, 200, 46, 142, 185, 114,
-        127, 136, 152, 153, 40, 8, 62, 120, 184, 252, 175, 210, 2, 245, 237, 175, 195, 73, 211,
-        136, 23, 217, 203, 35, 10, 1,
+        165, 1, 4, 2, 80, 241, 42, 158, 67, 216, 177, 99, 191, 59, 21, 98, 159, 16, 130, 9, 163, 3,
+        58, 0, 1, 17, 121, 4, 132, 3, 4, 5, 6, 32, 88, 32, 96, 173, 223, 87, 72, 8, 32, 36, 168,
+        233, 3, 148, 232, 216, 83, 43, 158, 47, 67, 77, 56, 58, 163, 12, 103, 33, 77, 146, 222,
+        111, 8, 56, 1,
     ];
     const TESTVECTOR_COSEKEY_ENVELOPE: &[u8] = &[
-        132, 88, 40, 165, 1, 3, 3, 24, 101, 58, 0, 1, 21, 92, 80, 214, 124, 137, 200, 1, 180, 227,
-        27, 77, 48, 119, 198, 210, 9, 149, 144, 58, 0, 1, 56, 129, 6, 58, 0, 1, 56, 128, 32, 161,
-        5, 76, 155, 157, 246, 33, 115, 165, 158, 222, 125, 222, 199, 188, 88, 84, 132, 235, 37,
-        236, 53, 75, 63, 253, 184, 134, 147, 83, 103, 87, 56, 81, 69, 202, 114, 23, 82, 25, 163,
-        68, 36, 13, 104, 187, 54, 143, 167, 113, 63, 62, 88, 146, 50, 214, 209, 170, 6, 235, 122,
-        44, 129, 149, 67, 213, 112, 112, 55, 51, 183, 165, 61, 168, 174, 215, 147, 110, 133, 164,
-        198, 29, 177, 84, 20, 203, 8, 0, 211, 218, 226, 62, 121, 51, 129, 230, 248, 66, 170, 83,
-        106, 109, 129, 131, 64, 162, 1, 41, 51, 88, 32, 123, 254, 226, 185, 81, 106, 88, 73, 109,
-        191, 241, 1, 143, 230, 179, 47, 36, 100, 235, 131, 4, 180, 12, 96, 125, 91, 184, 5, 175,
-        125, 188, 16, 246,
+        132, 88, 40, 165, 1, 3, 3, 24, 101, 58, 0, 1, 21, 92, 80, 241, 42, 158, 67, 216, 177, 99,
+        191, 59, 21, 98, 159, 16, 130, 9, 163, 58, 0, 1, 56, 129, 6, 58, 0, 1, 56, 128, 32, 161, 5,
+        76, 112, 167, 192, 22, 122, 156, 125, 99, 241, 112, 147, 74, 88, 84, 11, 72, 58, 181, 37,
+        6, 137, 215, 249, 47, 216, 251, 121, 217, 126, 187, 162, 111, 142, 198, 155, 118, 108, 244,
+        61, 118, 91, 201, 108, 130, 233, 75, 0, 117, 78, 6, 172, 74, 154, 98, 119, 13, 79, 41, 176,
+        113, 28, 48, 139, 220, 67, 31, 120, 250, 200, 250, 172, 47, 202, 73, 228, 218, 241, 72, 10,
+        74, 94, 12, 214, 226, 92, 94, 28, 236, 202, 99, 177, 38, 240, 218, 141, 14, 244, 219, 129,
+        131, 64, 162, 1, 41, 51, 88, 32, 243, 28, 52, 177, 86, 134, 197, 122, 182, 197, 36, 146,
+        172, 135, 239, 61, 135, 116, 39, 230, 225, 126, 96, 90, 139, 156, 79, 168, 21, 244, 52, 97,
+        246,
     ];
     const TEST_UNSEALED_LEGACYKEY_ENCODED: &[u8] = &[
         23, 37, 64, 225, 53, 59, 143, 179, 18, 121, 128, 120, 86, 134, 93, 166, 214, 151, 210, 46,
@@ -662,7 +662,7 @@ mod tests {
         // new variant.
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let secret = testvector_secret();
 
         let envelope = SecretProtectedKeyEnvelope::seal(
@@ -695,7 +695,7 @@ mod tests {
     #[test]
     #[ignore = "Manual test to verify debug format"]
     fn test_debug() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = SecretProtectedKeyEnvelope::seal_ref(
             &key,
             &testvector_secret(),
@@ -754,7 +754,7 @@ mod tests {
     fn test_make_envelope() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let secret = testvector_secret();
 
@@ -834,7 +834,7 @@ mod tests {
 
     #[test]
     fn test_reseal_envelope() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let secret = testvector_secret();
         let new_secret = HighEntropySecret::make(32).unwrap();
 
@@ -869,7 +869,7 @@ mod tests {
     fn test_wrong_secret() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let secret = testvector_secret();
         let wrong_secret = HighEntropySecret::make(32).unwrap();
@@ -900,7 +900,7 @@ mod tests {
     fn test_wrong_safe_namespace() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let secret = testvector_secret();
 
         let mut envelope = SecretProtectedKeyEnvelope::seal(
@@ -942,7 +942,7 @@ mod tests {
     fn test_key_id() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.get_symmetric_key(test_key).unwrap().key_id().unwrap();
 
         let secret = testvector_secret();

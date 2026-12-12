@@ -19,7 +19,6 @@ use typenum::U32;
 
 use crate::{
     Aes256GcmKey, ContentFormat, CryptoError, SymmetricCryptoKey, XAes256GcmKey,
-    XChaCha20Poly1305Key,
     content_format::{Bytes, ConstContentFormat, CoseContentFormat},
     error::{EncStringParseError, EncodingError},
 };
@@ -27,10 +26,7 @@ use crate::{
 // Custom COSE algorithm values
 // NOTE: Any algorithm value below -65536 is reserved for private use in the IANA allocations and
 // can be used freely.
-/// XChaCha20 <https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03> is used over ChaCha20
-/// to be able to randomly generate nonces, and to not have to worry about key wearout. Since
-/// the draft was never published as an RFC, we use a private-use value for the algorithm.
-pub(crate) const XCHACHA20_POLY1305: i64 = -70000;
+// -70000 was XChaCha20-Poly1305 and must not be reused.
 /// XAES-256-GCM (<https://c2sp.org/XAES-256-GCM>) extended-nonce AEAD. Given
 /// an input key and 192-bit nonce, a counter-based KDF is instantiated with
 /// CMAC-AES256, the input key, and the first 96 bits of the input nonce. The
@@ -162,23 +158,6 @@ impl TryFrom<&coset::CoseKey> for SymmetricCryptoKey {
             .collect::<Result<Vec<KeyOperation>, CryptoError>>()?;
 
         match alg {
-            coset::Algorithm::PrivateUse(XCHACHA20_POLY1305) => {
-                let enc_key = Box::pin(
-                    Array::<u8, U32>::try_from(key_bytes).map_err(|_| CryptoError::InvalidKey)?,
-                );
-                let key_id = cose_key
-                    .key_id
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| CryptoError::InvalidKey)?;
-                Ok(SymmetricCryptoKey::XChaCha20Poly1305Key(
-                    XChaCha20Poly1305Key {
-                        enc_key,
-                        key_id,
-                        supported_operations: key_opts,
-                    },
-                ))
-            }
             coset::Algorithm::PrivateUse(XAES_256_GCM) => {
                 let enc_key = Box::pin(
                     Array::<u8, U32>::try_from(key_bytes).map_err(|_| CryptoError::InvalidKey)?,

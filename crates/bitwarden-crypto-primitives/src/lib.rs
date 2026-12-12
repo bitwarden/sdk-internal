@@ -41,4 +41,3 @@ pub mod sha384;
 pub mod sha3_256;
 pub mod sha512;
 pub mod xaes_256_gcm;
-pub mod xchacha20_poly1305;

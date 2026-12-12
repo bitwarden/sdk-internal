@@ -63,7 +63,7 @@ fn generate_test_vectors() {
     // Print constants in the exact form you'll paste back.
     println!(
         "const TEST_VECTOR_CEK: &str = \"{}\";",
-        B64::from(SymmetricCryptoKey::XChaCha20Poly1305Key(cek).to_encoded())
+        B64::from(SymmetricCryptoKey::Aes256GcmKey(cek).to_encoded())
     );
     println!("const TEST_VECTOR_ENVELOPE: &str = \"{}\";", String::from(envelope));
 }
@@ -92,7 +92,7 @@ const TEST_VECTOR_ENVELOPE: &str = "g1hLpQE6AAERbwN4I2FwcGxpY2F0...";
 #[test]
 fn test_data_envelope_test_vector() {
     let cek = SymmetricCryptoKey::try_from(B64::try_from(TEST_VECTOR_CEK).unwrap()).unwrap();
-    let SymmetricCryptoKey::XChaCha20Poly1305Key(ref cek) = cek else {
+    let SymmetricCryptoKey::Aes256GcmKey(ref cek) = cek else {
         panic!("Invalid CEK type");
     };
 

@@ -165,12 +165,11 @@ impl TryFrom<UserKeyResponseModel> for KeyConnectorKey {
 #[cfg(test)]
 mod tests {
     use bitwarden_encoding::B64;
-    use coset::iana::KeyOperation;
     use rand_chacha::rand_core::SeedableRng;
 
     use super::KeyConnectorKey;
     use crate::{
-        BitwardenLegacyKeyBytes, EncString, SymmetricCryptoKey, UserKey,
+        EncString, SymmetricCryptoKey, UserKey,
         store::KeyStore,
         traits::tests::{TestIds, TestSymmKey},
     };
@@ -260,55 +259,6 @@ mod tests {
             [
                 152, 76, 225, 114, 185, 33, 111, 65, 159, 68, 83, 103, 69, 109, 86, 25, 49, 74, 66,
                 163, 218, 134, 176, 1, 56, 123, 253, 184, 14, 12, 254, 66
-            ]
-        );
-
-        assert_eq!(
-            decrypted_user_key, user_key.0,
-            "Decrypted key doesn't match user key"
-        );
-    }
-
-    #[test]
-    fn test_encrypt_decrypt_user_key_xchacha20_poly1305() {
-        let key_connector_key = KeyConnectorKey(Box::pin(KEY_CONNECTOR_KEY_BYTES.into()));
-
-        let user_key_b64: B64 = "pQEEAlDib+JxbqMBlcd3KTUesbufAzoAARFvBIQDBAUGIFggt79surJXmqhPhYuuqi9ZyPfieebmtw2OsmN5SDrb4yUB".parse()
-            .unwrap();
-        let user_key =
-            SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(&user_key_b64)).unwrap();
-        let wrapped_user_key = key_connector_key.encrypt_user_key(&user_key).unwrap();
-        let user_key = UserKey::new(user_key);
-
-        let decrypted_user_key = key_connector_key
-            .decrypt_user_key(wrapped_user_key)
-            .unwrap();
-
-        let SymmetricCryptoKey::XChaCha20Poly1305Key(user_key_unwrapped) = &decrypted_user_key
-        else {
-            panic!("User key is not an XChaCha20Poly1305Key");
-        };
-
-        assert_eq!(
-            user_key_unwrapped.enc_key.as_slice(),
-            [
-                183, 191, 108, 186, 178, 87, 154, 168, 79, 133, 139, 174, 170, 47, 89, 200, 247,
-                226, 121, 230, 230, 183, 13, 142, 178, 99, 121, 72, 58, 219, 227, 37
-            ]
-        );
-        assert_eq!(
-            user_key_unwrapped.key_id.as_slice(),
-            [
-                226, 111, 226, 113, 110, 163, 1, 149, 199, 119, 41, 53, 30, 177, 187, 159
-            ]
-        );
-        assert_eq!(
-            user_key_unwrapped.supported_operations,
-            [
-                KeyOperation::Encrypt,
-                KeyOperation::Decrypt,
-                KeyOperation::WrapKey,
-                KeyOperation::UnwrapKey
             ]
         );
 

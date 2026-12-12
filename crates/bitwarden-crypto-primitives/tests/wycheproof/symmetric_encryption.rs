@@ -1,6 +1,6 @@
 //! Wycheproof vectors for the symmetric ciphers.
 
-use bitwarden_crypto_primitives::{Error, aes_cbc, aes_gcm, xchacha20_poly1305};
+use bitwarden_crypto_primitives::{Error, aes_cbc, aes_gcm};
 use serde::Deserialize;
 
 use crate::{CaseInfo, Hex, Runner, Verdict, load};
@@ -90,16 +90,6 @@ fn aes_256_gcm() {
         aes_gcm::TAG_LEN * 8,
         aes_gcm::encrypt,
         aes_gcm::decrypt,
-    );
-}
-
-#[test]
-fn xchacha20_poly1305_aead() {
-    run_aead::<{ xchacha20_poly1305::KEY_LEN }, { xchacha20_poly1305::NONCE_LEN }>(
-        "xchacha20_poly1305",
-        xchacha20_poly1305::TAG_LEN * 8,
-        xchacha20_poly1305::encrypt,
-        xchacha20_poly1305::decrypt,
     );
 }
 

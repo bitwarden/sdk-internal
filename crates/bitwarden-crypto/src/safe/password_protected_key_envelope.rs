@@ -53,7 +53,7 @@ use crate::{
 /// 16 is the RECOMMENDED salt size for all applications:
 /// <https://datatracker.ietf.org/doc/rfc9106/>
 const ENVELOPE_ARGON2_SALT_SIZE: usize = 16;
-/// 32 is chosen to match the size of an XChaCha20-Poly1305 key
+/// 32 is chosen to match the size of an AES-256-GCM key
 const ENVELOPE_ARGON2_OUTPUT_KEY_SIZE: usize = 32;
 const ENVELOPE_PBKDF2_SALT_SIZE: usize = 16;
 
@@ -201,6 +201,13 @@ impl PasswordProtectedKeyEnvelope {
         )
         .map_err(|_| PasswordProtectedKeyEnvelopeError::InvalidNamespace)?;
 
+        // Rejected before the KDF, so an unsupported envelope is not reported as a wrong password.
+        if self.needs_reseal() {
+            return Err(PasswordProtectedKeyEnvelopeError::Parsing(
+                "Unsupported content-encryption algorithm".to_string(),
+            ));
+        }
+
         // The KDF algorithm and its parameters are read from the recipient. This dispatches to
         // the correct KDF (Argon2id or PBKDF2), and errors on an unknown algorithm.
         let kdf = EnvelopeKdf::try_from(recipient)?;
@@ -208,16 +215,10 @@ impl PasswordProtectedKeyEnvelope {
             derive_key(&kdf, password).map_err(|_| PasswordProtectedKeyEnvelopeError::Kdf)?;
 
         // If decryption fails, the envelope-key is incorrect and thus the password is incorrect
-        // since the KDF parameters & salt are guaranteed to be correct. Envelopes sealed before the
-        // content-encryption algorithm was written to the protected header omit it, so
-        // XChaCha20-Poly1305 (the only algorithm such legacy envelopes ever used) is supplied as
-        // the decryption fallback. Envelopes that declare their algorithm (including all
-        // AES-256-GCM envelopes) dispatch on the protected header regardless of this fallback.
+        // since the KDF parameters & salt are guaranteed to be correct.
         let key_bytes = decrypt_cose(
             &self.cose_encrypt,
-            CoseAlgorithmPolicy::ProtectedHeaderAlgorithmOrLegacyDefault(
-                CoseContentEncryptionAlgorithm::XChaCha20Poly1305,
-            ),
+            CoseAlgorithmPolicy::RequireProtectedHeaderAlgorithm,
             &envelope_key,
         )
         .map_err(|_| PasswordProtectedKeyEnvelopeError::WrongPassword)?;
@@ -240,10 +241,6 @@ impl PasswordProtectedKeyEnvelope {
     }
 
     /// Re-seals the envelope for a new password, but the same KDF settings.
-    ///
-    /// Note:
-    /// Resealing a legacy Argon2id + XChaCha20-Poly1305 envelope upgrades it to Argon2id +
-    /// AES-256-GCM and the encrypt path never uses XChaCha20-Poly1305.
     pub fn reseal(
         &self,
         password: &str,
@@ -252,7 +249,7 @@ impl PasswordProtectedKeyEnvelope {
     ) -> Result<Self, PasswordProtectedKeyEnvelopeError> {
         // Determine the existing envelope's KDF family from its single recipient, so the resealed
         // envelope keeps the same KDF family. The content-encryption algorithm is always
-        // AES-256-GCM, so resealing never uses XChaCha20-Poly1305.
+        // AES-256-GCM.
         let recipient = self
             .cose_encrypt
             .recipients
@@ -273,17 +270,14 @@ impl PasswordProtectedKeyEnvelope {
         )
     }
 
-    /// Returns true if the envelope uses XChaCha20-Poly1305 content encryption.
+    /// Returns true if the envelope's content-encryption algorithm is missing or unsupported.
     pub fn needs_reseal(&self) -> bool {
-        // Legacy envelopes omit the algorithm and use XChaCha20-Poly1305.
+        // Legacy envelopes omit the algorithm and used XChaCha20-Poly1305.
         let Some(alg) = &self.cose_encrypt.protected.header.alg else {
             return true;
         };
 
-        matches!(
-            CoseContentEncryptionAlgorithm::try_from(alg),
-            Ok(CoseContentEncryptionAlgorithm::XChaCha20Poly1305)
-        )
+        CoseContentEncryptionAlgorithm::try_from(alg).is_err()
     }
 
     /// Get the key ID of the contained key, if the key ID is stored on the envelope headers.
@@ -747,12 +741,6 @@ mod tests {
     use super::*;
     use crate::{KeyStore, SymmetricKeyAlgorithm, traits::tests::TestIds};
 
-    const TEST_UNSEALED_COSEKEY_ENCODED: &[u8] = &[
-        165, 1, 4, 2, 80, 63, 208, 189, 183, 204, 37, 72, 170, 179, 236, 190, 208, 22, 65, 227,
-        183, 3, 58, 0, 1, 17, 111, 4, 132, 3, 4, 5, 6, 32, 88, 32, 88, 25, 68, 85, 205, 28, 133,
-        28, 90, 147, 160, 145, 48, 3, 178, 184, 30, 11, 122, 132, 64, 59, 51, 233, 191, 117, 159,
-        117, 23, 168, 248, 36, 1,
-    ];
     const TESTVECTOR_COSEKEY_ENVELOPE: &[u8] = &[
         132, 68, 161, 3, 24, 101, 161, 5, 88, 24, 1, 31, 58, 230, 10, 92, 195, 233, 212, 7, 166,
         252, 67, 115, 221, 58, 3, 191, 218, 188, 181, 192, 28, 11, 88, 84, 141, 183, 137, 167, 166,
@@ -763,12 +751,6 @@ mod tests {
         71, 161, 1, 58, 0, 1, 21, 87, 165, 1, 58, 0, 1, 21, 87, 58, 0, 1, 21, 89, 3, 58, 0, 1, 21,
         90, 26, 0, 1, 0, 0, 58, 0, 1, 21, 91, 4, 58, 0, 1, 21, 88, 80, 165, 253, 56, 243, 255, 54,
         246, 252, 231, 230, 33, 252, 49, 175, 1, 111, 246,
-    ];
-    const TEST_UNSEALED_LEGACYKEY_ENCODED: &[u8] = &[
-        135, 114, 97, 155, 115, 209, 215, 224, 175, 159, 231, 208, 15, 244, 40, 171, 239, 137, 57,
-        98, 207, 167, 231, 138, 145, 254, 28, 136, 236, 60, 23, 163, 4, 246, 219, 117, 104, 246,
-        86, 10, 152, 52, 90, 85, 58, 6, 70, 39, 111, 128, 93, 145, 143, 180, 77, 129, 178, 242, 82,
-        72, 57, 61, 192, 64,
     ];
     const TESTVECTOR_LEGACYKEY_ENVELOPE: &[u8] = &[
         132, 88, 38, 161, 3, 120, 34, 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 120,
@@ -789,27 +771,27 @@ mod tests {
     // FIPS (PBKDF2-HMAC-SHA256 + AES-256-GCM) test vector, generated by `generate_fips_test_vector`
     // with a low iteration count. Locks the FIPS envelope wire format for backward compatibility.
     const TEST_UNSEALED_FIPS_ENCODED: &[u8] = &[
-        165, 1, 4, 2, 80, 40, 136, 73, 38, 113, 191, 48, 29, 141, 167, 113, 250, 16, 155, 74, 5, 3,
-        58, 0, 1, 17, 111, 4, 132, 3, 4, 5, 6, 32, 88, 32, 3, 78, 100, 122, 143, 20, 156, 26, 63,
-        89, 134, 100, 93, 32, 137, 121, 214, 98, 147, 183, 198, 61, 176, 86, 176, 65, 220, 38, 211,
-        233, 121, 100, 1,
+        165, 1, 4, 2, 80, 246, 7, 213, 92, 239, 116, 54, 48, 145, 63, 70, 159, 123, 135, 48, 163,
+        3, 58, 0, 1, 17, 121, 4, 132, 3, 4, 5, 6, 32, 88, 32, 82, 220, 212, 182, 116, 11, 51, 135,
+        109, 49, 15, 68, 173, 237, 0, 245, 147, 109, 179, 175, 241, 218, 135, 48, 92, 210, 119,
+        130, 144, 220, 163, 176, 1,
     ];
     const TESTVECTOR_FIPS_ENVELOPE: &[u8] = &[
-        132, 88, 40, 165, 1, 3, 3, 24, 101, 58, 0, 1, 21, 92, 80, 40, 136, 73, 38, 113, 191, 48,
-        29, 141, 167, 113, 250, 16, 155, 74, 5, 58, 0, 1, 56, 129, 1, 58, 0, 1, 56, 128, 32, 161,
-        5, 76, 26, 141, 71, 238, 227, 209, 118, 32, 47, 159, 178, 11, 88, 84, 3, 184, 23, 73, 5,
-        232, 28, 144, 109, 242, 86, 211, 155, 157, 221, 76, 72, 122, 18, 64, 20, 190, 25, 34, 166,
-        3, 34, 125, 59, 172, 105, 238, 123, 17, 123, 55, 203, 107, 157, 37, 186, 240, 79, 103, 95,
-        160, 196, 38, 71, 202, 212, 241, 77, 159, 165, 31, 43, 163, 126, 182, 127, 90, 119, 35, 29,
-        155, 119, 121, 163, 98, 158, 18, 120, 199, 91, 197, 46, 224, 63, 215, 119, 191, 60, 21,
-        129, 131, 71, 161, 1, 58, 0, 1, 21, 97, 163, 1, 58, 0, 1, 21, 97, 58, 0, 1, 21, 98, 25, 19,
-        136, 58, 0, 1, 21, 99, 80, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 246,
+        132, 88, 40, 165, 1, 3, 3, 24, 101, 58, 0, 1, 21, 92, 80, 246, 7, 213, 92, 239, 116, 54,
+        48, 145, 63, 70, 159, 123, 135, 48, 163, 58, 0, 1, 56, 129, 1, 58, 0, 1, 56, 128, 32, 161,
+        5, 76, 245, 239, 178, 6, 118, 150, 160, 73, 22, 70, 179, 228, 88, 84, 73, 5, 76, 79, 13,
+        108, 201, 53, 141, 169, 147, 199, 240, 71, 190, 74, 39, 94, 6, 233, 246, 218, 147, 159, 70,
+        27, 168, 219, 78, 130, 223, 254, 85, 79, 99, 87, 229, 161, 208, 136, 233, 209, 255, 71,
+        252, 199, 106, 82, 214, 59, 119, 234, 231, 15, 138, 32, 160, 69, 254, 86, 29, 25, 179, 249,
+        228, 127, 208, 166, 244, 84, 188, 115, 82, 208, 243, 192, 48, 15, 120, 84, 209, 123, 9,
+        102, 129, 131, 71, 161, 1, 58, 0, 1, 21, 97, 163, 1, 58, 0, 1, 21, 97, 58, 0, 1, 21, 98,
+        25, 19, 136, 58, 0, 1, 21, 99, 80, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 246,
     ];
 
     #[test]
     #[ignore = "Manual test to verify debug format"]
     fn test_debug() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = PasswordProtectedKeyEnvelope::seal_ref(
             &key,
             "test_password",
@@ -820,55 +802,28 @@ mod tests {
     }
 
     #[test]
-    fn test_testvector_cosekey() {
+    fn test_unseal_legacy_envelope_fails() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let envelope =
-            PasswordProtectedKeyEnvelope::try_from(&TESTVECTOR_COSEKEY_ENVELOPE.to_vec())
-                .expect("Key envelope should be valid");
-        let key = envelope
-            .unseal(
-                TESTVECTOR_PASSWORD,
-                PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
-                &mut ctx,
-            )
-            .expect("Unsealing should succeed");
-        let unsealed_key = ctx
-            .get_symmetric_key(key)
-            .expect("Key should exist in the key store");
-        assert_eq!(
-            unsealed_key.to_encoded().to_vec(),
-            TEST_UNSEALED_COSEKEY_ENCODED
-        );
-    }
 
-    #[test]
-    fn test_testvector_legacykey() {
-        let key_store = KeyStore::<TestIds>::default();
-        let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let envelope =
-            PasswordProtectedKeyEnvelope::try_from(&TESTVECTOR_LEGACYKEY_ENVELOPE.to_vec())
-                .expect("Key envelope should be valid");
-        let key = envelope
-            .unseal(
-                TESTVECTOR_PASSWORD,
-                PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
-                &mut ctx,
-            )
-            .expect("Unsealing should succeed");
-        let unsealed_key = ctx
-            .get_symmetric_key(key)
-            .expect("Key should exist in the key store");
-        assert_eq!(
-            unsealed_key.to_encoded().to_vec(),
-            TEST_UNSEALED_LEGACYKEY_ENCODED
-        );
+        // Legacy envelopes used XChaCha20-Poly1305, which is no longer supported.
+        for vector in [TESTVECTOR_COSEKEY_ENVELOPE, TESTVECTOR_LEGACYKEY_ENVELOPE] {
+            let envelope = PasswordProtectedKeyEnvelope::try_from(&vector.to_vec()).unwrap();
+            assert!(matches!(
+                envelope.unseal(
+                    TESTVECTOR_PASSWORD,
+                    PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
+                    &mut ctx,
+                ),
+                Err(PasswordProtectedKeyEnvelopeError::Parsing(_))
+            ));
+        }
     }
 
     #[test]
     #[ignore = "Manual test to generate a FIPS (PBKDF2 + AES-GCM) test vector"]
     fn generate_fips_test_vector() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = PasswordProtectedKeyEnvelope::seal_ref_with_settings(
             &key,
             TESTVECTOR_PASSWORD,
@@ -907,7 +862,7 @@ mod tests {
     fn test_make_envelope() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let password = "test_password";
 
@@ -987,7 +942,7 @@ mod tests {
 
     #[test]
     fn test_reseal_envelope() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let password = "test_password";
         let new_password = "new_test_password";
 
@@ -1008,8 +963,7 @@ mod tests {
             )
             .expect("Resealing should work");
 
-        // Resealing keeps the Argon2id KDF but always writes AES-256-GCM content, never
-        // XChaCha20-Poly1305.
+        // Resealing keeps the Argon2id KDF but always writes AES-256-GCM content.
         assert_eq!(
             envelope.cose_encrypt.recipients[0].protected.header.alg,
             Some(coset::Algorithm::PrivateUse(ALG_ARGON2ID13))
@@ -1034,7 +988,7 @@ mod tests {
     fn test_wrong_password() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let password = "test_password";
         let wrong_password = "wrong_password";
@@ -1065,7 +1019,7 @@ mod tests {
     fn test_wrong_safe_namespace() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let password = "test_password";
 
         let mut envelope = PasswordProtectedKeyEnvelope::seal(
@@ -1109,7 +1063,7 @@ mod tests {
     fn test_key_id() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.get_symmetric_key(test_key).unwrap().key_id().unwrap();
 
         let password = "test_password";
@@ -1160,7 +1114,7 @@ mod tests {
     fn test_standard_suite_uses_argon2_and_aes_gcm() {
         let key_store = key_store_with_suite(CipherSuite::Standard);
         let mut ctx = key_store.context_mut();
-        let test_key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let test_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.add_local_symmetric_key(test_key);
 
         let envelope = PasswordProtectedKeyEnvelope::seal(
@@ -1171,7 +1125,7 @@ mod tests {
         )
         .unwrap();
 
-        // Recipient declares Argon2id, content is AES-256-GCM (never XChaCha20-Poly1305).
+        // Recipient declares Argon2id, content is AES-256-GCM.
         assert_eq!(
             envelope.cose_encrypt.recipients[0].protected.header.alg,
             Some(coset::Algorithm::PrivateUse(ALG_ARGON2ID13))
@@ -1186,7 +1140,7 @@ mod tests {
     fn test_fips_suite_uses_pbkdf2_and_aes_gcm() {
         let key_store = key_store_with_suite(CipherSuite::Fips);
         let mut ctx = key_store.context_mut();
-        let test_key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let test_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.add_local_symmetric_key(test_key);
 
         let password = "test_password";
@@ -1227,7 +1181,7 @@ mod tests {
     fn test_fips_wrong_password() {
         let key_store = key_store_with_suite(CipherSuite::Fips);
         let mut ctx = key_store.context_mut();
-        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let envelope = PasswordProtectedKeyEnvelope::seal(
             key_id,
@@ -1251,7 +1205,7 @@ mod tests {
     fn test_reseal_preserves_fips_suite() {
         let key_store = key_store_with_suite(CipherSuite::Fips);
         let mut ctx = key_store.context_mut();
-        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let envelope = PasswordProtectedKeyEnvelope::seal(
             key_id,
@@ -1285,15 +1239,12 @@ mod tests {
                 PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
             )
             .unwrap();
-        assert!(matches!(
-            unsealed,
-            SymmetricCryptoKey::XChaCha20Poly1305Key(_)
-        ));
+        assert!(matches!(unsealed, SymmetricCryptoKey::XAes256GcmKey(_)));
     }
 
     #[test]
     fn test_needs_reseal_legacy_envelope() {
-        // Legacy envelopes omit the content-encryption algorithm and use XChaCha20-Poly1305.
+        // Legacy envelopes omit the content-encryption algorithm.
         for vector in [TESTVECTOR_COSEKEY_ENVELOPE, TESTVECTOR_LEGACYKEY_ENVELOPE] {
             let envelope = PasswordProtectedKeyEnvelope::try_from(&vector.to_vec()).unwrap();
             assert!(envelope.needs_reseal());
@@ -1301,17 +1252,16 @@ mod tests {
     }
 
     #[test]
-    fn test_needs_reseal_declared_xchacha20_poly1305() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+    fn test_needs_reseal_unsupported_algorithm() {
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let mut envelope = PasswordProtectedKeyEnvelope::seal_ref(
             &key,
             TESTVECTOR_PASSWORD,
             PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
         )
         .unwrap();
-        envelope.cose_encrypt.protected.header.alg = Some(coset::Algorithm::PrivateUse(
-            crate::cose::XCHACHA20_POLY1305,
-        ));
+        // -70000 was XChaCha20-Poly1305.
+        envelope.cose_encrypt.protected.header.alg = Some(coset::Algorithm::PrivateUse(-70000));
 
         assert!(envelope.needs_reseal());
     }
@@ -1322,7 +1272,7 @@ mod tests {
             PasswordProtectedKeyEnvelope::try_from(&TESTVECTOR_FIPS_ENVELOPE.to_vec()).unwrap();
         assert!(!fips.needs_reseal());
 
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let fresh = PasswordProtectedKeyEnvelope::seal_ref(
             &key,
             TESTVECTOR_PASSWORD,
