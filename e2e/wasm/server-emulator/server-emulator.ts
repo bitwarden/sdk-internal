@@ -2,6 +2,7 @@
 // hook that connects the emulator to the SDK's HTTP client.
 
 import { ApiServer } from "./api-server";
+import { AuthRequestServer } from "./auth-request-server";
 import { Database } from "./database";
 import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
@@ -49,7 +50,7 @@ import type {
 import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
 /** Binds every route key in `routes` to `origin`. */
-function bindToOrigin(routes: Routes, origin: string): Routes {
+export function bindToOrigin(routes: Routes, origin: string): Routes {
   return Object.fromEntries(
     Object.entries(routes).map(([key, handler]) => {
       const separator = key.indexOf(" ");
@@ -204,6 +205,7 @@ export class ServerEmulator {
   readonly keyConnector = new KeyConnectorServer(this.db);
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
   readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
+  readonly authRequests = new AuthRequestServer(this.db);
 
   /** The seeded account with this email. Throws if there is none. */
   getUser(email: string): UserEntity {
@@ -463,12 +465,21 @@ export class ServerEmulator {
    * on the result in `afterEach`, or the patch outlives the test.
    */
   installFetchHook(): HttpMock {
-    return installHttpMock({
+    return installHttpMock(this.routes());
+  }
+
+  /**
+   * Every service's routes, each bound to the origin its service answers on. A subclass that adds
+   * services overrides this to add their routes to these.
+   */
+  protected routes(): Routes {
+    return {
       ...bindToOrigin(this.api.routes(), API_URL),
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
+      ...bindToOrigin(this.authRequests.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),
-    });
+    };
   }
 }

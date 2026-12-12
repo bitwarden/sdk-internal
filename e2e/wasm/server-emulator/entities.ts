@@ -164,3 +164,30 @@ export interface EmergencyAccessEntity {
   /** The token the invite email carries, which the grantee accepts with. */
   inviteToken: string;
 }
+
+/**
+ * A request from a device that is logged in but cannot unlock, as the server holds it.
+ *
+ * Only admin approval requests are modelled, so every request belongs to an organization. The
+ * server's other types, where the member's own devices answer, carry none.
+ */
+export interface AuthRequestEntity {
+  id: string;
+  userId: AccountId;
+  organizationId: string;
+  /** The requesting device's public key: base64, SPKI DER. */
+  publicKey: string;
+  requestDeviceIdentifier: string;
+  /**
+   * The device type's display name (`Android`, `Chrome`…), which is what the server serves. The
+   * server stores the numeric `DeviceType` and looks the name up on the way out.
+   */
+  requestDeviceType: string;
+  /** The numeric `DeviceType` the device sent. */
+  requestDeviceTypeValue: number;
+  requestIpAddress: string;
+  requestCountryName: string | null;
+  /** The code the device chose. The server holds it; an admin never sees it. */
+  accessCode: string;
+  creationDate: string;
+}
