@@ -1660,6 +1660,7 @@ dependencies = [
 name = "bitwarden-sm"
 version = "4.0.0"
 dependencies = [
+ "bitwarden-access-token",
  "bitwarden-api-api",
  "bitwarden-auth",
  "bitwarden-commercial-marker",
