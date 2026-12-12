@@ -12,7 +12,8 @@ use bitwarden_api_api::models::AccountKeysRequestModel;
 use bitwarden_crypto::{
     CryptoError, DeviceKey, EncString, Kdf, KeyConnectorKey, KeyDecryptable, KeyEncryptable,
     MasterKey, PrimitiveEncryptable, PublicKey, RotateableKeySet, SpkiPublicKeyBytes,
-    SymmetricCryptoKey, TrustDeviceResponse, UnsignedSharedKey, derive_symmetric_key_from_prf,
+    SymmetricCryptoKey, TrustDeviceResponse, UnsignedSharedKey, UnsignedSharedKeyNamespace,
+    derive_symmetric_key_from_prf,
     safe::{
         PasswordProtectedKeyEnvelope, PasswordProtectedKeyEnvelopeError,
         PasswordProtectedKeyEnvelopeNamespace,
@@ -979,8 +980,13 @@ pub(crate) fn make_user_jit_master_password_registration(
     // Account recovery enrollment
     let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&org_public_key))
         .map_err(MakeKeysError::Crypto)?;
-    let admin_reset_key = UnsignedSharedKey::encapsulate(user_key_id, &public_key, &ctx)
-        .map_err(MakeKeysError::Crypto)?;
+    let admin_reset_key = UnsignedSharedKey::encapsulate(
+        user_key_id,
+        &public_key,
+        UnsignedSharedKeyNamespace::AccountRecovery,
+        &ctx,
+    )
+    .map_err(MakeKeysError::Crypto)?;
 
     Ok(MakeJitMasterPasswordRegistrationResponse {
         account_cryptographic_state: wrapped_state,

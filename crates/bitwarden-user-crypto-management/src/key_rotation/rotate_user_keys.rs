@@ -345,7 +345,7 @@ mod tests {
     };
     use bitwarden_crypto::{
         Decryptable, EncString, Kdf, KeyStore, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm,
-        UnsignedSharedKey,
+        UnsignedSharedKey, UnsignedSharedKeyNamespace,
     };
     use bitwarden_vault::{Attachment, Cipher, CipherType};
     use chrono::DateTime;
@@ -502,7 +502,11 @@ mod tests {
                         .expect("encrypted public key should parse");
                     let mut ctx = key_store_clone.context_mut();
                     let rotated_user_key_id = encrypted_user_key
-                        .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)
+                        .decapsulate(
+                            PrivateKeySlotId::UserPrivateKey,
+                            UnsignedSharedKeyNamespace::RotateableKeySet,
+                            &mut ctx,
+                        )
                         .expect("rotated device user key should decapsulate");
                     let decrypted_public_key: Vec<u8> = encrypted_public_key
                         .decrypt(&mut ctx, rotated_user_key_id)

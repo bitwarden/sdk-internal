@@ -19,6 +19,7 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::{
     CoseKeyThumbprintExt, Kdf, KeyStoreContext, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
 };
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto::{account_recovery::AccountRecovery, trust_proof::TrustProof};
@@ -252,7 +253,12 @@ fn reencrypt_emergency_access_keys(
                 debug_span!("reencrypt_emergency_access_key", grantee_id = ?ea.id).entered();
             // Share the key to the organization. Note: No sender authentication
             // and the passed in public-key must be verified/trusted.
-            match UnsignedSharedKey::encapsulate(new_user_key_id, &ea.public_key, ctx) {
+            match UnsignedSharedKey::encapsulate(
+                new_user_key_id,
+                &ea.public_key,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                ctx,
+            ) {
                 Ok(reencrypted_key) => Ok(EmergencyAccessWithIdRequestModel {
                     // Default value that is ignored on the server
                     r#type: models::EmergencyAccessType::Takeover,
@@ -418,6 +424,7 @@ mod tests {
     use bitwarden_core::key_management::KeySlotIds;
     use bitwarden_crypto::{
         Kdf, KeyStore, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm, UnsignedSharedKey,
+        UnsignedSharedKeyNamespace,
     };
     use uuid::Uuid;
 
@@ -601,7 +608,11 @@ mod tests {
             .encrypted_user_key
             .parse::<UnsignedSharedKey>()
             .expect("should parse")
-            .decapsulate(device_private_key, &mut ctx)
+            .decapsulate(
+                device_private_key,
+                UnsignedSharedKeyNamespace::RotateableKeySet,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }
@@ -643,7 +654,11 @@ mod tests {
             .encrypted_user_key
             .parse::<UnsignedSharedKey>()
             .expect("should parse")
-            .decapsulate(credential_private_key, &mut ctx)
+            .decapsulate(
+                credential_private_key,
+                UnsignedSharedKeyNamespace::RotateableKeySet,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }
@@ -695,7 +710,11 @@ mod tests {
             .map(|k| k.parse::<UnsignedSharedKey>())
             .expect("should be present")
             .expect("should parse")
-            .decapsulate(organization_private_key, &mut ctx)
+            .decapsulate(
+                organization_private_key,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }
@@ -742,7 +761,11 @@ mod tests {
             .map(|k| k.parse::<UnsignedSharedKey>())
             .expect("should be present")
             .expect("should parse")
-            .decapsulate(org_key, &mut ctx)
+            .decapsulate(
+                org_key,
+                UnsignedSharedKeyNamespace::AccountRecovery,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }

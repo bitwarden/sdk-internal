@@ -6,6 +6,7 @@
 
 use bitwarden_crypto::{
     CryptoError, EncString, KeySlotIds, KeyStoreContext, PublicKey, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
 };
 use thiserror::Error;
 
@@ -75,9 +76,10 @@ impl<Ids: KeySlotIds> OrganizationPrivateKey<Ids> {
     pub(crate) fn decapsulate_key(
         &self,
         encapsulated_key: &UnsignedSharedKey,
+        namespace: UnsignedSharedKeyNamespace,
         ctx: &mut KeyStoreContext<Ids>,
     ) -> Result<Ids::Symmetric, CryptoError> {
-        encapsulated_key.decapsulate(self.private_key_id, ctx)
+        encapsulated_key.decapsulate(self.private_key_id, namespace, ctx)
     }
 }
 
@@ -245,12 +247,17 @@ mod tests {
         let encapsulated_key = UnsignedSharedKey::encapsulate(
             symmetric_key,
             &organization_private_key.public_key(&ctx).unwrap(),
+            UnsignedSharedKeyNamespace::AccountRecovery,
             &ctx,
         )
         .unwrap();
 
         let decapsulated_key = organization_private_key
-            .decapsulate_key(&encapsulated_key, &mut ctx)
+            .decapsulate_key(
+                &encapsulated_key,
+                UnsignedSharedKeyNamespace::AccountRecovery,
+                &mut ctx,
+            )
             .unwrap();
 
         ctx.assert_symmetric_keys_equal(symmetric_key, decapsulated_key);
@@ -266,11 +273,16 @@ mod tests {
         let encapsulated_key = UnsignedSharedKey::encapsulate(
             symmetric_key,
             &ctx.get_public_key(other_private_key).unwrap(),
+            UnsignedSharedKeyNamespace::AccountRecovery,
             &ctx,
         )
         .unwrap();
 
-        let result = organization_private_key.decapsulate_key(&encapsulated_key, &mut ctx);
+        let result = organization_private_key.decapsulate_key(
+            &encapsulated_key,
+            UnsignedSharedKeyNamespace::AccountRecovery,
+            &mut ctx,
+        );
 
         assert!(matches!(result, Err(CryptoError::KeyDecrypt)));
     }
@@ -284,13 +296,18 @@ mod tests {
         let encapsulated_key = UnsignedSharedKey::encapsulate(
             symmetric_key,
             &organization_private_key.public_key(&ctx).unwrap(),
+            UnsignedSharedKeyNamespace::AccountRecovery,
             &ctx,
         )
         .unwrap();
         let other_key_store = KeyStore::<TestIds>::default();
         let mut other_ctx = other_key_store.context_mut();
 
-        let result = organization_private_key.decapsulate_key(&encapsulated_key, &mut other_ctx);
+        let result = organization_private_key.decapsulate_key(
+            &encapsulated_key,
+            UnsignedSharedKeyNamespace::AccountRecovery,
+            &mut other_ctx,
+        );
 
         assert!(matches!(result, Err(CryptoError::MissingKeyId(_))));
     }

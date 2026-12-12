@@ -9,6 +9,7 @@ use super::{from_b64_vec, split_enc_string};
 use crate::{
     BitwardenLegacyKeyBytes, KeySlotIds, KeyStoreContext, PrivateKey, PublicKey, RawPrivateKey,
     RawPublicKey, SymmetricCryptoKey,
+    cose::ContentNamespace,
     error::{CryptoError, EncStringParseError, Result},
     rsa::encrypt_rsa2048_oaep_sha1,
     slow_crypto_span::{SlowCryptoOp, measure},
@@ -202,9 +203,12 @@ impl UnsignedSharedKey {
     /// Encapsulate a symmetric key, to be shared asymmetrically. Produces a
     /// [UnsignedSharedKey::Rsa2048_OaepSha1_B64] variant. Note, this does not sign the data
     /// and thus does not guarantee sender authenticity.
+    ///
+    /// RSA variants carry no namespace.
     pub fn encapsulate<Ids: KeySlotIds>(
         key_to_encapsulate: Ids::Symmetric,
         encapsulation_key: &PublicKey,
+        _namespace: UnsignedSharedKeyNamespace,
         ctx: &KeyStoreContext<Ids>,
     ) -> Result<UnsignedSharedKey> {
         // Internal usage to the crypto crate is allowed
@@ -231,9 +235,12 @@ impl UnsignedSharedKey {
 impl UnsignedSharedKey {
     /// Decapsulate a symmetric key using an asymmetric decapsulation key from the key store.
     /// Returns the key ID of the decapsulated symmetric key added to the context.
+    ///
+    /// RSA variants carry no namespace and decapsulate under any `namespace`.
     pub fn decapsulate<Ids: KeySlotIds>(
         &self,
         decapsulation_key: Ids::Private,
+        _namespace: UnsignedSharedKeyNamespace,
         ctx: &mut KeyStoreContext<Ids>,
     ) -> Result<Ids::Symmetric> {
         // Internal usage to the crypto crate is allowed
@@ -279,6 +286,51 @@ impl UnsignedSharedKey {
         }
     }
 }
+
+/// Content namespace of an [UnsignedSharedKey].
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum UnsignedSharedKeyNamespace {
+    /// An organization key shared with an organization member.
+    OrganizationKey = 1,
+    /// A user key shared with an emergency access grantee.
+    EmergencyAccess = 2,
+    /// A user key shared with an organization for account recovery.
+    AccountRecovery = 3,
+    /// A user key shared with a trusted device or passkey key pair.
+    RotateableKeySet = 4,
+    #[cfg(test)]
+    /// Example namespace for testing purposes.
+    ExampleNamespace = -3,
+    #[cfg(test)]
+    /// Another example namespace for testing purposes.
+    ExampleNamespace2 = -4,
+}
+
+impl TryFrom<i128> for UnsignedSharedKeyNamespace {
+    type Error = ();
+
+    fn try_from(value: i128) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(UnsignedSharedKeyNamespace::OrganizationKey),
+            2 => Ok(UnsignedSharedKeyNamespace::EmergencyAccess),
+            3 => Ok(UnsignedSharedKeyNamespace::AccountRecovery),
+            4 => Ok(UnsignedSharedKeyNamespace::RotateableKeySet),
+            #[cfg(test)]
+            -3 => Ok(UnsignedSharedKeyNamespace::ExampleNamespace),
+            #[cfg(test)]
+            -4 => Ok(UnsignedSharedKeyNamespace::ExampleNamespace2),
+            _ => Err(()),
+        }
+    }
+}
+
+impl From<UnsignedSharedKeyNamespace> for i128 {
+    fn from(value: UnsignedSharedKeyNamespace) -> Self {
+        value as i128
+    }
+}
+
+impl ContentNamespace for UnsignedSharedKeyNamespace {}
 
 /// Usually we wouldn't want to expose UnsignedSharedKeys in the API or the schemas.
 /// But during the transition phase we will expose endpoints using the UnsignedSharedKey
