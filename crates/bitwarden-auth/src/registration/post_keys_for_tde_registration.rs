@@ -80,6 +80,7 @@ async fn internal_post_keys_for_tde_registration(
         .client
         .crypto()
         .make_user_tde_registration(request.org_public_key.clone())
+        .await
         .map_err(|_| RegistrationError::Crypto)?;
 
     // TODO: Remove the legacy flow when the pm-34429-invite-link-auto-confirm flag is removed

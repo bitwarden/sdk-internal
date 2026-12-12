@@ -11,7 +11,7 @@ use super::crypto::{
     MakeJitMasterPasswordRegistrationResponse, MakeKeyConnectorRegistrationResponse,
     MakeUserMasterPasswordRegistrationResponse, derive_key_connector,
     make_user_jit_master_password_registration, make_user_key_connector_registration,
-    make_user_password_registration,
+    make_user_password_registration, user_key_pair_algorithm,
 };
 #[cfg(any(feature = "uniffi", feature = "wasm"))]
 use crate::key_management::crypto::{
@@ -208,48 +208,53 @@ impl CryptoClient {
     /// Creates a new V2 account cryptographic state for TDE registration.
     /// This generates fresh cryptographic keys (private key, signing key, signed public key,
     /// and security state) wrapped with a new user key.
-    pub fn make_user_tde_registration(
+    pub async fn make_user_tde_registration(
         &self,
         org_public_key: B64,
     ) -> Result<MakeTdeRegistrationResponse, MakeKeysError> {
-        make_user_tde_registration(&self.client, org_public_key)
+        let algorithm = user_key_pair_algorithm(&self.client).await;
+        make_user_tde_registration(&self.client, org_public_key, algorithm)
     }
 
     /// Creates a new V2 account cryptographic state for Key Connector registration.
     /// This generates fresh cryptographic keys (private key, signing key, signed public key,
     /// and security state) wrapped with a new user key.
-    pub fn make_user_key_connector_registration(
+    pub async fn make_user_key_connector_registration(
         &self,
     ) -> Result<MakeKeyConnectorRegistrationResponse, MakeKeysError> {
-        make_user_key_connector_registration(&self.client)
+        let algorithm = user_key_pair_algorithm(&self.client).await;
+        make_user_key_connector_registration(&self.client, algorithm)
     }
 
     /// Creates a new V2 account cryptographic state for SSO JIT master password registration.
     /// This generates fresh cryptographic keys (private key, signing key, signed public key,
     /// and security state) wrapped with a new user key.
-    pub fn make_user_jit_master_password_registration(
+    pub async fn make_user_jit_master_password_registration(
         &self,
         master_password: String,
         salt: String,
         org_public_key: B64,
     ) -> Result<MakeJitMasterPasswordRegistrationResponse, MakeKeysError> {
+        let algorithm = user_key_pair_algorithm(&self.client).await;
         make_user_jit_master_password_registration(
             &self.client,
             master_password,
             salt,
             org_public_key,
+            algorithm,
         )
     }
 
     /// Creates new V2 account cryptographic state for password-based registration
     /// This generates fresh cryptographic keys (private key, signing key, signed public key,
     /// security state) wrapped with a new user key.
-    pub fn make_user_password_registration(
+    pub async fn make_user_password_registration(
         &self,
         master_password: String,
         salt: String,
     ) -> Result<MakeUserMasterPasswordRegistrationResponse, MakeKeysError> {
-        make_user_password_registration(&self.client, master_password, salt)
+        let algorithm = user_key_pair_algorithm(&self.client).await;
+        make_user_password_registration(&self.client, master_password, salt, algorithm)
     }
 
     /// Gets the upgraded V2 user key using an upgrade token.

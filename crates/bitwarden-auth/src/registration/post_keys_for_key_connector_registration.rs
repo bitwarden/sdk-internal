@@ -68,6 +68,7 @@ async fn internal_post_keys_for_key_connector_registration(
         .client
         .crypto()
         .make_user_key_connector_registration()
+        .await
         .map_err(|_| RegistrationError::Crypto)?;
 
     info!("Posting key connector key to key connector server");

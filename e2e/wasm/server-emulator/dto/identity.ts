@@ -1,9 +1,13 @@
 // The identity server's prelogin and token models.
 
 import type { UserEntity } from "../entities";
-import { AccountKeysResponse } from "./account-keys";
+import { type AccountKeysRequest, AccountKeysResponse } from "./account-keys";
 import { KdfModel, type KdfTypeValue } from "./kdf";
-import { MasterPasswordUnlockResponse } from "./master-password";
+import {
+  type MasterPasswordAuthenticationDataModel,
+  type MasterPasswordUnlockDataModel,
+  MasterPasswordUnlockResponse,
+} from "./master-password";
 
 /** How long an issued access token stays valid, as the identity service reports it. */
 const TOKEN_LIFETIME_SECONDS = 3600;
@@ -11,6 +15,14 @@ const TOKEN_LIFETIME_SECONDS = 3600;
 /** `PasswordPreloginRequestModel` — the body of `POST /accounts/prelogin/password`. */
 export class PasswordPreloginRequest {
   email!: string;
+}
+
+/** `RegisterFinishRequestModel` — the body of `POST /accounts/register/finish`. */
+export class RegisterFinishRequest {
+  email!: string;
+  masterPasswordAuthentication!: MasterPasswordAuthenticationDataModel;
+  masterPasswordUnlock!: MasterPasswordUnlockDataModel;
+  accountKeys!: AccountKeysRequest;
 }
 
 /** `PasswordPreloginResponseModel`. */
