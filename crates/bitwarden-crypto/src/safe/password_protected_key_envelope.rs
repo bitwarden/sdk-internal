@@ -273,6 +273,19 @@ impl PasswordProtectedKeyEnvelope {
         )
     }
 
+    /// Returns true if the envelope uses XChaCha20-Poly1305 content encryption.
+    pub fn needs_reseal(&self) -> bool {
+        // Legacy envelopes omit the algorithm and use XChaCha20-Poly1305.
+        let Some(alg) = &self.cose_encrypt.protected.header.alg else {
+            return true;
+        };
+
+        matches!(
+            CoseContentEncryptionAlgorithm::try_from(alg),
+            Ok(CoseContentEncryptionAlgorithm::XChaCha20Poly1305)
+        )
+    }
+
     /// Get the key ID of the contained key, if the key ID is stored on the envelope headers.
     /// Only COSE keys have a key ID, legacy keys do not.
     pub fn contained_key_id(&self) -> Result<Option<KeyId>, PasswordProtectedKeyEnvelopeError> {
@@ -1276,5 +1289,46 @@ mod tests {
             unsealed,
             SymmetricCryptoKey::XChaCha20Poly1305Key(_)
         ));
+    }
+
+    #[test]
+    fn test_needs_reseal_legacy_envelope() {
+        // Legacy envelopes omit the content-encryption algorithm and use XChaCha20-Poly1305.
+        for vector in [TESTVECTOR_COSEKEY_ENVELOPE, TESTVECTOR_LEGACYKEY_ENVELOPE] {
+            let envelope = PasswordProtectedKeyEnvelope::try_from(&vector.to_vec()).unwrap();
+            assert!(envelope.needs_reseal());
+        }
+    }
+
+    #[test]
+    fn test_needs_reseal_declared_xchacha20_poly1305() {
+        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let mut envelope = PasswordProtectedKeyEnvelope::seal_ref(
+            &key,
+            TESTVECTOR_PASSWORD,
+            PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
+        )
+        .unwrap();
+        envelope.cose_encrypt.protected.header.alg = Some(coset::Algorithm::PrivateUse(
+            crate::cose::XCHACHA20_POLY1305,
+        ));
+
+        assert!(envelope.needs_reseal());
+    }
+
+    #[test]
+    fn test_needs_reseal_aes_256_gcm_envelope() {
+        let fips =
+            PasswordProtectedKeyEnvelope::try_from(&TESTVECTOR_FIPS_ENVELOPE.to_vec()).unwrap();
+        assert!(!fips.needs_reseal());
+
+        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let fresh = PasswordProtectedKeyEnvelope::seal_ref(
+            &key,
+            TESTVECTOR_PASSWORD,
+            PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
+        )
+        .unwrap();
+        assert!(!fresh.needs_reseal());
     }
 }

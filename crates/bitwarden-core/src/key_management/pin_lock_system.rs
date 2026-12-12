@@ -275,6 +275,7 @@ impl PinLockSystem<'_> {
         };
 
         self.backfill_pin_length(&encrypted_pin).await;
+        self.upgrade_persistent_envelope(&encrypted_pin).await;
 
         // Re-sealing runs a full KDF. Clients that re-initialize crypto for an already unlocked
         // session (e.g. a browser popup) would pay it on every initialization, so keep an existing
@@ -290,6 +291,7 @@ impl PinLockSystem<'_> {
                 .context()
                 .get_symmetric_key_id(SymmetricKeySlotId::User);
             if user_key_id.is_some()
+                && !existing_envelope.needs_reseal()
                 && existing_envelope.contained_key_id().ok().flatten() == user_key_id
             {
                 return;
@@ -342,6 +344,46 @@ impl PinLockSystem<'_> {
         self.client
             .km_state_bridge()
             .set_pin_length(&pin_length(&pin))
+            .await;
+    }
+
+    /// Reseals a persistent XChaCha20-Poly1305 PIN envelope with AES-256-GCM.
+    ///
+    /// Decrypting the encrypted PIN needs the user key, so this runs on unlock.
+    async fn upgrade_persistent_envelope(&self, encrypted_pin: &EncString) {
+        let Some(envelope) = self
+            .client
+            .km_state_bridge()
+            .get_persistent_pin_envelope()
+            .await
+        else {
+            return;
+        };
+        if !envelope.needs_reseal() {
+            return;
+        }
+
+        // Scoped, so the key context is dropped before the await below.
+        let Ok(new_envelope) = (|| -> Result<PasswordProtectedKeyEnvelope, ()> {
+            let mut ctx = self.key_store().context_mut();
+            let pin: String = encrypted_pin
+                .decrypt(&mut ctx, SymmetricKeySlotId::User)
+                .map_err(|_| ())?;
+            PasswordProtectedKeyEnvelope::seal(
+                SymmetricKeySlotId::User,
+                pin.as_str(),
+                PasswordProtectedKeyEnvelopeNamespace::PinUnlock,
+                &ctx,
+            )
+            .map_err(|_| ())
+        })() else {
+            warn!("Failed to upgrade persistent PIN envelope");
+            return;
+        };
+
+        self.client
+            .km_state_bridge()
+            .set_persistent_pin_envelope(&new_envelope)
             .await;
     }
 
@@ -546,6 +588,24 @@ mod tests {
         87, 165, 1, 58, 0, 1, 21, 87, 58, 0, 1, 21, 89, 3, 58, 0, 1, 21, 90, 26, 0, 1, 0, 0, 58, 0,
         1, 21, 91, 4, 58, 0, 1, 21, 88, 80, 64, 184, 87, 20, 40, 186, 214, 56, 87, 53, 118, 100, 5,
         21, 13, 3, 246,
+    ];
+
+    /// A `PinUnlock` envelope sealed with XChaCha20-Poly1305 under PIN
+    /// [`TESTVECTOR_LEGACY_ENVELOPE_PIN`]. The sealed key is arbitrary.
+    const TESTVECTOR_XCHACHA_ENVELOPE: &[u8] = &[
+        132, 88, 78, 165, 1, 58, 0, 1, 17, 111, 3, 120, 34, 97, 112, 112, 108, 105, 99, 97, 116,
+        105, 111, 110, 47, 120, 46, 98, 105, 116, 119, 97, 114, 100, 101, 110, 46, 108, 101, 103,
+        97, 99, 121, 45, 107, 101, 121, 58, 0, 1, 21, 92, 80, 10, 139, 165, 181, 91, 108, 165, 192,
+        149, 32, 8, 29, 95, 123, 240, 6, 58, 0, 1, 56, 129, 1, 58, 0, 1, 56, 128, 1, 161, 5, 88,
+        24, 160, 184, 110, 171, 25, 81, 61, 139, 80, 225, 129, 26, 82, 126, 181, 247, 7, 182, 33,
+        137, 158, 2, 149, 40, 88, 80, 95, 140, 197, 19, 223, 102, 150, 236, 183, 186, 199, 235,
+        102, 145, 157, 132, 72, 114, 136, 75, 203, 22, 250, 10, 132, 191, 169, 87, 224, 110, 217,
+        134, 81, 194, 234, 47, 26, 187, 115, 168, 12, 96, 50, 233, 99, 42, 175, 104, 208, 29, 195,
+        158, 161, 234, 127, 246, 187, 100, 50, 12, 87, 31, 232, 16, 213, 84, 48, 3, 231, 37, 203,
+        133, 242, 51, 207, 207, 255, 73, 212, 146, 129, 131, 71, 161, 1, 58, 0, 1, 21, 87, 165, 1,
+        58, 0, 1, 21, 87, 58, 0, 1, 21, 89, 3, 58, 0, 1, 21, 90, 26, 0, 1, 0, 0, 58, 0, 1, 21, 91,
+        4, 58, 0, 1, 21, 88, 80, 238, 103, 71, 190, 31, 252, 238, 60, 219, 164, 140, 183, 156, 96,
+        128, 237, 246,
     ];
 
     /// Parses [`TESTVECTOR_LEGACY_ENVELOPE`], asserting it really has no contained key id.
@@ -908,6 +968,67 @@ mod tests {
             .expect("on_unlock should restore the ephemeral envelope");
         assert_envelope_wraps_user_key(&client, &rebuilt, "1234", &user_key_id);
         assert!(system.unlock("1234").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn on_unlock_upgrades_xchacha_persistent_envelope() {
+        let client = client_with_user_key();
+        let user_key_id = user_key_id(&client);
+        let system = PinLockSystem::with_client(&client);
+        system
+            .set_pin(
+                TESTVECTOR_LEGACY_ENVELOPE_PIN.into(),
+                PinLockType::BeforeFirstUnlock,
+            )
+            .await
+            .expect("set_pin succeeds");
+        let xchacha_envelope =
+            PasswordProtectedKeyEnvelope::try_from(&TESTVECTOR_XCHACHA_ENVELOPE.to_vec())
+                .expect("xchacha envelope test vector parses");
+        assert!(xchacha_envelope.needs_reseal());
+        client
+            .km_state_bridge()
+            .set_persistent_pin_envelope(&xchacha_envelope)
+            .await;
+
+        system.on_unlock().await;
+
+        let upgraded = client
+            .km_state_bridge()
+            .get_persistent_pin_envelope()
+            .await
+            .expect("persistent envelope present");
+        assert!(!upgraded.needs_reseal());
+        assert_envelope_wraps_user_key(
+            &client,
+            &upgraded,
+            TESTVECTOR_LEGACY_ENVELOPE_PIN,
+            &user_key_id,
+        );
+    }
+
+    #[tokio::test]
+    async fn on_unlock_keeps_aes_gcm_persistent_envelope() {
+        let client = client_with_user_key();
+        let system = PinLockSystem::with_client(&client);
+        system
+            .set_pin("1234".into(), PinLockType::BeforeFirstUnlock)
+            .await
+            .expect("set_pin succeeds");
+        let before = client
+            .km_state_bridge()
+            .get_persistent_pin_envelope()
+            .await
+            .expect("persistent envelope present");
+
+        system.on_unlock().await;
+
+        let after = client
+            .km_state_bridge()
+            .get_persistent_pin_envelope()
+            .await
+            .expect("persistent envelope present");
+        assert_pin_envelopes_equal(&before, &after);
     }
 
     #[tokio::test]
