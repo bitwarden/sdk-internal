@@ -1,6 +1,10 @@
 use std::sync::Arc;
 
-use bitwarden_core::{Client, FromClient, OrganizationId, client::ApiConfigurations, require};
+use bitwarden_core::{
+    Client, FromClient, OrganizationId, client::ApiConfigurations, key_management::KeySlotIds,
+    require,
+};
+use bitwarden_crypto::KeyStore;
 
 use crate::{OrganizationDeviceApprovalsError, PendingAdminDeviceRequestView};
 
@@ -8,6 +12,7 @@ use crate::{OrganizationDeviceApprovalsError, PendingAdminDeviceRequestView};
 #[derive(Clone, FromClient)]
 #[bitwarden_ffi::wasm_object]
 pub struct OrganizationDeviceApprovalsClient {
+    pub(crate) key_store: KeyStore<KeySlotIds>,
     pub(crate) api_configurations: Arc<ApiConfigurations>,
 }
 
@@ -80,6 +85,7 @@ mod tests {
 
     fn client_with_api(api_client: ApiClient) -> OrganizationDeviceApprovalsClient {
         OrganizationDeviceApprovalsClient {
+            key_store: KeyStore::default(),
             api_configurations: Arc::new(ApiConfigurations::from_api_client(api_client)),
         }
     }

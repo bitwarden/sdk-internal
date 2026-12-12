@@ -21,7 +21,7 @@ use thiserror::Error;
 
 /// Errors that stop the member's user key from being recovered.
 #[derive(Debug, Error)]
-pub(crate) enum MemberUserKeyError {
+pub enum MemberUserKeyError {
     /// The account recovery key was encapsulated to a different organization key pair, or is
     /// corrupted.
     #[error(
@@ -41,7 +41,7 @@ pub(crate) enum MemberUserKeyError {
 /// upgrade token, unwraps the V2 user key with it. Returns the id of the V2 user key in the context
 /// when an upgrade token is passed, and otherwise the id of the user key that the account recovery
 /// key holds.
-pub(crate) fn unseal_member_user_key(
+pub fn unseal_member_user_key(
     account_recovery: &AccountRecovery,
     upgrade_token: Option<&V2UpgradeToken>,
     organization_private_key: &OrganizationPrivateKey<KeySlotIds>,
