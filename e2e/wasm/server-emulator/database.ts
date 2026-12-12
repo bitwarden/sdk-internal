@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Send } from "@bitwarden/sdk-internal";
 
 import type {
+  AuthRequestEntity,
   CipherEntity,
   EmergencyAccessEntity,
   FolderEntity,
@@ -122,6 +123,9 @@ export class Database {
   readonly inviteLinkCodes = new SequentialUuidGenerator("invite-link-codes");
   readonly emergencyAccess = new Table<EmergencyAccessEntity>(
     new SequentialUuidGenerator("emergency-access"),
+  );
+  readonly authRequests = new Table<AuthRequestEntity>(
+    new SequentialUuidGenerator("auth-requests"),
   );
   readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
 }
