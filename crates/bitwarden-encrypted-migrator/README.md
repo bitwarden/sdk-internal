@@ -14,10 +14,10 @@ also need the master password.
 ## The master password
 
 An unlock with the master password stores the master password in the local account settings of the
-user (`bitwarden-local-account-settings`). A migration that needs the master password reads it from
-the settings, so it runs also after an unlock with another method, for example a PIN. Without a
-stored master password, the migration returns `MigrationNeed::NeedsMasterPassword`, and the run
-skips it.
+user. A migration that needs the master password reads it from the settings with
+`bitwarden-local-account-settings`, so it runs also after an unlock with another method, for example
+a PIN. Without a stored master password, the migration returns `MigrationNeed::NeedsMasterPassword`,
+and the run skips it.
 
 ## Blocking and background migrations
 

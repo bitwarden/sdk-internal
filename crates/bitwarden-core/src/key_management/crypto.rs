@@ -26,7 +26,7 @@ pub(super) use reinit_user_crypto::reinit_user_crypto;
 pub use reinit_user_crypto::{ReinitUserCryptoError, ReinitUserCryptoRequest};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tracing::info;
+use tracing::{info, warn};
 
 #[cfg(feature = "wasm")]
 use crate::key_management::wasm_unlock_state::{copy_user_key_to_state, get_user_key_from_state};
@@ -42,6 +42,7 @@ use crate::{
         account_cryptographic_state::{
             AccountCryptographyInitializationError, WrappedAccountCryptographicState,
         },
+        local_account_settings_state::record_unlock_in_local_account_settings,
         local_user_data_key_state::{
             get_local_user_data_key_from_state, initialize_local_user_data_key_into_state,
             migrate_local_user_data_key_for_user_key_upgrade,
@@ -928,6 +929,12 @@ async fn on_unlock_handler(
 ) -> Result<(), EncryptionSettingsError> {
     initialize_user_local_data_key(client).await?;
 
+    if let Some(method) = method
+        && let Err(error) = record_unlock_in_local_account_settings(client, method).await
+    {
+        warn!(%error, "The unlock could not be recorded in the local account settings");
+    }
+
     // A browser extension's background unlocks along with each open popup. Concurrent PIN
     // migrations race on the PIN state, and each envelope reseal runs a full KDF, so only one
     // client runs them.
@@ -1058,6 +1065,7 @@ mod tests {
         Decryptable, KeyStore, Pkcs8PrivateKeyBytes, PrivateKey, PublicKeyEncryptionAlgorithm,
         SymmetricKeyAlgorithm,
     };
+    use bitwarden_sensitive_value::MasterPassword;
 
     use super::*;
     use crate::{
@@ -1866,6 +1874,35 @@ mod tests {
             .unwrap();
 
         assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_with_the_master_password_stores_it_in_the_local_account_settings()
+     {
+        let client = Client::new_test(None);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+
+        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
+            .await
+            .unwrap();
+
+        let sealed_settings = client
+            .km_state_bridge()
+            .get_local_account_settings()
+            .await
+            .expect("the settings are stored");
+        let settings = sealed_settings
+            .unseal(
+                SymmetricKeySlotId::LocalUserData,
+                &mut client.internal.get_key_store().context(),
+            )
+            .unwrap();
+        assert_eq!(
+            settings.master_password,
+            Some(MasterPassword::from(TEST_USER_PASSWORD))
+        );
     }
 
     #[tokio::test]

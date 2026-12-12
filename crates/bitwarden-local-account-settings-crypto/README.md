@@ -7,5 +7,6 @@ of the envelope in a `SymmetricKeyEnvelope`, sealed with the local user data key
 needs only a new `SymmetricKeyEnvelope`.
 
 **This is not a client crate** and _shall not_ depend on `bitwarden-core` as a result.
-`bitwarden-core` stores the sealed settings in the key-management state bridge, and
-`bitwarden-local-account-settings` reads and writes them.
+`bitwarden-core` keeps the sealed settings in the key-management state bridge, and stores the master
+password of an unlock with the master password in them. `bitwarden-local-account-settings` reads and
+writes the settings for the other features.

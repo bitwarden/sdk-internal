@@ -1,3 +1,5 @@
+use std::{fmt, str::FromStr};
+
 use bitwarden_crypto::{
     KeySlotIds, KeyStoreContext, generate_versioned_sealable,
     safe::{
@@ -6,7 +8,7 @@ use bitwarden_crypto::{
     },
 };
 use bitwarden_sensitive_value::MasterPassword;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use thiserror::Error;
 
 /// The settings of a user's account on one device.
@@ -31,14 +33,78 @@ generate_versioned_sealable!(
 );
 
 /// The [`LocalAccountSettings`], sealed with a wrapping key.
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[bitwarden_ffi::wasm_record]
+///
+/// Crosses the bindings and serializes as one string.
+#[derive(Clone, Debug)]
 pub struct SealedLocalAccountSettings {
     sealed_settings: DataEnvelope,
     wrapping_key_sealed_settings_cek: SymmetricKeyEnvelope,
 }
+
+/// The JSON object in the string form of [`SealedLocalAccountSettings`].
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SealedLocalAccountSettingsJson {
+    sealed_settings: DataEnvelope,
+    wrapping_key_sealed_settings_cek: SymmetricKeyEnvelope,
+}
+
+/// The string is not the string form of [`SealedLocalAccountSettings`].
+#[derive(Debug, Error)]
+#[error("The sealed local account settings are malformed")]
+pub struct MalformedSealedLocalAccountSettingsError;
+
+impl fmt::Display for SealedLocalAccountSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let json = serde_json::to_string(&SealedLocalAccountSettingsJson {
+            sealed_settings: self.sealed_settings.clone(),
+            wrapping_key_sealed_settings_cek: self.wrapping_key_sealed_settings_cek.clone(),
+        })
+        .map_err(|_| fmt::Error)?;
+        f.write_str(&json)
+    }
+}
+
+impl FromStr for SealedLocalAccountSettings {
+    type Err = MalformedSealedLocalAccountSettingsError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let json: SealedLocalAccountSettingsJson =
+            serde_json::from_str(s).map_err(|_| MalformedSealedLocalAccountSettingsError)?;
+        Ok(Self {
+            sealed_settings: json.sealed_settings,
+            wrapping_key_sealed_settings_cek: json.wrapping_key_sealed_settings_cek,
+        })
+    }
+}
+
+impl Serialize for SealedLocalAccountSettings {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for SealedLocalAccountSettings {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(de::Error::custom)
+    }
+}
+
+bitwarden_ffi::impl_wire_string!(SealedLocalAccountSettings);
+
+#[cfg(feature = "uniffi")]
+uniffi::custom_type!(SealedLocalAccountSettings, String, {
+    try_lift: |val| bitwarden_uniffi_error::convert_result(val.parse()),
+    lower: |obj| obj.to_string(),
+});
+
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+const TS_CUSTOM_TYPES: &'static str = r#"
+export type SealedLocalAccountSettings = Tagged<string, "SealedLocalAccountSettings">;
+"#;
 
 /// The [`LocalAccountSettings`] could not be sealed.
 #[derive(Debug, Error)]
@@ -225,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unseal_test_vectors_returns_the_settings() {
+    fn test_parse_and_unseal_test_vectors_returns_the_settings() {
         for (wrapping_key, sealed) in [
             (
                 TEST_VECTOR_AES256_CBC_HMAC_KEY,
@@ -238,12 +304,23 @@ mod tests {
             let wrapping_key = ctx.add_local_symmetric_key(
                 SymmetricCryptoKey::try_from(B64::try_from(wrapping_key).unwrap()).unwrap(),
             );
-            let sealed: SealedLocalAccountSettings = serde_json::from_str(sealed).unwrap();
+            let sealed_settings: SealedLocalAccountSettings = sealed.parse().unwrap();
 
+            assert_eq!(sealed_settings.to_string(), sealed);
             assert_eq!(
-                sealed.unseal(wrapping_key, &mut ctx).unwrap(),
+                sealed_settings.unseal(wrapping_key, &mut ctx).unwrap(),
                 settings_with_master_password()
             );
         }
+    }
+
+    #[test]
+    fn test_parse_malformed_string_fails() {
+        let result = "not sealed settings".parse::<SealedLocalAccountSettings>();
+
+        assert!(matches!(
+            result,
+            Err(MalformedSealedLocalAccountSettingsError)
+        ));
     }
 }

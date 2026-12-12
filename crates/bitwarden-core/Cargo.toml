@@ -113,6 +113,7 @@ zxcvbn = { workspace = true, optional = true }
 
 [dev-dependencies]
 bitwarden-crypto = { workspace = true, features = ["test-utils"] }
+bitwarden-sensitive-value = { workspace = true }
 mockall = { workspace = true }
 rand_chacha = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }

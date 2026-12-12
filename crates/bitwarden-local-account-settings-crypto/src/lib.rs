@@ -6,6 +6,6 @@ uniffi::setup_scaffolding!();
 mod local_account_settings;
 
 pub use local_account_settings::{
-    LocalAccountSettings, SealLocalAccountSettingsError, SealedLocalAccountSettings,
-    UnsealLocalAccountSettingsError,
+    LocalAccountSettings, MalformedSealedLocalAccountSettingsError, SealLocalAccountSettingsError,
+    SealedLocalAccountSettings, UnsealLocalAccountSettingsError,
 };
