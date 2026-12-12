@@ -1,0 +1,17 @@
+{
+  "id": "7d0c6b5e-1b8f-4a39-9a7e-b33900187099",
+  "collectionIds": [],
+  "favorite": false,
+  "reprompt": 0,
+  "organizationUseTotp": false,
+  "edit": true,
+  "viewPassword": true,
+  "creationDate": "2025-03-01T00:00:00Z",
+  "revisionDate": "2025-03-02T00:00:00Z",
+  "name": "A note",
+  "notes": "Secret note text",
+  "type": 2,
+  "secureNote": {
+    "type": 0
+  }
+}

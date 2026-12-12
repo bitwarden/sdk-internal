@@ -14,6 +14,18 @@ homepage.workspace = true
 repository.workspace = true
 license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "bw"
+path = "src/main.rs"
+
+[features]
+# Exposes the internal crates and `Client::unstable`. Nothing reachable through this feature is
+# covered by semver: it can change or disappear in any release.
+unstable = []
+
 [dependencies]
 base64 = ">=0.22.1, <0.24"
 bat = { version = "0.27.0", features = [

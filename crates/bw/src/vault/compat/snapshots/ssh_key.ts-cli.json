@@ -1,0 +1,19 @@
+{
+  "type": 5,
+  "favorite": false,
+  "reprompt": 0,
+  "id": "7d0c6b5e-1b8f-4a39-9a7e-b33900187099",
+  "collectionIds": [],
+  "object": "item",
+  "name": "Server key",
+  "fields": [],
+  "sshKey": {
+    "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n",
+    "publicKey": "ssh-ed25519 AAAA test",
+    "keyFingerprint": "SHA256:abc"
+  },
+  "passwordHistory": [],
+  "creationDate": "2025-03-01T00:00:00.000Z",
+  "revisionDate": "2025-03-02T00:00:00.000Z",
+  "attachments": []
+}

@@ -1,6 +1,11 @@
 use clap::{Args, Subcommand};
 
-use crate::render::{CommandOutput, CommandResult};
+use crate::{
+    client_state::{BwCommand, Unlocked},
+    render::{CommandOutput, CommandResult},
+};
+
+mod compat;
 
 #[derive(Subcommand, Clone, Debug)]
 pub enum TemplateCommands {
@@ -133,6 +138,16 @@ pub struct EditFolderArgs {
 #[derive(Args, Clone)]
 pub struct GetItemArgs {
     pub id: String,
+}
+
+impl BwCommand for GetItemArgs {
+    type Client = Unlocked;
+
+    async fn run(self, Unlocked { user, .. }: Unlocked) -> CommandResult {
+        let item = compat::get_item(&user, &self.id).await?;
+
+        Ok(CommandOutput::Object(Box::new(item)))
+    }
 }
 
 #[derive(Args, Clone)]
