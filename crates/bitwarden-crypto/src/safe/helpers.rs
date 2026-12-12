@@ -8,12 +8,12 @@ use crate::cose::{
 };
 
 #[derive(Debug)]
-pub(super) enum ExtractionError {
+pub(crate) enum ExtractionError {
     MissingNamespace,
     InvalidNamespace,
 }
 
-pub(super) fn extract_safe_object_namespace(
+pub(crate) fn extract_safe_object_namespace(
     header: &coset::Header,
 ) -> Result<SafeObjectNamespace, ExtractionError> {
     match extract_integer(header, SAFE_OBJECT_NAMESPACE, "safe object namespace") {
@@ -24,7 +24,7 @@ pub(super) fn extract_safe_object_namespace(
     }
 }
 
-pub(super) fn extract_safe_content_namespace<T: ContentNamespace>(
+pub(crate) fn extract_safe_content_namespace<T: ContentNamespace>(
     header: &coset::Header,
 ) -> Result<T, ExtractionError> {
     match extract_integer(header, SAFE_CONTENT_NAMESPACE, "safe content namespace") {
@@ -74,7 +74,7 @@ pub(super) fn set_header_value(header: &mut coset::Header, label: i64, value: Va
     }
 }
 
-pub(super) fn set_safe_namespaces<T: ContentNamespace>(
+pub(crate) fn set_safe_namespaces<T: ContentNamespace>(
     header: &mut coset::Header,
     object_namespace: SafeObjectNamespace,
     content_namespace: T,
