@@ -1,7 +1,7 @@
 ###############################################
 #                 Build stage                 #
 ###############################################
-FROM rust:1.98-alpine AS base
+FROM rust:1.99-alpine AS base
 WORKDIR /app
 
 # Make sure the correct rust toolchain is installed only once
@@ -31,7 +31,7 @@ RUN cargo build -p memory-testing --release
 ###############################################
 #                  App stage                  #
 ###############################################
-FROM alpine:3.24
+FROM alpine:3.25
 
 # This specifically needs to run as root to be able to capture core dumps
 USER root
