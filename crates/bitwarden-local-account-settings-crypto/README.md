@@ -1,0 +1,11 @@
+# bitwarden-local-account-settings-crypto
+
+Seals the local account settings: the settings of a user's account on one device.
+
+`SealedLocalAccountSettings` holds the settings in a `DataEnvelope`, and the content-encryption key
+of the envelope in a `SymmetricKeyEnvelope`, sealed with the local user data key. A new wrapping key
+needs only a new `SymmetricKeyEnvelope`.
+
+**This is not a client crate** and _shall not_ depend on `bitwarden-core` as a result.
+`bitwarden-core` stores the sealed settings in the key-management state bridge, and
+`bitwarden-local-account-settings` reads and writes them.

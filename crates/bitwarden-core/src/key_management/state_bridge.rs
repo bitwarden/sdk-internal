@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use bitwarden_crypto::{
     EncString, Kdf, KeyId, SymmetricCryptoKey, safe::PasswordProtectedKeyEnvelope,
 };
+use bitwarden_local_account_settings_crypto::SealedLocalAccountSettings;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -155,4 +156,5 @@ bitwarden_state_bridge_macro::state_bridge! {
     webauthn_prf_unlock_data: WebAuthnPrfUnlockData as ts "WebAuthnPrfUnlockData",
     kdf_config: Kdf as ts "Kdf",
     v2_encrypted_migrations_grace_period_start: V2EncryptedMigrationsGracePeriodStart as ts "DateTime<Utc>",
+    local_account_settings: SealedLocalAccountSettings as ts "SealedLocalAccountSettings",
 }

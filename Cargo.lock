@@ -781,6 +781,7 @@ dependencies = [
  "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
+ "bitwarden-local-account-settings-crypto",
  "bitwarden-logging",
  "bitwarden-managed-settings-types",
  "bitwarden-random",
@@ -992,6 +993,7 @@ dependencies = [
  "bitwarden-api-api",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-local-account-settings",
  "bitwarden-organization-account-recovery",
  "bitwarden-organizations",
  "bitwarden-sensitive-value",
@@ -1209,6 +1211,34 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-time",
  "zeroize",
+]
+
+[[package]]
+name = "bitwarden-local-account-settings"
+version = "4.0.0"
+dependencies = [
+ "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-local-account-settings-crypto",
+ "bitwarden-sensitive-value",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "bitwarden-local-account-settings-crypto"
+version = "4.0.0"
+dependencies = [
+ "bitwarden-crypto",
+ "bitwarden-encoding",
+ "bitwarden-ffi",
+ "bitwarden-sensitive-value",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tsify",
+ "uniffi",
+ "wasm-bindgen",
 ]
 
 [[package]]

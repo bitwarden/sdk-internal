@@ -27,7 +27,8 @@ pub enum TestMigrationNeed {
     NotNeeded,
     /// The account needs the migration.
     Needed,
-    /// The account needs the migration, and the migration needs the master password.
+    /// The account needs the migration, and the migration needs the master password. Without a
+    /// master password in the local account settings, the run skips the migration.
     NeedsMasterPassword,
 }
 
@@ -84,7 +85,7 @@ pub fn set_test_encrypted_migrator_scheduler(
                     }
                 })
             }),
-            run: Arc::new(move || {
+            run: Arc::new(move |_| {
                 let runner = runner.clone();
                 Box::pin(async move {
                     let result = runner

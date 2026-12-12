@@ -1,6 +1,5 @@
 //! Runs a list of encrypted migrations of different types.
 
-use bitwarden_sensitive_value::MasterPassword;
 use bitwarden_threading::BoxMaybeSendFuture;
 use tracing::{Instrument, info, info_span};
 
@@ -13,8 +12,7 @@ pub(crate) trait DynEncryptedMigration: Send + Sync {
 
     fn needs_migration(&self) -> BoxMaybeSendFuture<'_, MigrationNeed>;
 
-    fn run<'a>(&'a self, master_password: Option<&'a MasterPassword>)
-    -> BoxMaybeSendFuture<'a, ()>;
+    fn run(&self) -> BoxMaybeSendFuture<'_, ()>;
 }
 
 impl<M: EncryptedMigration> DynEncryptedMigration for M {
@@ -26,30 +24,21 @@ impl<M: EncryptedMigration> DynEncryptedMigration for M {
         Box::pin(EncryptedMigration::needs_migration(self))
     }
 
-    fn run<'a>(
-        &'a self,
-        master_password: Option<&'a MasterPassword>,
-    ) -> BoxMaybeSendFuture<'a, ()> {
-        Box::pin(EncryptedMigration::run(self, master_password))
+    fn run(&self) -> BoxMaybeSendFuture<'_, ()> {
+        Box::pin(EncryptedMigration::run(self))
     }
 }
 
 /// Runs the migrations that the account needs, one after another, in registration order. Checks
 /// each migration right before it runs, so that it sees the changes of the migrations before it.
-/// Without `master_password`, skips the migrations that need it.
-pub(crate) async fn run_migrations(
-    migrations: &[Box<dyn DynEncryptedMigration>],
-    master_password: Option<&MasterPassword>,
-) {
+pub(crate) async fn run_migrations(migrations: &[Box<dyn DynEncryptedMigration>]) {
     for migration in migrations {
         async {
             match migration.needs_migration().await {
                 MigrationNeed::NotNeeded => {}
-                MigrationNeed::NeedsMasterPassword if master_password.is_none() => {
+                MigrationNeed::Needed => migration.run().await,
+                MigrationNeed::NeedsMasterPassword => {
                     info!("Skipped, because the migration needs the master password");
-                }
-                MigrationNeed::Needed | MigrationNeed::NeedsMasterPassword => {
-                    migration.run(master_password).await
                 }
             }
         }
@@ -62,11 +51,9 @@ pub(crate) async fn run_migrations(
 pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
-    use bitwarden_sensitive_value::ExposeSensitive;
-
     use super::*;
 
-    pub(crate) type FakeRun = Arc<dyn Fn(Option<&MasterPassword>) + Send + Sync>;
+    pub(crate) type FakeRun = Arc<dyn Fn() + Send + Sync>;
 
     pub(crate) struct FakeMigration {
         pub(crate) need: MigrationNeed,
@@ -80,12 +67,12 @@ pub(crate) mod tests {
             self.need
         }
 
-        async fn run(&self, master_password: Option<&MasterPassword>) {
-            (self.run)(master_password)
+        async fn run(&self) {
+            (self.run)()
         }
     }
 
-    type RunLog = Arc<Mutex<Vec<(&'static str, Option<String>)>>>;
+    type RunLog = Arc<Mutex<Vec<&'static str>>>;
 
     fn recording(
         name: &'static str,
@@ -95,16 +82,11 @@ pub(crate) mod tests {
         let log = Arc::clone(log);
         Box::new(FakeMigration {
             need,
-            run: Arc::new(move |master_password| {
-                // EXPOSE: The test compares the master password that each migration gets.
-                log.lock()
-                    .expect("Mutex is not poisoned")
-                    .push((name, master_password.map(|p| p.expose().clone())))
-            }),
+            run: Arc::new(move || log.lock().expect("Mutex is not poisoned").push(name)),
         })
     }
 
-    fn runs(log: &RunLog) -> Vec<(&'static str, Option<String>)> {
+    fn runs(log: &RunLog) -> Vec<&'static str> {
         log.lock().expect("Mutex is not poisoned").clone()
     }
 
@@ -116,9 +98,9 @@ pub(crate) mod tests {
             recording("second", MigrationNeed::Needed, &log),
         ];
 
-        run_migrations(&migrations, None).await;
+        run_migrations(&migrations).await;
 
-        assert_eq!(runs(&log), [("first", None), ("second", None)]);
+        assert_eq!(runs(&log), ["first", "second"]);
     }
 
     #[tokio::test]
@@ -129,41 +111,21 @@ pub(crate) mod tests {
             recording("needed", MigrationNeed::Needed, &log),
         ];
 
-        run_migrations(&migrations, None).await;
+        run_migrations(&migrations).await;
 
-        assert_eq!(runs(&log), [("needed", None)]);
+        assert_eq!(runs(&log), ["needed"]);
     }
 
     #[tokio::test]
-    async fn test_run_migrations_without_the_master_password_skips_a_migration_that_needs_it() {
+    async fn test_run_migrations_skips_a_migration_that_needs_the_master_password() {
         let log = RunLog::default();
         let migrations = [
             recording("master_password", MigrationNeed::NeedsMasterPassword, &log),
             recording("needed", MigrationNeed::Needed, &log),
         ];
 
-        run_migrations(&migrations, None).await;
+        run_migrations(&migrations).await;
 
-        assert_eq!(runs(&log), [("needed", None)]);
-    }
-
-    #[tokio::test]
-    async fn test_run_migrations_with_the_master_password_passes_it_to_each_migration() {
-        let log = RunLog::default();
-        let migrations = [
-            recording("master_password", MigrationNeed::NeedsMasterPassword, &log),
-            recording("needed", MigrationNeed::Needed, &log),
-        ];
-        let master_password = MasterPassword::from("master password");
-
-        run_migrations(&migrations, Some(&master_password)).await;
-
-        assert_eq!(
-            runs(&log),
-            [
-                ("master_password", Some("master password".to_string())),
-                ("needed", Some("master password".to_string())),
-            ]
-        );
+        assert_eq!(runs(&log), ["needed"]);
     }
 }

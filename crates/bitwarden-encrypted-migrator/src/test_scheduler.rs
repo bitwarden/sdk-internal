@@ -2,6 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use bitwarden_local_account_settings::{LocalAccountSettingsClient, LocalAccountSettingsClientExt};
 use bitwarden_sensitive_value::MasterPassword;
 use bitwarden_threading::BoxMaybeSendFuture;
 
@@ -10,12 +11,14 @@ use crate::{
     scheduler::{self, SchedulerBuilder},
 };
 
-/// Checks whether the account needs the test migration.
+/// Checks whether the account needs the test migration. [`MigrationNeed::NeedsMasterPassword`]
+/// means that the account needs the migration, and the migration needs the master password.
 pub type TestMigrationNeedsMigration =
     Arc<dyn Fn() -> BoxMaybeSendFuture<'static, MigrationNeed> + Send + Sync>;
 
-/// Runs the test migration.
-pub type TestMigrationRun = Arc<dyn Fn() -> BoxMaybeSendFuture<'static, ()> + Send + Sync>;
+/// Runs the test migration, with the master password from the local account settings.
+pub type TestMigrationRun =
+    Arc<dyn Fn(Option<&MasterPassword>) -> BoxMaybeSendFuture<'static, ()> + Send + Sync>;
 
 /// A migration that a test implements.
 #[derive(Clone)]
@@ -26,15 +29,33 @@ pub struct TestMigration {
     pub run: TestMigrationRun,
 }
 
-impl EncryptedMigration for TestMigration {
+/// Runs a [`TestMigration`] with the local account settings of the client of the run.
+struct ClientTestMigration {
+    migration: TestMigration,
+    local_account_settings: LocalAccountSettingsClient,
+}
+
+impl ClientTestMigration {
+    async fn master_password(&self) -> Option<MasterPassword> {
+        self.local_account_settings.get().await?.master_password
+    }
+}
+
+impl EncryptedMigration for ClientTestMigration {
     const NAME: &'static str = "test";
 
     async fn needs_migration(&self) -> MigrationNeed {
-        (self.needs_migration)().await
+        match (self.migration.needs_migration)().await {
+            MigrationNeed::NeedsMasterPassword if self.master_password().await.is_some() => {
+                MigrationNeed::Needed
+            }
+            need => need,
+        }
     }
 
-    async fn run(&self, _master_password: Option<&MasterPassword>) {
-        (self.run)().await;
+    async fn run(&self) {
+        let master_password = self.master_password().await;
+        (self.migration.run)(master_password.as_ref()).await;
     }
 }
 
@@ -44,7 +65,12 @@ impl EncryptedMigration for TestMigration {
 pub fn set_test_scheduler(migration: Option<TestMigration>, trigger_delay: Duration) {
     let mut builder = SchedulerBuilder::default().trigger_delay(trigger_delay);
     if let Some(migration) = migration {
-        builder = builder.migrations(move |_| vec![Box::new(migration.clone())]);
+        builder = builder.migrations(move |client| {
+            vec![Box::new(ClientTestMigration {
+                migration: migration.clone(),
+                local_account_settings: client.local_account_settings(),
+            })]
+        });
     }
     scheduler::replace(Some(builder.build()));
 }
@@ -57,13 +83,19 @@ pub fn reset_test_scheduler() {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use bitwarden_sensitive_value::ExposeSensitive;
 
     use super::*;
     use crate::scheduler::{
         self,
         tests::{
             lock_process_wide_scheduler, migration_names, process_wide_scheduler, unlocked_client,
+            unlocked_client_with_state_bridge,
         },
     };
 
@@ -73,7 +105,7 @@ mod tests {
         let runs_in_migration = Arc::clone(&runs);
         let migration = TestMigration {
             needs_migration: Arc::new(move || Box::pin(async move { need })),
-            run: Arc::new(move || {
+            run: Arc::new(move |_| {
                 runs_in_migration.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async {})
             }),
@@ -133,5 +165,66 @@ mod tests {
         reset_test_scheduler();
 
         assert!(process_wide_scheduler().is_none());
+    }
+
+    /// A test migration that needs the master password, and the master password of each run.
+    fn master_password_migration() -> (TestMigration, Arc<Mutex<Vec<Option<String>>>>) {
+        let master_passwords = Arc::new(Mutex::new(Vec::new()));
+        let master_passwords_in_migration = Arc::clone(&master_passwords);
+        let migration = TestMigration {
+            needs_migration: Arc::new(|| Box::pin(async { MigrationNeed::NeedsMasterPassword })),
+            run: Arc::new(move |master_password| {
+                master_passwords_in_migration
+                    .lock()
+                    .expect("Mutex is not poisoned")
+                    // EXPOSE: The test compares the master password that the migration gets.
+                    .push(master_password.map(|password| password.expose().clone()));
+                Box::pin(async {})
+            }),
+        };
+        (migration, master_passwords)
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_set_test_scheduler_runs_a_test_migration_that_needs_the_master_password_with_the_stored_master_password()
+     {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, _) = unlocked_client_with_state_bridge().await;
+        client
+            .local_account_settings()
+            .update(|settings| {
+                settings.master_password = Some(MasterPassword::from("master password"))
+            })
+            .await
+            .expect("the local user data key is in the context");
+        let (migration, master_passwords) = master_password_migration();
+        set_test_scheduler(Some(migration), Duration::from_millis(100));
+
+        scheduler::trigger(&client);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        assert_eq!(
+            *master_passwords.lock().expect("Mutex is not poisoned"),
+            [Some("master password".to_string())]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_set_test_scheduler_does_not_run_a_test_migration_that_needs_the_master_password_without_a_stored_master_password()
+     {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, _) = unlocked_client_with_state_bridge().await;
+        let (migration, master_passwords) = master_password_migration();
+        set_test_scheduler(Some(migration), Duration::from_millis(100));
+
+        scheduler::trigger(&client);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        assert!(
+            master_passwords
+                .lock()
+                .expect("Mutex is not poisoned")
+                .is_empty()
+        );
     }
 }

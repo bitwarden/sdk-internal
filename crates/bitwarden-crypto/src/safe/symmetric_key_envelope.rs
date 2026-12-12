@@ -258,6 +258,9 @@ pub enum SymmetricKeyEnvelopeNamespace {
     /// Organization member invites. Used to seal the invite-data content-encryption key and the
     /// organization key with the invite key.
     OrganizationInvite = 2,
+    /// The settings of a user's account on one device. Used to seal the content-encryption key of
+    /// the settings with the user's local user data key.
+    LocalAccountSettings = 3,
     #[cfg(test)]
     /// Example namespace for testing purposes.
     ExampleNamespace = -3,
@@ -280,6 +283,7 @@ impl TryFrom<i128> for SymmetricKeyEnvelopeNamespace {
         match value {
             1 => Ok(SymmetricKeyEnvelopeNamespace::SessionKey),
             2 => Ok(SymmetricKeyEnvelopeNamespace::OrganizationInvite),
+            3 => Ok(SymmetricKeyEnvelopeNamespace::LocalAccountSettings),
             #[cfg(test)]
             -3 => Ok(SymmetricKeyEnvelopeNamespace::ExampleNamespace),
             #[cfg(test)]

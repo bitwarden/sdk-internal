@@ -26,6 +26,7 @@ import {
   BiometricsStatus,
   InitUserCryptoMethod,
   ClientSettings,
+  SealedLocalAccountSettings,
 } from "@bitwarden/sdk-internal";
 import {
   ORG_ACCOUNT_KDF_PARAMS,
@@ -61,6 +62,7 @@ export function makeStateBridge(): WasmStateBridge {
   let masterPasswordUnlockData: MasterPasswordUnlockData | null;
   let webauthnPrfUnlockData: WebAuthnPrfUnlockData | null;
   let v2EncryptedMigrationsGracePeriodStart: DateTime<Utc> | null;
+  let localAccountSettings: SealedLocalAccountSettings | null = null;
   // Initialized, unlike the slots above, so an untouched bridge reports `null` rather than
   // `undefined` — tests assert on the absence of a KDF config after a failed change.
   let kdfConfig: Kdf | null = null;
@@ -161,6 +163,14 @@ export function makeStateBridge(): WasmStateBridge {
       v2EncryptedMigrationsGracePeriodStart,
     clear_v2_encrypted_migrations_grace_period_start: async () => {
       v2EncryptedMigrationsGracePeriodStart = null;
+    },
+
+    set_local_account_settings: async (v: SealedLocalAccountSettings) => {
+      localAccountSettings = v;
+    },
+    get_local_account_settings: async () => localAccountSettings,
+    clear_local_account_settings: async () => {
+      localAccountSettings = null;
     },
   };
 }

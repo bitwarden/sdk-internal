@@ -27,6 +27,7 @@ wasm = [
 [dependencies]
 async-trait = { workspace = true }
 bitwarden-core = { workspace = true, features = ["internal"] }
+bitwarden-local-account-settings = { workspace = true }
 bitwarden-organization-account-recovery = { workspace = true }
 bitwarden-organizations = { workspace = true }
 bitwarden-sensitive-value = { workspace = true }
@@ -35,7 +36,11 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 bitwarden-api-api = { workspace = true, features = ["mockall"] }
-bitwarden-core = { workspace = true, features = ["internal", "test-fixtures"] }
+bitwarden-core = { workspace = true, features = [
+    "internal",
+    "internal-test-utils",
+    "test-fixtures",
+] }
 bitwarden-crypto = { workspace = true }
 bitwarden-state = { workspace = true }
 bitwarden-test = { workspace = true }

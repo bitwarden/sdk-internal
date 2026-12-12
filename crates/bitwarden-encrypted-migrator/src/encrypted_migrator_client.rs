@@ -4,6 +4,9 @@ use bitwarden_core::{
     Client, FromClient,
     key_management::{UnlockHandler, crypto::InitUserCryptoMethod},
 };
+use bitwarden_local_account_settings::LocalAccountSettingsClientExt;
+use bitwarden_sensitive_value::MasterPassword;
+use tracing::warn;
 
 use crate::scheduler;
 
@@ -42,7 +45,8 @@ pub fn setup_encrypted_migrator(client: &Client) {
     client.register_unlock_handler(Arc::new(EncryptedMigratorUnlockHandler));
 }
 
-/// Schedules the background migrations after an unlock.
+/// Schedules the background migrations after an unlock. Stores the master password of an unlock
+/// with the master password in the local account settings, for the migrations that need it.
 ///
 /// A client that the host disabled local unlock migrations on, for example the popup client next
 /// to the background client, and `reinit_user_crypto` do not schedule a run.
@@ -51,7 +55,30 @@ struct EncryptedMigratorUnlockHandler;
 #[async_trait::async_trait]
 impl UnlockHandler for EncryptedMigratorUnlockHandler {
     async fn on_unlock(&self, client: &Client, method: Option<&InitUserCryptoMethod>) {
-        if method.is_some() && client.internal.perform_local_unlock_migrations() {
+        let Some(method) = method else {
+            return;
+        };
+        let schedules_run = client.internal.perform_local_unlock_migrations();
+        // The handler runs only after the master password decrypted the user key, so the stored
+        // master password is the account's master password.
+        if let InitUserCryptoMethod::MasterPasswordUnlock { password, .. } = method {
+            // The state bridge is not `Send` on WASM, so a task stores the master password. The
+            // task schedules the run after the store, so that the run finds the master password.
+            let client = client.clone();
+            let master_password = MasterPassword::from(password.as_str());
+            bitwarden_threading::spawn(async move {
+                let stored = client
+                    .local_account_settings()
+                    .update(|settings| settings.master_password = Some(master_password))
+                    .await;
+                if let Err(error) = stored {
+                    warn!(%error, "The master password could not be stored");
+                }
+                if schedules_run {
+                    client.encrypted_migrator().trigger_background_migrations();
+                }
+            });
+        } else if schedules_run {
             client.encrypted_migrator().trigger_background_migrations();
         }
     }
@@ -71,8 +98,16 @@ impl EncryptedMigratorClientExt for Client {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bitwarden_core::key_management::{MasterPasswordUnlockData, SymmetricKeySlotId};
+    use bitwarden_crypto::Kdf;
+
     use super::*;
-    use crate::scheduler::tests::{is_scheduled, lock_process_wide_scheduler, unlocked_client};
+    use crate::scheduler::tests::{
+        is_scheduled, lock_process_wide_scheduler, unlocked_client,
+        unlocked_client_with_state_bridge,
+    };
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn test_on_unlock_with_an_unlock_method_schedules_a_run() {
@@ -122,5 +157,42 @@ mod tests {
             .await;
 
         assert!(!is_scheduled(user_id));
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_on_unlock_with_the_master_password_stores_it_and_schedules_a_run() {
+        let _lock = lock_process_wide_scheduler().await;
+        let (client, user_id) = unlocked_client_with_state_bridge().await;
+        setup_encrypted_migrator(&client);
+        let master_password_unlock = MasterPasswordUnlockData::derive(
+            "master password",
+            &Kdf::default_pbkdf2(),
+            "test@bitwarden.com",
+            SymmetricKeySlotId::User,
+            &client.internal.get_key_store().context(),
+        )
+        .expect("the user key is in the context");
+
+        EncryptedMigratorUnlockHandler
+            .on_unlock(
+                &client,
+                Some(&InitUserCryptoMethod::MasterPasswordUnlock {
+                    password: "master password".to_string(),
+                    master_password_unlock,
+                }),
+            )
+            .await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+
+        let settings = client
+            .local_account_settings()
+            .get()
+            .await
+            .expect("the settings are stored");
+        assert_eq!(
+            settings.master_password,
+            Some(MasterPassword::from("master password"))
+        );
+        assert!(is_scheduled(user_id));
     }
 }

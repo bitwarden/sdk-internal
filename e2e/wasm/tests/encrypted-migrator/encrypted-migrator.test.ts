@@ -9,6 +9,7 @@ import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-e
 import { UnlockMigrations } from "../../client-emulator/local-state";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
+import { TEST_PIN } from "../utils";
 
 const TIMEOUT = 60_000;
 
@@ -129,23 +130,6 @@ describe("encrypted migrator", () => {
     TIMEOUT,
   );
 
-  it(
-    "does not run a migration that needs the master password",
-    async () => {
-      const client = await login();
-      migration.need = "NeedsMasterPassword";
-
-      // 1. Unlock with the master password
-      await client.unlock(VECTOR.account.password);
-
-      // 2. Verify the run checked the migration, and did not run it
-      await waitPastTriggerDelay();
-      expect(migration.checks).toBe(1);
-      expect(migration.runs).toBe(0);
-    },
-    TIMEOUT,
-  );
-
   /**
    * A browser extension's popup disables local unlock migrations and leaves them to its
    * background. A sync on the popup still runs them.
@@ -232,4 +216,72 @@ describe("encrypted migrator", () => {
     },
     TIMEOUT,
   );
+
+  /**
+   * The UniFFI suites have no counterpart: the SDK sets up the encrypted migrator only for WASM
+   * clients, and those suites have no server or client emulator.
+   */
+  describe("migration that needs the master password", () => {
+    beforeEach(() => {
+      migration.need = "NeedsMasterPassword";
+    });
+
+    it(
+      "runs with the master password of an unlock with the master password",
+      async () => {
+        const client = await login();
+
+        // 1. Unlock with the master password
+        await client.unlock(VECTOR.account.password);
+
+        // 2. Verify the run found the master password and ran the migration
+        await waitForRuns(1);
+      },
+      TIMEOUT,
+    );
+
+    it(
+      "runs after a PIN unlock with the master password of an earlier unlock with the master password",
+      async () => {
+        const client = await login();
+        migration.need = "NotNeeded";
+
+        // 1. Unlock with the master password, set a PIN, and lock
+        await client.unlock(VECTOR.account.password);
+        await client
+          .getPasswordManagerClient()
+          .user_crypto_management()
+          .pin_settings()
+          .set_pin(TEST_PIN, "BeforeFirstUnlock");
+        await client.lock();
+
+        // 2. Unlock with the PIN
+        migration.need = "NeedsMasterPassword";
+        const pinEnvelope = await client.bridge.get_persistent_pin_envelope();
+        await client.unlockWith({
+          pinEnvelope: { pin: TEST_PIN, pin_protected_user_key_envelope: pinEnvelope! },
+        });
+
+        // 3. Verify the run found the stored master password and ran the migration
+        await waitForRuns(1);
+      },
+      TIMEOUT,
+    );
+
+    it(
+      "does not run without an unlock with the master password",
+      async () => {
+        const client = await login();
+
+        // 1. Unlock with the user key
+        await client.unlockWithUserKey(VECTOR.rawCryptographicState.userKey);
+
+        // 2. Verify the run checked the migration, and did not run it
+        await waitPastTriggerDelay();
+        expect(migration.checks).toBe(1);
+        expect(migration.runs).toBe(0);
+      },
+      TIMEOUT,
+    );
+  });
 });

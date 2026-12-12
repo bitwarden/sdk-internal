@@ -7,7 +7,6 @@
 use bitwarden_core::{Client, FlagsClient, FromClient, OrganizationId};
 use bitwarden_organization_account_recovery::AccountRecoveryAdministratorClient;
 use bitwarden_organizations::{OrganizationsClient, ProfileOrganization};
-use bitwarden_sensitive_value::MasterPassword;
 use tracing::warn;
 
 use crate::migration::{EncryptedMigration, MigrationNeed};
@@ -40,7 +39,7 @@ impl EncryptedMigration for AccountRecoveryV2UpgradeMigration {
         }
     }
 
-    async fn run(&self, _master_password: Option<&MasterPassword>) {
+    async fn run(&self) {
         let organizations = match self.organizations.get_all().await {
             Ok(organizations) => organizations,
             Err(e) => {
@@ -176,7 +175,7 @@ pub(crate) mod tests {
 
     async fn run(client: &Client) {
         AccountRecoveryV2UpgradeMigration::from_client(client)
-            .run(None)
+            .run()
             .await;
     }
 

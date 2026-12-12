@@ -35,6 +35,7 @@ uniffi = [
     "bitwarden-api-base/uniffi",
     "bitwarden-crypto/uniffi",
     "bitwarden-encoding/uniffi",
+    "bitwarden-local-account-settings-crypto/uniffi",
     "dep:bitwarden-uniffi-error",
     "dep:uniffi",
 ] # Uniffi bindings
@@ -43,6 +44,7 @@ wasm = [
     "bitwarden-encoding/wasm",
     "bitwarden-error/wasm",
     "bitwarden-ffi/wasm",
+    "bitwarden-local-account-settings-crypto/wasm",
     "bitwarden-state/wasm",
     "getrandom2/js",
     "getrandom3/wasm_js",
@@ -70,6 +72,7 @@ bitwarden-crypto = { workspace = true }
 bitwarden-encoding = { workspace = true }
 bitwarden-error = { workspace = true }
 bitwarden-ffi = { workspace = true }
+bitwarden-local-account-settings-crypto = { workspace = true }
 bitwarden-logging = { workspace = true }
 bitwarden-managed-settings-types = { workspace = true }
 bitwarden-random = { workspace = true }
