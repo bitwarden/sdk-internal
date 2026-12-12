@@ -183,13 +183,6 @@ pub enum AuthRequestMethod {
         /// User Key protected by the private key provided in `AuthRequestResponse`.
         protected_user_key: UnsignedSharedKey,
     },
-    /// Master Key
-    MasterKey {
-        /// Master Key protected by the private key provided in `AuthRequestResponse`.
-        protected_master_key: UnsignedSharedKey,
-        /// User Key protected by the MasterKey, provided by the auth response.
-        auth_request_key: EncString,
-    },
 }
 
 /// Initialize the user's cryptographic state.
@@ -200,7 +193,7 @@ pub(super) async fn initialize_user_crypto(
 ) -> Result<(), EncryptionSettingsError> {
     use bitwarden_crypto::{DeviceKey, PinKey};
 
-    use crate::auth::{auth_request_decrypt_master_key, auth_request_decrypt_user_key};
+    use crate::auth::auth_request_decrypt_user_key;
 
     if let Some(user_id) = req.user_id {
         client.internal.init_user_id(user_id).await?;
@@ -318,19 +311,8 @@ pub(super) async fn initialize_user_crypto(
             request_private_key,
             method,
         } => {
-            let user_key = match method {
-                AuthRequestMethod::UserKey { protected_user_key } => {
-                    auth_request_decrypt_user_key(request_private_key, protected_user_key)?
-                }
-                AuthRequestMethod::MasterKey {
-                    protected_master_key,
-                    auth_request_key,
-                } => auth_request_decrypt_master_key(
-                    request_private_key,
-                    protected_master_key,
-                    auth_request_key,
-                )?,
-            };
+            let AuthRequestMethod::UserKey { protected_user_key } = method;
+            let user_key = auth_request_decrypt_user_key(request_private_key, protected_user_key)?;
             client.internal.initialize_user_crypto_decrypted_key(
                 user_key,
                 account_crypto_state,
