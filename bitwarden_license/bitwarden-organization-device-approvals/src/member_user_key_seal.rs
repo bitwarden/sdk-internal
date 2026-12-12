@@ -1,10 +1,9 @@
-//! Approving a member's pending admin device request: an account recovery administrator shares the
-//! member's user key with the device that made the request, encapsulated to the device's public
-//! key.
+//! Approving a member's pending admin device request: an account recovery administrator seals the
+//! member's user key to the public key of the device that made the request.
 //!
 //! The client reads the member's account recovery details from the server and sends the result back
 //! to the server. This module does only the cryptography in between: it recovers the member's
-//! current user key and encapsulates it to the device's public key. After a V1 to V2 upgrade, the
+//! current user key and seals it to the device's public key. After a V1 to V2 upgrade, the
 //! account recovery key can still hold the V1 user key. Sharing the V1 user key would leave the
 //! member unable to unlock the vault on the device.
 
@@ -29,7 +28,7 @@ use crate::OrganizationDeviceApprovalsClient;
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 #[bitwarden_ffi::wasm_record(input)]
-pub struct DeviceApprovalUserKeyRequest {
+pub struct MemberUserKeySealRequest {
     /// The organization's private key, wrapped with the organization key.
     pub wrapped_organization_private_key: EncString,
     /// The member's account recovery key, which the server names the reset password key.
@@ -42,10 +41,10 @@ pub struct DeviceApprovalUserKeyRequest {
     pub device_public_key: B64,
 }
 
-/// Errors returned when making the member's user key for a device approval.
+/// Errors returned when sealing the member's user key to a device.
 #[bitwarden_error(flat)]
 #[derive(Debug, Error)]
-pub enum DeviceApprovalUserKeyError {
+pub enum MemberUserKeySealError {
     /// The organization key is not in the key store.
     #[error("The organization key is not available")]
     OrganizationKeyMissing,
@@ -73,27 +72,27 @@ pub enum DeviceApprovalUserKeyError {
     /// The device public key is not a DER-encoded public key of a known algorithm.
     #[error("The device public key is malformed")]
     MalformedDevicePublicKey,
-    /// The member's user key could not be encapsulated to the device public key.
-    #[error("The member's user key could not be encapsulated to the device public key")]
-    UserKeyEncapsulationFailed,
+    /// The member's user key could not be sealed to the device public key.
+    #[error("The member's user key could not be sealed to the device public key")]
+    UserKeySealFailed,
 }
 
 #[bitwarden_ffi::wasm_export]
 impl OrganizationDeviceApprovalsClient {
-    /// Makes the member's user key that approves a pending admin device request.
+    /// Seals the member's current user key to the public key of the device that made a pending
+    /// admin device request, to approve the request.
     ///
-    /// Recovers the member's current user key from the account recovery details and encapsulates
-    /// it to the public key of the device that made the request. The organization key must be in
-    /// the key store.
-    pub fn make_device_approval_user_key(
+    /// Recovers the member's current user key from the account recovery details. The organization
+    /// key must be in the key store.
+    pub fn seal_member_user_key(
         &self,
         organization_id: OrganizationId,
-        request: DeviceApprovalUserKeyRequest,
-    ) -> Result<UnsignedSharedKey, DeviceApprovalUserKeyError> {
+        request: MemberUserKeySealRequest,
+    ) -> Result<UnsignedSharedKey, MemberUserKeySealError> {
         let organization_key = SymmetricKeySlotId::Organization(organization_id);
         let mut ctx = self.key_store.context();
         if !ctx.has_symmetric_key(organization_key) {
-            return Err(DeviceApprovalUserKeyError::OrganizationKeyMissing);
+            return Err(MemberUserKeySealError::OrganizationKeyMissing);
         }
 
         let organization_private_key = OrganizationPrivateKey::unwrap_with_organization_key(
@@ -101,11 +100,11 @@ impl OrganizationDeviceApprovalsClient {
             &request.wrapped_organization_private_key,
             &mut ctx,
         )
-        .map_err(|_| DeviceApprovalUserKeyError::OrganizationPrivateKeyUnwrapFailed)?;
+        .map_err(|_| MemberUserKeySealError::OrganizationPrivateKeyUnwrapFailed)?;
         let account_recovery: AccountRecovery = request
             .account_recovery_key
             .parse()
-            .map_err(|_| DeviceApprovalUserKeyError::MalformedAccountRecoveryKey)?;
+            .map_err(|_| MemberUserKeySealError::MalformedAccountRecoveryKey)?;
 
         let user_key = unseal_member_user_key(
             &account_recovery,
@@ -115,22 +114,22 @@ impl OrganizationDeviceApprovalsClient {
         )
         .map_err(|error| match error {
             MemberUserKeyError::AccountRecoveryKeyDecapsulationFailed => {
-                DeviceApprovalUserKeyError::AccountRecoveryKeyDecapsulationFailed
+                MemberUserKeySealError::AccountRecoveryKeyDecapsulationFailed
             }
             MemberUserKeyError::OrganizationPrivateKeyNotInContext => {
-                DeviceApprovalUserKeyError::OrganizationPrivateKeyNotInContext
+                MemberUserKeySealError::OrganizationPrivateKeyNotInContext
             }
             MemberUserKeyError::UpgradeTokenUnwrapFailed => {
-                DeviceApprovalUserKeyError::UpgradeTokenUnwrapFailed
+                MemberUserKeySealError::UpgradeTokenUnwrapFailed
             }
         })?;
 
         let device_public_key =
             PublicKey::from_der(&SpkiPublicKeyBytes::from(&request.device_public_key))
-                .map_err(|_| DeviceApprovalUserKeyError::MalformedDevicePublicKey)?;
+                .map_err(|_| MemberUserKeySealError::MalformedDevicePublicKey)?;
 
         UnsignedSharedKey::encapsulate(user_key, &device_public_key, &ctx)
-            .map_err(|_| DeviceApprovalUserKeyError::UserKeyEncapsulationFailed)
+            .map_err(|_| MemberUserKeySealError::UserKeySealFailed)
     }
 }
 
@@ -270,12 +269,8 @@ mod tests {
             }
         }
 
-        fn request(
-            &self,
-            member: &TestMember,
-            device: &TestDevice,
-        ) -> DeviceApprovalUserKeyRequest {
-            DeviceApprovalUserKeyRequest {
+        fn request(&self, member: &TestMember, device: &TestDevice) -> MemberUserKeySealRequest {
+            MemberUserKeySealRequest {
                 wrapped_organization_private_key: self.wrapped_private_key.clone(),
                 account_recovery_key: member.account_recovery_key.clone(),
                 v2_upgrade_token: member.v2_upgrade_token.clone(),
@@ -283,12 +278,12 @@ mod tests {
             }
         }
 
-        fn make(
+        fn seal(
             &self,
-            request: DeviceApprovalUserKeyRequest,
-        ) -> Result<UnsignedSharedKey, DeviceApprovalUserKeyError> {
+            request: MemberUserKeySealRequest,
+        ) -> Result<UnsignedSharedKey, MemberUserKeySealError> {
             self.client
-                .make_device_approval_user_key(self.organization_id, request)
+                .seal_member_user_key(self.organization_id, request)
         }
     }
 
@@ -307,7 +302,7 @@ mod tests {
         let device = TestDevice::new();
 
         let user_key = organization
-            .make(organization.request(&member, &device))
+            .seal(organization.request(&member, &device))
             .unwrap();
 
         assert_eq!(device.decapsulate(&user_key), member.current_user_key);
@@ -320,7 +315,7 @@ mod tests {
         let device = TestDevice::new();
 
         let user_key = organization
-            .make(organization.request(&member, &device))
+            .seal(organization.request(&member, &device))
             .unwrap();
 
         assert_eq!(device.decapsulate(&user_key), member.current_user_key);
@@ -333,7 +328,7 @@ mod tests {
         let device = TestDevice::new();
 
         let user_key = organization
-            .make(organization.request(&member, &device))
+            .seal(organization.request(&member, &device))
             .unwrap();
 
         assert_eq!(device.decapsulate(&user_key), member.current_user_key);
@@ -344,14 +339,14 @@ mod tests {
         let organization = TestOrganization::new();
         let member = organization.upgraded_member();
 
-        let result = organization.client.make_device_approval_user_key(
+        let result = organization.client.seal_member_user_key(
             OrganizationId::new_v4(),
             organization.request(&member, &TestDevice::new()),
         );
 
         assert!(matches!(
             result,
-            Err(DeviceApprovalUserKeyError::OrganizationKeyMissing)
+            Err(MemberUserKeySealError::OrganizationKeyMissing)
         ));
     }
 
@@ -362,11 +357,11 @@ mod tests {
         let mut request = organization.request(&member, &TestDevice::new());
         request.wrapped_organization_private_key = TestOrganization::new().wrapped_private_key;
 
-        let result = organization.make(request);
+        let result = organization.seal(request);
 
         assert!(matches!(
             result,
-            Err(DeviceApprovalUserKeyError::OrganizationPrivateKeyUnwrapFailed)
+            Err(MemberUserKeySealError::OrganizationPrivateKeyUnwrapFailed)
         ));
     }
 
@@ -377,11 +372,11 @@ mod tests {
         let mut request = organization.request(&member, &TestDevice::new());
         request.account_recovery_key = "not an account recovery key".to_owned();
 
-        let result = organization.make(request);
+        let result = organization.seal(request);
 
         assert!(matches!(
             result,
-            Err(DeviceApprovalUserKeyError::MalformedAccountRecoveryKey)
+            Err(MemberUserKeySealError::MalformedAccountRecoveryKey)
         ));
     }
 
@@ -390,11 +385,11 @@ mod tests {
         let organization = TestOrganization::new();
         let member = TestOrganization::new().upgraded_member();
 
-        let result = organization.make(organization.request(&member, &TestDevice::new()));
+        let result = organization.seal(organization.request(&member, &TestDevice::new()));
 
         assert!(matches!(
             result,
-            Err(DeviceApprovalUserKeyError::AccountRecoveryKeyDecapsulationFailed)
+            Err(MemberUserKeySealError::AccountRecoveryKeyDecapsulationFailed)
         ));
     }
 
@@ -405,11 +400,11 @@ mod tests {
         let mut request = organization.request(&member, &TestDevice::new());
         request.v2_upgrade_token = organization.upgraded_member().v2_upgrade_token;
 
-        let result = organization.make(request);
+        let result = organization.seal(request);
 
         assert!(matches!(
             result,
-            Err(DeviceApprovalUserKeyError::UpgradeTokenUnwrapFailed)
+            Err(MemberUserKeySealError::UpgradeTokenUnwrapFailed)
         ));
     }
 
@@ -420,11 +415,11 @@ mod tests {
         let mut request = organization.request(&member, &TestDevice::new());
         request.device_public_key = B64::from(b"not a public key".as_slice());
 
-        let result = organization.make(request);
+        let result = organization.seal(request);
 
         assert!(matches!(
             result,
-            Err(DeviceApprovalUserKeyError::MalformedDevicePublicKey)
+            Err(MemberUserKeySealError::MalformedDevicePublicKey)
         ));
     }
 }
