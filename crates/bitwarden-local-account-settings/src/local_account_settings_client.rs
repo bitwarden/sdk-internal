@@ -33,18 +33,18 @@ impl LocalAccountSettingsClient {
     /// Clears stored settings that do not unseal with the local user data key, so that the next
     /// [`LocalAccountSettingsClient::update`] starts from the default settings.
     pub async fn get(&self) -> Option<LocalAccountSettings> {
-        if !self.state_bridge.is_bridge_registered()
-            || !self
-                .key_store
-                .context()
-                .has_symmetric_key(SymmetricKeySlotId::LocalUserData)
-        {
+        if !self.state_bridge.is_bridge_registered() {
             return None;
         }
 
         let sealed_settings = self.state_bridge.get_local_account_settings().await?;
         let settings = {
             let mut ctx = self.key_store.context();
+            // Checked in the context of the unseal, so that a lock during the read above does not
+            // clear the settings.
+            if !ctx.has_symmetric_key(SymmetricKeySlotId::LocalUserData) {
+                return None;
+            }
             sealed_settings.unseal(SymmetricKeySlotId::LocalUserData, &mut ctx)
         };
         match settings {
