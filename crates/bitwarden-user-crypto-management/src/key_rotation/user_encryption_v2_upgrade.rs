@@ -115,7 +115,9 @@ impl UserCryptoManagementClient {
             trusted_organization_public_keys: Vec::new(),
             upgrade_token_action: UpgradeTokenAction::CreateIfNeeded,
         };
-        self.rotate_user_keys_with_sync(request, sync)
+        // The check above found the key pair valid, so the rotation keeps it.
+        let wrapped_account_cryptographic_state = sync.wrapped_account_cryptographic_state.clone();
+        self.rotate_user_keys_with_sync(request, wrapped_account_cryptographic_state, sync)
             .await
             .map_err(UserEncryptionV2UpgradeError::Rotation)?;
 

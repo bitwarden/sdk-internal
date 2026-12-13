@@ -84,25 +84,28 @@ impl UserCryptoManagementClient {
             .await
             .map_err(|_| RotateUserKeysError::Api)?;
 
-        self.rotate_user_keys_with_sync(request, sync).await
-    }
-}
-
-impl UserCryptoManagementClient {
-    /// [`Self::rotate_user_keys`] with account data that the caller synced.
-    pub(super) async fn rotate_user_keys_with_sync(
-        &self,
-        request: RotateUserKeysRequest,
-        sync: SyncedAccountData,
-    ) -> Result<(), RotateUserKeysError> {
-        let api_client = &self.client.internal.get_api_configurations().api_client;
-        let key_store = self.client.internal.get_key_store();
-
         let wrapped_account_cryptographic_state = self
             .regenerate_public_key_encryption_key_pair_if_needed_with_ciphers(&sync.ciphers)
             .await
             .map_err(|_| RotateUserKeysError::Crypto)?
             .unwrap_or_else(|| sync.wrapped_account_cryptographic_state.clone());
+
+        self.rotate_user_keys_with_sync(request, wrapped_account_cryptographic_state, sync)
+            .await
+    }
+}
+
+impl UserCryptoManagementClient {
+    /// [`Self::rotate_user_keys`] with account data that the caller synced, and a public key
+    /// encryption key pair that does not need regeneration.
+    pub(super) async fn rotate_user_keys_with_sync(
+        &self,
+        request: RotateUserKeysRequest,
+        wrapped_account_cryptographic_state: WrappedAccountCryptographicState,
+        sync: SyncedAccountData,
+    ) -> Result<(), RotateUserKeysError> {
+        let api_client = &self.client.internal.get_api_configurations().api_client;
+        let key_store = self.client.internal.get_key_store();
 
         let key_connector_api_client =
             if let KeyRotationMethod::KeyConnector { key_connector_url } =
