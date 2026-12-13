@@ -1,6 +1,8 @@
 //! Functionality for syncing the latest account data from the server
 use bitwarden_api_api::apis::ApiClient;
-use bitwarden_core::key_management::account_cryptographic_state::WrappedAccountCryptographicState;
+use bitwarden_core::key_management::{
+    MasterPasswordUnlockData, account_cryptographic_state::WrappedAccountCryptographicState,
+};
 use bitwarden_crypto::Kdf;
 use bitwarden_error::bitwarden_error;
 use bitwarden_vault::{Cipher, Folder};
@@ -36,6 +38,9 @@ pub(super) struct SyncedAccountData {
     pub(super) trusted_devices: Vec<PartialRotateableKeyset>,
     pub(super) passkeys: Vec<PartialRotateableKeyset>,
     pub(super) kdf_and_salt: Option<(Kdf, String)>,
+    /// The master password unlock data of the account on the server, when the account has a
+    /// master password.
+    pub(super) master_password_unlock: Option<MasterPasswordUnlockData>,
 }
 
 #[derive(Debug, Error)]
@@ -226,6 +231,13 @@ pub(super) async fn sync_current_account_data(
     let profile = sync.profile.as_ref().ok_or(SyncError::Data)?;
     // This is optional for master-password-users!
     let kdf_and_salt = parse_kdf_and_salt(&sync.user_decryption)?;
+    let master_password_unlock = sync
+        .user_decryption
+        .as_deref()
+        .and_then(|user_decryption| user_decryption.master_password_unlock.as_deref())
+        .map(MasterPasswordUnlockData::try_from)
+        .transpose()
+        .debug_map_err(SyncError::Data)?;
     let account_cryptographic_state = profile.account_keys.to_owned().ok_or(SyncError::Data)?;
     let ciphers = parse_ciphers(sync.ciphers)?;
     let folders = parse_folders(sync.folders)?;
@@ -249,6 +261,7 @@ pub(super) async fn sync_current_account_data(
         trusted_devices: key_rotation_data.trusted_devices,
         passkeys: key_rotation_data.passkeys,
         kdf_and_salt,
+        master_password_unlock,
     })
 }
 
@@ -379,7 +392,7 @@ mod tests {
                     memory: None,
                     parallelism: None,
                 }),
-                master_key_encrypted_user_key: None,
+                master_key_encrypted_user_key: Some(KEY_ENC_STRING.to_string()),
                 salt: Some("test_salt".to_string()),
                 contained_key_id: None,
             })),

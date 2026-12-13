@@ -85,6 +85,20 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
             Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration) => {
                 info!("Skipped, because the public key encryption key pair needs regeneration");
             }
+            Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated) => {
+                info!(
+                    "Skipped, because the stored master password does not unlock the account on \
+                     the server"
+                );
+                // The next run then reports that the migration needs the master password.
+                if let Err(e) = self
+                    .local_account_settings
+                    .update(|settings| settings.master_password = None)
+                    .await
+                {
+                    warn!(error = ?e, "Failed to clear the outdated master password");
+                }
+            }
             Err(e) => warn!(error = ?e, "Failed to upgrade the user key to V2"),
         }
     }

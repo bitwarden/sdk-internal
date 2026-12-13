@@ -124,6 +124,7 @@ mod tests {
             trusted_devices: vec![],
             passkeys: vec![],
             kdf_and_salt,
+            master_password_unlock: None,
         }
     }
 
