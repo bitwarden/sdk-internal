@@ -44,7 +44,7 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
             return MigrationNeed::NotNeeded;
         }
 
-        // A locked client has no user key to upgrade.
+        // A locked client does not hold a user key.
         let user_key_is_v1 = self
             .key_store
             .context()

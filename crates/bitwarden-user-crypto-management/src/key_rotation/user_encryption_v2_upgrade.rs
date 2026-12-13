@@ -18,24 +18,24 @@ use crate::{
     },
 };
 
-/// The result of a user encryption V2 upgrade that ended without an error.
+/// The result of a user encryption V2 upgrade that ended without an error. Every variant other
+/// than `Upgraded` and `AlreadyUpgraded` means the upgrade skipped the account.
 #[derive(Debug, PartialEq, Eq)]
 pub enum UserEncryptionV2UpgradeOutcome {
     /// The account has a V2 user key, and this client holds it.
     Upgraded,
     /// This client or the account on the server already has a V2 user key.
     AlreadyUpgraded,
-    /// The account was not upgraded, because the user's own ciphers have attachments without an
-    /// attachment key.
+    /// The user's own ciphers have attachments without an attachment key.
     HasOldAttachments,
-    /// The account was not upgraded, because the rotation needs the user to confirm the public
-    /// keys of the emergency access grantees.
+    /// The account has emergency access grantees. The rotation needs the user to confirm their
+    /// public keys.
     HasEmergencyAccessGrantees,
-    /// The account was not upgraded, because the stored master password does not unwrap the user
-    /// key on the server, for example after a password change on another device.
+    /// The stored master password does not unwrap the user key on the server, for example after a
+    /// password change on another device.
     MasterPasswordOutdated,
-    /// The account was not upgraded, because the public key encryption key pair is missing,
-    /// corrupt, or does not match the public key on the server.
+    /// The public key encryption key pair is missing, corrupt, or does not match the public key on
+    /// the server. The user regenerates it in data recovery.
     NeedsKeyPairRegeneration,
 }
 
@@ -51,7 +51,7 @@ pub enum UserEncryptionV2UpgradeError {
     /// The request for the public key failed, or the server returned an invalid public key.
     #[error("The public key encryption key pair could not be checked")]
     KeyPairCheck,
-    /// The account on the server has no master password.
+    /// The account on the server does not have a master password.
     #[error("The master password unlock data could not be read")]
     MasterPasswordUnlockData,
     /// The key rotation failed.
