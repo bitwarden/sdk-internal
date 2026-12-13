@@ -46,11 +46,11 @@ pub(super) struct SyncedAccountData {
 pub(super) enum AccountUnlockMethod {
     /// The account has a master password.
     MasterPassword(MasterPasswordUnlockData),
+    /// The account uses TDE.
+    Tde,
     /// The account uses Key Connector.
     KeyConnector,
-    /// The account uses trusted device encryption.
-    Tde,
-    /// The account state matches no unlock method that the server rotates the user key for.
+    /// Any other account state. The server rejects a key rotation for it.
     Unsupported,
 }
 
@@ -230,8 +230,9 @@ fn parse_kdf_and_salt(
 }
 
 /// Reads the unlock method of the account by the rules of the server's key rotation: a master
-/// password account has a master password, a Key Connector account uses Key Connector and has a
-/// wrapped user key, and a TDE account has neither and no wrapped user key.
+/// password account has a master password; a TDE account has neither a master password nor Key
+/// Connector, and the server does not hold a wrapped user key for it; a Key Connector account uses
+/// Key Connector and has a wrapped user key.
 fn parse_account_unlock_method(
     profile: &bitwarden_api_api::models::ProfileResponseModel,
     user_decryption: Option<&bitwarden_api_api::models::UserDecryptionResponseModel>,
@@ -250,8 +251,8 @@ fn parse_account_unlock_method(
             profile.uses_key_connector.unwrap_or(false),
             has_wrapped_user_key,
         ) {
-            (true, true) => AccountUnlockMethod::KeyConnector,
             (false, false) => AccountUnlockMethod::Tde,
+            (true, true) => AccountUnlockMethod::KeyConnector,
             (true, false) | (false, true) => AccountUnlockMethod::Unsupported,
         },
     )

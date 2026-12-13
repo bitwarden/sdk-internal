@@ -1,8 +1,10 @@
-//! Upgrades a V1 user key to a V2 user key.
+//! Upgrades a V1 user key to a V2 user key with a key rotation.
 //!
-//! The upgrade is a key rotation that needs the master password or the Key Connector key, unless
-//! the account uses trusted device encryption. The migration reads them from the local account
-//! settings, so the upgrade also runs after an unlock with another method.
+//! The rotation re-wraps the user key for the unlock method of the account: a master password
+//! account with the stored master password, a TDE (trusted device encryption) account for each
+//! trusted device, and a Key Connector account with the stored Key Connector key. The migration
+//! reads the stored data from the local account settings, and runs after any unlock, for example
+//! with a PIN.
 
 use bitwarden_core::{
     Client, FlagsClient, FromClient,
@@ -80,7 +82,7 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                 info!("Skipped, because the public key encryption key pair needs regeneration");
             }
             Ok(UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod) => {
-                info!("Skipped, because the server does not rotate the user key of this account");
+                info!("Skipped, because the server rejects a key rotation for this account");
             }
             Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated) => {
                 info!(

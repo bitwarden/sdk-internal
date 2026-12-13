@@ -39,11 +39,10 @@ pub enum UserEncryptionV2UpgradeOutcome {
     /// The public key encryption key pair is missing, corrupt, or does not match the public key on
     /// the server. The user regenerates it in data recovery.
     NeedsKeyPairRegeneration,
-    /// The account was not upgraded, because the account has a master password and the local
-    /// account settings do not hold it.
+    /// The account has a master password, and the local account settings do not hold it.
     NeedsMasterPassword,
-    /// The account was not upgraded, because the account uses Key Connector and the local account
-    /// settings do not hold the Key Connector key.
+    /// The account uses Key Connector, and the local account settings do not hold the Key
+    /// Connector key.
     NeedsKeyConnectorKey,
 }
 
@@ -68,7 +67,7 @@ impl UserCryptoManagementClient {
     /// Upgrades the V1 user key to a V2 user key with a key rotation.
     ///
     /// The rotation re-wraps the user key for the account's unlock method: the master password,
-    /// Key Connector, or trusted device encryption. It takes the master password or the Key
+    /// TDE, or Key Connector. It takes the master password or the Key
     /// Connector key from `local_account_settings`. The rotation creates a V2 upgrade token. The
     /// other devices of the user stay logged in and get the V2 user key from the token, and
     /// organization administrators upgrade the account recovery keys from it. This client holds the
@@ -139,6 +138,7 @@ impl UserCryptoManagementClient {
                     password: master_password.expose().clone(),
                 }
             }
+            AccountUnlockMethod::Tde => RotationUnlockMethod::Tde,
             AccountUnlockMethod::KeyConnector => {
                 let Some(key_connector_key) = &local_account_settings.key_connector_key else {
                     return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
@@ -147,7 +147,6 @@ impl UserCryptoManagementClient {
                     key_connector_key: key_connector_key.clone(),
                 }
             }
-            AccountUnlockMethod::Tde => RotationUnlockMethod::Tde,
             AccountUnlockMethod::Unsupported => {
                 return Ok(UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod);
             }
