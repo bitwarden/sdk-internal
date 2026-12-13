@@ -39,10 +39,12 @@ bitwarden-crypto = { workspace = true }
 bitwarden-encoding = { workspace = true }
 bitwarden-error = { workspace = true }
 bitwarden-ffi = { workspace = true }
+bitwarden-local-account-settings-crypto = { workspace = true }
 bitwarden-logging = { workspace = true }
 bitwarden-organization-crypto = { workspace = true }
 bitwarden-send = { workspace = true }
 bitwarden-sensitive-value = { workspace = true }
+bitwarden-state = { workspace = true }
 bitwarden-vault = { workspace = true }
 chrono = { workspace = true }
 reqwest = { workspace = true }
