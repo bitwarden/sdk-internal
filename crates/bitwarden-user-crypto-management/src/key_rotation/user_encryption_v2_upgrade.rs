@@ -254,19 +254,37 @@ impl UserCryptoManagementClient {
             unlock_method: &sync.account_unlock_method,
             ciphers: Some(&sync.ciphers),
         };
+        // Without a stored Key Connector key, the key comes from the Key Connector of the
+        // organization that manages the account, after the other checks pass.
+        let key_connector = match &sync.account_unlock_method {
+            AccountUnlockMethod::KeyConnector {
+                key_connector_wrapped_user_key: Some(key_connector_wrapped_user_key),
+                key_connector_url: Some(key_connector_url),
+            } => Some((key_connector_url, key_connector_wrapped_user_key)),
+            _ => None,
+        };
         let key_store = self.client.internal.get_key_store();
-        let unlock_method = match check_upgrade(&data, local_account_settings, key_store) {
-            Ok(unlock_method) => unlock_method,
-            // The other checks passed. Without a stored Key Connector key, the key comes from the
-            // Key Connector of the organization that manages the account.
-            Err(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey) => {
-                let AccountUnlockMethod::KeyConnector {
-                    key_connector_wrapped_user_key: Some(key_connector_wrapped_user_key),
-                    key_connector_url: Some(key_connector_url),
-                } = &sync.account_unlock_method
-                else {
-                    return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
-                };
+        let checked_unlock_method = match check_upgrade(&data, local_account_settings, key_store) {
+            Ok(unlock_method) => Some(unlock_method),
+            Err(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey) => None,
+            Err(outcome) => return Ok(outcome),
+        };
+
+        if !sync.emergency_access_memberships.is_empty() {
+            return Ok(UserEncryptionV2UpgradeOutcome::HasEmergencyAccessGrantees);
+        }
+
+        if self
+            .should_regenerate_public_key_encryption_key_pair_with_ciphers(&sync.ciphers)
+            .await
+            .map_err(|_| UserEncryptionV2UpgradeError::KeyPairCheck)?
+        {
+            return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration);
+        }
+
+        let unlock_method = match (checked_unlock_method, key_connector) {
+            (Some(unlock_method), _) => unlock_method,
+            (None, Some((key_connector_url, key_connector_wrapped_user_key))) => {
                 match fetch_verified_key_connector_key(
                     &self.client.internal,
                     key_connector_url,
@@ -285,20 +303,8 @@ impl UserCryptoManagementClient {
                     }
                 }
             }
-            Err(outcome) => return Ok(outcome),
+            (None, None) => return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey),
         };
-
-        if !sync.emergency_access_memberships.is_empty() {
-            return Ok(UserEncryptionV2UpgradeOutcome::HasEmergencyAccessGrantees);
-        }
-
-        if self
-            .should_regenerate_public_key_encryption_key_pair_with_ciphers(&sync.ciphers)
-            .await
-            .map_err(|_| UserEncryptionV2UpgradeError::KeyPairCheck)?
-        {
-            return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration);
-        }
 
         let request = RotationRequest {
             unlock_method,
@@ -967,6 +973,36 @@ mod tests {
             .expect("the upgrade does not fail");
 
         assert_eq!(outcome, UserEncryptionV2UpgradeOutcome::AlreadyUpgraded);
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_with_emergency_access_grantees_does_not_rotate_without_a_request_to_key_connector()
+     {
+        let key_connector = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&key_connector)
+            .await;
+        let (client, rotation_requests) = client(ServerAccount {
+            has_emergency_access_grantee: true,
+            key_connector_url: Some(key_connector.uri()),
+            ..ServerAccount::new(AccountUnlock::KeyConnector)
+        })
+        .await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(
+            outcome,
+            UserEncryptionV2UpgradeOutcome::HasEmergencyAccessGrantees
+        );
         assert!(user_key_is_v1(&client));
         assert!(sent_requests(&rotation_requests).is_empty());
     }
