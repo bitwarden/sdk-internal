@@ -249,41 +249,6 @@ impl UserCryptoManagementClient {
             .await
             .map_err(|_| UserEncryptionV2UpgradeError::Sync)?;
 
-        let fetched_local_account_settings = match (
-            &local_account_settings.key_connector_key,
-            &sync.account_unlock_method,
-        ) {
-            (
-                None,
-                AccountUnlockMethod::KeyConnector {
-                    key_connector_wrapped_user_key: Some(key_connector_wrapped_user_key),
-                    key_connector_url: Some(key_connector_url),
-                },
-            ) => match fetch_verified_key_connector_key(
-                &self.client.internal,
-                key_connector_url,
-                key_connector_wrapped_user_key,
-            )
-            .await
-            {
-                // The check of a Key Connector account reads only the Key Connector key.
-                Ok(key_connector_key) => Some(LocalAccountSettings {
-                    master_password: None,
-                    key_connector_key: Some(key_connector_key),
-                }),
-                Err(FetchVerifiedKeyConnectorKeyError::Fetch) => {
-                    return Err(UserEncryptionV2UpgradeError::KeyConnectorKey);
-                }
-                Err(FetchVerifiedKeyConnectorKeyError::Verification) => {
-                    return Ok(UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch);
-                }
-            },
-            _ => None,
-        };
-        let local_account_settings = fetched_local_account_settings
-            .as_ref()
-            .unwrap_or(local_account_settings);
-
         let data = UpgradeCheckData {
             account_cryptographic_state: Some(&sync.wrapped_account_cryptographic_state),
             unlock_method: &sync.account_unlock_method,
@@ -292,6 +257,34 @@ impl UserCryptoManagementClient {
         let key_store = self.client.internal.get_key_store();
         let unlock_method = match check_upgrade(&data, local_account_settings, key_store) {
             Ok(unlock_method) => unlock_method,
+            // The other checks passed. Without a stored Key Connector key, the key comes from the
+            // Key Connector of the organization that manages the account.
+            Err(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey) => {
+                let AccountUnlockMethod::KeyConnector {
+                    key_connector_wrapped_user_key: Some(key_connector_wrapped_user_key),
+                    key_connector_url: Some(key_connector_url),
+                } = &sync.account_unlock_method
+                else {
+                    return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
+                };
+                match fetch_verified_key_connector_key(
+                    &self.client.internal,
+                    key_connector_url,
+                    key_connector_wrapped_user_key,
+                )
+                .await
+                {
+                    Ok(key_connector_key) => {
+                        RotationUnlockMethod::KeyConnector { key_connector_key }
+                    }
+                    Err(FetchVerifiedKeyConnectorKeyError::Fetch) => {
+                        return Err(UserEncryptionV2UpgradeError::KeyConnectorKey);
+                    }
+                    Err(FetchVerifiedKeyConnectorKeyError::Verification) => {
+                        return Ok(UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch);
+                    }
+                }
+            }
             Err(outcome) => return Ok(outcome),
         };
 
@@ -367,8 +360,9 @@ mod tests {
             KeysResponseModel, MasterPasswordUnlockKdfResponseModel,
             MasterPasswordUnlockResponseModel, OrganizationUserType, PrivateKeysResponseModel,
             ProfileOrganizationResponseModel, ProfileResponseModel,
-            PublicKeyEncryptionKeyPairResponseModel, RotateUserKeysRequestModel, SyncResponseModel,
-            UnlockMethod, UserDecryptionResponseModel,
+            PublicKeyEncryptionKeyPairResponseModel, RotateUserKeysRequestModel,
+            SecurityStateModel, SignatureKeyPairResponseModel, SyncResponseModel, UnlockMethod,
+            UserDecryptionResponseModel,
         },
     };
     use bitwarden_core::{
@@ -411,6 +405,10 @@ mod tests {
         key_connector_wraps_another_key: bool,
         /// The Key Connector URL of an organization in which the user is a member.
         key_connector_url: Option<String>,
+        /// Whether another device upgraded the account to a V2 user key. The profile then has
+        /// the V2 account cryptographic state, and the V2 user key wrapped with
+        /// [`server_key_connector_key`].
+        upgraded_to_v2: bool,
     }
 
     impl ServerAccount {
@@ -422,6 +420,7 @@ mod tests {
                 has_wrapped_user_key: !matches!(unlock, AccountUnlock::Tde),
                 key_connector_wraps_another_key: false,
                 key_connector_url: None,
+                upgraded_to_v2: false,
             }
         }
     }
@@ -494,6 +493,50 @@ mod tests {
         }
     }
 
+    /// A V2 account cryptographic state, and its V2 user key wrapped with
+    /// [`server_key_connector_key`].
+    fn v2_account_keys() -> (PrivateKeysResponseModel, String) {
+        let key_store = KeyStore::<KeySlotIds>::default();
+        let mut ctx = key_store.context_mut();
+        let (user_key, state) =
+            WrappedAccountCryptographicState::make(&mut ctx).expect("the V2 state is made");
+        let request = state
+            .to_request_model(&user_key, &mut ctx)
+            .expect("the V2 state converts to a request model");
+        let public_key_encryption_key_pair = request
+            .public_key_encryption_key_pair
+            .expect("the V2 state has a public key encryption key pair");
+        let signature_key_pair = request
+            .signature_key_pair
+            .expect("the V2 state has a signature key pair");
+        let security_state = request
+            .security_state
+            .expect("the V2 state has a security state");
+        let account_keys = PrivateKeysResponseModel {
+            object: None,
+            public_key_encryption_key_pair: Box::new(PublicKeyEncryptionKeyPairResponseModel {
+                object: None,
+                wrapped_private_key: public_key_encryption_key_pair.wrapped_private_key,
+                public_key: public_key_encryption_key_pair.public_key,
+                signed_public_key: public_key_encryption_key_pair.signed_public_key,
+            }),
+            signature_key_pair: Some(Box::new(SignatureKeyPairResponseModel {
+                object: None,
+                wrapped_signing_key: signature_key_pair.wrapped_signing_key,
+                verifying_key: signature_key_pair.verifying_key,
+            })),
+            security_state: Some(Box::new(SecurityStateModel {
+                security_state: security_state.security_state,
+                security_version: security_state.security_version,
+            })),
+        };
+        let key_connector_wrapped_user_key = server_key_connector_key()
+            .wrap_user_key(user_key, &ctx)
+            .expect("the Key Connector key wraps the V2 user key")
+            .to_string();
+        (account_keys, key_connector_wrapped_user_key)
+    }
+
     fn mock_server_account(
         mock: &mut ApiClientMock,
         account: &ServerAccount,
@@ -514,21 +557,26 @@ mod tests {
                     contained_key_id: None,
                 })
             });
+        let (account_keys, v2_key_connector_wrapped_user_key) = if account.upgraded_to_v2 {
+            let (account_keys, key_connector_wrapped_user_key) = v2_account_keys();
+            (account_keys, Some(key_connector_wrapped_user_key))
+        } else {
+            let account_keys = PrivateKeysResponseModel {
+                object: None,
+                signature_key_pair: None,
+                public_key_encryption_key_pair: Box::new(PublicKeyEncryptionKeyPairResponseModel {
+                    object: None,
+                    wrapped_private_key: Some(keys.wrapped_private_key.clone()),
+                    public_key: Some(keys.public_key.clone()),
+                    signed_public_key: None,
+                }),
+                security_state: None,
+            };
+            (account_keys, None)
+        };
         let sync = SyncResponseModel {
             profile: Some(Box::new(ProfileResponseModel {
-                account_keys: Some(Box::new(PrivateKeysResponseModel {
-                    object: None,
-                    signature_key_pair: None,
-                    public_key_encryption_key_pair: Box::new(
-                        PublicKeyEncryptionKeyPairResponseModel {
-                            object: None,
-                            wrapped_private_key: Some(keys.wrapped_private_key.clone()),
-                            public_key: Some(keys.public_key.clone()),
-                            signed_public_key: None,
-                        },
-                    ),
-                    security_state: None,
-                })),
+                account_keys: Some(Box::new(account_keys)),
                 uses_key_connector: Some(matches!(account.unlock, AccountUnlock::KeyConnector)),
                 key: account.has_wrapped_user_key.then(|| match account.unlock {
                     AccountUnlock::KeyConnector if account.key_connector_wraps_another_key => {
@@ -539,7 +587,8 @@ mod tests {
                             .expect("the Key Connector key wraps the other key")
                             .to_string()
                     }
-                    AccountUnlock::KeyConnector => keys.key_connector_wrapped_user_key.clone(),
+                    AccountUnlock::KeyConnector => v2_key_connector_wrapped_user_key
+                        .unwrap_or_else(|| keys.key_connector_wrapped_user_key.clone()),
                     AccountUnlock::MasterPassword | AccountUnlock::Tde => {
                         keys.master_key_wrapped_user_key.clone()
                     }
@@ -891,6 +940,33 @@ mod tests {
             outcome,
             UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch
         );
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_that_another_device_upgraded_is_already_upgraded_without_a_request_to_key_connector()
+     {
+        let key_connector = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&key_connector)
+            .await;
+        let (client, rotation_requests) = client(ServerAccount {
+            key_connector_url: Some(key_connector.uri()),
+            upgraded_to_v2: true,
+            ..ServerAccount::new(AccountUnlock::KeyConnector)
+        })
+        .await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(outcome, UserEncryptionV2UpgradeOutcome::AlreadyUpgraded);
         assert!(user_key_is_v1(&client));
         assert!(sent_requests(&rotation_requests).is_empty());
     }
