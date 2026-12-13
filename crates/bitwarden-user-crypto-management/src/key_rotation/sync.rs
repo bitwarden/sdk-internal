@@ -9,9 +9,12 @@ use bitwarden_vault::{Cipher, Folder};
 use thiserror::Error;
 use tracing::{debug, debug_span, info};
 
-use crate::key_rotation::{
-    partial_rotateable_keyset::PartialRotateableKeyset,
-    unlock::{V1EmergencyAccessMembership, V1OrganizationMembership},
+use crate::{
+    key_connector_key::managing_organization_key_connector_url,
+    key_rotation::{
+        partial_rotateable_keyset::PartialRotateableKeyset,
+        unlock::{V1EmergencyAccessMembership, V1OrganizationMembership},
+    },
 };
 
 trait DebugMapErr<T, E: std::fmt::Debug> {
@@ -53,6 +56,11 @@ pub(super) enum AccountUnlockMethod {
         /// The user key, wrapped with the Key Connector key. `None` when the local state does not
         /// hold it.
         key_connector_wrapped_user_key: Option<EncString>,
+        /// The Key Connector URL of the organization that manages the account. `None` in the local
+        /// check, and when the synced profile has no such organization. The server provides the
+        /// URL. A Key Connector key from it must unwrap the wrapped user key to the client's user
+        /// key before use.
+        key_connector_url: Option<String>,
     },
     /// Any other account state. The server rejects a key rotation for it.
     Unsupported,
@@ -256,6 +264,7 @@ fn parse_account_unlock_method(
                 key_connector_wrapped_user_key: Some(
                     wrapped_user_key.parse().debug_map_err(SyncError::Data)?,
                 ),
+                key_connector_url: managing_organization_key_connector_url(profile),
             },
             (true, None) | (false, Some(_)) => AccountUnlockMethod::Unsupported,
         },
@@ -864,7 +873,8 @@ mod tests {
         assert!(matches!(
             method,
             Ok(AccountUnlockMethod::KeyConnector {
-                key_connector_wrapped_user_key: Some(_)
+                key_connector_wrapped_user_key: Some(_),
+                key_connector_url: None,
             })
         ));
     }

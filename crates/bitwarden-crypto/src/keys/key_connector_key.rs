@@ -140,6 +140,37 @@ impl KeyConnectorKey {
 
         SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(dec))
     }
+
+    /// Unwraps `wrapped_user_key` with this key, and verifies that the result is the user key in
+    /// `user_key_id`. Fails with [`CryptoError::WrongUserKey`] if it is another key.
+    ///
+    /// A Key Connector key from an untrusted source passes only if it is the key that protects the
+    /// user key. Wrapping the user key needs the user key, which only the client holds.
+    #[cfg_attr(
+        feature = "dangerous-crypto-debug",
+        allow(unknown_lints, tracing_instrument)
+    )]
+    #[cfg_attr(
+        feature = "dangerous-crypto-debug",
+        tracing::instrument(skip(ctx), err)
+    )]
+    #[cfg_attr(
+        not(feature = "dangerous-crypto-debug"),
+        bitwarden_logging::instrument(err)
+    )]
+    pub fn unwrap_and_verify_user_key<Ids: KeySlotIds>(
+        &self,
+        wrapped_user_key: EncString,
+        user_key_id: Ids::Symmetric,
+        ctx: &KeyStoreContext<Ids>,
+    ) -> crate::error::Result<()> {
+        let unwrapped_user_key = self.decrypt_user_key(wrapped_user_key)?;
+        let user_key = ctx.get_symmetric_key(user_key_id)?;
+        if !bool::from(unwrapped_user_key.ct_eq(user_key)) {
+            return Err(CryptoError::WrongUserKey);
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for KeyConnectorKey {
@@ -193,7 +224,8 @@ mod tests {
 
     use super::KeyConnectorKey;
     use crate::{
-        BitwardenLegacyKeyBytes, CryptoError, EncString, SymmetricCryptoKey, UserKey,
+        BitwardenLegacyKeyBytes, CryptoError, EncString, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        UserKey,
         store::KeyStore,
         traits::tests::{TestIds, TestSymmKey},
     };
@@ -386,5 +418,57 @@ mod tests {
             .expect("unwrapped key should be in context");
 
         assert_eq!(&user_key, unwrapped);
+    }
+
+    #[test]
+    fn test_unwrap_and_verify_user_key_with_the_user_key_wrapped_with_this_key_succeeds() {
+        let key_connector_key = KeyConnectorKey::make();
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let user_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let wrapped_user_key = key_connector_key
+            .wrap_user_key(user_key, &ctx)
+            .expect("the Key Connector key wraps the user key");
+
+        assert!(matches!(
+            key_connector_key.unwrap_and_verify_user_key(wrapped_user_key, user_key, &ctx),
+            Ok(())
+        ));
+    }
+
+    #[test]
+    fn test_unwrap_and_verify_user_key_with_another_key_wrapped_with_this_key_is_the_wrong_user_key()
+     {
+        let key_connector_key = KeyConnectorKey::make();
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let user_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let wrapped_other_key = key_connector_key
+            .encrypt_user_key(&SymmetricCryptoKey::make(
+                SymmetricKeyAlgorithm::Aes256CbcHmac,
+            ))
+            .expect("the Key Connector key wraps the other key");
+
+        assert!(matches!(
+            key_connector_key.unwrap_and_verify_user_key(wrapped_other_key, user_key, &ctx),
+            Err(CryptoError::WrongUserKey)
+        ));
+    }
+
+    #[test]
+    fn test_unwrap_and_verify_user_key_with_the_user_key_wrapped_with_another_key_fails_to_decrypt()
+    {
+        let key_connector_key = KeyConnectorKey::make();
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let user_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let wrapped_user_key = KeyConnectorKey::make()
+            .wrap_user_key(user_key, &ctx)
+            .expect("the other Key Connector key wraps the user key");
+
+        assert!(matches!(
+            key_connector_key.unwrap_and_verify_user_key(wrapped_user_key, user_key, &ctx),
+            Err(CryptoError::Decrypt)
+        ));
     }
 }

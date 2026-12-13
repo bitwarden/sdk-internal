@@ -72,6 +72,9 @@ pub enum CryptoError {
     #[error("Key ID in the COSE Encrypt0 message does not match the key ID in the key")]
     WrongCoseKeyId,
 
+    #[error("The unwrapped key is not the user key")]
+    WrongUserKey,
+
     #[error("Invalid nonce length")]
     InvalidNonceLength,
 

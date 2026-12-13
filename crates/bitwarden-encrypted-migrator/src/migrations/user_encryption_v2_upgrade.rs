@@ -2,10 +2,11 @@
 //!
 //! The rotation re-wraps the user key for the unlock method of the account: a master password
 //! account with the stored master password, a TDE (trusted device encryption) account for each
-//! trusted device, and a Key Connector account with the stored Key Connector key. The migration
-//! reads the stored data from the local account settings, and runs after any unlock, for example
-//! with a PIN. `needs_migration` checks the local account data, and `run` runs the same checks on
-//! the synced account data before it rotates.
+//! trusted device, and a Key Connector account with its Key Connector key. The migration reads the
+//! stored data from the local account settings, and runs after any unlock, for example with a PIN.
+//! Without a stored Key Connector key, `run` fetches it from Key Connector. `needs_migration`
+//! checks the local account data, and `run` runs the same checks on the synced account data before
+//! it rotates.
 
 use bitwarden_core::{Client, FlagsClient, FromClient};
 use bitwarden_local_account_settings::{LocalAccountSettingsClient, LocalAccountSettingsClientExt};
@@ -62,6 +63,7 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                 | UserEncryptionV2UpgradeOutcome::HasEmergencyAccessGrantees
                 | UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod
                 | UserEncryptionV2UpgradeOutcome::KeyConnectorKeyOutdated
+                | UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch
                 | UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration
                 | UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey,
             )) => MigrationNeed::NotNeeded,
@@ -121,6 +123,12 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                 {
                     warn!(error = ?e, "Failed to clear the outdated Key Connector key");
                 }
+            }
+            Ok(UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch) => {
+                warn!(
+                    "Skipped, because the Key Connector key from Key Connector does not unwrap \
+                     the user key on the server to the user key of this client"
+                );
             }
             Ok(UserEncryptionV2UpgradeOutcome::NeedsMasterPassword) => {
                 info!(

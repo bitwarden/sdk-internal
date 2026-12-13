@@ -2,7 +2,9 @@
 //!
 //! The rotation re-wraps the user key for the unlock method of the account: a master password
 //! account with the stored master password, a TDE (trusted device encryption) account for each
-//! trusted device, and a Key Connector account with the stored Key Connector key.
+//! trusted device, and a Key Connector account with its Key Connector key. The Key Connector key
+//! comes from the local account settings, or from the Key Connector of the organization that
+//! manages the account.
 //!
 //! The upgrade checks the local account data before it syncs, and the same checks on the synced
 //! account data before it rotates. The second check covers a device whose local data is behind
@@ -27,6 +29,7 @@ use thiserror::Error;
 
 use crate::{
     UserCryptoManagementClient,
+    key_connector_key::{FetchVerifiedKeyConnectorKeyError, fetch_verified_key_connector_key},
     key_rotation::{
         RotateUserKeysError,
         data::check_for_old_attachments,
@@ -56,6 +59,9 @@ pub enum UserEncryptionV2UpgradeOutcome {
     MasterPasswordOutdated,
     /// The stored Key Connector key does not unwrap the user key on the server.
     KeyConnectorKeyOutdated,
+    /// The Key Connector key from the Key Connector URL in the synced account data does not unwrap
+    /// the user key on the server to the user key of this client.
+    FetchedKeyConnectorKeyMismatch,
     /// The public key encryption key pair is missing, corrupt, or does not match the public key on
     /// the server. The user regenerates it in data recovery.
     NeedsKeyPairRegeneration,
@@ -75,6 +81,9 @@ pub enum UserEncryptionV2UpgradeError {
     /// The request for the account data failed, or the server returned invalid data.
     #[error("The account data could not be synced")]
     Sync,
+    /// The request to Key Connector failed, or Key Connector returned an invalid key.
+    #[error("The Key Connector key could not be fetched")]
+    KeyConnectorKey,
     /// The request for the public key failed, or the server returned an invalid public key.
     #[error("The public key encryption key pair could not be checked")]
     KeyPairCheck,
@@ -137,6 +146,7 @@ fn check_upgrade(
         AccountUnlockMethod::Tde => Ok(RotationUnlockMethod::Tde),
         AccountUnlockMethod::KeyConnector {
             key_connector_wrapped_user_key,
+            ..
         } => {
             let Some(key_connector_key) = &local_account_settings.key_connector_key else {
                 return Err(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
@@ -145,9 +155,10 @@ fn check_upgrade(
             // Key Connector key on the Key Connector server no longer unlocks the account.
             if let Some(key_connector_wrapped_user_key) = key_connector_wrapped_user_key {
                 let key_connector_key_is_current = key_connector_key
-                    .unwrap_user_key(
+                    .unwrap_and_verify_user_key(
                         key_connector_wrapped_user_key.clone(),
-                        &mut key_store.context_mut(),
+                        SymmetricKeySlotId::User,
+                        &key_store.context(),
                     )
                     .is_ok();
                 if !key_connector_key_is_current {
@@ -164,9 +175,11 @@ fn check_upgrade(
     }
 }
 
-/// Reads the unlock method of the account from the local state: a master password account has
-/// local master password unlock data, a Key Connector account has a stored Key Connector key, and
-/// any other account is a TDE account.
+/// Reads the unlock method of the account from the local state. A master password account has
+/// local master password unlock data. An account with a stored Key Connector key is a Key
+/// Connector account. Any other account checks as a TDE account: it can be a TDE account, a Key
+/// Connector account without a stored Key Connector key, or an account that the server rejects a
+/// key rotation for. The check on the synced account data tells these apart.
 fn local_unlock_method(
     master_password_unlock: Option<MasterPasswordUnlockData>,
     local_account_settings: &LocalAccountSettings,
@@ -176,6 +189,7 @@ fn local_unlock_method(
         None if local_account_settings.key_connector_key.is_some() => {
             AccountUnlockMethod::KeyConnector {
                 key_connector_wrapped_user_key: None,
+                key_connector_url: None,
             }
         }
         None => AccountUnlockMethod::Tde,
@@ -217,10 +231,11 @@ impl UserCryptoManagementClient {
     ///
     /// The rotation re-wraps the user key for the account's unlock method: the master password,
     /// TDE, or Key Connector. It takes the master password or the Key Connector key from
-    /// `local_account_settings`. The rotation creates a V2 upgrade token. The other devices of the
-    /// user stay logged in and get the V2 user key from the token, and organization administrators
-    /// upgrade the account recovery keys from it. This client holds the V2 user key when the
-    /// upgrade returns.
+    /// `local_account_settings`. Without a stored Key Connector key, it fetches the key from the
+    /// Key Connector of the organization that manages the account. The rotation creates a V2
+    /// upgrade token. The other devices of the user stay logged in and get the V2 user key from the
+    /// token, and organization administrators upgrade the account recovery keys from it. This
+    /// client holds the V2 user key when the upgrade returns.
     pub async fn upgrade_user_encryption_to_v2(
         &self,
         local_account_settings: &LocalAccountSettings,
@@ -233,6 +248,41 @@ impl UserCryptoManagementClient {
         let sync = sync_current_account_data(api_client)
             .await
             .map_err(|_| UserEncryptionV2UpgradeError::Sync)?;
+
+        let fetched_local_account_settings = match (
+            &local_account_settings.key_connector_key,
+            &sync.account_unlock_method,
+        ) {
+            (
+                None,
+                AccountUnlockMethod::KeyConnector {
+                    key_connector_wrapped_user_key: Some(key_connector_wrapped_user_key),
+                    key_connector_url: Some(key_connector_url),
+                },
+            ) => match fetch_verified_key_connector_key(
+                &self.client.internal,
+                key_connector_url,
+                key_connector_wrapped_user_key,
+            )
+            .await
+            {
+                // The check of a Key Connector account reads only the Key Connector key.
+                Ok(key_connector_key) => Some(LocalAccountSettings {
+                    master_password: None,
+                    key_connector_key: Some(key_connector_key),
+                }),
+                Err(FetchVerifiedKeyConnectorKeyError::Fetch) => {
+                    return Err(UserEncryptionV2UpgradeError::KeyConnectorKey);
+                }
+                Err(FetchVerifiedKeyConnectorKeyError::Verification) => {
+                    return Ok(UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch);
+                }
+            },
+            _ => None,
+        };
+        let local_account_settings = fetched_local_account_settings
+            .as_ref()
+            .unwrap_or(local_account_settings);
 
         let data = UpgradeCheckData {
             account_cryptographic_state: Some(&sync.wrapped_account_cryptographic_state),
@@ -315,7 +365,8 @@ mod tests {
         models::{
             EmergencyAccessKeyDataResponseModel, KdfType, KeyRotationDataResponseModel,
             KeysResponseModel, MasterPasswordUnlockKdfResponseModel,
-            MasterPasswordUnlockResponseModel, PrivateKeysResponseModel, ProfileResponseModel,
+            MasterPasswordUnlockResponseModel, OrganizationUserType, PrivateKeysResponseModel,
+            ProfileOrganizationResponseModel, ProfileResponseModel,
             PublicKeyEncryptionKeyPairResponseModel, RotateUserKeysRequestModel, SyncResponseModel,
             UnlockMethod, UserDecryptionResponseModel,
         },
@@ -355,6 +406,11 @@ mod tests {
         /// Whether the profile has a user key wrapped with the master key or the Key Connector
         /// key.
         has_wrapped_user_key: bool,
+        /// Whether the profile has another key than the user key, wrapped with
+        /// [`server_key_connector_key`].
+        key_connector_wraps_another_key: bool,
+        /// The Key Connector URL of an organization in which the user is a member.
+        key_connector_url: Option<String>,
     }
 
     impl ServerAccount {
@@ -364,6 +420,8 @@ mod tests {
                 has_emergency_access_grantee: false,
                 has_key_pair: true,
                 has_wrapped_user_key: !matches!(unlock, AccountUnlock::Tde),
+                key_connector_wraps_another_key: false,
+                key_connector_url: None,
             }
         }
     }
@@ -473,10 +531,26 @@ mod tests {
                 })),
                 uses_key_connector: Some(matches!(account.unlock, AccountUnlock::KeyConnector)),
                 key: account.has_wrapped_user_key.then(|| match account.unlock {
+                    AccountUnlock::KeyConnector if account.key_connector_wraps_another_key => {
+                        server_key_connector_key()
+                            .encrypt_user_key(&SymmetricCryptoKey::make(
+                                SymmetricKeyAlgorithm::Aes256CbcHmac,
+                            ))
+                            .expect("the Key Connector key wraps the other key")
+                            .to_string()
+                    }
                     AccountUnlock::KeyConnector => keys.key_connector_wrapped_user_key.clone(),
                     AccountUnlock::MasterPassword | AccountUnlock::Tde => {
                         keys.master_key_wrapped_user_key.clone()
                     }
+                }),
+                organizations: account.key_connector_url.as_ref().map(|key_connector_url| {
+                    vec![ProfileOrganizationResponseModel {
+                        r#type: Some(OrganizationUserType::User),
+                        key_connector_enabled: Some(true),
+                        key_connector_url: Some(key_connector_url.clone()),
+                        ..ProfileOrganizationResponseModel::default()
+                    }]
                 }),
                 ..ProfileResponseModel::default()
             })),
@@ -645,8 +719,17 @@ mod tests {
     #[tokio::test]
     async fn test_upgrade_of_a_key_connector_account_wraps_the_new_user_key_with_the_stored_key_connector_key()
      {
-        let (client, rotation_requests) =
-            client(ServerAccount::new(AccountUnlock::KeyConnector)).await;
+        let key_connector = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&key_connector)
+            .await;
+        let (client, rotation_requests) = client(ServerAccount {
+            key_connector_url: Some(key_connector.uri()),
+            ..ServerAccount::new(AccountUnlock::KeyConnector)
+        })
+        .await;
         let key_connector_key = server_key_connector_key();
 
         let outcome = client
@@ -726,8 +809,122 @@ mod tests {
         assert!(sent_requests(&rotation_requests).is_empty());
     }
 
+    /// A Key Connector server that returns `key_connector_key` for the user.
+    async fn key_connector(key_connector_key: KeyConnectorKey) -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/user-keys"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "key": B64::from(key_connector_key).to_string() }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    }
+
     #[tokio::test]
-    async fn test_upgrade_of_a_key_connector_account_without_a_stored_key_connector_key_needs_the_key_connector_key()
+    async fn test_upgrade_of_a_key_connector_account_without_a_stored_key_connector_key_wraps_the_new_user_key_with_the_key_connector_key_from_key_connector()
+     {
+        let key_connector = key_connector(server_key_connector_key()).await;
+        let (client, rotation_requests) = client(ServerAccount {
+            key_connector_url: Some(key_connector.uri()),
+            ..ServerAccount::new(AccountUnlock::KeyConnector)
+        })
+        .await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(outcome, UserEncryptionV2UpgradeOutcome::Upgraded);
+        assert!(!user_key_is_v1(&client));
+        let requests = sent_requests(&rotation_requests);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].unlock_method_data.unlock_method,
+            UnlockMethod::KeyConnector
+        );
+        let wrapped_user_key: EncString = requests[0]
+            .unlock_method_data
+            .key_connector_key_wrapped_user_key
+            .as_deref()
+            .expect("the rotation wraps the user key with the Key Connector key")
+            .parse()
+            .expect("the wrapped user key parses");
+        #[allow(deprecated)]
+        let new_user_key = client
+            .internal
+            .get_key_store()
+            .context()
+            .dangerous_get_symmetric_key(SymmetricKeySlotId::User)
+            .expect("the user key is in the context")
+            .clone();
+        assert_eq!(
+            server_key_connector_key()
+                .decrypt_user_key(wrapped_user_key)
+                .expect("the Key Connector key unwraps the new user key"),
+            new_user_key
+        );
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_whose_key_connector_key_from_key_connector_unwraps_another_key_does_not_rotate()
+     {
+        let key_connector = key_connector(server_key_connector_key()).await;
+        let (client, rotation_requests) = client(ServerAccount {
+            key_connector_wraps_another_key: true,
+            key_connector_url: Some(key_connector.uri()),
+            ..ServerAccount::new(AccountUnlock::KeyConnector)
+        })
+        .await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(
+            outcome,
+            UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch
+        );
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_whose_key_connector_fails_does_not_rotate() {
+        let key_connector = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/user-keys"))
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(1)
+            .mount(&key_connector)
+            .await;
+        let (client, rotation_requests) = client(ServerAccount {
+            key_connector_url: Some(key_connector.uri()),
+            ..ServerAccount::new(AccountUnlock::KeyConnector)
+        })
+        .await;
+
+        let result = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(UserEncryptionV2UpgradeError::KeyConnectorKey)
+        ));
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_without_a_stored_key_connector_key_or_a_managing_organization_needs_the_key_connector_key()
      {
         let (client, rotation_requests) =
             client(ServerAccount::new(AccountUnlock::KeyConnector)).await;

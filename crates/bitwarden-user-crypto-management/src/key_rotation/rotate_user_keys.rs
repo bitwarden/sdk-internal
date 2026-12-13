@@ -199,7 +199,7 @@ struct StateUpdate {
 }
 
 /// Fetches the Key Connector key of the user from the Key Connector.
-async fn fetch_key_connector_key(
+pub(crate) async fn fetch_key_connector_key(
     key_connector_api_client: &bitwarden_api_key_connector::apis::ApiClient,
 ) -> Result<KeyConnectorKey, RotateUserKeysError> {
     info!("Fetching Key Connector key for key rotation");

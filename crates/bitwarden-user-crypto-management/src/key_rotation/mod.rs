@@ -11,6 +11,7 @@ mod unlock_method;
 mod user_encryption_v2_upgrade;
 
 use bitwarden_error::bitwarden_error;
+pub(crate) use rotate_user_keys::fetch_key_connector_key;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 pub use user_encryption_v2_upgrade::{
