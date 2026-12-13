@@ -28,7 +28,6 @@ wasm = [
 [dependencies]
 async-trait = { workspace = true }
 bitwarden-core = { workspace = true, features = ["internal"] }
-bitwarden-crypto = { workspace = true }
 bitwarden-local-account-settings = { workspace = true }
 bitwarden-organization-account-recovery = { workspace = true }
 bitwarden-organizations = { workspace = true }
@@ -44,6 +43,7 @@ bitwarden-core = { workspace = true, features = [
     "internal-test-utils",
     "test-fixtures",
 ] }
+bitwarden-crypto = { workspace = true }
 bitwarden-state = { workspace = true }
 bitwarden-test = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util"] }

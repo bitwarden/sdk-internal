@@ -1922,6 +1922,7 @@ dependencies = [
  "bitwarden-organization-crypto",
  "bitwarden-send",
  "bitwarden-sensitive-value",
+ "bitwarden-state",
  "bitwarden-test",
  "bitwarden-vault",
  "chrono",

@@ -223,7 +223,7 @@ fn reencrypt_sends(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
     use bitwarden_crypto::{CompositeEncryptable, Decryptable, KeyStore, PrimitiveEncryptable};
     use bitwarden_send::SendView;
@@ -238,7 +238,7 @@ mod tests {
 
     const TEST_ENC_STRING: &str = "2.STIyTrfDZN/JXNDN9zNEMw==|NDLum8BHZpPNYhJo9ggSkg==|UCsCLlBO3QzdPwvMAWs2VVwuE6xwOx/vxOooPObqnEw=";
 
-    fn make_test_cipher(attachments: Option<Vec<Attachment>>) -> Cipher {
+    pub(crate) fn make_test_cipher(attachments: Option<Vec<Attachment>>) -> Cipher {
         Cipher {
             partial_data: None,
             id: None,
