@@ -1,10 +1,10 @@
-//! Upgrades the V1 user key of a master password account to a V2 user key, without user
-//! interaction.
+//! Upgrades a V1 user key to a V2 user key, without user interaction.
 
 use bitwarden_core::key_management::{
     SymmetricKeySlotId, account_cryptographic_state::WrappedAccountCryptographicState,
 };
-use bitwarden_sensitive_value::{ExposeSensitive as _, MasterPassword};
+use bitwarden_local_account_settings_crypto::LocalAccountSettings;
+use bitwarden_sensitive_value::ExposeSensitive as _;
 use thiserror::Error;
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     key_rotation::{
         RotateUserKeysError,
         data::check_for_old_attachments,
-        rotate_user_keys::{KeyRotationMethod, RotateUserKeysRequest, UpgradeTokenAction},
+        rotate_user_keys::{RotationRequest, RotationUnlockMethod, UpgradeTokenAction},
         rotation_context::{ensure_rotates_to_v2, user_key_upgrade},
         sync::sync_current_account_data,
     },
@@ -37,6 +37,12 @@ pub enum UserEncryptionV2UpgradeOutcome {
     /// The public key encryption key pair is missing, corrupt, or does not match the public key on
     /// the server. The user regenerates it in data recovery.
     NeedsKeyPairRegeneration,
+    /// The account was not upgraded, because the account has a master password and the local
+    /// account settings do not hold it.
+    NeedsMasterPassword,
+    /// The account was not upgraded, because the account uses Key Connector and the local account
+    /// settings do not hold the Key Connector key.
+    NeedsKeyConnectorKey,
 }
 
 /// The user encryption V2 upgrade failed.
@@ -51,23 +57,23 @@ pub enum UserEncryptionV2UpgradeError {
     /// The request for the public key failed, or the server returned an invalid public key.
     #[error("The public key encryption key pair could not be checked")]
     KeyPairCheck,
-    /// The account on the server does not have a master password.
-    #[error("The master password unlock data could not be read")]
-    MasterPasswordUnlockData,
     /// The key rotation failed.
     #[error("The user key could not be rotated")]
     Rotation(#[source] RotateUserKeysError),
 }
 
 impl UserCryptoManagementClient {
-    /// Upgrades the V1 user key of a master password account to a V2 user key with a key rotation.
+    /// Upgrades the V1 user key to a V2 user key with a key rotation.
     ///
-    /// The rotation creates a V2 upgrade token. The other devices of the user stay logged in and
-    /// get the V2 user key from the token, and organization administrators upgrade the account
-    /// recovery keys from it. This client holds the V2 user key when the upgrade returns.
+    /// The rotation re-wraps the user key for the account's unlock method: the master password,
+    /// Key Connector, or trusted device encryption. It takes the master password or the Key
+    /// Connector key from `local_account_settings`. The rotation creates a V2 upgrade token. The
+    /// other devices of the user stay logged in and get the V2 user key from the token, and
+    /// organization administrators upgrade the account recovery keys from it. This client holds the
+    /// V2 user key when the upgrade returns.
     pub async fn upgrade_user_encryption_to_v2(
         &self,
-        master_password: &MasterPassword,
+        local_account_settings: &LocalAccountSettings,
     ) -> Result<UserEncryptionV2UpgradeOutcome, UserEncryptionV2UpgradeError> {
         let key_store = self.client.internal.get_key_store();
 
@@ -111,26 +117,37 @@ impl UserCryptoManagementClient {
             return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration);
         }
 
-        // The server does not check the master password of a rotation. A rotation with an outdated
-        // master password wraps the new user key with it, and the current master password no
-        // longer unlocks the account.
-        let master_password_unlock = sync
-            .master_password_unlock
-            .as_ref()
-            .ok_or(UserEncryptionV2UpgradeError::MasterPasswordUnlockData)?;
-        let master_password_is_current = master_password_unlock
-            // EXPOSE: The master password derives the master key, as in an unlock.
-            .unwrap_to_context(master_password.expose(), &mut key_store.context_mut())
-            .is_ok();
-        if !master_password_is_current {
-            return Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated);
-        }
-
-        let request = RotateUserKeysRequest {
-            key_rotation_method: KeyRotationMethod::Password {
+        let unlock_method = if let Some(master_password_unlock) = &sync.master_password_unlock {
+            let Some(master_password) = &local_account_settings.master_password else {
+                return Ok(UserEncryptionV2UpgradeOutcome::NeedsMasterPassword);
+            };
+            // The server does not check the master password of a rotation. A rotation with an
+            // outdated master password wraps the new user key with it, and the current master
+            // password no longer unlocks the account.
+            let master_password_is_current = master_password_unlock
+                // EXPOSE: The master password derives the master key, as in an unlock.
+                .unwrap_to_context(master_password.expose(), &mut key_store.context_mut())
+                .is_ok();
+            if !master_password_is_current {
+                return Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated);
+            }
+            RotationUnlockMethod::Password {
                 // EXPOSE: The key rotation request takes the password as a `String`.
                 password: master_password.expose().clone(),
-            },
+            }
+        } else if sync.uses_key_connector {
+            let Some(key_connector_key) = &local_account_settings.key_connector_key else {
+                return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
+            };
+            RotationUnlockMethod::KeyConnector {
+                key_connector_key: key_connector_key.clone(),
+            }
+        } else {
+            RotationUnlockMethod::Tde
+        };
+
+        let request = RotationRequest {
+            unlock_method,
             trusted_emergency_access_public_keys: Vec::new(),
             // The V2 upgrade token replaces the trust in the organization public keys.
             trusted_organization_public_keys: Vec::new(),
@@ -154,13 +171,13 @@ mod tests {
     };
 
     use bitwarden_api_api::{
-        apis::ApiClient,
+        apis::{ApiClient, ApiClientMock},
         models::{
-            KdfType, KeyRotationDataResponseModel, KeysResponseModel,
-            MasterPasswordUnlockKdfResponseModel, MasterPasswordUnlockResponseModel,
-            PrivateKeysResponseModel, ProfileResponseModel,
+            EmergencyAccessKeyDataResponseModel, KdfType, KeyRotationDataResponseModel,
+            KeysResponseModel, MasterPasswordUnlockKdfResponseModel,
+            MasterPasswordUnlockResponseModel, PrivateKeysResponseModel, ProfileResponseModel,
             PublicKeyEncryptionKeyPairResponseModel, RotateUserKeysRequestModel, SyncResponseModel,
-            UserDecryptionResponseModel,
+            UnlockMethod, UserDecryptionResponseModel,
         },
     };
     use bitwarden_core::{
@@ -171,63 +188,115 @@ mod tests {
         },
     };
     use bitwarden_crypto::{
-        Kdf, KeyStore, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        EncString, Kdf, KeyConnectorKey, KeyStore, PublicKeyEncryptionAlgorithm,
+        SymmetricCryptoKey, SymmetricKeyAlgorithm,
     };
     use bitwarden_encoding::B64;
+    use bitwarden_sensitive_value::MasterPassword;
 
     use super::*;
     use crate::UserCryptoManagementClientExt;
 
-    const SALT: &str = "test@bitwarden.com";
-    const KDF_ITERATIONS: u32 = 600_000;
+    /// How the account on the server unlocks.
+    #[derive(Clone, Copy)]
+    enum AccountUnlock {
+        MasterPassword,
+        KeyConnector,
+        Tde,
+    }
+
+    /// The account on the server, as the API mock returns it.
+    struct ServerAccount {
+        unlock: AccountUnlock,
+        has_emergency_access_grantee: bool,
+        has_key_pair: bool,
+    }
+
+    impl ServerAccount {
+        fn new(unlock: AccountUnlock) -> Self {
+            Self {
+                unlock,
+                has_emergency_access_grantee: false,
+                has_key_pair: true,
+            }
+        }
+    }
 
     type RotationRequests = Arc<Mutex<Vec<RotateUserKeysRequestModel>>>;
 
-    /// An unlocked client with a V1 user key and the force-upgrade-v2-encryption flag. The API
-    /// mock returns a master password account, whose user key is wrapped with
-    /// `server_master_password`. Returns the rotation requests that the client sends.
-    async fn master_password_account_client(
-        server_master_password: &str,
-    ) -> (Client, RotationRequests) {
-        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let kdf = Kdf::PBKDF2 {
-            iterations: NonZeroU32::new(KDF_ITERATIONS).expect("the iterations are not zero"),
-        };
-        let (wrapped_private_key, public_key, master_key_wrapped_user_key) = {
-            let key_store = KeyStore::<KeySlotIds>::default();
-            let mut ctx = key_store.context_mut();
-            #[allow(deprecated)]
-            ctx.set_symmetric_key(SymmetricKeySlotId::User, user_key.clone())
-                .expect("the context is mutable");
-            let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-            let wrapped_private_key = ctx
-                .wrap_private_key(SymmetricKeySlotId::User, private_key)
-                .expect("the user key wraps the private key")
-                .to_string();
-            let public_key = B64::from(
-                ctx.get_public_key(private_key)
-                    .expect("the private key is in the context")
-                    .to_der()
-                    .expect("the public key encodes"),
-            )
-            .to_string();
-            let master_password_unlock = MasterPasswordUnlockData::derive(
-                server_master_password,
-                &kdf,
-                SALT,
-                SymmetricKeySlotId::User,
-                &ctx,
-            )
-            .expect("the master password wraps the user key");
-            (
-                wrapped_private_key,
-                public_key,
-                master_password_unlock
-                    .master_key_wrapped_user_key
-                    .to_string(),
-            )
-        };
+    /// A V1 user key and the account's public key encryption key pair, wrapped with it.
+    /// The master password that wraps the user key on the server.
+    const MASTER_PASSWORD: &str = "master password";
+    const SALT: &str = "test@bitwarden.com";
+    const KDF_ITERATIONS: u32 = 600_000;
 
+    struct V1Keys {
+        user_key: SymmetricCryptoKey,
+        wrapped_private_key: String,
+        public_key: String,
+        /// The user key, wrapped with the master key of [`MASTER_PASSWORD`].
+        master_key_wrapped_user_key: String,
+    }
+
+    fn v1_keys() -> V1Keys {
+        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let key_store = KeyStore::<KeySlotIds>::default();
+        let mut ctx = key_store.context_mut();
+        #[allow(deprecated)]
+        ctx.set_symmetric_key(SymmetricKeySlotId::User, user_key.clone())
+            .expect("the context is mutable");
+        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let wrapped_private_key = ctx
+            .wrap_private_key(SymmetricKeySlotId::User, private_key)
+            .expect("the user key wraps the private key")
+            .to_string();
+        let public_key = B64::from(
+            ctx.get_public_key(private_key)
+                .expect("the private key is in the context")
+                .to_der()
+                .expect("the public key encodes"),
+        )
+        .to_string();
+        let master_key_wrapped_user_key = MasterPasswordUnlockData::derive(
+            MASTER_PASSWORD,
+            &Kdf::PBKDF2 {
+                iterations: NonZeroU32::new(KDF_ITERATIONS).expect("the iterations are not zero"),
+            },
+            SALT,
+            SymmetricKeySlotId::User,
+            &ctx,
+        )
+        .expect("the master password wraps the user key")
+        .master_key_wrapped_user_key
+        .to_string();
+        V1Keys {
+            user_key,
+            wrapped_private_key,
+            public_key,
+            master_key_wrapped_user_key,
+        }
+    }
+
+    fn mock_server_account(
+        mock: &mut ApiClientMock,
+        account: &ServerAccount,
+        keys: &V1Keys,
+        rotation_requests: &RotationRequests,
+    ) {
+        let master_password_unlock =
+            matches!(account.unlock, AccountUnlock::MasterPassword).then(|| {
+                Box::new(MasterPasswordUnlockResponseModel {
+                    kdf: Box::new(MasterPasswordUnlockKdfResponseModel {
+                        kdf_type: KdfType::PBKDF2_SHA256,
+                        iterations: KDF_ITERATIONS as i32,
+                        memory: None,
+                        parallelism: None,
+                    }),
+                    master_key_encrypted_user_key: Some(keys.master_key_wrapped_user_key.clone()),
+                    salt: Some(SALT.to_string()),
+                    contained_key_id: None,
+                })
+            });
         let sync = SyncResponseModel {
             profile: Some(Box::new(ProfileResponseModel {
                 account_keys: Some(Box::new(PrivateKeysResponseModel {
@@ -236,76 +305,99 @@ mod tests {
                     public_key_encryption_key_pair: Box::new(
                         PublicKeyEncryptionKeyPairResponseModel {
                             object: None,
-                            wrapped_private_key: Some(wrapped_private_key.clone()),
-                            public_key: Some(public_key.clone()),
+                            wrapped_private_key: Some(keys.wrapped_private_key.clone()),
+                            public_key: Some(keys.public_key.clone()),
                             signed_public_key: None,
                         },
                     ),
                     security_state: None,
                 })),
+                uses_key_connector: Some(matches!(account.unlock, AccountUnlock::KeyConnector)),
                 ..ProfileResponseModel::default()
             })),
             folders: Some(Vec::new()),
             ciphers: Some(Vec::new()),
             sends: Some(Vec::new()),
             user_decryption: Some(Box::new(UserDecryptionResponseModel {
-                master_password_unlock: Some(Box::new(MasterPasswordUnlockResponseModel {
-                    kdf: Box::new(MasterPasswordUnlockKdfResponseModel {
-                        kdf_type: KdfType::PBKDF2_SHA256,
-                        iterations: KDF_ITERATIONS as i32,
-                        memory: None,
-                        parallelism: None,
-                    }),
-                    master_key_encrypted_user_key: Some(master_key_wrapped_user_key),
-                    salt: Some(SALT.to_string()),
-                    contained_key_id: None,
-                })),
+                master_password_unlock,
                 web_authn_prf_options: None,
                 v2_upgrade_token: None,
                 user_key_id: None,
             })),
             ..SyncResponseModel::default()
         };
-        let keys = KeysResponseModel {
+        mock.sync_api
+            .expect_get()
+            .returning(move |_| Ok(sync.clone()));
+
+        let emergency_access_key_data = if account.has_emergency_access_grantee {
+            vec![EmergencyAccessKeyDataResponseModel {
+                object: None,
+                id: Some(uuid::Uuid::new_v4()),
+                grantee_id: Some(uuid::Uuid::new_v4()),
+                grantee_name: Some("Grantee".to_string()),
+                grantee_email: Some("grantee@bitwarden.com".to_string()),
+                public_key: Some(keys.public_key.clone()),
+            }]
+        } else {
+            Vec::new()
+        };
+        mock.accounts_key_management_api
+            .expect_get_key_rotation_data()
+            .returning(move || {
+                Ok(KeyRotationDataResponseModel {
+                    object: None,
+                    organization_password_reset_key_data: Some(Vec::new()),
+                    emergency_access_key_data: Some(emergency_access_key_data.clone()),
+                    trusted_device_key_data: Some(Vec::new()),
+                    passkey_key_data: Some(Vec::new()),
+                })
+            });
+
+        let keys_response = account.has_key_pair.then(|| KeysResponseModel {
             object: None,
             key: None,
-            public_key: Some(public_key),
-            private_key: Some(wrapped_private_key),
+            public_key: Some(keys.public_key.clone()),
+            private_key: Some(keys.wrapped_private_key.clone()),
             account_keys: None,
-        };
-        let rotation_requests = RotationRequests::default();
-        let sent_requests = Arc::clone(&rotation_requests);
-        let api_client = ApiClient::new_mocked(move |mock| {
-            mock.sync_api
-                .expect_get()
-                .returning(move |_| Ok(sync.clone()));
-            mock.accounts_key_management_api
-                .expect_get_key_rotation_data()
-                .returning(|| {
-                    Ok(KeyRotationDataResponseModel {
-                        object: None,
-                        organization_password_reset_key_data: Some(Vec::new()),
-                        emergency_access_key_data: Some(Vec::new()),
-                        trusted_device_key_data: Some(Vec::new()),
-                        passkey_key_data: Some(Vec::new()),
-                    })
-                });
-            mock.accounts_api
-                .expect_get_keys()
-                .returning(move || Ok(keys.clone()));
-            mock.accounts_key_management_api
-                .expect_rotate_user_keys()
-                .returning(move |request| {
-                    sent_requests
-                        .lock()
-                        .expect("Mutex is not poisoned")
-                        .push(request.expect("the rotation sends a request"));
-                    Ok(())
-                });
         });
+        // The upgrade checks the key pair at most once.
+        mock.accounts_api
+            .expect_get_keys()
+            .times(..=1)
+            .returning(move || match &keys_response {
+                Some(keys_response) => Ok(keys_response.clone()),
+                None => Err(bitwarden_api_api::apis::Error::Response(
+                    bitwarden_api_api::apis::ResponseContent {
+                        status: reqwest::StatusCode::NOT_FOUND,
+                        message: "Not Found".to_string(),
+                    },
+                )),
+            });
 
+        let rotation_requests = Arc::clone(rotation_requests);
+        mock.accounts_key_management_api
+            .expect_rotate_user_keys()
+            .returning(move |request| {
+                rotation_requests
+                    .lock()
+                    .expect("Mutex is not poisoned")
+                    .push(request.expect("the rotation sends a request"));
+                Ok(())
+            });
+    }
+
+    /// An unlocked client with a V1 user key and the force-upgrade-v2-encryption flag, whose API
+    /// mock returns `account`. Returns the rotation requests that the client sends.
+    async fn client(account: ServerAccount) -> (Client, RotationRequests) {
+        let keys = v1_keys();
+        let rotation_requests = RotationRequests::default();
         let client = ClientBuilder::new()
-            .with_api_configurations(Arc::new(ApiConfigurations::from_api_client(api_client)))
+            .with_api_configurations(Arc::new(ApiConfigurations::from_api_client(
+                ApiClient::new_mocked(|mock| {
+                    mock_server_account(mock, &account, &keys, &rotation_requests)
+                }),
+            )))
             .build();
         client
             .km_state_bridge()
@@ -319,7 +411,7 @@ mod tests {
             .internal
             .get_key_store()
             .context_mut()
-            .set_symmetric_key(SymmetricKeySlotId::User, user_key)
+            .set_symmetric_key(SymmetricKeySlotId::User, keys.user_key)
             .expect("the context is mutable");
         (client, rotation_requests)
     }
@@ -333,34 +425,47 @@ mod tests {
             .expect("the user key is in the context")
     }
 
-    fn sent_requests(requests: &RotationRequests) -> usize {
-        requests.lock().expect("Mutex is not poisoned").len()
+    fn sent_requests(requests: &RotationRequests) -> Vec<RotateUserKeysRequestModel> {
+        requests.lock().expect("Mutex is not poisoned").clone()
     }
 
     #[tokio::test]
-    async fn test_upgrade_with_the_current_master_password_rotates_to_a_v2_user_key() {
+    async fn test_upgrade_of_a_master_password_account_rotates_with_the_stored_master_password() {
         let (client, rotation_requests) =
-            master_password_account_client("current master password").await;
+            client(ServerAccount::new(AccountUnlock::MasterPassword)).await;
 
         let outcome = client
             .user_crypto_management()
-            .upgrade_user_encryption_to_v2(&MasterPassword::from("current master password"))
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings {
+                master_password: Some(MasterPassword::from(MASTER_PASSWORD)),
+                key_connector_key: None,
+            })
             .await
             .expect("the upgrade does not fail");
 
         assert_eq!(outcome, UserEncryptionV2UpgradeOutcome::Upgraded);
         assert!(!user_key_is_v1(&client));
-        assert_eq!(sent_requests(&rotation_requests), 1);
+        let requests = sent_requests(&rotation_requests);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].unlock_method_data.unlock_method,
+            UnlockMethod::MasterPassword
+        );
+        assert!(requests[0].unlock_data.v2_upgrade_token.is_some());
     }
 
     #[tokio::test]
-    async fn test_upgrade_with_an_outdated_master_password_does_not_rotate() {
+    async fn test_upgrade_of_a_master_password_account_with_an_outdated_stored_master_password_does_not_rotate()
+     {
         let (client, rotation_requests) =
-            master_password_account_client("current master password").await;
+            client(ServerAccount::new(AccountUnlock::MasterPassword)).await;
 
         let outcome = client
             .user_crypto_management()
-            .upgrade_user_encryption_to_v2(&MasterPassword::from("outdated master password"))
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings {
+                master_password: Some(MasterPassword::from("outdated master password")),
+                key_connector_key: None,
+            })
             .await
             .expect("the upgrade does not fail");
 
@@ -369,7 +474,155 @@ mod tests {
             UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated
         );
         assert!(user_key_is_v1(&client));
-        assert_eq!(sent_requests(&rotation_requests), 0);
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_wraps_the_new_user_key_with_the_stored_key_connector_key()
+     {
+        let (client, rotation_requests) =
+            client(ServerAccount::new(AccountUnlock::KeyConnector)).await;
+        let key_connector_key = KeyConnectorKey::make();
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings {
+                master_password: None,
+                key_connector_key: Some(key_connector_key.clone()),
+            })
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(outcome, UserEncryptionV2UpgradeOutcome::Upgraded);
+        assert!(!user_key_is_v1(&client));
+        let requests = sent_requests(&rotation_requests);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].unlock_method_data.unlock_method,
+            UnlockMethod::KeyConnector
+        );
+        let wrapped_user_key: EncString = requests[0]
+            .unlock_method_data
+            .key_connector_key_wrapped_user_key
+            .as_deref()
+            .expect("the rotation wraps the user key with the Key Connector key")
+            .parse()
+            .expect("the wrapped user key parses");
+        #[allow(deprecated)]
+        let new_user_key = client
+            .internal
+            .get_key_store()
+            .context()
+            .dangerous_get_symmetric_key(SymmetricKeySlotId::User)
+            .expect("the user key is in the context")
+            .clone();
+        assert_eq!(
+            key_connector_key
+                .decrypt_user_key(wrapped_user_key)
+                .expect("the stored Key Connector key unwraps the new user key"),
+            new_user_key
+        );
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_tde_account_rotates_without_local_account_settings() {
+        let (client, rotation_requests) = client(ServerAccount::new(AccountUnlock::Tde)).await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(outcome, UserEncryptionV2UpgradeOutcome::Upgraded);
+        assert!(!user_key_is_v1(&client));
+        let requests = sent_requests(&rotation_requests);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].unlock_method_data.unlock_method,
+            UnlockMethod::Tde
+        );
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_master_password_account_without_a_stored_master_password_needs_the_master_password()
+     {
+        let (client, rotation_requests) =
+            client(ServerAccount::new(AccountUnlock::MasterPassword)).await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(outcome, UserEncryptionV2UpgradeOutcome::NeedsMasterPassword);
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_without_a_stored_key_connector_key_needs_the_key_connector_key()
+     {
+        let (client, rotation_requests) =
+            client(ServerAccount::new(AccountUnlock::KeyConnector)).await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(
+            outcome,
+            UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey
+        );
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_an_account_with_emergency_access_grantees_does_not_rotate() {
+        let (client, rotation_requests) = client(ServerAccount {
+            has_emergency_access_grantee: true,
+            ..ServerAccount::new(AccountUnlock::Tde)
+        })
+        .await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(
+            outcome,
+            UserEncryptionV2UpgradeOutcome::HasEmergencyAccessGrantees
+        );
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_an_account_without_a_key_pair_needs_key_pair_regeneration() {
+        let (client, rotation_requests) = client(ServerAccount {
+            has_key_pair: false,
+            ..ServerAccount::new(AccountUnlock::Tde)
+        })
+        .await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(
+            outcome,
+            UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration
+        );
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
     }
 
     /// A client with the force-upgrade-v2-encryption flag, whose API mock fails any request.
@@ -402,7 +655,7 @@ mod tests {
 
         let outcome = client
             .user_crypto_management()
-            .upgrade_user_encryption_to_v2(&MasterPassword::from("master password"))
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
             .await
             .expect("the upgrade does not fail");
 
@@ -415,7 +668,7 @@ mod tests {
 
         let result = client
             .user_crypto_management()
-            .upgrade_user_encryption_to_v2(&MasterPassword::from("master password"))
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
             .await;
 
         assert!(matches!(result, Err(UserEncryptionV2UpgradeError::UserKey)));

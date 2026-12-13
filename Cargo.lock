@@ -1917,6 +1917,7 @@ dependencies = [
  "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
+ "bitwarden-local-account-settings-crypto",
  "bitwarden-logging",
  "bitwarden-organization-crypto",
  "bitwarden-send",

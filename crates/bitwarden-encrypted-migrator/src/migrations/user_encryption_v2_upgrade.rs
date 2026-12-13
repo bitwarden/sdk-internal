@@ -1,7 +1,8 @@
-//! Upgrades the V1 user key of a master password account to a V2 user key.
+//! Upgrades a V1 user key to a V2 user key.
 //!
-//! The upgrade is a key rotation that needs the master password. The migration reads it from the
-//! local account settings, so the upgrade also runs after an unlock with another method.
+//! The upgrade is a key rotation that needs the master password or the Key Connector key, unless
+//! the account uses trusted device encryption. The migration reads them from the local account
+//! settings, so the upgrade also runs after an unlock with another method.
 
 use bitwarden_core::{
     Client, FlagsClient, FromClient,
@@ -10,7 +11,6 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::KeyStore;
 use bitwarden_local_account_settings::{LocalAccountSettingsClient, LocalAccountSettingsClientExt};
-use bitwarden_sensitive_value::MasterPassword;
 use bitwarden_user_crypto_management::{
     UserCryptoManagementClient, UserCryptoManagementClientExt, UserEncryptionV2UpgradeOutcome,
 };
@@ -39,6 +39,7 @@ impl FromClient for UserEncryptionV2UpgradeMigration {
 impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
     const NAME: &'static str = "user_encryption_v2_upgrade";
 
+    // `run` checks with the account data on the server whether the account can be upgraded.
     async fn needs_migration(&self) -> MigrationNeed {
         if !self.flags.get().await.force_upgrade_v2_encryption {
             return MigrationNeed::NotNeeded;
@@ -54,22 +55,15 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
             return MigrationNeed::NotNeeded;
         }
 
-        if self.master_password().await.is_none() {
-            return MigrationNeed::NeedsMasterPassword;
-        }
-
         MigrationNeed::Needed
     }
 
     async fn run(&self) {
-        let Some(master_password) = self.master_password().await else {
-            warn!("Skipped, because the local account settings no longer hold the master password");
-            return;
-        };
+        let local_account_settings = self.local_account_settings.get().await.unwrap_or_default();
 
         match self
             .user_crypto_management
-            .upgrade_user_encryption_to_v2(&master_password)
+            .upgrade_user_encryption_to_v2(&local_account_settings)
             .await
         {
             Ok(UserEncryptionV2UpgradeOutcome::Upgraded) => info!("Upgraded the user key to V2"),
@@ -99,14 +93,18 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                     warn!(error = ?e, "Failed to clear the outdated master password");
                 }
             }
+            Ok(UserEncryptionV2UpgradeOutcome::NeedsMasterPassword) => {
+                info!(
+                    "Skipped, because the local account settings do not hold the master password"
+                );
+            }
+            Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey) => {
+                info!(
+                    "Skipped, because the local account settings do not hold the Key Connector key"
+                );
+            }
             Err(e) => warn!(error = ?e, "Failed to upgrade the user key to V2"),
         }
-    }
-}
-
-impl UserEncryptionV2UpgradeMigration {
-    async fn master_password(&self) -> Option<MasterPassword> {
-        self.local_account_settings.get().await?.master_password
     }
 }
 
@@ -115,28 +113,20 @@ mod tests {
     use bitwarden_crypto::{SymmetricCryptoKey, SymmetricKeyAlgorithm};
 
     use super::*;
-    use crate::scheduler::tests::unlocked_client_with_state_bridge;
+    use crate::scheduler::tests::unlocked_client;
 
-    /// An unlocked client with a V1 user key, the force-upgrade-v2-encryption flag, and the master
-    /// password in the local account settings.
+    /// An unlocked client with a V1 user key and the force-upgrade-v2-encryption flag.
     async fn client() -> Client {
-        let (client, _) = unlocked_client_with_state_bridge().await;
+        let (client, _) = unlocked_client().await;
         client
             .flags()
             .load([("force-upgrade-v2-encryption".to_string(), true)].into())
             .await;
         client
-            .local_account_settings()
-            .update(|settings| {
-                settings.master_password = Some(MasterPassword::from("master password"))
-            })
-            .await
-            .expect("the local user data key is in the context");
-        client
     }
 
     #[tokio::test]
-    async fn test_needs_migration_with_a_v1_user_key_and_a_stored_master_password_is_needed() {
+    async fn test_needs_migration_with_a_v1_user_key_is_needed() {
         let client = client().await;
 
         let need = UserEncryptionV2UpgradeMigration::from_client(&client)
@@ -144,22 +134,6 @@ mod tests {
             .await;
 
         assert_eq!(need, MigrationNeed::Needed);
-    }
-
-    #[tokio::test]
-    async fn test_needs_migration_without_a_stored_master_password_needs_the_master_password() {
-        let client = client().await;
-        client
-            .local_account_settings()
-            .update(|settings| settings.master_password = None)
-            .await
-            .expect("the local user data key is in the context");
-
-        let need = UserEncryptionV2UpgradeMigration::from_client(&client)
-            .needs_migration()
-            .await;
-
-        assert_eq!(need, MigrationNeed::NeedsMasterPassword);
     }
 
     #[tokio::test]

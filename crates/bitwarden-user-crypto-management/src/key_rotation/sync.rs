@@ -38,6 +38,7 @@ pub(super) struct SyncedAccountData {
     pub(super) trusted_devices: Vec<PartialRotateableKeyset>,
     pub(super) passkeys: Vec<PartialRotateableKeyset>,
     pub(super) kdf_and_salt: Option<(Kdf, String)>,
+    pub(super) uses_key_connector: bool,
     /// The master password unlock data of the account on the server, when the account has a
     /// master password.
     pub(super) master_password_unlock: Option<MasterPasswordUnlockData>,
@@ -238,6 +239,7 @@ pub(super) async fn sync_current_account_data(
         .map(MasterPasswordUnlockData::try_from)
         .transpose()
         .debug_map_err(SyncError::Data)?;
+    let uses_key_connector = profile.uses_key_connector.unwrap_or(false);
     let account_cryptographic_state = profile.account_keys.to_owned().ok_or(SyncError::Data)?;
     let ciphers = parse_ciphers(sync.ciphers)?;
     let folders = parse_folders(sync.folders)?;
@@ -261,6 +263,7 @@ pub(super) async fn sync_current_account_data(
         trusted_devices: key_rotation_data.trusted_devices,
         passkeys: key_rotation_data.passkeys,
         kdf_and_salt,
+        uses_key_connector,
         master_password_unlock,
     })
 }

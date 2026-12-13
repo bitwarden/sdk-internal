@@ -63,6 +63,21 @@ pub struct RotateUserKeysRequest {
     pub upgrade_token_action: UpgradeTokenAction,
 }
 
+/// [`KeyRotationMethod`] with the Key Connector key instead of the Key Connector URL.
+pub(super) enum RotationUnlockMethod {
+    Password { password: String },
+    KeyConnector { key_connector_key: KeyConnectorKey },
+    Tde,
+}
+
+/// [`RotateUserKeysRequest`] with the Key Connector key instead of the Key Connector URL.
+pub(super) struct RotationRequest {
+    pub(super) unlock_method: RotationUnlockMethod,
+    pub(super) trusted_emergency_access_public_keys: Vec<PublicKey>,
+    pub(super) trusted_organization_public_keys: Vec<PublicKey>,
+    pub(super) upgrade_token_action: UpgradeTokenAction,
+}
+
 #[bitwarden_ffi::wasm_export]
 impl UserCryptoManagementClient {
     /// Rotates the user's encryption keys without a password change.
@@ -84,6 +99,26 @@ impl UserCryptoManagementClient {
             .await
             .map_err(|_| RotateUserKeysError::Api)?;
 
+        let unlock_method = match request.key_rotation_method {
+            KeyRotationMethod::Password { password } => RotationUnlockMethod::Password { password },
+            KeyRotationMethod::KeyConnector { key_connector_url } => {
+                let key_connector_api_client = self
+                    .client
+                    .internal
+                    .get_key_connector_client(key_connector_url);
+                RotationUnlockMethod::KeyConnector {
+                    key_connector_key: fetch_key_connector_key(&key_connector_api_client).await?,
+                }
+            }
+            KeyRotationMethod::Tde => RotationUnlockMethod::Tde,
+        };
+        let request = RotationRequest {
+            unlock_method,
+            trusted_emergency_access_public_keys: request.trusted_emergency_access_public_keys,
+            trusted_organization_public_keys: request.trusted_organization_public_keys,
+            upgrade_token_action: request.upgrade_token_action,
+        };
+
         let wrapped_account_cryptographic_state = self
             .regenerate_public_key_encryption_key_pair_if_needed_with_ciphers(&sync.ciphers)
             .await
@@ -100,31 +135,17 @@ impl UserCryptoManagementClient {
     /// encryption key pair that does not need regeneration.
     pub(super) async fn rotate_user_keys_with_sync(
         &self,
-        request: RotateUserKeysRequest,
+        request: RotationRequest,
         wrapped_account_cryptographic_state: WrappedAccountCryptographicState,
         sync: SyncedAccountData,
     ) -> Result<(), RotateUserKeysError> {
         let api_client = &self.client.internal.get_api_configurations().api_client;
         let key_store = self.client.internal.get_key_store();
 
-        let key_connector_api_client =
-            if let KeyRotationMethod::KeyConnector { key_connector_url } =
-                &request.key_rotation_method
-            {
-                Some(
-                    self.client
-                        .internal
-                        .get_key_connector_client(key_connector_url.clone()),
-                )
-            } else {
-                None
-            };
-
         let upgrade = internal_rotate_user_keys(
             key_store,
             api_client,
             &self.client.km_state_bridge(),
-            key_connector_api_client.as_ref(),
             request,
             wrapped_account_cryptographic_state,
             sync,
@@ -177,39 +198,30 @@ struct StateUpdate {
     upgrade_token: Option<V2UpgradeToken>,
 }
 
+/// Fetches the Key Connector key of the user from the Key Connector.
+async fn fetch_key_connector_key(
+    key_connector_api_client: &bitwarden_api_key_connector::apis::ApiClient,
+) -> Result<KeyConnectorKey, RotateUserKeysError> {
+    info!("Fetching Key Connector key for key rotation");
+    let response = key_connector_api_client
+        .user_keys_api()
+        .get_user_key()
+        .await
+        .map_err(|_| RotateUserKeysError::KeyConnectorApi)?;
+    KeyConnectorKey::try_from(response).map_err(|_| RotateUserKeysError::Crypto)
+}
+
 #[bitwarden_logging::instrument(name = "rotate_user_keys", level = "info", err)]
 async fn internal_rotate_user_keys(
     key_store: &KeyStore<KeySlotIds>,
     api_client: &bitwarden_api_api::apis::ApiClient,
     state_bridge: &bitwarden_core::key_management::state_bridge::StateBridgeClient,
-    key_connector_api_client: Option<&bitwarden_api_key_connector::apis::ApiClient>,
-    request: RotateUserKeysRequest,
+    request: RotationRequest,
     wrapped_account_cryptographic_state: WrappedAccountCryptographicState,
     sync: SyncedAccountData,
 ) -> Result<Option<V2Upgrade>, RotateUserKeysError> {
     // Fail early if any cipher has old attachments that would become irrecoverable
     check_for_old_attachments(&sync.ciphers)?;
-
-    // For Key Connector users, fetch the existing KC key from the KC server.
-    // This must happen before the synchronous key store scope below.
-    let key_connector_key = if matches!(
-        request.key_rotation_method,
-        KeyRotationMethod::KeyConnector { .. }
-    ) {
-        let key_connector_client =
-            key_connector_api_client.ok_or(RotateUserKeysError::KeyConnectorApi)?;
-        info!("Fetching Key Connector key for key rotation");
-        let response = key_connector_client
-            .user_keys_api()
-            .get_user_key()
-            .await
-            .map_err(|_| RotateUserKeysError::KeyConnectorApi)?;
-        let key_connector_key =
-            KeyConnectorKey::try_from(response).map_err(|_| RotateUserKeysError::Crypto)?;
-        Some(key_connector_key)
-    } else {
-        None
-    };
 
     // Create a separate scope so that the mutable context is not held across the await point
     let (post_request, state_bridge_update) = {
@@ -254,11 +266,8 @@ async fn internal_rotate_user_keys(
         .map_err(|_| RotateUserKeysError::Crypto)?;
 
         info!("Re-encrypting account primary unlock method for user key rotation");
-        let unlock_method_input = PrimaryUnlockMethod::from_key_rotation_method(
-            request.key_rotation_method,
-            &sync,
-            key_connector_key,
-        )?;
+        let unlock_method_input =
+            PrimaryUnlockMethod::from_rotation_unlock_method(request.unlock_method, &sync)?;
         let unlock_method_data = reencrypt_unlock_method_data(
             unlock_method_input,
             rotation_context.new_user_key_id,
@@ -405,6 +414,7 @@ mod tests {
                 },
                 "test_salt".to_string(),
             )),
+            uses_key_connector: false,
             master_password_unlock: None,
         };
 
@@ -469,6 +479,7 @@ mod tests {
                 },
                 "test_salt".to_string(),
             )),
+            uses_key_connector: false,
             master_password_unlock: None,
         };
 
@@ -534,9 +545,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Tde,
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Tde,
                 trusted_organization_public_keys: vec![],
                 trusted_emergency_access_public_keys: vec![],
                 upgrade_token_action: UpgradeTokenAction::Skip,
@@ -567,9 +577,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -604,9 +613,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -646,9 +654,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -688,9 +695,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -732,9 +738,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -782,9 +787,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -873,9 +877,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -896,25 +899,6 @@ mod tests {
     #[tokio::test]
     async fn test_rotate_user_keys_key_connector_success() {
         let (key_store, sync) = make_test_key_store_and_synced_data();
-
-        let key_connector_key = KeyConnectorKey::make();
-        let key_connector_api_client = bitwarden_api_key_connector::apis::ApiClient::new_mocked(
-            |mock| {
-                let key_connector_key_clone = key_connector_key.clone();
-                mock.user_keys_api
-                    .expect_get_user_key()
-                    .once()
-                    .returning(move || {
-                        let encoded: bitwarden_encoding::B64 =
-                            key_connector_key_clone.clone().into();
-                        Ok(
-                            bitwarden_api_key_connector::models::user_key_response_model::UserKeyResponseModel {
-                                key: encoded.to_string(),
-                            },
-                        )
-                    });
-            },
-        );
 
         let api_client = ApiClient::new_mocked(|mock| {
             mock.accounts_key_management_api
@@ -941,10 +925,9 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            Some(&key_connector_api_client),
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::KeyConnector {
-                    key_connector_url: "https://kc.example.com".to_string(),
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::KeyConnector {
+                    key_connector_key: KeyConnectorKey::make(),
                 },
                 trusted_organization_public_keys: vec![],
                 trusted_emergency_access_public_keys: vec![],
@@ -959,17 +942,10 @@ mod tests {
         if let ApiClient::Mock(mut mock) = api_client {
             mock.accounts_key_management_api.checkpoint();
         }
-        if let bitwarden_api_key_connector::apis::ApiClient::Mock(mut mock) =
-            key_connector_api_client
-        {
-            mock.user_keys_api.checkpoint();
-        }
     }
 
     #[tokio::test]
-    async fn test_rotate_user_keys_key_connector_api_failure() {
-        let (key_store, sync) = make_test_key_store_and_synced_data();
-
+    async fn test_fetch_key_connector_key_api_failure_returns_key_connector_api_error() {
         let key_connector_api_client =
             bitwarden_api_key_connector::apis::ApiClient::new_mocked(|mock| {
                 mock.user_keys_api
@@ -985,35 +961,9 @@ mod tests {
                     });
             });
 
-        let api_client = ApiClient::new_mocked(|mock| {
-            mock.accounts_key_management_api
-                .expect_rotate_user_keys()
-                .never();
-        });
-
-        let state_bridge = make_state_bridge();
-        let result = internal_rotate_user_keys(
-            &key_store,
-            &api_client,
-            &state_bridge,
-            Some(&key_connector_api_client),
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::KeyConnector {
-                    key_connector_url: "https://kc.example.com".to_string(),
-                },
-                trusted_organization_public_keys: vec![],
-                trusted_emergency_access_public_keys: vec![],
-                upgrade_token_action: UpgradeTokenAction::Skip,
-            },
-            sync.wrapped_account_cryptographic_state.clone(),
-            sync,
-        )
-        .await;
+        let result = fetch_key_connector_key(&key_connector_api_client).await;
 
         assert!(matches!(result, Err(RotateUserKeysError::KeyConnectorApi)));
-        if let ApiClient::Mock(mut mock) = api_client {
-            mock.accounts_key_management_api.checkpoint();
-        }
         if let bitwarden_api_key_connector::apis::ApiClient::Mock(mut mock) =
             key_connector_api_client
         {
@@ -1057,9 +1007,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
@@ -1107,9 +1056,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 // Older callers may still send organization keys. That must keep working.
@@ -1143,9 +1091,8 @@ mod tests {
             &key_store,
             &api_client,
             &state_bridge,
-            None,
-            RotateUserKeysRequest {
-                key_rotation_method: KeyRotationMethod::Password {
+            RotationRequest {
+                unlock_method: RotationUnlockMethod::Password {
                     password: "test_password".to_string(),
                 },
                 trusted_organization_public_keys: vec![],
