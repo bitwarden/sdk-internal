@@ -12,7 +12,7 @@ use tracing::warn;
 /// Reads and writes the [`LocalAccountSettings`] of the client's user, sealed with the local user
 /// data key.
 ///
-/// Without a registered state bridge, the client reads no settings and writes nothing.
+/// Without a registered state bridge, the client does not read or write settings.
 pub struct LocalAccountSettingsClient {
     state_bridge: StateBridgeClient,
     key_store: KeyStore<KeySlotIds>,
@@ -28,7 +28,8 @@ impl FromClient for LocalAccountSettingsClient {
 }
 
 impl LocalAccountSettingsClient {
-    /// Returns the stored settings, or `None` if no settings are stored or the client is locked.
+    /// Returns the stored settings, or `None` if the state bridge does not hold settings or the
+    /// client is locked.
     ///
     /// Clears stored settings that do not unseal with the local user data key, so that the next
     /// [`LocalAccountSettingsClient::update`] starts from the default settings.

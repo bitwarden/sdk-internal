@@ -37,7 +37,7 @@ pub(crate) async fn record_unlock_in_local_account_settings(
 /// Applies `update` to the stored [`LocalAccountSettings`] with
 /// [`SealedLocalAccountSettings::reseal`], and stores the result.
 ///
-/// Without a registered state bridge, stores nothing.
+/// Without a registered state bridge, it does not store the settings.
 async fn update_local_account_settings(
     client: &Client,
     update: impl FnOnce(&mut LocalAccountSettings),

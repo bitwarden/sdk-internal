@@ -1,5 +1,5 @@
-// The UniFFI suites have no counterpart of these tests: the SDK sets up the encrypted migrator only
-// for WASM clients, and those suites have no server or client emulator.
+// The SDK sets up the encrypted migrator for WASM clients. The UniFFI suites do not have a server
+// or client emulator, so these tests exist only here.
 
 import {
   reset_test_encrypted_migrator_scheduler,
