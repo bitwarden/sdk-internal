@@ -38,10 +38,20 @@ pub(super) struct SyncedAccountData {
     pub(super) trusted_devices: Vec<PartialRotateableKeyset>,
     pub(super) passkeys: Vec<PartialRotateableKeyset>,
     pub(super) kdf_and_salt: Option<(Kdf, String)>,
-    pub(super) uses_key_connector: bool,
-    /// The master password unlock data of the account on the server, when the account has a
-    /// master password.
-    pub(super) master_password_unlock: Option<MasterPasswordUnlockData>,
+    pub(super) account_unlock_method: AccountUnlockMethod,
+}
+
+/// The unlock method of the account on the server, from the account state that the server checks
+/// before a key rotation.
+pub(super) enum AccountUnlockMethod {
+    /// The account has a master password.
+    MasterPassword(MasterPasswordUnlockData),
+    /// The account uses Key Connector.
+    KeyConnector,
+    /// The account uses trusted device encryption.
+    Tde,
+    /// The account state matches no unlock method that the server rotates the user key for.
+    Unsupported,
 }
 
 #[derive(Debug, Error)]
@@ -219,6 +229,34 @@ fn parse_kdf_and_salt(
     }
 }
 
+/// Reads the unlock method of the account by the rules of the server's key rotation: a master
+/// password account has a master password, a Key Connector account uses Key Connector and has a
+/// wrapped user key, and a TDE account has neither and no wrapped user key.
+fn parse_account_unlock_method(
+    profile: &bitwarden_api_api::models::ProfileResponseModel,
+    user_decryption: Option<&bitwarden_api_api::models::UserDecryptionResponseModel>,
+) -> Result<AccountUnlockMethod, SyncError> {
+    if let Some(master_password_unlock) = user_decryption
+        .and_then(|user_decryption| user_decryption.master_password_unlock.as_deref())
+    {
+        return MasterPasswordUnlockData::try_from(master_password_unlock)
+            .map(AccountUnlockMethod::MasterPassword)
+            .debug_map_err(SyncError::Data);
+    }
+
+    let has_wrapped_user_key = profile.key.is_some();
+    Ok(
+        match (
+            profile.uses_key_connector.unwrap_or(false),
+            has_wrapped_user_key,
+        ) {
+            (true, true) => AccountUnlockMethod::KeyConnector,
+            (false, false) => AccountUnlockMethod::Tde,
+            (true, false) | (false, true) => AccountUnlockMethod::Unsupported,
+        },
+    )
+}
+
 pub(super) async fn sync_current_account_data(
     api_client: &ApiClient,
 ) -> Result<SyncedAccountData, SyncError> {
@@ -232,14 +270,8 @@ pub(super) async fn sync_current_account_data(
     let profile = sync.profile.as_ref().ok_or(SyncError::Data)?;
     // This is optional for master-password-users!
     let kdf_and_salt = parse_kdf_and_salt(&sync.user_decryption)?;
-    let master_password_unlock = sync
-        .user_decryption
-        .as_deref()
-        .and_then(|user_decryption| user_decryption.master_password_unlock.as_deref())
-        .map(MasterPasswordUnlockData::try_from)
-        .transpose()
-        .debug_map_err(SyncError::Data)?;
-    let uses_key_connector = profile.uses_key_connector.unwrap_or(false);
+    let account_unlock_method =
+        parse_account_unlock_method(profile, sync.user_decryption.as_deref())?;
     let account_cryptographic_state = profile.account_keys.to_owned().ok_or(SyncError::Data)?;
     let ciphers = parse_ciphers(sync.ciphers)?;
     let folders = parse_folders(sync.folders)?;
@@ -263,8 +295,7 @@ pub(super) async fn sync_current_account_data(
         trusted_devices: key_rotation_data.trusted_devices,
         passkeys: key_rotation_data.passkeys,
         kdf_and_salt,
-        uses_key_connector,
-        master_password_unlock,
+        account_unlock_method,
     })
 }
 
@@ -801,5 +832,53 @@ mod tests {
 
         assert_eq!(ciphers.len(), 1);
         assert_eq!(ciphers[0].id, Some(CipherId::new(personal_cipher_id)));
+    }
+
+    fn profile(uses_key_connector: bool, has_wrapped_user_key: bool) -> ProfileResponseModel {
+        ProfileResponseModel {
+            uses_key_connector: Some(uses_key_connector),
+            key: has_wrapped_user_key.then(|| KEY_ENC_STRING.to_string()),
+            ..ProfileResponseModel::default()
+        }
+    }
+
+    #[test]
+    fn test_parse_account_unlock_method_with_master_password_unlock_is_master_password() {
+        let user_decryption = create_test_user_decryption();
+
+        let method = parse_account_unlock_method(&profile(false, true), Some(&user_decryption));
+
+        assert!(matches!(method, Ok(AccountUnlockMethod::MasterPassword(_))));
+    }
+
+    #[test]
+    fn test_parse_account_unlock_method_with_key_connector_and_a_wrapped_user_key_is_key_connector()
+    {
+        let method = parse_account_unlock_method(&profile(true, true), None);
+
+        assert!(matches!(method, Ok(AccountUnlockMethod::KeyConnector)));
+    }
+
+    #[test]
+    fn test_parse_account_unlock_method_without_key_connector_or_a_wrapped_user_key_is_tde() {
+        let method = parse_account_unlock_method(&profile(false, false), None);
+
+        assert!(matches!(method, Ok(AccountUnlockMethod::Tde)));
+    }
+
+    #[test]
+    fn test_parse_account_unlock_method_with_key_connector_without_a_wrapped_user_key_is_unsupported()
+     {
+        let method = parse_account_unlock_method(&profile(true, false), None);
+
+        assert!(matches!(method, Ok(AccountUnlockMethod::Unsupported)));
+    }
+
+    #[test]
+    fn test_parse_account_unlock_method_without_key_connector_with_a_wrapped_user_key_is_unsupported()
+     {
+        let method = parse_account_unlock_method(&profile(false, true), None);
+
+        assert!(matches!(method, Ok(AccountUnlockMethod::Unsupported)));
     }
 }

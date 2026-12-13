@@ -103,7 +103,10 @@ mod tests {
     use bitwarden_crypto::{Kdf, KeyConnectorKey, KeyStore, KeyStoreContext};
 
     use super::*;
-    use crate::key_rotation::{rotate_user_keys::RotationUnlockMethod, sync::SyncedAccountData};
+    use crate::key_rotation::{
+        rotate_user_keys::RotationUnlockMethod,
+        sync::{AccountUnlockMethod, SyncedAccountData},
+    };
 
     fn make_synced_account_data(kdf_and_salt: Option<(Kdf, String)>) -> SyncedAccountData {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
@@ -121,8 +124,7 @@ mod tests {
             trusted_devices: vec![],
             passkeys: vec![],
             kdf_and_salt,
-            uses_key_connector: false,
-            master_password_unlock: None,
+            account_unlock_method: AccountUnlockMethod::Tde,
         }
     }
 

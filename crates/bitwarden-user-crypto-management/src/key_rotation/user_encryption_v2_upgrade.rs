@@ -14,7 +14,7 @@ use crate::{
         data::check_for_old_attachments,
         rotate_user_keys::{RotationRequest, RotationUnlockMethod, UpgradeTokenAction},
         rotation_context::{ensure_rotates_to_v2, user_key_upgrade},
-        sync::sync_current_account_data,
+        sync::{AccountUnlockMethod, sync_current_account_data},
     },
 };
 
@@ -31,6 +31,8 @@ pub enum UserEncryptionV2UpgradeOutcome {
     /// The account has emergency access grantees. The rotation needs the user to confirm their
     /// public keys.
     HasEmergencyAccessGrantees,
+    /// The server rejects a key rotation for the account state.
+    UnsupportedUnlockMethod,
     /// The stored master password does not unwrap the user key on the server, for example after a
     /// password change on another device.
     MasterPasswordOutdated,
@@ -117,33 +119,38 @@ impl UserCryptoManagementClient {
             return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration);
         }
 
-        let unlock_method = if let Some(master_password_unlock) = &sync.master_password_unlock {
-            let Some(master_password) = &local_account_settings.master_password else {
-                return Ok(UserEncryptionV2UpgradeOutcome::NeedsMasterPassword);
-            };
-            // The server does not check the master password of a rotation. A rotation with an
-            // outdated master password wraps the new user key with it, and the current master
-            // password no longer unlocks the account.
-            let master_password_is_current = master_password_unlock
-                // EXPOSE: The master password derives the master key, as in an unlock.
-                .unwrap_to_context(master_password.expose(), &mut key_store.context_mut())
-                .is_ok();
-            if !master_password_is_current {
-                return Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated);
+        let unlock_method = match &sync.account_unlock_method {
+            AccountUnlockMethod::MasterPassword(master_password_unlock) => {
+                let Some(master_password) = &local_account_settings.master_password else {
+                    return Ok(UserEncryptionV2UpgradeOutcome::NeedsMasterPassword);
+                };
+                // The server does not check the master password of a rotation. A rotation with an
+                // outdated master password wraps the new user key with it, and the current master
+                // password no longer unlocks the account.
+                let master_password_is_current = master_password_unlock
+                    // EXPOSE: The master password derives the master key, as in an unlock.
+                    .unwrap_to_context(master_password.expose(), &mut key_store.context_mut())
+                    .is_ok();
+                if !master_password_is_current {
+                    return Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated);
+                }
+                RotationUnlockMethod::Password {
+                    // EXPOSE: The key rotation request takes the password as a `String`.
+                    password: master_password.expose().clone(),
+                }
             }
-            RotationUnlockMethod::Password {
-                // EXPOSE: The key rotation request takes the password as a `String`.
-                password: master_password.expose().clone(),
+            AccountUnlockMethod::KeyConnector => {
+                let Some(key_connector_key) = &local_account_settings.key_connector_key else {
+                    return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
+                };
+                RotationUnlockMethod::KeyConnector {
+                    key_connector_key: key_connector_key.clone(),
+                }
             }
-        } else if sync.uses_key_connector {
-            let Some(key_connector_key) = &local_account_settings.key_connector_key else {
-                return Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
-            };
-            RotationUnlockMethod::KeyConnector {
-                key_connector_key: key_connector_key.clone(),
+            AccountUnlockMethod::Tde => RotationUnlockMethod::Tde,
+            AccountUnlockMethod::Unsupported => {
+                return Ok(UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod);
             }
-        } else {
-            RotationUnlockMethod::Tde
         };
 
         let request = RotationRequest {
@@ -210,6 +217,9 @@ mod tests {
         unlock: AccountUnlock,
         has_emergency_access_grantee: bool,
         has_key_pair: bool,
+        /// Whether the profile has a user key wrapped with the master key or the Key Connector
+        /// key.
+        has_wrapped_user_key: bool,
     }
 
     impl ServerAccount {
@@ -218,18 +228,19 @@ mod tests {
                 unlock,
                 has_emergency_access_grantee: false,
                 has_key_pair: true,
+                has_wrapped_user_key: !matches!(unlock, AccountUnlock::Tde),
             }
         }
     }
 
     type RotationRequests = Arc<Mutex<Vec<RotateUserKeysRequestModel>>>;
 
-    /// A V1 user key and the account's public key encryption key pair, wrapped with it.
     /// The master password that wraps the user key on the server.
     const MASTER_PASSWORD: &str = "master password";
     const SALT: &str = "test@bitwarden.com";
     const KDF_ITERATIONS: u32 = 600_000;
 
+    /// A V1 user key and the account's public key encryption key pair, wrapped with it.
     struct V1Keys {
         user_key: SymmetricCryptoKey,
         wrapped_private_key: String,
@@ -313,6 +324,9 @@ mod tests {
                     security_state: None,
                 })),
                 uses_key_connector: Some(matches!(account.unlock, AccountUnlock::KeyConnector)),
+                key: account
+                    .has_wrapped_user_key
+                    .then(|| keys.master_key_wrapped_user_key.clone()),
                 ..ProfileResponseModel::default()
             })),
             folders: Some(Vec::new()),
@@ -576,6 +590,29 @@ mod tests {
         assert_eq!(
             outcome,
             UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey
+        );
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_an_account_without_a_master_password_or_key_connector_but_with_a_wrapped_user_key_does_not_rotate()
+     {
+        let (client, rotation_requests) = client(ServerAccount {
+            has_wrapped_user_key: true,
+            ..ServerAccount::new(AccountUnlock::Tde)
+        })
+        .await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings::default())
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(
+            outcome,
+            UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod
         );
         assert!(user_key_is_v1(&client));
         assert!(sent_requests(&rotation_requests).is_empty());

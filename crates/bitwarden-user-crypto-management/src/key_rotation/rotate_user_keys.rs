@@ -376,7 +376,8 @@ mod tests {
 
     use super::*;
     use crate::key_rotation::{
-        partial_rotateable_keyset::PartialRotateableKeyset, unlock::V1OrganizationMembership,
+        partial_rotateable_keyset::PartialRotateableKeyset, sync::AccountUnlockMethod,
+        unlock::V1OrganizationMembership,
     };
 
     fn make_state_bridge() -> StateBridgeClient {
@@ -414,8 +415,7 @@ mod tests {
                 },
                 "test_salt".to_string(),
             )),
-            uses_key_connector: false,
-            master_password_unlock: None,
+            account_unlock_method: AccountUnlockMethod::Tde,
         };
 
         (store, sync)
@@ -479,8 +479,7 @@ mod tests {
                 },
                 "test_salt".to_string(),
             )),
-            uses_key_connector: false,
-            master_password_unlock: None,
+            account_unlock_method: AccountUnlockMethod::Tde,
         };
 
         (

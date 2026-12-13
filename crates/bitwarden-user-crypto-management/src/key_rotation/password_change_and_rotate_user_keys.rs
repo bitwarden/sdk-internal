@@ -187,6 +187,7 @@ mod tests {
     use chrono::DateTime;
 
     use super::*;
+    use crate::key_rotation::sync::AccountUnlockMethod;
 
     fn make_test_key_store_and_synced_data() -> (KeyStore<KeySlotIds>, SyncedAccountData) {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
@@ -216,8 +217,7 @@ mod tests {
                 },
                 "test_salt".to_string(),
             )),
-            uses_key_connector: false,
-            master_password_unlock: None,
+            account_unlock_method: AccountUnlockMethod::Tde,
         };
 
         (store, sync)

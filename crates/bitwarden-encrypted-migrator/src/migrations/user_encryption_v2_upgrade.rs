@@ -79,6 +79,9 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
             Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration) => {
                 info!("Skipped, because the public key encryption key pair needs regeneration");
             }
+            Ok(UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod) => {
+                info!("Skipped, because the server does not rotate the user key of this account");
+            }
             Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated) => {
                 info!(
                     "Skipped, because the stored master password does not unlock the account on \
