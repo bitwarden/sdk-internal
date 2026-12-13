@@ -14,6 +14,7 @@ mod user_crypto_management_client;
 mod v2_migration_permission;
 pub use change_kdf::ChangeKdfError;
 pub use key_id_backfill::KeyIdBackfillError;
+pub use key_rotation::{UserEncryptionV2UpgradeError, UserEncryptionV2UpgradeOutcome};
 pub use pin_settings::PinSettingsClient;
 pub use user_crypto_management_client::{
     UserCryptoManagementClient, UserCryptoManagementClientExt,

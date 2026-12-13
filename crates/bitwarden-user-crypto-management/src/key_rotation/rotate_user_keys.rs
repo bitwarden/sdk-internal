@@ -84,6 +84,20 @@ impl UserCryptoManagementClient {
             .await
             .map_err(|_| RotateUserKeysError::Api)?;
 
+        self.rotate_user_keys_with_sync(request, sync).await
+    }
+}
+
+impl UserCryptoManagementClient {
+    /// [`Self::rotate_user_keys`] with account data that the caller synced.
+    pub(super) async fn rotate_user_keys_with_sync(
+        &self,
+        request: RotateUserKeysRequest,
+        sync: SyncedAccountData,
+    ) -> Result<(), RotateUserKeysError> {
+        let api_client = &self.client.internal.get_api_configurations().api_client;
+        let key_store = self.client.internal.get_key_store();
+
         let wrapped_account_cryptographic_state = self
             .regenerate_public_key_encryption_key_pair_if_needed_with_ciphers(&sync.ciphers)
             .await
@@ -120,9 +134,7 @@ impl UserCryptoManagementClient {
 
         Ok(())
     }
-}
 
-impl UserCryptoManagementClient {
     /// Moves this unlocked client from the V1 user key to the V2 key it just rotated to. Without
     /// this the SDK keeps the V1 key in memory until the next sync, while state already holds V2.
     #[cfg(any(feature = "uniffi", feature = "wasm"))]

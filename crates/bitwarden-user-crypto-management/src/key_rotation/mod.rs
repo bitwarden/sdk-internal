@@ -8,10 +8,14 @@ mod rotation_context;
 mod sync;
 mod unlock;
 mod unlock_method;
+mod user_encryption_v2_upgrade;
 
 use bitwarden_error::bitwarden_error;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+pub use user_encryption_v2_upgrade::{
+    UserEncryptionV2UpgradeError, UserEncryptionV2UpgradeOutcome,
+};
 
 use crate::{
     UserCryptoManagementClient,

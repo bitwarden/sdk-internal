@@ -83,6 +83,20 @@ impl UserCryptoManagementClient {
         internal_should_regenerate_public_key_encryption_key_pair(key_store, api_client).await
     }
 
+    /// Variant of [`Self::should_regenerate_public_key_encryption_key_pair`] that accepts
+    /// pre-fetched ciphers instead of fetching them from the API.
+    pub(crate) async fn should_regenerate_public_key_encryption_key_pair_with_ciphers(
+        &self,
+        ciphers: &[Cipher],
+    ) -> Result<bool, KeyPairRegenerationError> {
+        let key_store = self.client.internal.get_key_store();
+        let api_client = &self.client.internal.get_api_configurations().api_client;
+        internal_should_regenerate_public_key_encryption_key_pair_with_ciphers(
+            key_store, api_client, ciphers,
+        )
+        .await
+    }
+
     /// Variant of [`Self::regenerate_public_key_encryption_key_pair_if_needed`] that accepts
     /// pre-fetched ciphers instead of fetching them from the API.
     ///

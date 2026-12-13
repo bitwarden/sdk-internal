@@ -1001,6 +1001,7 @@ dependencies = [
  "bitwarden-state",
  "bitwarden-test",
  "bitwarden-threading",
+ "bitwarden-user-crypto-management",
  "tokio",
  "tracing",
 ]
@@ -1919,6 +1920,7 @@ dependencies = [
  "bitwarden-logging",
  "bitwarden-organization-crypto",
  "bitwarden-send",
+ "bitwarden-sensitive-value",
  "bitwarden-test",
  "bitwarden-vault",
  "chrono",
