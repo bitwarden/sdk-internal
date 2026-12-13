@@ -61,6 +61,7 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                 | UserEncryptionV2UpgradeOutcome::HasOldAttachments
                 | UserEncryptionV2UpgradeOutcome::HasEmergencyAccessGrantees
                 | UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod
+                | UserEncryptionV2UpgradeOutcome::KeyConnectorKeyOutdated
                 | UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration
                 | UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey,
             )) => MigrationNeed::NotNeeded,
@@ -105,6 +106,20 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                     .await
                 {
                     warn!(error = ?e, "Failed to clear the outdated master password");
+                }
+            }
+            Ok(UserEncryptionV2UpgradeOutcome::KeyConnectorKeyOutdated) => {
+                info!(
+                    "Skipped, because the stored Key Connector key does not unlock the account on \
+                     the server"
+                );
+                // The next Key Connector unlock stores the current Key Connector key.
+                if let Err(e) = self
+                    .local_account_settings
+                    .update(|settings| settings.key_connector_key = None)
+                    .await
+                {
+                    warn!(error = ?e, "Failed to clear the outdated Key Connector key");
                 }
             }
             Ok(UserEncryptionV2UpgradeOutcome::NeedsMasterPassword) => {

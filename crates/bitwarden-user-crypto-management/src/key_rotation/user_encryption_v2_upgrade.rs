@@ -54,6 +54,8 @@ pub enum UserEncryptionV2UpgradeOutcome {
     /// The stored master password does not unwrap the user key, for example after a password
     /// change on another device.
     MasterPasswordOutdated,
+    /// The stored Key Connector key does not unwrap the user key on the server.
+    KeyConnectorKeyOutdated,
     /// The public key encryption key pair is missing, corrupt, or does not match the public key on
     /// the server. The user regenerates it in data recovery.
     NeedsKeyPairRegeneration,
@@ -133,10 +135,25 @@ fn check_upgrade(
             })
         }
         AccountUnlockMethod::Tde => Ok(RotationUnlockMethod::Tde),
-        AccountUnlockMethod::KeyConnector => {
+        AccountUnlockMethod::KeyConnector {
+            key_connector_wrapped_user_key,
+        } => {
             let Some(key_connector_key) = &local_account_settings.key_connector_key else {
                 return Err(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey);
             };
+            // A rotation with an outdated Key Connector key wraps the new user key with it, and the
+            // Key Connector key on the Key Connector server no longer unlocks the account.
+            if let Some(key_connector_wrapped_user_key) = key_connector_wrapped_user_key {
+                let key_connector_key_is_current = key_connector_key
+                    .unwrap_user_key(
+                        key_connector_wrapped_user_key.clone(),
+                        &mut key_store.context_mut(),
+                    )
+                    .is_ok();
+                if !key_connector_key_is_current {
+                    return Err(UserEncryptionV2UpgradeOutcome::KeyConnectorKeyOutdated);
+                }
+            }
             Ok(RotationUnlockMethod::KeyConnector {
                 key_connector_key: key_connector_key.clone(),
             })
@@ -157,7 +174,9 @@ fn local_unlock_method(
     match master_password_unlock {
         Some(master_password_unlock) => AccountUnlockMethod::MasterPassword(master_password_unlock),
         None if local_account_settings.key_connector_key.is_some() => {
-            AccountUnlockMethod::KeyConnector
+            AccountUnlockMethod::KeyConnector {
+                key_connector_wrapped_user_key: None,
+            }
         }
         None => AccountUnlockMethod::Tde,
     }
@@ -309,8 +328,8 @@ mod tests {
         },
     };
     use bitwarden_crypto::{
-        EncString, Kdf, KeyConnectorKey, KeyStore, PublicKeyEncryptionAlgorithm,
-        SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        BitwardenLegacyKeyBytes, EncString, Kdf, KeyConnectorKey, KeyStore,
+        PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
     };
     use bitwarden_encoding::B64;
     use bitwarden_sensitive_value::MasterPassword;
@@ -363,6 +382,14 @@ mod tests {
         public_key: String,
         /// The user key, wrapped with the master key of [`MASTER_PASSWORD`].
         master_key_wrapped_user_key: String,
+        /// The user key, wrapped with [`server_key_connector_key`].
+        key_connector_wrapped_user_key: String,
+    }
+
+    /// The Key Connector key that wraps the user key on the server.
+    fn server_key_connector_key() -> KeyConnectorKey {
+        KeyConnectorKey::try_from(&BitwardenLegacyKeyBytes::from(vec![7u8; 32]))
+            .expect("the bytes are a Key Connector key")
     }
 
     fn v1_keys() -> V1Keys {
@@ -396,11 +423,16 @@ mod tests {
         .expect("the master password wraps the user key")
         .master_key_wrapped_user_key
         .to_string();
+        let key_connector_wrapped_user_key = server_key_connector_key()
+            .encrypt_user_key(&user_key)
+            .expect("the Key Connector key wraps the user key")
+            .to_string();
         V1Keys {
             user_key,
             wrapped_private_key,
             public_key,
             master_key_wrapped_user_key,
+            key_connector_wrapped_user_key,
         }
     }
 
@@ -440,9 +472,12 @@ mod tests {
                     security_state: None,
                 })),
                 uses_key_connector: Some(matches!(account.unlock, AccountUnlock::KeyConnector)),
-                key: account
-                    .has_wrapped_user_key
-                    .then(|| keys.master_key_wrapped_user_key.clone()),
+                key: account.has_wrapped_user_key.then(|| match account.unlock {
+                    AccountUnlock::KeyConnector => keys.key_connector_wrapped_user_key.clone(),
+                    AccountUnlock::MasterPassword | AccountUnlock::Tde => {
+                        keys.master_key_wrapped_user_key.clone()
+                    }
+                }),
                 ..ProfileResponseModel::default()
             })),
             folders: Some(Vec::new()),
@@ -612,7 +647,7 @@ mod tests {
      {
         let (client, rotation_requests) =
             client(ServerAccount::new(AccountUnlock::KeyConnector)).await;
-        let key_connector_key = KeyConnectorKey::make();
+        let key_connector_key = server_key_connector_key();
 
         let outcome = client
             .user_crypto_management()
@@ -706,6 +741,29 @@ mod tests {
         assert_eq!(
             outcome,
             UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey
+        );
+        assert!(user_key_is_v1(&client));
+        assert!(sent_requests(&rotation_requests).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_of_a_key_connector_account_with_an_outdated_stored_key_connector_key_does_not_rotate()
+     {
+        let (client, rotation_requests) =
+            client(ServerAccount::new(AccountUnlock::KeyConnector)).await;
+
+        let outcome = client
+            .user_crypto_management()
+            .upgrade_user_encryption_to_v2(&LocalAccountSettings {
+                master_password: None,
+                key_connector_key: Some(KeyConnectorKey::make()),
+            })
+            .await
+            .expect("the upgrade does not fail");
+
+        assert_eq!(
+            outcome,
+            UserEncryptionV2UpgradeOutcome::KeyConnectorKeyOutdated
         );
         assert!(user_key_is_v1(&client));
         assert!(sent_requests(&rotation_requests).is_empty());

@@ -3,7 +3,7 @@ use bitwarden_api_api::apis::ApiClient;
 use bitwarden_core::key_management::{
     MasterPasswordUnlockData, account_cryptographic_state::WrappedAccountCryptographicState,
 };
-use bitwarden_crypto::Kdf;
+use bitwarden_crypto::{EncString, Kdf};
 use bitwarden_error::bitwarden_error;
 use bitwarden_vault::{Cipher, Folder};
 use thiserror::Error;
@@ -49,7 +49,11 @@ pub(super) enum AccountUnlockMethod {
     /// The account uses TDE.
     Tde,
     /// The account uses Key Connector.
-    KeyConnector,
+    KeyConnector {
+        /// The user key, wrapped with the Key Connector key. `None` when the local state does not
+        /// hold it.
+        key_connector_wrapped_user_key: Option<EncString>,
+    },
     /// Any other account state. The server rejects a key rotation for it.
     Unsupported,
 }
@@ -245,15 +249,15 @@ fn parse_account_unlock_method(
             .debug_map_err(SyncError::Data);
     }
 
-    let has_wrapped_user_key = profile.key.is_some();
     Ok(
-        match (
-            profile.uses_key_connector.unwrap_or(false),
-            has_wrapped_user_key,
-        ) {
-            (false, false) => AccountUnlockMethod::Tde,
-            (true, true) => AccountUnlockMethod::KeyConnector,
-            (true, false) | (false, true) => AccountUnlockMethod::Unsupported,
+        match (profile.uses_key_connector.unwrap_or(false), &profile.key) {
+            (false, None) => AccountUnlockMethod::Tde,
+            (true, Some(wrapped_user_key)) => AccountUnlockMethod::KeyConnector {
+                key_connector_wrapped_user_key: Some(
+                    wrapped_user_key.parse().debug_map_err(SyncError::Data)?,
+                ),
+            },
+            (true, None) | (false, Some(_)) => AccountUnlockMethod::Unsupported,
         },
     )
 }
@@ -857,7 +861,12 @@ mod tests {
     {
         let method = parse_account_unlock_method(&profile(true, true), None);
 
-        assert!(matches!(method, Ok(AccountUnlockMethod::KeyConnector)));
+        assert!(matches!(
+            method,
+            Ok(AccountUnlockMethod::KeyConnector {
+                key_connector_wrapped_user_key: Some(_)
+            })
+        ));
     }
 
     #[test]
