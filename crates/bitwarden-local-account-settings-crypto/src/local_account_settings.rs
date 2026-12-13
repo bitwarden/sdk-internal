@@ -1,7 +1,8 @@
 use std::{fmt, str::FromStr};
 
 use bitwarden_crypto::{
-    KeySlotIds, KeyStoreContext, generate_versioned_sealable,
+    BitwardenLegacyKeyBytes, KeyConnectorKey, KeySlotIds, KeyStoreContext,
+    generate_versioned_sealable,
     safe::{
         DataEnvelope, DataEnvelopeNamespace, SealableData, SealableVersionedData,
         SymmetricKeyEnvelope, SymmetricKeyEnvelopeNamespace,
@@ -17,11 +18,14 @@ use tracing::warn;
 pub struct LocalAccountSettings {
     /// The master password of the last unlock with the master password on this device.
     pub master_password: Option<MasterPassword>,
+    /// The Key Connector key of the last unlock with Key Connector on this device.
+    pub key_connector_key: Option<KeyConnectorKey>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct LocalAccountSettingsV1 {
     master_password: Option<MasterPassword>,
+    key_connector_key: Option<BitwardenLegacyKeyBytes>,
 }
 impl SealableData for LocalAccountSettingsV1 {}
 
@@ -126,6 +130,9 @@ pub enum UnsealLocalAccountSettingsError {
     /// The content-encryption key does not open the [`DataEnvelope`] of the settings.
     #[error("The local account settings could not be unsealed")]
     Settings,
+    /// The Key Connector key in the settings is not 32 bytes long.
+    #[error("The Key Connector key in the local account settings could not be decoded")]
+    KeyConnectorKey,
 }
 
 impl SealedLocalAccountSettings {
@@ -138,6 +145,9 @@ impl SealedLocalAccountSettings {
     ) -> Result<Self, SealLocalAccountSettingsError> {
         let versioned_settings: VersionedLocalAccountSettings = LocalAccountSettingsV1 {
             master_password: settings.master_password,
+            key_connector_key: settings
+                .key_connector_key
+                .map(|key_connector_key| key_connector_key.to_encoded()),
         }
         .into();
         let (sealed_settings, settings_cek) = DataEnvelope::seal(versioned_settings, ctx)
@@ -199,8 +209,15 @@ impl SealedLocalAccountSettings {
             .unseal(settings_cek, ctx)
             .map_err(|_| UnsealLocalAccountSettingsError::Settings)?;
 
+        let key_connector_key = settings
+            .key_connector_key
+            .map(|key_connector_key| KeyConnectorKey::try_from(&key_connector_key))
+            .transpose()
+            .map_err(|_| UnsealLocalAccountSettingsError::KeyConnectorKey)?;
+
         Ok(LocalAccountSettings {
             master_password: settings.master_password,
+            key_connector_key,
         })
     }
 }
@@ -246,6 +263,7 @@ mod tests {
     fn settings_with_master_password() -> LocalAccountSettings {
         LocalAccountSettings {
             master_password: Some(MasterPassword::from("master password")),
+            key_connector_key: None,
         }
     }
 
@@ -258,18 +276,16 @@ mod tests {
             let key_store = KeyStore::<TestIds>::default();
             let mut ctx = key_store.context_mut();
             let wrapping_key = ctx.add_local_symmetric_key(SymmetricCryptoKey::make(algorithm));
+            let key_connector_key = KeyConnectorKey::make();
+            let settings = || LocalAccountSettings {
+                master_password: Some(MasterPassword::from("master password")),
+                key_connector_key: Some(key_connector_key.clone()),
+            };
 
-            let sealed = SealedLocalAccountSettings::seal(
-                settings_with_master_password(),
-                wrapping_key,
-                &mut ctx,
-            )
-            .unwrap();
+            let sealed =
+                SealedLocalAccountSettings::seal(settings(), wrapping_key, &mut ctx).unwrap();
 
-            assert_eq!(
-                sealed.unseal(wrapping_key, &mut ctx).unwrap(),
-                settings_with_master_password()
-            );
+            assert_eq!(sealed.unseal(wrapping_key, &mut ctx).unwrap(), settings());
         }
     }
 

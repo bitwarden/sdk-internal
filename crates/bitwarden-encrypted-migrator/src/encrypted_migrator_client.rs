@@ -1,9 +1,6 @@
 use std::sync::Arc;
 
-use bitwarden_core::{
-    Client, FromClient,
-    key_management::{UnlockHandler, crypto::InitUserCryptoMethod},
-};
+use bitwarden_core::{Client, FromClient, key_management::UnlockHandler};
 
 use crate::scheduler;
 
@@ -45,13 +42,13 @@ pub fn setup_encrypted_migrator(client: &Client) {
 /// Schedules the background migrations after an unlock.
 ///
 /// A client that the host disabled local unlock migrations on, for example the popup client next
-/// to the background client, and `reinit_user_crypto` do not schedule a run.
+/// to the background client, does not schedule a run.
 struct EncryptedMigratorUnlockHandler;
 
 #[async_trait::async_trait]
 impl UnlockHandler for EncryptedMigratorUnlockHandler {
-    async fn on_unlock(&self, client: &Client, method: Option<&InitUserCryptoMethod>) {
-        if method.is_some() && client.internal.perform_local_unlock_migrations() {
+    async fn on_unlock(&self, client: &Client) {
+        if client.internal.perform_local_unlock_migrations() {
             client.encrypted_migrator().trigger_background_migrations();
         }
     }
@@ -80,29 +77,9 @@ mod tests {
         let (client, user_id) = unlocked_client().await;
         setup_encrypted_migrator(&client);
 
-        EncryptedMigratorUnlockHandler
-            .on_unlock(
-                &client,
-                Some(&InitUserCryptoMethod::DecryptedKey {
-                    decrypted_user_key: String::new(),
-                }),
-            )
-            .await;
+        EncryptedMigratorUnlockHandler.on_unlock(&client).await;
 
         assert!(is_scheduled(user_id));
-    }
-
-    #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn test_on_unlock_from_reinit_user_crypto_schedules_nothing() {
-        let _lock = lock_process_wide_scheduler().await;
-        let (client, user_id) = unlocked_client().await;
-        setup_encrypted_migrator(&client);
-
-        EncryptedMigratorUnlockHandler
-            .on_unlock(&client, None)
-            .await;
-
-        assert!(!is_scheduled(user_id));
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -112,14 +89,7 @@ mod tests {
         setup_encrypted_migrator(&client);
         client.crypto().disable_local_unlock_migrations();
 
-        EncryptedMigratorUnlockHandler
-            .on_unlock(
-                &client,
-                Some(&InitUserCryptoMethod::DecryptedKey {
-                    decrypted_user_key: String::new(),
-                }),
-            )
-            .await;
+        EncryptedMigratorUnlockHandler.on_unlock(&client).await;
 
         assert!(!is_scheduled(user_id));
     }

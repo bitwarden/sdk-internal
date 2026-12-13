@@ -134,6 +134,7 @@ mod tests {
     fn settings_with_master_password() -> LocalAccountSettings {
         LocalAccountSettings {
             master_password: Some(MasterPassword::from("master password")),
+            key_connector_key: None,
         }
     }
 

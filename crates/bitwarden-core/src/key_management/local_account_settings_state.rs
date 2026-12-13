@@ -1,10 +1,11 @@
 use bitwarden_local_account_settings_crypto::{
     LocalAccountSettings, SealLocalAccountSettingsError, SealedLocalAccountSettings,
 };
+use bitwarden_sensitive_value::ExposeSensitive as _;
 
 use crate::{
     Client,
-    key_management::{SymmetricKeySlotId, crypto::InitUserCryptoMethod},
+    key_management::{SymmetricKeySlotId, crypto::InitUserCryptoUnlockData},
 };
 
 /// Records the data of an unlock in the [`LocalAccountSettings`], for the features that need the
@@ -13,25 +14,23 @@ use crate::{
 /// Runs after the unlock decrypted the user key, so the recorded data is the account's.
 pub(crate) async fn record_unlock_in_local_account_settings(
     client: &Client,
-    method: &InitUserCryptoMethod,
+    unlock_data: &InitUserCryptoUnlockData,
 ) -> Result<(), SealLocalAccountSettingsError> {
-    match method {
-        InitUserCryptoMethod::MasterPasswordUnlock { password, .. } => {
+    match unlock_data {
+        InitUserCryptoUnlockData::MasterPassword(master_password) => {
             update_local_account_settings(client, |settings| {
-                settings.master_password = Some(password.as_str().into())
+                // EXPOSE: Copies the master password into the settings, which seal it.
+                settings.master_password = Some(master_password.expose().as_str().into())
             })
             .await
         }
-        #[cfg(feature = "wasm")]
-        InitUserCryptoMethod::ClientManagedState {} => Ok(()),
-        InitUserCryptoMethod::DecryptedKey { .. }
-        | InitUserCryptoMethod::Pin { .. }
-        | InitUserCryptoMethod::PinState { .. }
-        | InitUserCryptoMethod::PinEnvelope { .. }
-        | InitUserCryptoMethod::AuthRequest { .. }
-        | InitUserCryptoMethod::DeviceKey { .. }
-        | InitUserCryptoMethod::KeyConnector { .. }
-        | InitUserCryptoMethod::KeyConnectorUrl { .. } => Ok(()),
+        InitUserCryptoUnlockData::KeyConnectorKey(key_connector_key) => {
+            update_local_account_settings(client, |settings| {
+                settings.key_connector_key = Some(key_connector_key.clone())
+            })
+            .await
+        }
+        InitUserCryptoUnlockData::Other => Ok(()),
     }
 }
 
@@ -63,7 +62,7 @@ async fn update_local_account_settings(
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_crypto::{SymmetricCryptoKey, SymmetricKeyAlgorithm};
+    use bitwarden_crypto::{KeyConnectorKey, SymmetricCryptoKey, SymmetricKeyAlgorithm};
     use bitwarden_sensitive_value::MasterPassword;
 
     use super::*;
@@ -116,16 +115,32 @@ mod tests {
     async fn test_record_unlock_with_another_method_stores_nothing() {
         let client = unlocked_client();
 
+        record_unlock_in_local_account_settings(&client, &InitUserCryptoUnlockData::Other)
+            .await
+            .unwrap();
+
+        assert!(stored_settings(&client).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_record_unlock_with_key_connector_stores_the_key_connector_key() {
+        let client = unlocked_client();
+        let key_connector_key = KeyConnectorKey::make();
+
         record_unlock_in_local_account_settings(
             &client,
-            &InitUserCryptoMethod::DecryptedKey {
-                decrypted_user_key: String::new(),
-            },
+            &InitUserCryptoUnlockData::KeyConnectorKey(key_connector_key.clone()),
         )
         .await
         .unwrap();
 
-        assert!(stored_settings(&client).await.is_none());
+        assert_eq!(
+            stored_settings(&client).await,
+            Some(LocalAccountSettings {
+                master_password: None,
+                key_connector_key: Some(key_connector_key),
+            })
+        );
     }
 
     #[tokio::test]

@@ -168,6 +168,11 @@ pub(crate) async fn reinit_user_crypto(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
     use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey, SymmetricKeyAlgorithm};
 
     use super::*;
@@ -175,7 +180,7 @@ mod tests {
         Client, UserId,
         client::test_accounts::{test_bitwarden_com_account, test_bitwarden_com_account_v2},
         key_management::{
-            KeySlotIds, PrivateKeySlotId, SigningKeySlotId, V2UpgradeToken,
+            KeySlotIds, PrivateKeySlotId, SigningKeySlotId, UnlockHandler, V2UpgradeToken,
             state_bridge::test_support::InMemoryStateBridge,
         },
     };
@@ -383,6 +388,46 @@ mod tests {
             .await
             .expect("re-applying the same upgrade after success should be a no-op");
         assert_active_user_key_is_v2(&client, &expected_v2_key);
+    }
+
+    #[derive(Default)]
+    struct CountingUnlockHandler {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl UnlockHandler for CountingUnlockHandler {
+        async fn on_unlock(&self, _client: &Client) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn reinit_user_crypto_does_not_run_unlock_handlers() {
+        let client = Client::init_test_account(test_bitwarden_com_account()).await;
+        register_in_memory_bridge(&client);
+        let handler = Arc::new(CountingUnlockHandler::default());
+        client.register_unlock_handler(handler.clone());
+        let expected_v2_key =
+            SymmetricCryptoKey::try_from(TEST_VECTOR_USER_KEY_V2_B64.to_string()).unwrap();
+        let upgrade_token = {
+            let mut ctx = client.internal.get_key_store().context_mut();
+            let v2_key_id = ctx.add_local_symmetric_key(expected_v2_key.clone());
+            V2UpgradeToken::create(SymmetricKeySlotId::User, v2_key_id, &ctx).unwrap()
+        };
+
+        reinit_user_crypto(
+            &client,
+            ReinitUserCryptoRequest {
+                account_cryptographic_state: test_vector_v2_account_state(),
+                upgrade_token,
+            },
+        )
+        .await
+        .expect("V1→V2 reinit with a valid upgrade token should succeed");
+
+        assert_active_user_key_is_v2(&client, &expected_v2_key);
+        assert_eq!(handler.calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

@@ -76,6 +76,7 @@ bitwarden-local-account-settings-crypto = { workspace = true }
 bitwarden-logging = { workspace = true }
 bitwarden-managed-settings-types = { workspace = true }
 bitwarden-random = { workspace = true }
+bitwarden-sensitive-value = { workspace = true }
 bitwarden-state = { workspace = true }
 bitwarden-state-bridge-macro = { workspace = true }
 bitwarden-test = { workspace = true, optional = true }
@@ -113,7 +114,6 @@ zxcvbn = { workspace = true, optional = true }
 
 [dev-dependencies]
 bitwarden-crypto = { workspace = true, features = ["test-utils"] }
-bitwarden-sensitive-value = { workspace = true }
 mockall = { workspace = true }
 rand_chacha = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }
