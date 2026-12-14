@@ -579,7 +579,8 @@ cache.
    rustc-wrapper = "kache"
    ```
 
-4. Create `~/.config/kache/config.toml` (see [Cache size](#cache-size) for `local_max_size`):
+4. Create `~/.config/kache/config.toml`. `local_max_size` caps the cache size; kache's default of 5%
+   of the disk is generally too little for sdk-internal.
 
    ```toml
    [cache]
@@ -608,19 +609,6 @@ turned off in the `[cache]` section of `~/.config/kache/config.toml`:
   `auto_share_target_files = false`.
 - It fills a new target directory with registry crates built in another checkout. Turn off with
   `seed_new_targets = false`.
-
-#### Cache size
-
-We recommend `local_max_size = "100GiB"`. A full debug build of this workspace caches about 18 GB,
-and rust-analyzer's check build adds about 20 GB more, so each branch or worktree with its own
-dependency changes can add tens of GB. 100GiB keeps a few of them cached at once. Without the
-setting, kache uses 5% of the disk, between 5GiB and 100GiB, which is about 46GiB on a 1 TB disk and
-25GiB on a 512 GB disk. On a disk with less free space, pick a lower value. `KACHE_MAX_SIZE`
-overrides the setting.
-
-The limit covers only kache's own cache, not each checkout's `target/` directory. kache removes the
-stalest, least-used entries when a garbage collection finds the cache over the limit. Check usage
-with `kache stats` and run a collection by hand with `kache gc`.
 
 To bump the pinned version, check that the release was published with Trusted Publishing from the
 `kunobi-ninja/kache` repository, is at least 7 days old, and that `cargo audit` on its `Cargo.lock`
