@@ -29,7 +29,8 @@ fn bit_len(bytes: usize) -> u64 {
 /// > x = Σ 2^(8(n-i)) x_i, for i = 1 to n.
 /// > 3. Let O_i = enc8(x_i), for i = 1 to n.
 ///
-/// Returns `O_1 || … || O_n`. `x = 0` yields one zero byte.
+/// Encodes `x` as big-endian bytes without leading zero bytes.
+/// `x = 0` yields one zero byte.
 fn base256(x: u64) -> Vec<u8> {
     let be = x.to_be_bytes();
     let skip = be.iter().take_while(|&&b| b == 0).count().min(be.len() - 1);
@@ -40,6 +41,8 @@ fn base256(x: u64) -> Vec<u8> {
 ///
 /// > 4. Let O_0 = enc8(n).
 /// > 5. Return O = O_0 || O_1 || … || O_(n−1) || O_n.
+///
+/// Prefixes the big-endian bytes of `x` with their count.
 fn left_encode(x: u64) -> Vec<u8> {
     let o = base256(x);
 
@@ -53,6 +56,8 @@ fn left_encode(x: u64) -> Vec<u8> {
 ///
 /// > 4. Let O_(n+1) = enc8(n).
 /// > 5. Return O = O_1 || O_2 || … || O_n || O_(n+1).
+///
+/// Suffixes the big-endian bytes of `x` with their count.
 fn right_encode(x: u64) -> Vec<u8> {
     let mut out = base256(x);
     out.push(out.len() as u8);
@@ -62,6 +67,8 @@ fn right_encode(x: u64) -> Vec<u8> {
 /// SP 800-185 §2.3.2 `encode_string(S)`:
 ///
 /// > 1. Return left_encode(len(S)) || S.
+///
+/// Prefixes `S` with its length in bits.
 fn encode_string(s: &[u8]) -> Zeroizing<Vec<u8>> {
     // Reserve upfront so the key is never left behind in a freed reallocation.
     let mut out = Zeroizing::new(Vec::with_capacity(MAX_ENCODE_LEN + s.len()));
@@ -77,6 +84,7 @@ fn encode_string(s: &[u8]) -> Zeroizing<Vec<u8>> {
 /// > 3. while (len(z)/8) mod w ≠ 0: z = z || 00000000
 /// > 4. return z.
 ///
+/// Prefixes `X` with `w` and zero-pads the result to a multiple of `w` bytes.
 /// `X` is a byte string, so step 2 appends nothing.
 fn bytepad(x: &[u8], w: usize) -> Zeroizing<Vec<u8>> {
     // Reserve upfront so the key is never left behind in a freed reallocation.
@@ -98,6 +106,8 @@ fn bytepad(x: &[u8], w: usize) -> Zeroizing<Vec<u8>> {
 /// > 1. newX = bytepad(encode_string(K), 136) || X || right_encode(L).
 /// > 2. return cSHAKE256(newX, L, "KMAC", S).
 ///
+/// Hashes the padded key, `X` and the output length with cSHAKE256 under
+/// function name "KMAC" and customization `S`, filling `out`.
 /// `L` is `8 * out.len()` bits. `newX` is fed to cSHAKE256 piecewise.
 pub(crate) fn kmac256(key: &[u8], data: &[u8], customization: &[u8], out: &mut [u8]) {
     let mut hasher = CShake256::new_with_function_name(FUNCTION_NAME, customization);
