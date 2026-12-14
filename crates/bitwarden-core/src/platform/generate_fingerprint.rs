@@ -123,4 +123,38 @@ mod tests {
 
         assert_eq!(fingerprint, "turban-deftly-anime-chatroom-unselfish");
     }
+
+    #[test]
+    fn test_generate_user_fingerprint_composite_key() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../test-vectors/users/v2-argon2id-pq.json"
+        ))
+        .unwrap();
+        let method = &vector["unlockMethods"][0]["masterPasswordUnlock"];
+
+        let client = Client::new(None);
+        client
+            .internal
+            .initialize_user_crypto_master_password_unlock(
+                method["password"].as_str().unwrap().to_string(),
+                serde_json::from_value(method["master_password_unlock"].clone()).unwrap(),
+                serde_json::from_value(vector["account"]["accountCryptographicState"].clone())
+                    .unwrap(),
+                &None,
+            )
+            .unwrap();
+
+        let fingerprint = generate_user_fingerprint(
+            &client,
+            vector["account"]["userId"].as_str().unwrap().to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            fingerprint,
+            vector["rawCryptographicState"]["fingerprint"]
+                .as_str()
+                .unwrap()
+        );
+    }
 }
