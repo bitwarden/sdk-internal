@@ -70,7 +70,11 @@ mod local_account_settings_state;
 #[cfg(feature = "internal")]
 mod local_user_data_key;
 #[cfg(feature = "internal")]
+pub use local_user_data_key::LocalUserDataKeyError;
+#[cfg(feature = "internal")]
 mod local_user_data_key_state;
+#[cfg(feature = "internal")]
+pub use local_user_data_key_state::{StoreLocalUserDataKeyError, StoredLocalUserDataKey};
 
 /// A temporary bridge to access KM-related state from within the SDK.
 #[cfg(feature = "internal")]

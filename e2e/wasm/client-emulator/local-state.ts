@@ -5,6 +5,7 @@ import type {
   Folder,
   InitUserCryptoMethod,
   InitUserCryptoRequest,
+  LocalUserDataKeyState,
   PasswordManagerClient,
   Policy,
   ProfileOrganization,
@@ -89,6 +90,11 @@ export class LocalState {
   readonly folders = new TestRepository<Folder>();
   readonly policies = new TestRepository<Policy>();
   readonly organizations = new TestRepository<ProfileOrganization>();
+  /**
+   * The wrapped local user data key. A client creates it at the first unlock and keeps it across
+   * locks and restarts; a V1 to V2 user key upgrade rewraps it.
+   */
+  readonly localUserDataKeys = new TestRepository<LocalUserDataKeyState>();
 
   /** Organization keys sealed to this account, keyed by organization id. */
   organizationKeys: Record<string, string> = {};
@@ -192,7 +198,7 @@ export class LocalState {
     client.platform().state().register_client_managed_repositories({
       cipher: this.ciphers,
       folder: this.folders,
-      local_user_data_key_state: null,
+      local_user_data_key_state: this.localUserDataKeys,
       organization_shared_key: null,
       send: null,
       policy: this.policies,

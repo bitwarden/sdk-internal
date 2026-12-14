@@ -38,11 +38,22 @@ impl WrappedLocalUserDataKey {
         old_wrapping_key_id: SymmetricKeySlotId,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<Self, LocalUserDataKeyError> {
+        self.rewrap(old_wrapping_key_id, SymmetricKeySlotId::User, ctx)
+    }
+
+    /// Re-wrap an existing wrapped local user data key, preserving the inner key plaintext but
+    /// changing the wrapping key from `old_wrapping_key_id` to `new_wrapping_key_id`.
+    pub(crate) fn rewrap(
+        &self,
+        old_wrapping_key_id: SymmetricKeySlotId,
+        new_wrapping_key_id: SymmetricKeySlotId,
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+    ) -> Result<Self, LocalUserDataKeyError> {
         let local_id = ctx
             .unwrap_symmetric_key(old_wrapping_key_id, &self.0)
             .map_err(|_| LocalUserDataKeyError::DecryptionFailed)?;
         let new_wrapped = ctx
-            .wrap_symmetric_key(SymmetricKeySlotId::User, local_id)
+            .wrap_symmetric_key(new_wrapping_key_id, local_id)
             .map_err(|_| LocalUserDataKeyError::EncryptionFailed)?;
         Ok(WrappedLocalUserDataKey(new_wrapped))
     }
@@ -63,7 +74,7 @@ impl WrappedLocalUserDataKey {
     }
 }
 
-/// Errors that can occur when working with [`WrappedLocalUserDataKey`].
+/// Errors that can occur when working with the wrapped local user data key.
 #[derive(Debug, Error)]
 pub enum LocalUserDataKeyError {
     /// Decryption of a wrapped key failed

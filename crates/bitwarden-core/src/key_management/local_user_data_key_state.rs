@@ -1,9 +1,13 @@
-use bitwarden_crypto::EncString;
+use bitwarden_crypto::{EncString, KeyStoreContext};
+use thiserror::Error;
 use tracing::info;
 
 use crate::{
     Client, UserId,
-    key_management::{self, SymmetricKeySlotId, local_user_data_key::WrappedLocalUserDataKey},
+    key_management::{
+        self, KeySlotIds, SymmetricKeySlotId,
+        local_user_data_key::{LocalUserDataKeyError, WrappedLocalUserDataKey},
+    },
 };
 
 pub(crate) struct InitLocalUserDataKeyError;
@@ -125,6 +129,67 @@ pub(crate) async fn get_local_user_data_key_from_state(
     ))
 }
 
+/// The wrapped local user data key that the state holds for a user, for a user key rotation.
+///
+/// The rotation re-wraps it with the new user key, and stores it after the server accepted the
+/// new user key, so that the next unlock with the new user key loads the same local user data key.
+pub struct StoredLocalUserDataKey {
+    user_id: UserId,
+    wrapped_key: WrappedLocalUserDataKey,
+}
+
+/// The re-wrapped local user data key could not be stored.
+#[derive(Debug, Error)]
+#[error("The local user data key could not be stored")]
+pub struct StoreLocalUserDataKeyError;
+
+impl StoredLocalUserDataKey {
+    /// Reads the stored key of the client's user. Returns `None` if the client has no user, does
+    /// not register the repository, or the state does not hold a key.
+    pub async fn load(client: &Client) -> Option<Self> {
+        let user_id = client.internal.get_user_id()?;
+        let state = client
+            .platform()
+            .state()
+            .get::<key_management::LocalUserDataKeyState>()
+            .ok()?
+            .get(user_id)
+            .await
+            .ok()??;
+
+        Some(Self {
+            user_id,
+            wrapped_key: WrappedLocalUserDataKey(state.wrapped_key),
+        })
+    }
+
+    /// Re-wraps the key from the user key in `user_key_id` to the user key in
+    /// `new_user_key_id`.
+    pub fn rewrap(
+        &self,
+        user_key_id: SymmetricKeySlotId,
+        new_user_key_id: SymmetricKeySlotId,
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+    ) -> Result<Self, LocalUserDataKeyError> {
+        Ok(Self {
+            user_id: self.user_id,
+            wrapped_key: self.wrapped_key.rewrap(user_key_id, new_user_key_id, ctx)?,
+        })
+    }
+
+    /// Stores the key in the state of its user.
+    pub async fn store(self, client: &Client) -> Result<(), StoreLocalUserDataKeyError> {
+        client
+            .platform()
+            .state()
+            .get::<key_management::LocalUserDataKeyState>()
+            .map_err(|_| StoreLocalUserDataKeyError)?
+            .set(self.user_id, self.wrapped_key.into())
+            .await
+            .map_err(|_| StoreLocalUserDataKeyError)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bitwarden_crypto::{KeyStoreContext, SymmetricCryptoKey};
@@ -233,6 +298,47 @@ mod tests {
             after.wrapped_key,
             EncString::Cose_Encrypt0_B64 { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn test_stored_local_user_data_key_rewrapped_with_a_new_user_key_preserves_payload() {
+        let client = test_client(ClientVariants::WithStateBridge);
+        client
+            .internal
+            .init_user_id(test_user_id())
+            .await
+            .expect("the user id is not set yet");
+        initialize_state(
+            &client,
+            UserCryptographyVersion::V1,
+            UpgradeTokenVariant::NotPresent,
+            LocalUserKeyVariant::PreUpgrade,
+        )
+        .await;
+
+        let stored = StoredLocalUserDataKey::load(&client)
+            .await
+            .expect("the state holds the local user data key");
+        let rewrapped = {
+            let mut ctx = client.internal.get_key_store().context_mut();
+            let v2_user_key = load_v2_user_key(&mut ctx);
+            stored
+                .rewrap(SymmetricKeySlotId::User, v2_user_key, &mut ctx)
+                .expect("the user key unwraps the stored local user data key")
+        };
+        rewrapped
+            .store(&client)
+            .await
+            .expect("the repository stores the local user data key");
+
+        let after = read_present_local_user_data_key(&client)
+            .await
+            .expect("LocalUserDataKeyState should be present after the rewrap");
+        assert!(matches!(
+            after.wrapped_key,
+            EncString::Cose_Encrypt0_B64 { .. }
+        ));
+        assert_local_user_data_key_is_correct(&client, (&after).into());
     }
 
     // Test helper functions

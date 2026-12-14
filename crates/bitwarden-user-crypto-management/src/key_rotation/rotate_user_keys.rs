@@ -3,13 +3,12 @@ use bitwarden_api_api::models::RotateUserKeysRequestModel;
 #[cfg(any(feature = "uniffi", feature = "wasm"))]
 use bitwarden_core::key_management::crypto::ReinitUserCryptoRequest;
 use bitwarden_core::key_management::{
-    KeySlotIds, V2UpgradeToken, account_cryptographic_state::WrappedAccountCryptographicState,
+    KeySlotIds, StoredLocalUserDataKey, V2UpgradeToken,
+    account_cryptographic_state::WrappedAccountCryptographicState,
 };
 use bitwarden_crypto::{KeyConnectorKey, KeyStore, PublicKey, SymmetricCryptoKey};
 use serde::{Deserialize, Serialize};
-use tracing::info;
-#[cfg(any(feature = "uniffi", feature = "wasm"))]
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::{
     UserCryptoManagementClient,
@@ -142,17 +141,25 @@ impl UserCryptoManagementClient {
         let api_client = &self.client.internal.get_api_configurations().api_client;
         let key_store = self.client.internal.get_key_store();
 
-        let upgrade = internal_rotate_user_keys(
+        let local_user_data_key = StoredLocalUserDataKey::load(&self.client).await;
+        let outcome = internal_rotate_user_keys(
             key_store,
             api_client,
             &self.client.km_state_bridge(),
             request,
             wrapped_account_cryptographic_state,
             sync,
+            local_user_data_key,
         )
         .await?;
 
-        if let Some(upgrade) = upgrade {
+        if let Some(local_user_data_key) = outcome.local_user_data_key
+            && let Err(e) = local_user_data_key.store(&self.client).await
+        {
+            warn!(error = ?e, "Failed to store the local user data key for the new user key");
+        }
+
+        if let Some(upgrade) = outcome.v2_upgrade {
             self.apply_v2_upgrade(upgrade).await;
         }
 
@@ -190,6 +197,15 @@ struct V2Upgrade {
     upgrade_token: V2UpgradeToken,
 }
 
+/// What a rotation that the server accepted hands back to the rotating client.
+struct RotationOutcome {
+    /// `None` for a rotation that is not a V1 to V2 upgrade.
+    v2_upgrade: Option<V2Upgrade>,
+    /// The stored local user data key, wrapped with the new user key. `None` when the state does
+    /// not hold one.
+    local_user_data_key: Option<StoredLocalUserDataKey>,
+}
+
 /// Data that needs to be written to local state after the key rotation
 /// was successfully posted to the server
 struct StateUpdate {
@@ -219,12 +235,13 @@ async fn internal_rotate_user_keys(
     request: RotationRequest,
     wrapped_account_cryptographic_state: WrappedAccountCryptographicState,
     sync: SyncedAccountData,
-) -> Result<Option<V2Upgrade>, RotateUserKeysError> {
+    local_user_data_key: Option<StoredLocalUserDataKey>,
+) -> Result<RotationOutcome, RotateUserKeysError> {
     // Fail early if any cipher has old attachments that would become irrecoverable
     check_for_old_attachments(&sync.ciphers)?;
 
     // Create a separate scope so that the mutable context is not held across the await point
-    let (post_request, state_bridge_update) = {
+    let (post_request, state_bridge_update, local_user_data_key) = {
         let mut ctx = key_store.context_mut();
 
         let rotation_context = make_rotation_context(
@@ -237,6 +254,21 @@ async fn internal_rotate_user_keys(
             UserKeyUpgrade::UpgradeToV2,
             &mut ctx,
         )?;
+
+        // A stored key that does not unwrap does not stop the rotation. The next unlock fails to
+        // load it either way.
+        let local_user_data_key = local_user_data_key.and_then(|local_user_data_key| {
+            local_user_data_key
+                .rewrap(
+                    rotation_context.current_user_key_id,
+                    rotation_context.new_user_key_id,
+                    &mut ctx,
+                )
+                .inspect_err(|e| {
+                    warn!(error = ?e, "Failed to re-wrap the local user data key");
+                })
+                .ok()
+        });
 
         info!("Rotating account cryptographic state for user key rotation");
         let wrapped_account_cryptographic_state = rotate_account_cryptographic_state(
@@ -322,6 +354,7 @@ async fn internal_rotate_user_keys(
                     .transpose()
                     .map_err(|_| RotateUserKeysError::Crypto)?,
             },
+            local_user_data_key,
         )
     };
 
@@ -334,7 +367,10 @@ async fn internal_rotate_user_keys(
     info!("Successfully rotated user account keys and data");
 
     let Some(upgrade_token) = state_bridge_update.upgrade_token else {
-        return Ok(None);
+        return Ok(RotationOutcome {
+            v2_upgrade: None,
+            local_user_data_key,
+        });
     };
 
     info!("Writing new cryptographic data to state");
@@ -348,10 +384,13 @@ async fn internal_rotate_user_keys(
     // Important: A full sync MUST be triggered after the key rotation to make sure all unlock
     // methods are accurate
 
-    Ok(Some(V2Upgrade {
-        account_cryptographic_state: state_bridge_update.account_cryptographic_state,
-        upgrade_token,
-    }))
+    Ok(RotationOutcome {
+        v2_upgrade: Some(V2Upgrade {
+            account_cryptographic_state: state_bridge_update.account_cryptographic_state,
+            upgrade_token,
+        }),
+        local_user_data_key,
+    })
 }
 
 #[cfg(test)]
@@ -552,6 +591,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -586,6 +626,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -622,6 +663,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -663,6 +705,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -704,6 +747,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -747,6 +791,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -796,6 +841,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -886,6 +932,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -934,6 +981,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -1016,6 +1064,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -1066,6 +1115,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
@@ -1100,6 +1150,7 @@ mod tests {
             },
             sync.wrapped_account_cryptographic_state.clone(),
             sync,
+            None,
         )
         .await;
 
