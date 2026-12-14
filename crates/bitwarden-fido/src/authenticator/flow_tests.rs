@@ -172,6 +172,8 @@ struct RecordingUi {
     events: Mutex<Vec<UiEvent>>,
     /// `keyCurve` of every new credential shown to the user.
     new_key_curves: Mutex<Vec<String>>,
+    /// `keyAlgorithm` of every new credential shown to the user.
+    new_key_algorithms: Mutex<Vec<String>>,
 }
 
 impl RecordingUi {
@@ -182,6 +184,7 @@ impl RecordingUi {
             override_excluded: false,
             events: Mutex::new(vec![]),
             new_key_curves: Mutex::new(vec![]),
+            new_key_algorithms: Mutex::new(vec![]),
         }
     }
 
@@ -191,6 +194,10 @@ impl RecordingUi {
 
     fn new_key_curves(&self) -> Vec<String> {
         self.new_key_curves.lock().unwrap().clone()
+    }
+
+    fn new_key_algorithms(&self) -> Vec<String> {
+        self.new_key_algorithms.lock().unwrap().clone()
     }
 }
 
@@ -250,6 +257,10 @@ impl Fido2UserInterface for RecordingUi {
             .lock()
             .unwrap()
             .push(new_credential.key_curve.clone());
+        self.new_key_algorithms
+            .lock()
+            .unwrap()
+            .push(new_credential.key_algorithm.clone());
         let cipher = self
             .save_to
             .clone()
@@ -1384,4 +1395,315 @@ async fn test_client_registers_an_es512_passkey() {
         registered.response.public_key,
         Some(stored.verifying_key().to_spki_der().unwrap())
     );
+}
+
+const ML_DSA_44: i64 = -48;
+const ML_DSA_65: i64 = -49;
+
+async fn enable_ml_dsa_passkeys(client: &Client) {
+    client
+        .flags()
+        .load([("ml-dsa-passkeys".to_string(), true)].into())
+        .await;
+}
+
+/// Verifies an assertion signature with the passkey's stored ML-DSA private key.
+fn verify_ml_dsa_assertion(passkey: &Fido2CredentialView, assertion: &GetAssertionResult) {
+    let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
+    let signed = [assertion.authenticator_data.as_slice(), &[0u8; 32]].concat();
+    match passkey.key_algorithm.as_str() {
+        "ML-DSA-44" => {
+            bitwarden_crypto_primitives::ml_dsa_44::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+                .expect("stored key is an ML-DSA-44 key")
+                .verifying_key()
+                .verify(&signed, &assertion.signature)
+                .expect("signature verifies");
+        }
+        "ML-DSA-65" => {
+            bitwarden_crypto_primitives::ml_dsa_65::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+                .expect("stored key is an ML-DSA-65 key")
+                .verifying_key()
+                .verify(&signed, &assertion.signature)
+                .expect("signature verifies");
+        }
+        other => panic!("not an ML-DSA passkey: {other}"),
+    }
+}
+
+#[tokio::test]
+async fn test_ml_dsa_is_not_created_while_the_flag_is_off() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(
+        make_credential_request("elle", None),
+        &[ML_DSA_44, ML_DSA_65, ES256],
+    );
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_algorithms(), vec!["ECDSA"]);
+    assert_eq!(ui.new_key_curves(), vec!["P-256"]);
+    let passkey = &store.by_name("New item").get_fido2_credentials()[0];
+    assert_eq!(passkey.key_algorithm, "ECDSA");
+    assert_eq!(passkey.key_curve, "P-256");
+}
+
+#[tokio::test]
+async fn test_only_ml_dsa_creates_nothing_while_the_flag_is_off() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(
+        make_credential_request("fern", None),
+        &[ML_DSA_44, ML_DSA_65],
+    );
+    let result = make_credential(&client, &ui, &store, request).await;
+
+    assert!(result.is_err());
+    assert_eq!(ui.events(), vec![]);
+    assert!(store.ciphers().is_empty());
+}
+
+#[tokio::test]
+async fn test_ml_dsa_passkeys_are_created_and_sign_in() {
+    for (alg, expected) in [(ML_DSA_44, "ML-DSA-44"), (ML_DSA_65, "ML-DSA-65")] {
+        let client = test_client().await;
+        enable_ml_dsa_passkeys(&client).await;
+        let ui = RecordingUi::new();
+        let store = MemoryStore::new(&client, vec![]);
+
+        let request = with_algorithms(make_credential_request("gwen", None), &[alg, ES256]);
+        let created = make_credential(&client, &ui, &store, request)
+            .await
+            .unwrap();
+
+        // The new credential shown to the user carries the algorithm and no curve.
+        assert_eq!(ui.new_key_algorithms(), vec![expected]);
+        assert_eq!(ui.new_key_curves(), vec![""]);
+        let passkey = store.by_name("New item").get_fido2_credentials()[0].clone();
+        assert_eq!(passkey.key_algorithm, expected);
+        assert_eq!(passkey.key_curve, "");
+
+        let assertion = get_assertion(
+            &client,
+            &ui,
+            &store,
+            get_assertion_request(Some(vec![created.credential_id.clone()])),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(assertion.credential_id, created.credential_id);
+        verify_ml_dsa_assertion(&passkey, &assertion);
+    }
+}
+
+/// ML-DSA is preferred over ES256 wherever the relying party lists it.
+#[tokio::test]
+async fn test_ml_dsa_is_preferred_over_es256_regardless_of_rp_order() {
+    let client = test_client().await;
+    enable_ml_dsa_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("hana", None), &[ES256, ML_DSA_65]);
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_algorithms(), vec!["ML-DSA-65"]);
+}
+
+/// The ECDSA flags do not enable ML-DSA.
+#[tokio::test]
+async fn test_ml_dsa_is_not_created_with_only_the_ecdsa_flags() {
+    let client = test_client().await;
+    client
+        .flags()
+        .load(
+            [
+                ("p384-passkeys".to_string(), true),
+                ("p521-passkeys".to_string(), true),
+            ]
+            .into(),
+        )
+        .await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(
+        make_credential_request("ivy", None),
+        &[ML_DSA_44, ML_DSA_65, ES384, ES256],
+    );
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_algorithms(), vec!["ECDSA"]);
+    assert_eq!(ui.new_key_curves(), vec!["P-384"]);
+}
+
+/// The ML-DSA flag does not enable ES384 or ES512.
+#[tokio::test]
+async fn test_ecdsa_curves_are_not_created_with_only_the_ml_dsa_flag() {
+    let client = test_client().await;
+    enable_ml_dsa_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(
+        make_credential_request("jade", None),
+        &[ES512, ES384, ML_DSA_44, ES256],
+    );
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_algorithms(), vec!["ML-DSA-44"]);
+}
+
+/// With every flag on, the relying party's order decides between ML-DSA and the ECDSA curves.
+#[tokio::test]
+async fn test_rp_order_decides_between_ml_dsa_and_ecdsa() {
+    for (algs, expected_algorithm, expected_curve) in [
+        (&[ML_DSA_44, ML_DSA_65, ES384, ES256], "ML-DSA-44", ""),
+        (&[ML_DSA_65, ML_DSA_44, ES384, ES256], "ML-DSA-65", ""),
+        (&[ES384, ML_DSA_44, ML_DSA_65, ES256], "ECDSA", "P-384"),
+        (&[ES512, ML_DSA_65, ML_DSA_44, ES256], "ECDSA", "P-521"),
+    ] {
+        let client = test_client().await;
+        // `load` replaces every flag, so all are set in one call.
+        client
+            .flags()
+            .load(
+                [
+                    ("p384-passkeys".to_string(), true),
+                    ("p521-passkeys".to_string(), true),
+                    ("ml-dsa-passkeys".to_string(), true),
+                ]
+                .into(),
+            )
+            .await;
+        let ui = RecordingUi::new();
+        let store = MemoryStore::new(&client, vec![]);
+
+        let request = with_algorithms(make_credential_request("kira", None), algs);
+        make_credential(&client, &ui, &store, request)
+            .await
+            .unwrap();
+
+        assert_eq!(ui.new_key_algorithms(), vec![expected_algorithm]);
+        assert_eq!(ui.new_key_curves(), vec![expected_curve]);
+    }
+}
+
+/// Signing with an existing ML-DSA passkey, e.g. one created on another client or imported, does
+/// not depend on the flag.
+#[tokio::test]
+async fn test_existing_ml_dsa_passkeys_sign_in_while_the_flag_is_off() {
+    let ml_dsa_44_key = bitwarden_crypto_primitives::ml_dsa_44::SigningKey::generate()
+        .to_pkcs8_der()
+        .unwrap();
+    let ml_dsa_65_key = bitwarden_crypto_primitives::ml_dsa_65::SigningKey::generate()
+        .to_pkcs8_der()
+        .unwrap();
+    for (key_algorithm, pkcs8) in [
+        ("ML-DSA-44", ml_dsa_44_key.as_slice()),
+        ("ML-DSA-65", ml_dsa_65_key.as_slice()),
+    ] {
+        let client = test_client().await;
+        let mut saved = saved_login_with_key(1, "ML-DSA login", "lena", 0, "", pkcs8);
+        saved
+            .login
+            .as_mut()
+            .unwrap()
+            .fido2_credentials
+            .as_mut()
+            .unwrap()[0]
+            .key_algorithm = key_algorithm.to_string();
+        let ui = RecordingUi::new();
+        let store = MemoryStore::new(&client, vec![saved.clone()]);
+
+        let assertion = get_assertion(
+            &client,
+            &ui,
+            &store,
+            get_assertion_request(Some(vec![credential_id(&saved)])),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(assertion.selected_credential.cipher.name, "ML-DSA login");
+        verify_ml_dsa_assertion(&saved.get_fido2_credentials()[0], &assertion);
+    }
+}
+
+#[tokio::test]
+async fn test_client_registers_ml_dsa_passkeys() {
+    for (alg, expected) in [(ML_DSA_44, "ML-DSA-44"), (ML_DSA_65, "ML-DSA-65")] {
+        let client = test_client().await;
+        enable_ml_dsa_passkeys(&client).await;
+        let ui = RecordingUi::new();
+        let store = MemoryStore::new(&client, vec![]);
+        let mut fido2_client = crate::Fido2Client {
+            authenticator: Fido2Authenticator::new(&client, &ui, &store),
+        };
+
+        let registered = fido2_client
+            .register(
+                crate::Origin::Web(format!("https://{RP_ID}")),
+                serde_json::json!({
+                    "publicKey": {
+                        "rp": { "id": RP_ID, "name": "Example" },
+                        "user": {
+                            "id": B64Url::from(b"mona".as_slice()).to_string(),
+                            "name": "mona",
+                            "displayName": "Mona",
+                        },
+                        "challenge": B64Url::from([1u8; 32].as_slice()).to_string(),
+                        "pubKeyCredParams": [{ "type": "public-key", "alg": alg }],
+                        "authenticatorSelection": {
+                            "residentKey": "required",
+                            "userVerification": "preferred",
+                        },
+                    }
+                })
+                .to_string(),
+                crate::ClientData::DefaultWithCustomHash {
+                    hash: vec![0u8; 32],
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(registered.response.public_key_algorithm, alg);
+        assert_eq!(ui.new_key_algorithms(), vec![expected]);
+        let passkey = &registered.selected_credential.credential;
+        assert_eq!(passkey.key_algorithm, expected);
+        assert_eq!(passkey.key_curve, "");
+
+        // The response carries the SubjectPublicKeyInfo of the stored key.
+        let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
+        let spki = match expected {
+            "ML-DSA-44" => {
+                bitwarden_crypto_primitives::ml_dsa_44::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+                    .unwrap()
+                    .verifying_key()
+                    .to_spki_der()
+                    .unwrap()
+            }
+            _ => {
+                bitwarden_crypto_primitives::ml_dsa_65::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+                    .unwrap()
+                    .verifying_key()
+                    .to_spki_der()
+                    .unwrap()
+            }
+        };
+        assert_eq!(registered.response.public_key, Some(spki));
+    }
 }

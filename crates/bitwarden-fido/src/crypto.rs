@@ -344,6 +344,21 @@ mod tests {
             .to_vec()
     }
 
+    /// Seed taken from https://www.ietf.org/archive/id/draft-ietf-lamps-dilithium-certificates-07.html#appendix-C.1-3.
+    const MLDSA_KEY_SEED: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    fn ml_dsa_44_key_for_testing() -> Vec<u8> {
+        ml_dsa_44_primitives::SigningKey::from_seed(&hex_to_array(MLDSA_KEY_SEED))
+            .to_pkcs8_der()
+            .unwrap()
+            .to_vec()
+    }
+    fn ml_dsa_65_key_for_testing() -> Vec<u8> {
+        ml_dsa_65_primitives::SigningKey::from_seed(&hex_to_array(MLDSA_KEY_SEED))
+            .to_pkcs8_der()
+            .unwrap()
+            .to_vec()
+    }
+
     fn hex_to_array<const N: usize>(hex: &str) -> [u8; N] {
         let hex: String = hex.split_whitespace().collect();
         hex.as_bytes()
@@ -409,6 +424,199 @@ mod tests {
 
         let pkcs8_2 = cose_key_to_pkcs8(&cose_key).expect("CoseKey to PKCS8 failed");
         assert_eq!(pkcs8, pkcs8_2);
+    }
+
+    fn akp_param(cose_key: &CoseKey, param: iana::AkpKeyParameter) -> Option<&Value> {
+        cose_key
+            .params
+            .iter()
+            .find(|(label, _)| *label == Label::Int(param.to_i64()))
+            .map(|(_, value)| value)
+    }
+
+    #[test]
+    fn test_ml_dsa_44_pkcs8_to_cose_key_and_back() {
+        let pkcs8 = ml_dsa_44_key_for_testing();
+        let signing_key = ml_dsa_44_primitives::SigningKey::from_pkcs8_der(&pkcs8).unwrap();
+
+        let cose_key = pkcs8_to_cose_key(&pkcs8).expect("PKCS8 to CoseKey failed");
+        assert_eq!(
+            cose_key.kty,
+            coset::RegisteredLabel::Assigned(iana::KeyType::AKP)
+        );
+        assert_eq!(
+            cose_key.alg,
+            Some(RegisteredLabelWithPrivate::Assigned(ML_DSA_44))
+        );
+        assert_eq!(
+            algorithm_for_cose_key(&cose_key),
+            Some(PasskeyAlgorithm::MlDsa44)
+        );
+        assert_eq!(
+            akp_param(&cose_key, iana::AkpKeyParameter::Pub),
+            Some(&Value::Bytes(signing_key.verifying_key().to_bytes()))
+        );
+        assert_eq!(
+            akp_param(&cose_key, iana::AkpKeyParameter::Priv),
+            Some(&Value::Bytes(hex_to_array::<32>(MLDSA_KEY_SEED).to_vec()))
+        );
+
+        let pkcs8_2 = cose_key_to_pkcs8(&cose_key).expect("CoseKey to PKCS8 failed");
+        assert_eq!(pkcs8, pkcs8_2);
+    }
+
+    #[test]
+    fn test_ml_dsa_65_pkcs8_to_cose_key_and_back() {
+        let pkcs8 = ml_dsa_65_key_for_testing();
+        let signing_key = ml_dsa_65_primitives::SigningKey::from_pkcs8_der(&pkcs8).unwrap();
+
+        let cose_key = pkcs8_to_cose_key(&pkcs8).expect("PKCS8 to CoseKey failed");
+        assert_eq!(
+            cose_key.kty,
+            coset::RegisteredLabel::Assigned(iana::KeyType::AKP)
+        );
+        assert_eq!(
+            cose_key.alg,
+            Some(RegisteredLabelWithPrivate::Assigned(
+                iana::Algorithm::ML_DSA_65
+            ))
+        );
+        assert_eq!(
+            algorithm_for_cose_key(&cose_key),
+            Some(PasskeyAlgorithm::MlDsa65)
+        );
+        assert_eq!(
+            akp_param(&cose_key, iana::AkpKeyParameter::Pub),
+            Some(&Value::Bytes(signing_key.verifying_key().to_bytes()))
+        );
+        assert_eq!(
+            akp_param(&cose_key, iana::AkpKeyParameter::Priv),
+            Some(&Value::Bytes(hex_to_array::<32>(MLDSA_KEY_SEED).to_vec()))
+        );
+
+        let pkcs8_2 = cose_key_to_pkcs8(&cose_key).expect("CoseKey to PKCS8 failed");
+        assert_eq!(pkcs8, pkcs8_2);
+    }
+
+    /// ML-DSA-87 is supported by passkey-rs but not stored in the vault.
+    #[test]
+    fn test_cose_key_to_pkcs8_rejects_ml_dsa_87() {
+        let mut cose_key = pkcs8_to_cose_key(&ml_dsa_65_key_for_testing()).unwrap();
+        cose_key.alg = Some(RegisteredLabelWithPrivate::Assigned(
+            iana::Algorithm::ML_DSA_87,
+        ));
+
+        assert!(matches!(
+            cose_key_to_pkcs8(&cose_key),
+            Err(CoseKeyToPkcs8Error::FailedToExtractPrivateKeyFromCoseKey)
+        ));
+    }
+
+    #[test]
+    fn test_ml_dsa_der_from_cose_key_matches_spki() {
+        let key = BitwardenFidoCrypto.generate_key(ML_DSA_44).unwrap();
+        let signing_key =
+            ml_dsa_44_primitives::SigningKey::from_pkcs8_der(&key.to_pkcs8().unwrap())
+                .expect("expected an ML-DSA-44 key");
+        let der = RustCryptoPublicKey::der_from_cose_key(&key.public_key().to_cose_key()).unwrap();
+        assert_eq!(der, signing_key.verifying_key().to_spki_der().unwrap());
+
+        let key = BitwardenFidoCrypto
+            .generate_key(iana::Algorithm::ML_DSA_65)
+            .unwrap();
+        let signing_key =
+            ml_dsa_65_primitives::SigningKey::from_pkcs8_der(&key.to_pkcs8().unwrap())
+                .expect("expected an ML-DSA-65 key");
+        let der = RustCryptoPublicKey::der_from_cose_key(&key.public_key().to_cose_key()).unwrap();
+        assert_eq!(der, signing_key.verifying_key().to_spki_der().unwrap());
+    }
+
+    /// Signatures made by passkey-rs verify with the SDK's own ML-DSA implementation.
+    #[test]
+    fn test_ml_dsa_signatures_verify_with_crypto_primitives() {
+        let message = b"authenticator data || client data hash";
+
+        let mut key = RustCryptoSecretKey::from_pkcs8(&ml_dsa_44_key_for_testing()).unwrap();
+        let signature = key.sign(message);
+        ml_dsa_44_primitives::SigningKey::from_pkcs8_der(&ml_dsa_44_key_for_testing())
+            .unwrap()
+            .verifying_key()
+            .verify(message, &signature)
+            .expect("ML-DSA-44 signature verifies");
+
+        let mut key = RustCryptoSecretKey::from_pkcs8(&ml_dsa_65_key_for_testing()).unwrap();
+        let signature = key.sign(message);
+        ml_dsa_65_primitives::SigningKey::from_pkcs8_der(&ml_dsa_65_key_for_testing())
+            .unwrap()
+            .verifying_key()
+            .verify(message, &signature)
+            .expect("ML-DSA-65 signature verifies");
+    }
+
+    #[test]
+    fn test_passkey_algorithm_from_cose_algorithm() {
+        for (cose, expected) in [
+            (
+                iana::Algorithm::ES256,
+                Some(PasskeyAlgorithm::Ecdsa(Curve::P256)),
+            ),
+            (
+                iana::Algorithm::ESP256,
+                Some(PasskeyAlgorithm::Ecdsa(Curve::P256)),
+            ),
+            (
+                iana::Algorithm::ES384,
+                Some(PasskeyAlgorithm::Ecdsa(Curve::P384)),
+            ),
+            (
+                iana::Algorithm::ESP384,
+                Some(PasskeyAlgorithm::Ecdsa(Curve::P384)),
+            ),
+            (
+                iana::Algorithm::ES512,
+                Some(PasskeyAlgorithm::Ecdsa(Curve::P521)),
+            ),
+            (
+                iana::Algorithm::ESP512,
+                Some(PasskeyAlgorithm::Ecdsa(Curve::P521)),
+            ),
+            (ML_DSA_44, Some(PasskeyAlgorithm::MlDsa44)),
+            (iana::Algorithm::ML_DSA_65, Some(PasskeyAlgorithm::MlDsa65)),
+            (iana::Algorithm::ML_DSA_87, None),
+            (iana::Algorithm::EdDSA, None),
+            (iana::Algorithm::RS256, None),
+        ] {
+            assert_eq!(
+                PasskeyAlgorithm::from_cose_algorithm(cose),
+                expected,
+                "{cose:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_every_supported_algorithm_maps_to_a_passkey_algorithm() {
+        for algorithm in SUPPORTED_ALGORITHMS {
+            assert!(
+                PasskeyAlgorithm::from_cose_algorithm(algorithm).is_some(),
+                "{algorithm:?}"
+            );
+        }
+    }
+
+    /// The `keyAlgorithm` and `keyCurve` strings stored in the vault, which clients read back.
+    #[test]
+    fn test_passkey_algorithm_vault_strings() {
+        for (algorithm, key_algorithm, key_curve) in [
+            (PasskeyAlgorithm::Ecdsa(Curve::P256), "ECDSA", "P-256"),
+            (PasskeyAlgorithm::Ecdsa(Curve::P384), "ECDSA", "P-384"),
+            (PasskeyAlgorithm::Ecdsa(Curve::P521), "ECDSA", "P-521"),
+            (PasskeyAlgorithm::MlDsa44, "ML-DSA-44", ""),
+            (PasskeyAlgorithm::MlDsa65, "ML-DSA-65", ""),
+        ] {
+            assert_eq!(algorithm.key_algorithm(), key_algorithm);
+            assert_eq!(algorithm.key_curve(), key_curve);
+        }
     }
 
     #[test]
@@ -544,6 +752,11 @@ mod tests {
         assert!(
             BitwardenFidoCrypto
                 .generate_key(iana::Algorithm::EdDSA)
+                .is_err()
+        );
+        assert!(
+            BitwardenFidoCrypto
+                .generate_key(iana::Algorithm::ML_DSA_87)
                 .is_err()
         );
     }
