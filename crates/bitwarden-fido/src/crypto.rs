@@ -4,9 +4,13 @@
 use std::ops::RangeInclusive;
 
 use bitwarden_crypto_primitives::{
-    p256 as p256_primitives, p384 as p384_primitives, p521 as p521_primitives,
+    ml_dsa_44 as ml_dsa_44_primitives, ml_dsa_65 as ml_dsa_65_primitives, p256 as p256_primitives,
+    p384 as p384_primitives, p521 as p521_primitives,
 };
-use coset::{CoseKey, RegisteredLabelWithPrivate, iana};
+use coset::{
+    CoseKey, RegisteredLabelWithPrivate,
+    iana::{self, EnumI64},
+};
 use passkey::crypto::{
     CryptoBackend, Pkcs8, SecretKeyT,
     rng::RngBackend,
@@ -16,36 +20,92 @@ use rand::{Rng, RngExt};
 use thiserror::Error;
 
 /// Signing algorithms the authenticator supports.
-pub(crate) const SUPPORTED_ALGORITHMS: [iana::Algorithm; 3] = [
+pub(crate) const SUPPORTED_ALGORITHMS: [iana::Algorithm; 5] = [
     iana::Algorithm::ES256,
     iana::Algorithm::ES384,
     iana::Algorithm::ES512,
+    iana::Algorithm::ML_DSA_44,
+    iana::Algorithm::ML_DSA_65,
 ];
 
-/// The `keyCurve` stored in the vault for a passkey created with `algorithm`.
-pub(crate) fn key_curve_for_algorithm(algorithm: iana::Algorithm) -> Option<&'static str> {
-    match algorithm {
-        iana::Algorithm::ES256 | iana::Algorithm::ESP256 => Some("P-256"),
-        iana::Algorithm::ES384 | iana::Algorithm::ESP384 => Some("P-384"),
-        iana::Algorithm::ES512 | iana::Algorithm::ESP512 => Some("P-521"),
-        _ => None,
+/// An elliptic curve used by an ECDSA passkey.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Curve {
+    /// NIST P-256 (`secp256r1`).
+    P256,
+    /// NIST P-384 (`secp384r1`).
+    P384,
+    /// NIST P-521 (`secp521r1`).
+    P521,
+}
+
+impl Curve {
+    /// The `keyCurve` stored in the vault for this curve.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Curve::P256 => "P-256",
+            Curve::P384 => "P-384",
+            Curve::P521 => "P-521",
+        }
     }
 }
 
-/// The `keyCurve` stored in the vault for a passkey with the given COSE key.
-pub(crate) fn key_curve_for_cose_key(cose_key: &CoseKey) -> Option<&'static str> {
-    match cose_key.alg {
-        Some(RegisteredLabelWithPrivate::Assigned(alg)) => key_curve_for_algorithm(alg),
-        _ => None,
+/// The key algorithm of a passkey, as stored in the vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasskeyAlgorithm {
+    /// ECDSA on the given curve.
+    Ecdsa(Curve),
+    /// ML-DSA-44 (FIPS 204).
+    MlDsa44,
+    /// ML-DSA-65 (FIPS 204).
+    MlDsa65,
+}
+
+impl PasskeyAlgorithm {
+    /// The passkey algorithm for a COSE `algorithm`, if supported.
+    pub(crate) fn from_cose_algorithm(algorithm: iana::Algorithm) -> Option<Self> {
+        match algorithm {
+            iana::Algorithm::ES256 | iana::Algorithm::ESP256 => Some(Self::Ecdsa(Curve::P256)),
+            iana::Algorithm::ES384 | iana::Algorithm::ESP384 => Some(Self::Ecdsa(Curve::P384)),
+            iana::Algorithm::ES512 | iana::Algorithm::ESP512 => Some(Self::Ecdsa(Curve::P521)),
+            iana::Algorithm::ML_DSA_44 => Some(Self::MlDsa44),
+            iana::Algorithm::ML_DSA_65 => Some(Self::MlDsa65),
+            _ => None,
+        }
     }
+
+    /// The `keyAlgorithm` stored in the vault.
+    pub fn key_algorithm(self) -> &'static str {
+        match self {
+            Self::Ecdsa(_) => "ECDSA",
+            Self::MlDsa44 => "ML-DSA-44",
+            Self::MlDsa65 => "ML-DSA-65",
+        }
+    }
+
+    /// The `keyCurve` stored in the vault. Empty for algorithms without a curve.
+    pub fn key_curve(self) -> &'static str {
+        match self {
+            Self::Ecdsa(curve) => curve.as_str(),
+            Self::MlDsa44 | Self::MlDsa65 => "",
+        }
+    }
+}
+
+/// The signature algorithm and parameters for the given COSE key.
+pub(crate) fn algorithm_for_cose_key(cose_key: &CoseKey) -> Option<PasskeyAlgorithm> {
+    let Some(RegisteredLabelWithPrivate::Assigned(alg)) = cose_key.alg else {
+        return None;
+    };
+    PasskeyAlgorithm::from_cose_algorithm(alg)
 }
 
 /// [CryptoBackend] for the Bitwarden authenticator.
 ///
 /// Keys are generated with [bitwarden_crypto_primitives] and handed to passkey-rs' RustCrypto
 /// implementation as PKCS#8. Other randomness comes from [bitwarden_random], the SDK's single
-/// source of randomness. Currently, we only support ECDSA keys with P-256, P-384 and P-521
-/// curves.
+/// source of randomness. Currently, we only support ECDSA (P-256, P-384 and P-521
+/// curves) and ML-DSA passkeys.
 pub(crate) struct BitwardenFidoCrypto;
 
 impl CryptoBackend for BitwardenFidoCrypto {
@@ -70,6 +130,12 @@ impl CryptoBackend for BitwardenFidoCrypto {
             }
             iana::Algorithm::ES512 | iana::Algorithm::ESP512 => {
                 p521_primitives::SigningKey::generate().to_pkcs8_der()?
+            }
+            iana::Algorithm::ML_DSA_44 => {
+                ml_dsa_44_primitives::SigningKey::generate().to_pkcs8_der()?
+            }
+            iana::Algorithm::ML_DSA_65 => {
+                ml_dsa_65_primitives::SigningKey::generate().to_pkcs8_der()?
             }
             _ => return Err(Box::new(UnsupportedAlgorithmError)),
         };
@@ -112,10 +178,10 @@ pub enum CoseKeyToPkcs8Error {
 
 /// Converts a passkey's COSE key to the PKCS#8 form stored in the vault.
 ///
-/// passkey-rs accepts more key types than the vault stores, so keys other than P-256 and P-384 are
+/// passkey-rs accepts more key types than the vault stores, so unsupported keys are
 /// rejected here.
 pub(crate) fn cose_key_to_pkcs8(cose_key: &CoseKey) -> Result<Vec<u8>, CoseKeyToPkcs8Error> {
-    if key_curve_for_cose_key(cose_key).is_none() {
+    if algorithm_for_cose_key(cose_key).is_none() {
         tracing::error!("Unsupported cose_key algorithm.");
         return Err(CoseKeyToPkcs8Error::FailedToExtractPrivateKeyFromCoseKey);
     }
@@ -137,7 +203,7 @@ pub struct PrivateKeyFromSecretKeyError;
 
 /// Converts a passkey's stored PKCS#8 key to the COSE key passkey-rs uses.
 ///
-/// passkey-rs accepts more key types than the vault stores, so keys other than P-256 and P-384 are
+/// passkey-rs accepts more key types than the vault stores, so unsupported keys are
 /// rejected here.
 pub fn pkcs8_to_cose_key(secret_key: &[u8]) -> Result<CoseKey, PrivateKeyFromSecretKeyError> {
     let secret_key = RustCryptoSecretKey::from_pkcs8(secret_key).map_err(|error| {
@@ -146,8 +212,14 @@ pub fn pkcs8_to_cose_key(secret_key: &[u8]) -> Result<CoseKey, PrivateKeyFromSec
     })?;
 
     let cose_key = secret_key.to_cose_key();
-    if key_curve_for_cose_key(&cose_key).is_none() {
-        tracing::error!("Stored passkey is not a P-256, P-384 or P-521 key.");
+    if algorithm_for_cose_key(&cose_key).is_none() {
+        let alg = match cose_key.alg {
+            Some(RegisteredLabelWithPrivate::Assigned(alg)) => Some(alg.to_i64().to_string()),
+            Some(RegisteredLabelWithPrivate::PrivateUse(alg)) => Some(alg.to_string()),
+            Some(RegisteredLabelWithPrivate::Text(alg)) => Some(alg),
+            _ => None,
+        };
+        tracing::error!(?alg, "Stored passkey is an unknown key type");
         return Err(PrivateKeyFromSecretKeyError);
     }
     Ok(cose_key)
@@ -158,7 +230,7 @@ mod tests {
     use coset::{
         Label,
         cbor::Value,
-        iana::{self, EnumI64},
+        iana::{self, Algorithm::ML_DSA_44, EnumI64},
     };
     use passkey::crypto::{CoseKeyConversionError, PublicKeyT, rust_crypto::RustCryptoPublicKey};
 
@@ -291,7 +363,10 @@ mod tests {
             cose_key.alg,
             Some(RegisteredLabelWithPrivate::Assigned(iana::Algorithm::ES384))
         );
-        assert_eq!(key_curve_for_cose_key(&cose_key), Some("P-384"));
+        assert_eq!(
+            algorithm_for_cose_key(&cose_key),
+            Some(PasskeyAlgorithm::Ecdsa(Curve::P384))
+        );
         assert_eq!(
             ec2_param(&cose_key, iana::Ec2KeyParameter::X),
             Some(&Value::Bytes(
@@ -316,7 +391,10 @@ mod tests {
             cose_key.alg,
             Some(RegisteredLabelWithPrivate::Assigned(iana::Algorithm::ES512))
         );
-        assert_eq!(key_curve_for_cose_key(&cose_key), Some("P-521"));
+        assert_eq!(
+            algorithm_for_cose_key(&cose_key),
+            Some(PasskeyAlgorithm::Ecdsa(Curve::P521))
+        );
         assert_eq!(
             ec2_param(&cose_key, iana::Ec2KeyParameter::X),
             Some(&Value::Bytes(
@@ -336,7 +414,10 @@ mod tests {
     #[test]
     fn test_p256_key_curve() {
         let cose_key = pkcs8_to_cose_key(&pkcs8_key_for_testing()).unwrap();
-        assert_eq!(key_curve_for_cose_key(&cose_key), Some("P-256"));
+        assert_eq!(
+            algorithm_for_cose_key(&cose_key),
+            Some(PasskeyAlgorithm::Ecdsa(Curve::P256))
+        );
     }
 
     #[test]
