@@ -55,6 +55,8 @@ bitwarden-fido = { path = "crates/bitwarden-fido", version = "=4.0.0" }
 bitwarden-generators = { path = "crates/bitwarden-generators", version = "=4.0.0" }
 bitwarden-importers = { path = "crates/bitwarden-importers", version = "=4.0.0" }
 bitwarden-ipc = { path = "crates/bitwarden-ipc", version = "=4.0.0" }
+bitwarden-local-account-settings = { path = "crates/bitwarden-local-account-settings", version = "=4.0.0" }
+bitwarden-local-account-settings-crypto = { path = "crates/bitwarden-local-account-settings-crypto", version = "=4.0.0" }
 bitwarden-logging = { path = "crates/bitwarden-logging", version = "=4.0.0" }
 bitwarden-logging-macro = { path = "crates/bitwarden-logging-macro", version = "=4.0.0" }
 bitwarden-managed-settings = { path = "crates/bitwarden-managed-settings", version = "=4.0.0" }

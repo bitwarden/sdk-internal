@@ -4,6 +4,7 @@ use bitwarden_api_key_connector::models::user_key_response_model::UserKeyRespons
 use bitwarden_encoding::B64;
 use hybrid_array::Array;
 use rand::RngExt;
+use subtle::ConstantTimeEq;
 use typenum::U32;
 
 use crate::{
@@ -23,6 +24,12 @@ impl KeyConnectorKey {
 
         rng.fill(key.as_mut_slice());
         KeyConnectorKey(key)
+    }
+
+    /// Encodes the key as 32 bytes, like an AES-256-CBC [`SymmetricCryptoKey`], for storage in
+    /// encrypted data. [`KeyConnectorKey::try_from`] decodes it.
+    pub fn to_encoded(&self) -> BitwardenLegacyKeyBytes {
+        BitwardenLegacyKeyBytes::from(self.0.as_slice())
     }
 
     /// Wraps (encrypts) a user key from the key store using this key connector key.
@@ -144,6 +151,22 @@ impl std::fmt::Debug for KeyConnectorKey {
     }
 }
 
+impl PartialEq for KeyConnectorKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ct_eq(&other.0).into()
+    }
+}
+
+impl TryFrom<&BitwardenLegacyKeyBytes> for KeyConnectorKey {
+    type Error = CryptoError;
+
+    fn try_from(value: &BitwardenLegacyKeyBytes) -> Result<Self, Self::Error> {
+        Ok(KeyConnectorKey(Box::pin(
+            Array::<u8, U32>::try_from(value.as_ref()).map_err(|_| CryptoError::InvalidKeyLen)?,
+        )))
+    }
+}
+
 impl From<KeyConnectorKey> for B64 {
     fn from(key: KeyConnectorKey) -> Self {
         B64::from(key.0.as_slice())
@@ -170,7 +193,7 @@ mod tests {
 
     use super::KeyConnectorKey;
     use crate::{
-        BitwardenLegacyKeyBytes, EncString, SymmetricCryptoKey, UserKey,
+        BitwardenLegacyKeyBytes, CryptoError, EncString, SymmetricCryptoKey, UserKey,
         store::KeyStore,
         traits::tests::{TestIds, TestSymmKey},
     };
@@ -179,6 +202,24 @@ mod tests {
         31, 79, 104, 226, 150, 71, 177, 90, 194, 80, 172, 209, 17, 129, 132, 81, 138, 167, 69, 167,
         254, 149, 2, 27, 39, 197, 64, 42, 22, 195, 86, 75,
     ];
+
+    #[test]
+    fn test_to_encoded_then_try_from_returns_the_key() {
+        let key_connector_key = KeyConnectorKey::make();
+
+        let decoded = KeyConnectorKey::try_from(&key_connector_key.to_encoded()).unwrap();
+
+        assert_eq!(decoded, key_connector_key);
+    }
+
+    #[test]
+    fn test_try_from_encoded_bytes_of_another_length_fails() {
+        let encoded = BitwardenLegacyKeyBytes::from(vec![0u8; 64]);
+
+        let result = KeyConnectorKey::try_from(&encoded);
+
+        assert!(matches!(result, Err(CryptoError::InvalidKeyLen)));
+    }
 
     #[test]
     fn test_make_two_different_keys() {

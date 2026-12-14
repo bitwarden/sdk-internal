@@ -496,6 +496,9 @@ pub enum DataEnvelopeNamespace {
     /// Namespace for PAM rotation configs (`bitwarden-pam-sealed::RotationConfigSealed`), sealed
     /// for the same reason as [`DataEnvelopeNamespace::PamTargetSystem`].
     PamRotationConfig = 5,
+    /// Namespace for the settings of a user's account on one device, sealed with the user's local
+    /// user data key.
+    LocalAccountSettings = 6,
     /// This namespace is only used in tests
     #[cfg(test)]
     ExampleNamespace = -1,
@@ -521,6 +524,7 @@ impl TryFrom<i128> for DataEnvelopeNamespace {
             3 => Ok(DataEnvelopeNamespace::RegistrationOpenOrgInviteData),
             4 => Ok(DataEnvelopeNamespace::PamTargetSystem),
             5 => Ok(DataEnvelopeNamespace::PamRotationConfig),
+            6 => Ok(DataEnvelopeNamespace::LocalAccountSettings),
             #[cfg(test)]
             -1 => Ok(DataEnvelopeNamespace::ExampleNamespace),
             #[cfg(test)]

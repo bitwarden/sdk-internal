@@ -51,6 +51,8 @@ crates/bitwarden-crypto-primitives/** @bitwarden/team-key-management-dev
 crates/bitwarden-crypto-sync-handler/** @bitwarden/team-key-management-dev
 crates/bitwarden-emergency-access/** @bitwarden/team-auth-dev
 crates/bitwarden-encrypted-migrator/** @bitwarden/team-key-management-dev
+crates/bitwarden-local-account-settings/** @bitwarden/team-key-management-dev
+crates/bitwarden-local-account-settings-crypto/** @bitwarden/team-key-management-dev
 crates/bitwarden-exporters/** @bitwarden/team-tools-dev
 crates/bitwarden-generators/** @bitwarden/team-tools-dev
 crates/bitwarden-importers/** @bitwarden/team-tools-dev

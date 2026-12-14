@@ -4,7 +4,6 @@
 //! [`EncryptedMigration`], and add the migration to [`all`](crate::migrations::all) in the
 //! position where it must run.
 
-use bitwarden_sensitive_value::MasterPassword;
 use bitwarden_threading::MaybeSend;
 
 /// An encrypted migration of the account.
@@ -20,11 +19,7 @@ pub(crate) trait EncryptedMigration: Send + Sync {
 
     /// Runs the migration. A migration logs its own failures and runs again after the next unlock
     /// or sync.
-    ///
-    /// Gets the master password when [`EncryptedMigration::needs_migration`] returns
-    /// [`MigrationNeed::NeedsMasterPassword`].
-    fn run(&self, master_password: Option<&MasterPassword>)
-    -> impl Future<Output = ()> + MaybeSend;
+    fn run(&self) -> impl Future<Output = ()> + MaybeSend;
 }
 
 /// Whether the account needs a migration, and what the migration needs to run.
@@ -32,9 +27,9 @@ pub(crate) trait EncryptedMigration: Send + Sync {
 pub enum MigrationNeed {
     /// The data of the account is already in the current format.
     NotNeeded,
-    /// The account needs the migration. The migration needs only the unlocked account.
+    /// The account needs the migration.
     Needed,
-    /// The account needs the migration. The migration needs the unlocked account and the master
-    /// password.
+    /// The account needs the migration, and the migration needs the master password, which the
+    /// local account settings do not hold.
     NeedsMasterPassword,
 }

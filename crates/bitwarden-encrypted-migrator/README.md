@@ -9,7 +9,15 @@ to the current format, so it needs the keys of the unlocked account. A migration
 - the data of other accounts, for example the members of an organization that the user administers.
 
 Each migration checks whether the account needs it, right before the migration runs. Some migrations
-also need the master password. A run without the master password skips them.
+also need the master password.
+
+## The master password and the Key Connector key
+
+An unlock with the master password stores the master password in the local account settings of the
+user, and an unlock with Key Connector stores the Key Connector key. A migration that needs one of
+them reads it from the settings with `bitwarden-local-account-settings`, so it runs also after an
+unlock with another method, for example a PIN. Without a stored master password, a migration that
+needs it returns `MigrationNeed::NeedsMasterPassword`, and the run skips it.
 
 ## Blocking and background migrations
 

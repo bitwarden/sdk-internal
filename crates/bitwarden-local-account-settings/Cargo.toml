@@ -1,0 +1,29 @@
+[package]
+name = "bitwarden-local-account-settings"
+description = """
+Internal crate for the bitwarden crate. Do not use.
+"""
+
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
+readme.workspace = true
+keywords.workspace = true
+
+[dependencies]
+bitwarden-core = { workspace = true, features = ["internal"] }
+bitwarden-crypto = { workspace = true }
+bitwarden-local-account-settings-crypto = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bitwarden-core = { workspace = true, features = ["internal", "internal-test-utils"] }
+bitwarden-sensitive-value = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

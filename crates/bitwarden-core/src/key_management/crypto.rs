@@ -20,13 +20,14 @@ use bitwarden_crypto::{
 };
 use bitwarden_encoding::B64;
 use bitwarden_error::bitwarden_error;
+use bitwarden_sensitive_value::MasterPassword;
 #[cfg(any(feature = "uniffi", feature = "wasm"))]
 pub(super) use reinit_user_crypto::reinit_user_crypto;
 #[cfg(any(feature = "uniffi", feature = "wasm"))]
 pub use reinit_user_crypto::{ReinitUserCryptoError, ReinitUserCryptoRequest};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tracing::info;
+use tracing::{info, warn};
 
 #[cfg(feature = "wasm")]
 use crate::key_management::wasm_unlock_state::{copy_user_key_to_state, get_user_key_from_state};
@@ -42,6 +43,7 @@ use crate::{
         account_cryptographic_state::{
             AccountCryptographyInitializationError, WrappedAccountCryptographicState,
         },
+        local_account_settings_state::record_unlock_in_local_account_settings,
         local_user_data_key_state::{
             get_local_user_data_key_from_state, initialize_local_user_data_key_into_state,
             migrate_local_user_data_key_for_user_key_upgrade,
@@ -225,12 +227,14 @@ pub(super) async fn initialize_user_crypto(
             | InitUserCryptoMethod::ClientManagedState { .. }
     );
 
-    // Cloned, so the unlock handlers receive the method after the unlock.
-    match req.method.clone() {
+    let mut unlock_data = InitUserCryptoUnlockData::Other;
+
+    match req.method {
         InitUserCryptoMethod::MasterPasswordUnlock {
             password,
             master_password_unlock,
         } => {
+            unlock_data = InitUserCryptoUnlockData::MasterPassword(password.as_str().into());
             client
                 .internal
                 .initialize_user_crypto_master_password_unlock(
@@ -384,6 +388,7 @@ pub(super) async fn initialize_user_crypto(
                 account_crypto_state,
                 &req.upgrade_token,
             )?;
+            unlock_data = InitUserCryptoUnlockData::KeyConnectorKey(key_connector_key);
         }
     }
 
@@ -394,7 +399,7 @@ pub(super) async fn initialize_user_crypto(
             .map_err(|_| EncryptionSettingsError::UserKeyStateUpdateFailed)?;
     }
 
-    on_unlock_handler(client, Some(&req.method)).await?;
+    on_unlock_handler(client, Some(&unlock_data)).await?;
 
     client
         .internal
@@ -914,19 +919,36 @@ async fn initialize_user_local_data_key(client: &Client) -> Result<(), Encryptio
         .map_err(|_| EncryptionSettingsError::LocalUserDataKeyLoadFailed)
 }
 
+/// The data that an unlock with `initialize_user_crypto` verified, for the local account settings.
+pub(crate) enum InitUserCryptoUnlockData {
+    /// The master password of an unlock with the master password.
+    MasterPassword(MasterPassword),
+    /// The Key Connector key that unwrapped the user key in an unlock with Key Connector.
+    KeyConnectorKey(KeyConnectorKey),
+    /// An unlock with another method, for example a PIN, biometrics, or a trusted device.
+    Other,
+}
+
 /// Runs the code needed post unlock used by `initialize_user_crypto` and `reinit_user_crypto`.
 ///
 /// Both code paths leave the SDK in an unlocked state with the active user key in the key store,
 /// and both need to ensure derived per-user state is consistent with that user key before clients
 /// can use the session.
 ///
-/// `method` is the method that `initialize_user_crypto` unlocked with, and `None` for
-/// `reinit_user_crypto`.
+/// `unlock_data` is the data that `initialize_user_crypto` verified, and `None` for
+/// `reinit_user_crypto`. Only `initialize_user_crypto` records the unlock in the local account
+/// settings and runs the unlock handlers.
 async fn on_unlock_handler(
     client: &Client,
-    method: Option<&InitUserCryptoMethod>,
+    unlock_data: Option<&InitUserCryptoUnlockData>,
 ) -> Result<(), EncryptionSettingsError> {
     initialize_user_local_data_key(client).await?;
+
+    if let Some(unlock_data) = unlock_data
+        && let Err(error) = record_unlock_in_local_account_settings(client, unlock_data).await
+    {
+        warn!(%error, "The unlock could not be recorded in the local account settings");
+    }
 
     // A browser extension's background unlocks along with each open popup. Concurrent PIN
     // migrations race on the PIN state, and each envelope reseal runs a full KDF, so only one
@@ -939,11 +961,9 @@ async fn on_unlock_handler(
         PinLockSystem::on_unlock(&PinLockSystem::with_client(client)).await;
     }
 
-    client
-        .internal
-        .unlock_handlers
-        .run_handlers(client, method)
-        .await;
+    if unlock_data.is_some() {
+        client.internal.unlock_handlers.run_handlers(client).await;
+    }
 
     Ok(())
 }
@@ -1058,6 +1078,7 @@ mod tests {
         Decryptable, KeyStore, Pkcs8PrivateKeyBytes, PrivateKey, PublicKeyEncryptionAlgorithm,
         SymmetricKeyAlgorithm,
     };
+    use bitwarden_sensitive_value::MasterPassword;
 
     use super::*;
     use crate::{
@@ -1789,7 +1810,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl UnlockHandler for CountingUnlockHandler {
-        async fn on_unlock(&self, _client: &Client, _method: Option<&InitUserCryptoMethod>) {
+        async fn on_unlock(&self, _client: &Client) {
             self.calls.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -1805,36 +1826,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[derive(Default)]
-    struct MasterPasswordUnlockHandler {
-        master_password_unlocks: AtomicUsize,
-    }
-
-    #[async_trait::async_trait]
-    impl UnlockHandler for MasterPasswordUnlockHandler {
-        async fn on_unlock(&self, _client: &Client, method: Option<&InitUserCryptoMethod>) {
-            if matches!(
-                method,
-                Some(InitUserCryptoMethod::MasterPasswordUnlock { .. })
-            ) {
-                self.master_password_unlocks.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn test_initialize_user_crypto_passes_the_unlock_method_to_unlock_handlers() {
-        let client = Client::new_test(None);
-        let handler = Arc::new(MasterPasswordUnlockHandler::default());
-        client.register_unlock_handler(handler.clone());
-
-        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
-            .await
-            .unwrap();
-
-        assert_eq!(handler.master_password_unlocks.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -1866,6 +1857,126 @@ mod tests {
             .unwrap();
 
         assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_with_the_master_password_stores_it_in_the_local_account_settings()
+     {
+        let client = Client::new_test(None);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+
+        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
+            .await
+            .unwrap();
+
+        let sealed_settings = client
+            .km_state_bridge()
+            .get_local_account_settings()
+            .await
+            .expect("the settings are stored");
+        let settings = sealed_settings
+            .unseal(
+                SymmetricKeySlotId::LocalUserData,
+                &mut client.internal.get_key_store().context(),
+            )
+            .unwrap();
+        assert_eq!(
+            settings.master_password,
+            Some(MasterPassword::from(TEST_USER_PASSWORD))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_with_key_connector_stores_the_key_connector_key_in_the_local_account_settings()
+     {
+        let registration = make_user_key_connector_registration(&Client::new(None)).unwrap();
+        let key_connector_key = registration.key_connector_key.clone();
+        let key_connector = wiremock::MockServer::start().await;
+        let encoded_key_connector_key: B64 = key_connector_key.clone().into();
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/user-keys"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({ "key": encoded_key_connector_key.to_string() }),
+                ),
+            )
+            .expect(1)
+            .mount(&key_connector)
+            .await;
+        let client = Client::new_test(None);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+
+        initialize_user_crypto(
+            &client,
+            InitUserCryptoRequest {
+                user_id: Some(UserId::new_v4()),
+                kdf_params: Kdf::default_argon2(),
+                email: "test@bitwarden.com".to_owned(),
+                account_cryptographic_state: registration.account_cryptographic_state,
+                method: InitUserCryptoMethod::KeyConnectorUrl {
+                    url: key_connector.uri(),
+                    key_connector_key_wrapped_user_key: registration
+                        .key_connector_key_wrapped_user_key,
+                },
+                upgrade_token: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let settings = client
+            .km_state_bridge()
+            .get_local_account_settings()
+            .await
+            .expect("the settings are stored")
+            .unseal(
+                SymmetricKeySlotId::LocalUserData,
+                &mut client.internal.get_key_store().context(),
+            )
+            .unwrap();
+        assert_eq!(settings.key_connector_key, Some(key_connector_key));
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_with_a_decrypted_user_key_stores_no_local_account_settings()
+     {
+        let client = Client::new_test(None);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+        let registration = make_user_key_connector_registration(&Client::new(None)).unwrap();
+        let user_key = registration
+            .key_connector_key
+            .decrypt_user_key(registration.key_connector_key_wrapped_user_key)
+            .unwrap();
+
+        initialize_user_crypto(
+            &client,
+            InitUserCryptoRequest {
+                user_id: Some(UserId::new_v4()),
+                kdf_params: Kdf::default_argon2(),
+                email: "test@bitwarden.com".to_owned(),
+                account_cryptographic_state: registration.account_cryptographic_state,
+                method: InitUserCryptoMethod::DecryptedKey {
+                    decrypted_user_key: user_key.to_base64().to_string(),
+                },
+                upgrade_token: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            client
+                .km_state_bridge()
+                .get_local_account_settings()
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]

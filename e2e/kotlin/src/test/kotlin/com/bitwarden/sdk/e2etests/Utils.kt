@@ -14,6 +14,7 @@ import com.bitwarden.crypto.Kdf
 import com.bitwarden.crypto.KeyId
 import com.bitwarden.crypto.PasswordProtectedKeyEnvelope
 import com.bitwarden.crypto.SymmetricCryptoKey
+import com.bitwarden.localaccountsettingscrypto.SealedLocalAccountSettings
 import com.bitwarden.sdk.Client
 import com.bitwarden.sdk.ManagedSettingsBindingClient
 
@@ -32,6 +33,7 @@ class InMemoryStateBridge : StateBridgeForeignImpl {
     @Volatile private var kdfConfig: Kdf? = null
     @Volatile
     private var v2EncryptedMigrationsGracePeriodStart: V2EncryptedMigrationsGracePeriodStart? = null
+    @Volatile private var localAccountSettings: SealedLocalAccountSettings? = null
 
     override suspend fun setUserKey(value: SymmetricCryptoKey) { userKey = value }
     override suspend fun getUserKey(): SymmetricCryptoKey? = userKey
@@ -101,6 +103,12 @@ class InMemoryStateBridge : StateBridgeForeignImpl {
     override suspend fun clearV2EncryptedMigrationsGracePeriodStart() {
         v2EncryptedMigrationsGracePeriodStart = null
     }
+
+    override suspend fun setLocalAccountSettings(value: SealedLocalAccountSettings) {
+        localAccountSettings = value
+    }
+    override suspend fun getLocalAccountSettings(): SealedLocalAccountSettings? = localAccountSettings
+    override suspend fun clearLocalAccountSettings() { localAccountSettings = null }
 }
 
 class MockTokenProvider : ClientManagedTokens {

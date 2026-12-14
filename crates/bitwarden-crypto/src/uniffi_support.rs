@@ -8,6 +8,7 @@ use crate::{
     UnsignedSharedKey,
     safe::{
         DataEnvelope, HighEntropySecret, PasswordProtectedKeyEnvelope, SecretProtectedKeyEnvelope,
+        SymmetricKeyEnvelope,
     },
 };
 
@@ -77,6 +78,11 @@ uniffi::custom_type!(PasswordProtectedKeyEnvelope, String, {
 uniffi::custom_type!(SecretProtectedKeyEnvelope, String, {
     remote,
     try_lift: |val| convert_result(SecretProtectedKeyEnvelope::from_str(&val)),
+    lower: |obj| obj.into(),
+});
+
+uniffi::custom_type!(SymmetricKeyEnvelope, String, {
+    try_lift: |val| convert_result(SymmetricKeyEnvelope::from_str(&val)),
     lower: |obj| obj.into(),
 });
 

@@ -135,7 +135,7 @@ impl Scheduler {
             let Some(_run) = scheduler.try_start_run(user_id, &token) else {
                 return;
             };
-            run_migrations(&(scheduler.make_migrations)(&client), None).await;
+            run_migrations(&(scheduler.make_migrations)(&client)).await;
         });
     }
 
@@ -218,6 +218,7 @@ pub(crate) mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    use bitwarden_core::key_management::state_bridge::test_support::InMemoryStateBridge;
     use bitwarden_crypto::{SymmetricCryptoKey, SymmetricKeyAlgorithm};
 
     use super::*;
@@ -245,6 +246,28 @@ pub(crate) mod tests {
                 SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
             )
             .expect("the context is mutable");
+        (client, user_id)
+    }
+
+    /// An unlocked client of a new user, with the local user data key and the state bridge.
+    pub(crate) async fn unlocked_client_with_state_bridge() -> (Client, UserId) {
+        let (client, user_id) = unlocked_client().await;
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+        #[expect(deprecated)]
+        let user_key = {
+            let mut ctx = client.internal.get_key_store().context_mut();
+            ctx.set_symmetric_key(
+                SymmetricKeySlotId::LocalUserData,
+                SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
+            )
+            .expect("the context is mutable");
+            ctx.dangerous_get_symmetric_key(SymmetricKeySlotId::User)
+                .expect("the user key is in the context")
+                .clone()
+        };
+        client.km_state_bridge().set_user_key(&user_key).await;
         (client, user_id)
     }
 
@@ -281,7 +304,7 @@ pub(crate) mod tests {
     fn fake_scheduler() -> (Arc<Scheduler>, Arc<AtomicUsize>) {
         let runs = Arc::new(AtomicUsize::new(0));
         let runs_in_migration = Arc::clone(&runs);
-        let run: FakeRun = Arc::new(move |_| {
+        let run: FakeRun = Arc::new(move || {
             runs_in_migration.fetch_add(1, Ordering::SeqCst);
         });
         let scheduler = SchedulerBuilder::default()
@@ -377,7 +400,7 @@ pub(crate) mod tests {
                 let this_scheduler = Arc::clone(&this_scheduler_in_migrations);
                 let client = client.clone();
                 let runs = Arc::clone(&runs_in_migration);
-                let run: FakeRun = Arc::new(move |_| {
+                let run: FakeRun = Arc::new(move || {
                     if runs.fetch_add(1, Ordering::SeqCst) == 0 {
                         this_scheduler
                             .get()
@@ -424,7 +447,7 @@ pub(crate) mod tests {
         let (client, user_id) = unlocked_client().await;
         let runs = Arc::new(AtomicUsize::new(0));
         let runs_in_migration = Arc::clone(&runs);
-        let run: FakeRun = Arc::new(move |_| {
+        let run: FakeRun = Arc::new(move || {
             if runs_in_migration.fetch_add(1, Ordering::SeqCst) == 0 {
                 panic!("the first run panics");
             }
@@ -452,7 +475,7 @@ pub(crate) mod tests {
         let (client, _) = unlocked_client().await;
         let runs = Arc::new(AtomicUsize::new(0));
         let runs_in_migration = Arc::clone(&runs);
-        let run: FakeRun = Arc::new(move |_| {
+        let run: FakeRun = Arc::new(move || {
             runs_in_migration.fetch_add(1, Ordering::SeqCst);
         });
         let scheduler = SchedulerBuilder::default()

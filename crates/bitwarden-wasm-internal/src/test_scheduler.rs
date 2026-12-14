@@ -84,7 +84,7 @@ pub fn set_test_encrypted_migrator_scheduler(
                     }
                 })
             }),
-            run: Arc::new(move || {
+            run: Arc::new(move |_| {
                 let runner = runner.clone();
                 Box::pin(async move {
                     let result = runner

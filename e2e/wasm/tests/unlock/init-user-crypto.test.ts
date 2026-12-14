@@ -17,7 +17,7 @@ describe("user crypto initialization tests", () => {
     const stateBridge = makeStateBridge();
     const client = makePasswordManagerClient(stateBridge);
 
-    initializeUserCrypto(client, {
+    await initializeUserCrypto(client, {
       masterPasswordUnlock: {
         password: TEST_PASSWORD,
         master_password_unlock: {
@@ -29,6 +29,7 @@ describe("user crypto initialization tests", () => {
     });
 
     expect(await client.crypto().get_user_encryption_key()).toBeDefined();
+    expect(await stateBridge.get_local_account_settings()).not.toBeNull();
   });
 
   it("initializes the user account via PIN Envelope", async () => {
