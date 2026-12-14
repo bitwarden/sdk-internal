@@ -1399,6 +1399,7 @@ async fn test_client_registers_an_es512_passkey() {
 
 const ML_DSA_44: i64 = -48;
 const ML_DSA_65: i64 = -49;
+const ML_DSA_87: i64 = -50;
 
 async fn enable_ml_dsa_passkeys(client: &Client) {
     client
@@ -1426,6 +1427,13 @@ fn verify_ml_dsa_assertion(passkey: &Fido2CredentialView, assertion: &GetAsserti
                 .verify(&signed, &assertion.signature)
                 .expect("signature verifies");
         }
+        "ML-DSA-87" => {
+            bitwarden_crypto_primitives::ml_dsa_87::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+                .expect("stored key is an ML-DSA-87 key")
+                .verifying_key()
+                .verify(&signed, &assertion.signature)
+                .expect("signature verifies");
+        }
         other => panic!("not an ML-DSA passkey: {other}"),
     }
 }
@@ -1438,7 +1446,7 @@ async fn test_ml_dsa_is_not_created_while_the_flag_is_off() {
 
     let request = with_algorithms(
         make_credential_request("elle", None),
-        &[ML_DSA_44, ML_DSA_65, ES256],
+        &[ML_DSA_44, ML_DSA_65, ML_DSA_87, ES256],
     );
     make_credential(&client, &ui, &store, request)
         .await
@@ -1459,7 +1467,7 @@ async fn test_only_ml_dsa_creates_nothing_while_the_flag_is_off() {
 
     let request = with_algorithms(
         make_credential_request("fern", None),
-        &[ML_DSA_44, ML_DSA_65],
+        &[ML_DSA_44, ML_DSA_65, ML_DSA_87],
     );
     let result = make_credential(&client, &ui, &store, request).await;
 
@@ -1470,7 +1478,11 @@ async fn test_only_ml_dsa_creates_nothing_while_the_flag_is_off() {
 
 #[tokio::test]
 async fn test_ml_dsa_passkeys_are_created_and_sign_in() {
-    for (alg, expected) in [(ML_DSA_44, "ML-DSA-44"), (ML_DSA_65, "ML-DSA-65")] {
+    for (alg, expected) in [
+        (ML_DSA_44, "ML-DSA-44"),
+        (ML_DSA_65, "ML-DSA-65"),
+        (ML_DSA_87, "ML-DSA-87"),
+    ] {
         let client = test_client().await;
         enable_ml_dsa_passkeys(&client).await;
         let ui = RecordingUi::new();
@@ -1537,7 +1549,7 @@ async fn test_ml_dsa_is_not_created_with_only_the_ecdsa_flags() {
 
     let request = with_algorithms(
         make_credential_request("ivy", None),
-        &[ML_DSA_44, ML_DSA_65, ES384, ES256],
+        &[ML_DSA_44, ML_DSA_65, ML_DSA_87, ES384, ES256],
     );
     make_credential(&client, &ui, &store, request)
         .await
@@ -1574,6 +1586,8 @@ async fn test_rp_order_decides_between_ml_dsa_and_ecdsa() {
         (&[ML_DSA_65, ML_DSA_44, ES384, ES256], "ML-DSA-65", ""),
         (&[ES384, ML_DSA_44, ML_DSA_65, ES256], "ECDSA", "P-384"),
         (&[ES512, ML_DSA_65, ML_DSA_44, ES256], "ECDSA", "P-521"),
+        (&[ML_DSA_87, ES512, ML_DSA_44, ES256], "ML-DSA-87", ""),
+        (&[ES512, ML_DSA_87, ML_DSA_65, ES256], "ECDSA", "P-521"),
     ] {
         let client = test_client().await;
         // `load` replaces every flag, so all are set in one call.
@@ -1611,9 +1625,13 @@ async fn test_existing_ml_dsa_passkeys_sign_in_while_the_flag_is_off() {
     let ml_dsa_65_key = bitwarden_crypto_primitives::ml_dsa_65::SigningKey::generate()
         .to_pkcs8_der()
         .unwrap();
+    let ml_dsa_87_key = bitwarden_crypto_primitives::ml_dsa_87::SigningKey::generate()
+        .to_pkcs8_der()
+        .unwrap();
     for (key_algorithm, pkcs8) in [
         ("ML-DSA-44", ml_dsa_44_key.as_slice()),
         ("ML-DSA-65", ml_dsa_65_key.as_slice()),
+        ("ML-DSA-87", ml_dsa_87_key.as_slice()),
     ] {
         let client = test_client().await;
         let mut saved = saved_login_with_key(1, "ML-DSA login", "lena", 0, "", pkcs8);
@@ -1644,7 +1662,11 @@ async fn test_existing_ml_dsa_passkeys_sign_in_while_the_flag_is_off() {
 
 #[tokio::test]
 async fn test_client_registers_ml_dsa_passkeys() {
-    for (alg, expected) in [(ML_DSA_44, "ML-DSA-44"), (ML_DSA_65, "ML-DSA-65")] {
+    for (alg, expected) in [
+        (ML_DSA_44, "ML-DSA-44"),
+        (ML_DSA_65, "ML-DSA-65"),
+        (ML_DSA_87, "ML-DSA-87"),
+    ] {
         let client = test_client().await;
         enable_ml_dsa_passkeys(&client).await;
         let ui = RecordingUi::new();
@@ -1696,12 +1718,22 @@ async fn test_client_registers_ml_dsa_passkeys() {
                     .to_spki_der()
                     .unwrap()
             }
-            _ => {
+            "ML-DSA-65" => {
                 bitwarden_crypto_primitives::ml_dsa_65::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
                     .unwrap()
                     .verifying_key()
                     .to_spki_der()
                     .unwrap()
+            }
+            "ML-DSA-87" => {
+                bitwarden_crypto_primitives::ml_dsa_87::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+                    .unwrap()
+                    .verifying_key()
+                    .to_spki_der()
+                    .unwrap()
+            }
+            _ => {
+                unreachable!()
             }
         };
         assert_eq!(registered.response.public_key, Some(spki));
