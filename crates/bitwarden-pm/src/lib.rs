@@ -26,6 +26,7 @@ use bitwarden_emergency_access::EmergencyAccessClientExt as _;
 use bitwarden_exporters::ExporterClientExt as _;
 use bitwarden_generators::GeneratorClientsExt as _;
 use bitwarden_importers::ImporterClientExt as _;
+use bitwarden_local_account_settings::LocalAccountSettingsClientExt as _;
 use bitwarden_managed_settings::{ManagedSettingsClient, ManagedSettingsClientExt as _};
 use bitwarden_member_administration::OrganizationUsersManagementClientExt as _;
 use bitwarden_organization_account_recovery::{
@@ -56,6 +57,7 @@ pub mod clients {
     pub use bitwarden_exporters::ExporterClient;
     pub use bitwarden_generators::GeneratorClient;
     pub use bitwarden_importers::ImporterClient;
+    pub use bitwarden_local_account_settings::LocalAccountSettingsClient;
     pub use bitwarden_member_administration::OrganizationUsersManagementClient;
     pub use bitwarden_organization_account_recovery::{
         AccountRecoveryAdministratorClient, AccountRecoveryMemberClient,
@@ -242,6 +244,13 @@ impl PasswordManagerClient {
     /// Importer operations
     pub fn importers(&self) -> bitwarden_importers::ImporterClient {
         self.0.importers()
+    }
+
+    /// Local account settings operations
+    pub fn local_account_settings(
+        &self,
+    ) -> bitwarden_local_account_settings::LocalAccountSettingsClient {
+        self.0.local_account_settings()
     }
 
     /// Generator operations

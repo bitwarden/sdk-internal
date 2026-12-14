@@ -1221,10 +1221,17 @@ version = "4.0.0"
 dependencies = [
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-encoding",
+ "bitwarden-ffi",
  "bitwarden-local-account-settings-crypto",
  "bitwarden-sensitive-value",
+ "serde",
  "tokio",
  "tracing",
+ "tsify",
+ "uniffi",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -1520,6 +1527,7 @@ dependencies = [
  "bitwarden-fido",
  "bitwarden-generators",
  "bitwarden-importers",
+ "bitwarden-local-account-settings",
  "bitwarden-managed-settings",
  "bitwarden-member-administration",
  "bitwarden-organization-account-recovery",
@@ -1853,6 +1861,7 @@ dependencies = [
  "bitwarden-fido",
  "bitwarden-generators",
  "bitwarden-importers",
+ "bitwarden-local-account-settings",
  "bitwarden-managed-settings",
  "bitwarden-managed-settings-types",
  "bitwarden-organizations",

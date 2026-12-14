@@ -40,6 +40,7 @@ bitwarden-exporters = { workspace = true, features = ["uniffi"] }
 bitwarden-fido = { workspace = true, features = ["uniffi"] }
 bitwarden-generators = { workspace = true, features = ["uniffi"] }
 bitwarden-importers = { workspace = true, features = ["uniffi"] }
+bitwarden-local-account-settings = { workspace = true, features = ["uniffi"] }
 bitwarden-managed-settings = { workspace = true, features = ["uniffi"] }
 bitwarden-managed-settings-types = { workspace = true, features = ["uniffi"] }
 bitwarden-organizations = { workspace = true, features = ["uniffi"] }

@@ -31,6 +31,7 @@ uniffi = [
     "bitwarden-fido/uniffi",
     "bitwarden-generators/uniffi",
     "bitwarden-importers/uniffi",
+    "bitwarden-local-account-settings/uniffi",
     "bitwarden-managed-settings/uniffi",
     "bitwarden-send/uniffi",
     "bitwarden-state/uniffi",
@@ -52,6 +53,7 @@ wasm = [
     "bitwarden-ffi/wasm",
     "bitwarden-generators/wasm",
     "bitwarden-importers/wasm",
+    "bitwarden-local-account-settings/wasm",
     "bitwarden-managed-settings/wasm",
     "bitwarden-member-administration/wasm",
     "bitwarden-organization-account-recovery/wasm",
@@ -92,6 +94,7 @@ bitwarden-ffi = { workspace = true }
 bitwarden-fido = { workspace = true }
 bitwarden-generators = { workspace = true }
 bitwarden-importers = { workspace = true }
+bitwarden-local-account-settings = { workspace = true }
 bitwarden-managed-settings = { workspace = true }
 bitwarden-member-administration = { workspace = true }
 bitwarden-organization-account-recovery = { workspace = true }

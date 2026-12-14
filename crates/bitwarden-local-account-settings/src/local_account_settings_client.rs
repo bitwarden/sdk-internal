@@ -13,6 +13,7 @@ use tracing::warn;
 /// data key.
 ///
 /// Without a registered state bridge, the client does not read or write settings.
+#[bitwarden_ffi::wasm_object]
 pub struct LocalAccountSettingsClient {
     state_bridge: StateBridgeClient,
     key_store: KeyStore<KeySlotIds>,

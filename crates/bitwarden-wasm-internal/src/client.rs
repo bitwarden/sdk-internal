@@ -154,6 +154,11 @@ impl PasswordManagerClient {
         self.0.importers()
     }
 
+    /// Local account settings related operations.
+    pub fn local_account_settings(&self) -> LocalAccountSettingsClient {
+        self.0.local_account_settings()
+    }
+
     /// Policy related operations.
     pub fn policies(&self) -> PolicyClient {
         self.0.policies()

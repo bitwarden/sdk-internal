@@ -154,6 +154,40 @@ func makeInitializedClient(stateBridge: InMemoryStateBridge) async throws -> Cli
     return client
 }
 
+/// The master password unlock of the account of `makeInitializedClient`, with `password`.
+func masterPasswordUnlock(password: String) -> InitUserCryptoMethod {
+    .masterPasswordUnlock(
+        password: password,
+        masterPasswordUnlock: MasterPasswordUnlockData(
+            kdf: .pbkdf2(iterations: 100_000),
+            masterKeyWrappedUserKey: MASTER_KEY_WRAPPED_USER_KEY,
+            salt: TEST_EMAIL
+        )
+    )
+}
+
+/// A new `Client` on `stateBridge`, unlocked with `method` on the account of
+/// `makeInitializedClient`, as after an app restart.
+func makeClientUnlockedWith(
+    stateBridge: InMemoryStateBridge,
+    method: InitUserCryptoMethod
+) async throws -> Client {
+    let client = Client(tokenProvider: MockTokenProvider(), settings: nil, managedSettings: ManagedSettingsBindingClient())
+    client.kmStateBridge().registerBridgeImpl(bridgeImpl: stateBridge)
+
+    let req = InitUserCryptoRequest(
+        userId: "00000000-0000-0000-0000-000000000000",
+        kdfParams: .pbkdf2(iterations: 100_000),
+        email: TEST_EMAIL,
+        accountCryptographicState: .v1(privateKey: PRIVATE_KEY),
+        method: method,
+        upgradeToken: nil
+    )
+
+    try await client.crypto().initializeUserCrypto(req: req)
+    return client
+}
+
 /// Builds a V1 `Client` matching the `test_bitwarden_com_account` Rust fixture
 /// (PBKDF2 600k, V1 wrapped account state). The resulting in-memory V1 user key
 /// is the one used to mint `VALID_UPGRADE_TOKEN_WRAPPED_UK*`.

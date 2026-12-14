@@ -17,6 +17,8 @@ pub mod crypto;
 pub mod debug;
 #[allow(missing_docs)]
 pub mod error;
+#[allow(missing_docs)]
+pub mod local_account_settings;
 mod log_callback;
 #[allow(missing_docs)]
 pub mod managed_settings;
@@ -175,6 +177,11 @@ impl Client {
     /// Whether the client is in Gov Mode.
     pub fn gov_mode(&self) -> bool {
         self.0.0.gov_mode()
+    }
+
+    /// Local account settings operations
+    pub fn local_account_settings(&self) -> local_account_settings::LocalAccountSettingsClient {
+        local_account_settings::LocalAccountSettingsClient(self.0.local_account_settings())
     }
 
     /// Policy operations
