@@ -23,6 +23,10 @@ while [[ $# -gt 0 ]]; do
     --device-only)
       DEVICE_ONLY="1"
       ;;
+    *)
+      echo "error: unknown argument: $1 (expected --x86, --simulator-only, or --device-only)" >&2
+      exit 1
+      ;;
   esac
   shift
 done
