@@ -32,9 +32,13 @@ fn bit_len(bytes: usize) -> u64 {
 /// Encodes `x` as big-endian bytes without leading zero bytes.
 /// `x = 0` yields one zero byte.
 fn base256(x: u64) -> Vec<u8> {
-    let be = x.to_be_bytes();
-    let skip = be.iter().take_while(|&&b| b == 0).count().min(be.len() - 1);
-    be[skip..].to_vec()
+    if x == 0 {
+        return vec![0];
+    }
+
+    // Drop the leading zero bytes. E.g. 256 = 00 … 00 01 00 → 01 00.
+    let leading_zero_bytes = x.leading_zeros() as usize / 8;
+    x.to_be_bytes()[leading_zero_bytes..].to_vec()
 }
 
 /// SP 800-185 §2.3.1 `left_encode(x)`:
