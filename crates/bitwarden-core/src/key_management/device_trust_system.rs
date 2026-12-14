@@ -3,12 +3,24 @@
 //! the device key, and the user key, encapsulated to the device public key. Both are returned with
 //! the login response.
 
+use bitwarden_api_api::models::DeviceKeysRequestModel;
 use bitwarden_crypto::{DeviceKey, EncString, SymmetricCryptoKey, UnsignedSharedKey};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::{error, warn};
 
-use crate::Client;
+use crate::{Client, key_management::SymmetricKeySlotId};
+
+/// The user's choice whether to trust this device the next time the vault unlocks.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[bitwarden_ffi::wasm_record]
+pub enum TrustDeviceChoice {
+    /// Trust the device on the next unlock.
+    Trust,
+    /// Do not trust the device.
+    DontTrust,
+}
 
 /// Trusted device keys from the login response's user decryption options.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -33,7 +45,18 @@ pub(crate) enum DeviceUnlockError {
     KeyInvalid,
 }
 
-/// Errors returned by [`DeviceTrustSystem::record_trust_loss`].
+/// Why trusting this device failed.
+#[derive(Debug, Error)]
+enum TrustDeviceError {
+    #[error("The client has no device identifier")]
+    MissingDeviceIdentifier,
+    #[error(transparent)]
+    Crypto(#[from] bitwarden_crypto::CryptoError),
+    #[error("The server request failed: {0}")]
+    Api(#[from] bitwarden_api_api::apis::Error),
+}
+
+/// Errors returned by [`DeviceTrustSystem`].
 #[derive(Debug, Error)]
 pub enum DeviceTrustSystemError {
     /// The state bridge is not registered.
@@ -81,6 +104,94 @@ impl<'a> DeviceTrustSystem<'a> {
         }
     }
 
+    /// Records whether to trust this device the next time the vault unlocks.
+    pub async fn set_trust_choice(
+        &self,
+        choice: TrustDeviceChoice,
+    ) -> Result<(), DeviceTrustSystemError> {
+        let bridge = self.client.km_state_bridge();
+        if !bridge.is_bridge_registered() {
+            return Err(DeviceTrustSystemError::StateUnavailable);
+        }
+
+        bridge.set_trust_device_choice(&choice).await;
+        Ok(())
+    }
+
+    /// Returns the pending choice whether to trust this device, if one was recorded.
+    pub async fn trust_choice(&self) -> Result<Option<TrustDeviceChoice>, DeviceTrustSystemError> {
+        let bridge = self.client.km_state_bridge();
+        if !bridge.is_bridge_registered() {
+            return Err(DeviceTrustSystemError::StateUnavailable);
+        }
+
+        Ok(bridge.get_trust_device_choice().await)
+    }
+
+    /// Trusts this device if the user chose to, then clears the choice. Runs after every unlock.
+    ///
+    /// A failure is logged and leaves the choice in place, so the next unlock retries. It does not
+    /// fail the unlock.
+    pub(crate) async fn trust_device_if_required(&self) {
+        let bridge = self.client.km_state_bridge();
+        if !bridge.is_bridge_registered() {
+            return;
+        }
+
+        if bridge.get_trust_device_choice().await != Some(TrustDeviceChoice::Trust) {
+            return;
+        }
+
+        if let Err(e) = self.trust_device().await {
+            warn!("Failed to trust the device: {e}");
+            return;
+        }
+
+        bridge.clear_trust_device_choice().await;
+    }
+
+    /// Creates device keys for the unlocked user key, registers them with the server, and stores
+    /// the device key.
+    async fn trust_device(&self) -> Result<(), TrustDeviceError> {
+        let device_identifier = self
+            .client
+            .internal
+            .device_identifier
+            .as_deref()
+            .ok_or(TrustDeviceError::MissingDeviceIdentifier)?;
+
+        let trust = {
+            let key_store = self.client.internal.get_key_store();
+            let ctx = key_store.context();
+            // FIXME: [PM-18099] Once DeviceKey deals with KeySlotIds, this should be updated
+            #[allow(deprecated)]
+            let user_key = ctx.dangerous_get_symmetric_key(SymmetricKeySlotId::User)?;
+            DeviceKey::trust_device(user_key)?
+        };
+
+        self.client
+            .internal
+            .get_api_configurations()
+            .api_client
+            .devices_api()
+            .put_keys(
+                device_identifier,
+                Some(DeviceKeysRequestModel {
+                    encrypted_user_key: trust.protected_user_key.to_string(),
+                    encrypted_public_key: trust.protected_device_public_key.to_string(),
+                    encrypted_private_key: trust.protected_device_private_key.to_string(),
+                }),
+            )
+            .await?;
+
+        let device_key = SymmetricCryptoKey::try_from(trust.device_key.to_string())?;
+        self.client
+            .km_state_bridge()
+            .set_device_key(&device_key)
+            .await;
+        Ok(())
+    }
+
     /// Reports lost trust to the server if this device holds a device key.
     ///
     /// Called when the login response carries no trusted device keys.
@@ -117,13 +228,38 @@ mod tests {
 
     use super::*;
     use crate::{
-        client::internal::ApiConfigurations,
+        ClientSettings, client::internal::ApiConfigurations,
         key_management::state_bridge::test_support::InMemoryStateBridge,
     };
+
+    const DEVICE_IDENTIFIER: &str = "test-device";
+
+    /// Unlocks `client` with a fresh user key and returns it.
+    fn unlock(client: &Client) -> SymmetricCryptoKey {
+        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let key_store = client.internal.get_key_store();
+        let mut ctx = key_store.context_mut();
+        let id = ctx.add_local_symmetric_key(user_key.clone());
+        ctx.persist_symmetric_key(id, SymmetricKeySlotId::User)
+            .unwrap();
+        user_key
+    }
+
+    /// No lost-trust report and no device trust.
+    fn no_device_calls() -> ApiClient {
+        ApiClient::new_mocked(|mock| {
+            mock.devices_api.expect_post_lost_trust().never();
+            mock.devices_api.expect_put_keys().never();
+        })
+    }
 
     /// Builds a client with a state bridge registered and its API calls served by `api_client`.
     fn client_with_bridge(api_client: ApiClient) -> Client {
         let client = Client::builder()
+            .with_settings(ClientSettings {
+                device_identifier: Some(DEVICE_IDENTIFIER.to_owned()),
+                ..ClientSettings::default()
+            })
             .with_api_configurations(Arc::new(ApiConfigurations::from_api_client(api_client)))
             .build();
         client
@@ -273,6 +409,100 @@ mod tests {
 
         assert!(matches!(
             result,
+            Err(DeviceTrustSystemError::StateUnavailable)
+        ));
+    }
+
+    #[tokio::test]
+    async fn trust_device_if_required_trusts_on_choice() {
+        let posted = Arc::new(std::sync::Mutex::new(None));
+        let captured = posted.clone();
+        let client = client_with_bridge(ApiClient::new_mocked(move |mock| {
+            mock.devices_api
+                .expect_put_keys()
+                .once()
+                .withf(|identifier, _| identifier == DEVICE_IDENTIFIER)
+                .returning(move |_, request| {
+                    *captured.lock().unwrap() = request;
+                    Ok(Default::default())
+                });
+        }));
+        let user_key = unlock(&client);
+        let system = DeviceTrustSystem::with_client(&client);
+        system
+            .set_trust_choice(TrustDeviceChoice::Trust)
+            .await
+            .unwrap();
+
+        system.trust_device_if_required().await;
+
+        let request = posted.lock().unwrap().take().unwrap();
+        let device_key = client.km_state_bridge().get_device_key().await.unwrap();
+        let unwrapped = DeviceKey::from(device_key)
+            .decrypt_user_key(
+                request.encrypted_private_key.parse().unwrap(),
+                request.encrypted_user_key.parse().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(unwrapped, user_key);
+        assert_eq!(system.trust_choice().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn trust_device_if_required_skips_without_trust_choice() {
+        for choice in [None, Some(TrustDeviceChoice::DontTrust)] {
+            let client = client_with_bridge(no_device_calls());
+            unlock(&client);
+            let system = DeviceTrustSystem::with_client(&client);
+            if let Some(choice) = choice {
+                system.set_trust_choice(choice).await.unwrap();
+            }
+
+            system.trust_device_if_required().await;
+
+            assert!(client.km_state_bridge().get_device_key().await.is_none());
+            assert_eq!(system.trust_choice().await.unwrap(), choice);
+        }
+    }
+
+    #[tokio::test]
+    async fn trust_device_if_required_keeps_choice_on_api_failure() {
+        let client = client_with_bridge(ApiClient::new_mocked(|mock| {
+            mock.devices_api.expect_put_keys().once().returning(|_, _| {
+                Err(serde_json::Error::io(std::io::Error::other("API error")).into())
+            });
+        }));
+        unlock(&client);
+        let system = DeviceTrustSystem::with_client(&client);
+        system
+            .set_trust_choice(TrustDeviceChoice::Trust)
+            .await
+            .unwrap();
+
+        system.trust_device_if_required().await;
+
+        assert!(client.km_state_bridge().get_device_key().await.is_none());
+        assert_eq!(
+            system.trust_choice().await.unwrap(),
+            Some(TrustDeviceChoice::Trust)
+        );
+    }
+
+    #[tokio::test]
+    async fn trust_choice_requires_bridge() {
+        let client = Client::builder()
+            .with_api_configurations(Arc::new(ApiConfigurations::from_api_client(
+                no_device_calls(),
+            )))
+            .build();
+        let system = DeviceTrustSystem::with_client(&client);
+
+        assert!(matches!(
+            system.set_trust_choice(TrustDeviceChoice::Trust).await,
+            Err(DeviceTrustSystemError::StateUnavailable)
+        ));
+        assert!(matches!(
+            system.trust_choice().await,
             Err(DeviceTrustSystemError::StateUnavailable)
         ));
     }

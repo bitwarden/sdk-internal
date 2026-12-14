@@ -26,6 +26,7 @@ import {
   BiometricsStatus,
   InitUserCryptoMethod,
   ClientSettings,
+  TrustDeviceChoice,
 } from "@bitwarden/sdk-internal";
 import {
   ORG_ACCOUNT_KDF_PARAMS,
@@ -65,6 +66,7 @@ export function makeStateBridge(): WasmStateBridge {
   // `undefined` — tests assert on the absence of a KDF config after a failed change.
   let kdfConfig: Kdf | null = null;
   let deviceKey: SymmetricKey | null = null;
+  let trustDeviceChoice: TrustDeviceChoice | null = null;
 
   return {
     set_user_key: async (v: SymmetricKey) => {
@@ -170,6 +172,14 @@ export function makeStateBridge(): WasmStateBridge {
     get_device_key: async () => deviceKey,
     clear_device_key: async () => {
       deviceKey = null;
+    },
+
+    set_trust_device_choice: async (v: TrustDeviceChoice) => {
+      trustDeviceChoice = v;
+    },
+    get_trust_device_choice: async () => trustDeviceChoice,
+    clear_trust_device_choice: async () => {
+      trustDeviceChoice = null;
     },
   };
 }

@@ -5,6 +5,7 @@ import com.bitwarden.core.InitUserCryptoMethod
 import com.bitwarden.core.InitUserCryptoRequest
 import com.bitwarden.core.MasterPasswordUnlockData
 import com.bitwarden.core.StateBridgeForeignImpl
+import com.bitwarden.core.TrustDeviceChoice
 import com.bitwarden.core.V2EncryptedMigrationsGracePeriodStart
 import com.bitwarden.core.V2UpgradeToken
 import com.bitwarden.core.WebAuthnPrfUnlockData
@@ -33,6 +34,7 @@ class InMemoryStateBridge : StateBridgeForeignImpl {
     @Volatile
     private var v2EncryptedMigrationsGracePeriodStart: V2EncryptedMigrationsGracePeriodStart? = null
     @Volatile private var deviceKey: SymmetricCryptoKey? = null
+    @Volatile private var trustDeviceChoice: TrustDeviceChoice? = null
 
     override suspend fun setUserKey(value: SymmetricCryptoKey) { userKey = value }
     override suspend fun getUserKey(): SymmetricCryptoKey? = userKey
@@ -106,6 +108,10 @@ class InMemoryStateBridge : StateBridgeForeignImpl {
     override suspend fun setDeviceKey(value: SymmetricCryptoKey) { deviceKey = value }
     override suspend fun getDeviceKey(): SymmetricCryptoKey? = deviceKey
     override suspend fun clearDeviceKey() { deviceKey = null }
+
+    override suspend fun setTrustDeviceChoice(value: TrustDeviceChoice) { trustDeviceChoice = value }
+    override suspend fun getTrustDeviceChoice(): TrustDeviceChoice? = trustDeviceChoice
+    override suspend fun clearTrustDeviceChoice() { trustDeviceChoice = null }
 }
 
 class MockTokenProvider : ClientManagedTokens {

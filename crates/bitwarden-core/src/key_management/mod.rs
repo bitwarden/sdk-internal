@@ -63,7 +63,9 @@ pub(crate) use crypto_settings::CryptoSettings;
 #[cfg(feature = "internal")]
 mod device_trust_system;
 #[cfg(feature = "internal")]
-pub use device_trust_system::{DeviceTrustSystem, DeviceTrustSystemError, TrustedDeviceKeys};
+pub use device_trust_system::{
+    DeviceTrustSystem, DeviceTrustSystemError, TrustDeviceChoice, TrustedDeviceKeys,
+};
 
 #[cfg(feature = "internal")]
 mod pin_lock_system;

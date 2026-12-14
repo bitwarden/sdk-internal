@@ -26,6 +26,7 @@ const PBKDF2_MIN_ITERATIONS = 600_000;
 /** Key ids travel as a lowercase hex encoding of 16 bytes. */
 const KEY_ID_PATTERN = /^[0-9a-f]{32}$/;
 import { Database } from "./database";
+import type { DeviceKeysRequest } from "./dto/devices";
 import { KdfModel, KdfType } from "./dto/kdf";
 import {
   type AccountDataRequest,
@@ -92,6 +93,10 @@ export class ApiServer {
 
       "POST /accounts/kdf": authenticatedRoute(this.db, (user, request) =>
         this.changeKdf(user, request.json<ChangeKdfRequest>()),
+      ),
+
+      "PUT /devices/:identifier/keys": authenticatedRoute(this.db, (user, request) =>
+        this.trustDevice(user, request.params.identifier, request.json<DeviceKeysRequest>()),
       ),
 
       "POST /devices/lost-trust": authenticatedRoute(this.db, (user) => {
@@ -283,6 +288,12 @@ export class ApiServer {
     const entity = this.db.ciphers.get(id);
 
     return entity !== undefined && this.canReach(user, entity) ? entity : undefined;
+  }
+
+  private trustDevice(user: UserEntity, identifier: string, posted: DeviceKeysRequest): MockReply {
+    this.db.trustedDevices.set(identifier, { userId: user.userId, ...posted });
+
+    return { json: { identifier, isTrusted: true } };
   }
 
   private changeKdf(user: UserEntity, posted: ChangeKdfRequest): MockReply {

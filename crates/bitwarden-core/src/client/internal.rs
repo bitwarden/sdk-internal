@@ -139,6 +139,10 @@ pub struct InternalClient {
     #[cfg(feature = "internal")]
     pub(crate) unlock_handlers: UnlockHandlers,
 
+    /// This device's identifier, from [`ClientSettings`](super::ClientSettings).
+    #[cfg(feature = "internal")]
+    pub(crate) device_identifier: Option<String>,
+
     /// Administrator-forced settings acquired from the operating system's device-management
     /// channel. The host application owns this cell and pushes profiles into it. The SDK only
     /// reads. Shared with the host, so updates are observed without rebuilding the client.

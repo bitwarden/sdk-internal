@@ -17,7 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Kotlin port of the WASM suite's `trusted-device.test.ts` unlock cases. The lost-trust cases need
+ * Kotlin port of the WASM suite's `trusted-device.test.ts` unlock cases. The lost-trust and trust-choice cases need
  * the WASM suite's server emulator, which this suite lacks.
  */
 class TrustedDeviceTests {

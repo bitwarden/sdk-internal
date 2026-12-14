@@ -7,6 +7,7 @@ import {
 } from "@bitwarden/sdk-internal";
 
 import { type ClientEmulator, LoginMethod } from "../../client-emulator/client-emulator";
+import { DEVICE_IDENTIFIER } from "../../client-emulator/local-state";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
 import { rejection } from "../utils";
@@ -113,5 +114,60 @@ describe("trusted device", { timeout: TIMEOUT }, () => {
       .record_trust_loss();
 
     expect(harness.server.db.lostDeviceTrust).toEqual([]);
+  });
+
+  describe("trust choice", () => {
+    it("trusts the device on the next unlock and unlocks with it", async () => {
+      const deviceTrust = client.getPasswordManagerClient().user_crypto_management().device_trust();
+      await deviceTrust.set_trust_choice("Trust");
+      await client.lock();
+
+      await client.unlock(VECTOR.account.password);
+
+      const trusted = harness.server.db.trustedDevices.get(DEVICE_IDENTIFIER);
+      expect(trusted?.userId).toBe(userId);
+      expect(await client.bridge.get_device_key()).not.toBeNull();
+      expect(
+        await client
+          .getPasswordManagerClient()
+          .user_crypto_management()
+          .device_trust()
+          .trust_choice(),
+      ).toBeUndefined();
+
+      await client.lock();
+      await client.unlockWith({
+        trustedDevice: {
+          trusted_device: {
+            encryptedPrivateKey: trusted!.encryptedPrivateKey as never,
+            encryptedUserKey: trusted!.encryptedUserKey as never,
+          },
+        },
+      });
+      expect(await client.getPasswordManagerClient().crypto().get_user_encryption_key()).toEqual(
+        userKey,
+      );
+    });
+
+    it("does not trust the device without the choice", async () => {
+      await client
+        .getPasswordManagerClient()
+        .user_crypto_management()
+        .device_trust()
+        .set_trust_choice("DontTrust");
+      await client.lock();
+
+      await client.unlock(VECTOR.account.password);
+
+      expect(harness.server.db.trustedDevices.size).toBe(0);
+      expect(await client.bridge.get_device_key()).toBeNull();
+      expect(
+        await client
+          .getPasswordManagerClient()
+          .user_crypto_management()
+          .device_trust()
+          .trust_choice(),
+      ).toBe("DontTrust");
+    });
   });
 });

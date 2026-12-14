@@ -8,6 +8,7 @@ import type {
   FolderEntity,
   OrganizationEntity,
   OrganizationInviteLinkEntity,
+  TrustedDeviceEntity,
   UserEntity,
 } from "./entities";
 
@@ -126,4 +127,6 @@ export class Database {
   readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
   /** Ids of the users whose devices reported lost trust, in order. */
   readonly lostDeviceTrust: string[] = [];
+  /** Trusted device keys by device identifier. */
+  readonly trustedDevices = new Map<string, TrustedDeviceEntity>();
 }

@@ -12,6 +12,7 @@ import type {
 } from "@bitwarden/sdk-internal";
 
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
+import type { DeviceKeysRequest } from "./dto/devices";
 
 /** Master-password unlock data as the server holds it. */
 export interface StoredMasterPasswordUnlock {
@@ -24,6 +25,11 @@ export interface StoredMasterPasswordUnlock {
 
 /** An account's id, so it cannot be swapped for another id. */
 export type AccountId = string & { readonly __brand: "AccountId" };
+
+/** A trusted device's keys as the server holds them. */
+export interface TrustedDeviceEntity extends DeviceKeysRequest {
+  userId: AccountId;
+}
 
 /** An account as the server holds it. */
 export interface UserEntity {

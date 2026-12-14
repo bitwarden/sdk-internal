@@ -1,7 +1,7 @@
 import BitwardenSdk
 import XCTest
 
-/// Swift port of the WASM suite's `trusted-device.test.ts` unlock cases. The lost-trust cases need
+/// Swift port of the WASM suite's `trusted-device.test.ts` unlock cases. The lost-trust and trust-choice cases need
 /// the WASM suite's server emulator, which this suite lacks.
 final class TrustedDeviceTests: XCTestCase {
     var stateBridge: InMemoryStateBridge!

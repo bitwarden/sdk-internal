@@ -1,4 +1,6 @@
-use bitwarden_core::key_management::{DeviceTrustSystem, DeviceTrustSystemError};
+use bitwarden_core::key_management::{
+    DeviceTrustSystem, DeviceTrustSystemError, TrustDeviceChoice,
+};
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
 
@@ -42,6 +44,23 @@ impl DeviceTrustClient {
 #[bitwarden_ffi::wasm_export]
 #[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl DeviceTrustClient {
+    /// Records whether to trust this device the next time the vault unlocks.
+    pub async fn set_trust_choice(
+        &self,
+        choice: TrustDeviceChoice,
+    ) -> Result<(), DeviceTrustError> {
+        Ok(DeviceTrustSystem::with_client(&self.client)
+            .set_trust_choice(choice)
+            .await?)
+    }
+
+    /// Returns the pending choice whether to trust this device, if one was recorded.
+    pub async fn trust_choice(&self) -> Result<Option<TrustDeviceChoice>, DeviceTrustError> {
+        Ok(DeviceTrustSystem::with_client(&self.client)
+            .trust_choice()
+            .await?)
+    }
+
     /// Reports lost trust to the server if this device holds a device key.
     ///
     /// Call when the login response carries no trusted device keys.

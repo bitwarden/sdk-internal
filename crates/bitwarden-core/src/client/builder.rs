@@ -139,6 +139,8 @@ impl ClientBuilder {
             .expect("External HTTP Client build should not fail");
 
         let headers = build_default_headers(&HostPlatformInfo::from(&settings));
+        #[cfg(feature = "internal")]
+        let device_identifier = settings.device_identifier.clone();
 
         let key_store = KeyStore::default();
         let state_registry = self
@@ -223,6 +225,8 @@ impl ClientBuilder {
                 crypto_settings: CryptoSettings::new(),
                 #[cfg(feature = "internal")]
                 unlock_handlers: UnlockHandlers::default(),
+                #[cfg(feature = "internal")]
+                device_identifier,
                 state_registry: Arc::new(state_registry),
                 managed_profile,
             }),

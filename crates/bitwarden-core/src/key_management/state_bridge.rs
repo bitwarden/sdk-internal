@@ -16,8 +16,9 @@ use wasm_bindgen::prelude::*;
 use crate::{
     Client,
     key_management::{
-        MasterPasswordUnlockData, V2EncryptedMigrationsGracePeriodStart, V2UpgradeToken,
-        WebAuthnPrfUnlockData, account_cryptographic_state::WrappedAccountCryptographicState,
+        MasterPasswordUnlockData, TrustDeviceChoice, V2EncryptedMigrationsGracePeriodStart,
+        V2UpgradeToken, WebAuthnPrfUnlockData,
+        account_cryptographic_state::WrappedAccountCryptographicState,
     },
 };
 
@@ -156,4 +157,5 @@ bitwarden_state_bridge_macro::state_bridge! {
     kdf_config: Kdf as ts "Kdf",
     v2_encrypted_migrations_grace_period_start: V2EncryptedMigrationsGracePeriodStart as ts "DateTime<Utc>",
     device_key: SymmetricCryptoKey as ts "SymmetricKey",
+    trust_device_choice: TrustDeviceChoice as ts "TrustDeviceChoice",
 }

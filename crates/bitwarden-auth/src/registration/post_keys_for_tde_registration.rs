@@ -11,6 +11,7 @@ use bitwarden_core::{
         crypto::MakeTdeRegistrationResponse,
     },
 };
+use bitwarden_crypto::SymmetricCryptoKey;
 use bitwarden_encoding::B64;
 use tracing::info;
 
@@ -104,6 +105,21 @@ async fn internal_post_keys_for_tde_registration(
             &tde_registration_crypto_result,
         )
         .await?;
+    }
+
+    // A trusted device unlocks with the device key, so it goes to client-managed state. The
+    // device is trusted now, so a pending choice to trust it on unlock is cleared.
+    let bridge = registration_client.client.km_state_bridge();
+    if request.trust_device && bridge.is_bridge_registered() {
+        let device_key = SymmetricCryptoKey::try_from(
+            tde_registration_crypto_result
+                .trusted_device_keys
+                .device_key
+                .to_string(),
+        )
+        .map_err(|_| RegistrationError::Crypto)?;
+        bridge.set_device_key(&device_key).await;
+        bridge.clear_trust_device_choice().await;
     }
 
     info!("User initialized!");
@@ -270,10 +286,11 @@ mod tests {
         apis::ApiClient,
         models::{DeviceResponseModel, KeysResponseModel},
     };
-    use bitwarden_core::Client;
-    use bitwarden_crypto::{
-        BitwardenLegacyKeyBytes, EncString, SymmetricCryptoKey, UnsignedSharedKey,
+    use bitwarden_core::{
+        Client,
+        key_management::{TrustDeviceChoice, state_bridge::test_support::InMemoryStateBridge},
     };
+    use bitwarden_crypto::{BitwardenLegacyKeyBytes, EncString, UnsignedSharedKey};
 
     use super::*;
 
@@ -302,7 +319,14 @@ mod tests {
     #[tokio::test]
     async fn test_post_keys_for_tde_registration_success() {
         let client = Client::new(None);
-        let registration_client = RegistrationClient::new(client);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+        client
+            .km_state_bridge()
+            .set_trust_device_choice(&TrustDeviceChoice::Trust)
+            .await;
+        let registration_client = RegistrationClient::new(client.clone());
         let posted_key_id = Arc::new(Mutex::new(None::<String>));
         let posted_key_id_mock = posted_key_id.clone();
 
@@ -395,9 +419,17 @@ mod tests {
                 .await;
 
         assert!(result.is_ok());
+        let result = result.unwrap();
+        assert_eq!(
+            client.km_state_bridge().get_device_key().await,
+            Some(SymmetricCryptoKey::try_from(result.device_key.to_string()).unwrap())
+        );
+        assert_eq!(
+            client.km_state_bridge().get_trust_device_choice().await,
+            None
+        );
         let user_key =
-            SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(&result.unwrap().user_key))
-                .unwrap();
+            SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(&result.user_key)).unwrap();
         assert_eq!(
             posted_key_id.lock().unwrap().as_deref(),
             Some(user_key.key_id().unwrap().to_string().as_str())
@@ -413,7 +445,10 @@ mod tests {
     #[tokio::test]
     async fn test_post_keys_for_tde_registration_trust_device_false() {
         let client = Client::new(None);
-        let registration_client = RegistrationClient::new(client);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+        let registration_client = RegistrationClient::new(client.clone());
 
         let api_client = ApiClient::new_mocked(|mock| {
             mock.accounts_api
@@ -450,6 +485,7 @@ mod tests {
                 .await;
 
         assert!(result.is_ok());
+        assert!(client.km_state_bridge().get_device_key().await.is_none());
         // Assert that the mock expectations were met (put_keys should not have been called)
         if let ApiClient::Mock(mut mock) = api_client {
             mock.accounts_api.checkpoint();

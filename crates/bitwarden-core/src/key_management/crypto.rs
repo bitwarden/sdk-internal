@@ -415,6 +415,10 @@ pub(super) async fn initialize_user_crypto(
 
     on_unlock_handler(client, Some(&req.method)).await?;
 
+    DeviceTrustSystem::with_client(client)
+        .trust_device_if_required()
+        .await;
+
     client
         .internal
         .set_login_method(LoginMethod::User(UserLoginMethod::Username {

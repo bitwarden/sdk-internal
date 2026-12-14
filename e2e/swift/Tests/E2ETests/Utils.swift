@@ -68,6 +68,7 @@ actor InMemoryStateBridge: StateBridgeForeignImpl {
     private var kdfConfig: Kdf?
     private var v2EncryptedMigrationsGracePeriodStart: V2EncryptedMigrationsGracePeriodStart?
     private var deviceKey: SymmetricCryptoKey?
+    private var trustDeviceChoice: TrustDeviceChoice?
 
     func setUserKey(value: SymmetricCryptoKey) { userKey = value }
     func getUserKey() -> SymmetricCryptoKey? { userKey }
@@ -120,6 +121,10 @@ actor InMemoryStateBridge: StateBridgeForeignImpl {
     func setDeviceKey(value: SymmetricCryptoKey) { deviceKey = value }
     func getDeviceKey() -> SymmetricCryptoKey? { deviceKey }
     func clearDeviceKey() { deviceKey = nil }
+
+    func setTrustDeviceChoice(value: TrustDeviceChoice) { trustDeviceChoice = value }
+    func getTrustDeviceChoice() -> TrustDeviceChoice? { trustDeviceChoice }
+    func clearTrustDeviceChoice() { trustDeviceChoice = nil }
 }
 
 final class MockTokenProvider: ClientManagedTokens {
