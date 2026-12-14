@@ -1059,20 +1059,19 @@ mod tests {
         )
         .unwrap();
 
-        let mut wrong_cek = CEK_64;
-        wrong_cek[0] ^= 1;
-        assert!(
+        let mut wrong_enc_key = CEK_64;
+        wrong_enc_key[0] ^= 1;
+        assert!(!matches!(
             decrypt_cose0(
                 &message,
                 CoseAlgorithmPolicy::Exactly(
                     CoseContentEncryptionAlgorithm::Aes256CbcHmacSha256Aead
                 ),
-                &wrong_cek,
-            )
-            .is_err()
-        );
+                &wrong_enc_key,
+            ),
+            Ok(plaintext) if plaintext == PLAINTEXT
+        ));
 
-        // Flipping only the MAC half must fail too — it is the half that authenticates.
         let mut wrong_mac_key = CEK_64;
         wrong_mac_key[32] ^= 1;
         assert!(

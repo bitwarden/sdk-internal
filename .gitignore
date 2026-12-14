@@ -64,3 +64,6 @@ crates/bitwarden-uniffi/kotlin/jvm
 *.gate.lock*
 .abacus-runs/
 .claude/worktrees/
+
+# Local git worktrees, nested so they share the checkout's .cargo/config.local.toml (kache)
+.worktrees/
