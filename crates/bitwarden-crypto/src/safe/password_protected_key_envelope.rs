@@ -730,6 +730,7 @@ impl From<PasswordProtectedKeyEnvelopeNamespace> for i128 {
 impl ContentNamespace for PasswordProtectedKeyEnvelopeNamespace {}
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use crate::{KeyStore, SymmetricKeyAlgorithm, traits::tests::TestIds};

@@ -223,6 +223,7 @@ fn reencrypt_sends(
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
     use bitwarden_crypto::{CompositeEncryptable, Decryptable, KeyStore, PrimitiveEncryptable};

@@ -2352,6 +2352,7 @@ impl PartialCipher for CipherMiniDetailsResponseModel {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
 
     use attachment::AttachmentView;

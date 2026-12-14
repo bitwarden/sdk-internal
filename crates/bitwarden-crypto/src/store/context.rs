@@ -702,6 +702,7 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
     }
 
     /// Get the type of a symmetric key stored in the context.
+    #[allow(deprecated)]
     pub fn get_symmetric_key_algorithm(
         &self,
         key_id: Ids::Symmetric,

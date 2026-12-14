@@ -306,6 +306,7 @@ impl From<SymmetricKeyEnvelopeNamespace> for i128 {
 impl ContentNamespace for SymmetricKeyEnvelopeNamespace {}
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use crate::{

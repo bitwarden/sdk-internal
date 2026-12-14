@@ -61,6 +61,7 @@ pub enum SymmetricKeyAlgorithm {
     /// Used for V1 user keys and data encryption
     Aes256CbcHmac,
     /// Used by old PIN PasswordProtectedKeyEnvelope
+    #[deprecated(note = "Use SymmetricKeyAlgorithm::XAes256Gcm")]
     XChaCha20Poly1305,
     /// FIPS-approved AEAD.
     /// Used as content encryption key in:
@@ -431,6 +432,7 @@ impl SymmetricCryptoKey {
     }
 
     /// Make a new [SymmetricCryptoKey] for the specified algorithm
+    #[allow(deprecated)]
     pub fn make(algorithm: SymmetricKeyAlgorithm) -> Self {
         match algorithm {
             SymmetricKeyAlgorithm::Aes256CbcHmac => Self::make_aes256_cbc_hmac_key(),

@@ -35,6 +35,7 @@ impl ContentEncryptionKey {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use crate::{KeyStore, SymmetricCryptoKey, traits::tests::TestIds};

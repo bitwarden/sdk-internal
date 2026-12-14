@@ -80,6 +80,7 @@ pub enum ReinitUserCryptoError {
 /// a sync for a V1 -> V2 encryption upgrade. This allows the client to apply the received account
 /// cryptographic state and update to reinitialize the SDK without tearing down and recreating the
 /// client.
+#[allow(deprecated)]
 pub(crate) async fn reinit_user_crypto(
     client: &Client,
     req: ReinitUserCryptoRequest,

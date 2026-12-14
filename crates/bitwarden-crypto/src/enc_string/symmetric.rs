@@ -173,6 +173,7 @@ impl EncString {
 
     /// The algorithm of the key this [EncString] was encrypted with. [None] for the unauthenticated
     /// legacy type, an [EncString::Unparseable], or a COSE message with an unknown algorithm.
+    #[allow(deprecated)]
     pub fn algorithm(&self) -> Option<SymmetricKeyAlgorithm> {
         let data = match self {
             EncString::Aes256Cbc_HmacSha256_B64 { .. } => {
@@ -552,6 +553,7 @@ impl schemars::JsonSchema for EncString {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use coset::iana::KeyOperation;
     use schemars::schema_for;

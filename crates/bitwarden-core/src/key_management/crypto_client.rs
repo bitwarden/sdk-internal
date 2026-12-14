@@ -255,6 +255,7 @@ impl CryptoClient {
     /// Gets the upgraded V2 user key using an upgrade token.
     /// If the current key is already V2, returns it directly.
     /// If the current key is V1 and a token is provided, extracts the V2 key.
+    #[allow(deprecated)]
     pub fn get_upgraded_user_key(
         &self,
         upgrade_token: Option<V2UpgradeToken>,
