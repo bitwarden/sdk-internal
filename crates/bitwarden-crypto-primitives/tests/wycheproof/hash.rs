@@ -81,7 +81,8 @@ fn kmac256_no_customization() {
     for group in &file.groups {
         for case in &group.tests {
             let mut tag = vec![0u8; group.tag_size / 8];
-            kmac256::kmac256(&case.key, &case.msg, &[], &mut tag);
+            kmac256::kmac256(&case.key, &case.msg, &[], &mut tag)
+                .expect("tag sizes are >= 128 bits");
 
             runner.check_accepted(&case.case, tag == *case.tag);
         }
