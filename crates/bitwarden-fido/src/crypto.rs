@@ -4,8 +4,9 @@
 use std::ops::RangeInclusive;
 
 use bitwarden_crypto_primitives::{
-    ml_dsa_44 as ml_dsa_44_primitives, ml_dsa_65 as ml_dsa_65_primitives, p256 as p256_primitives,
-    p384 as p384_primitives, p521 as p521_primitives,
+    ml_dsa_44 as ml_dsa_44_primitives, ml_dsa_65 as ml_dsa_65_primitives,
+    ml_dsa_87 as ml_dsa_87_primitives, p256 as p256_primitives, p384 as p384_primitives,
+    p521 as p521_primitives,
 };
 use coset::{
     CoseKey, RegisteredLabelWithPrivate,
@@ -20,12 +21,13 @@ use rand::{Rng, RngExt};
 use thiserror::Error;
 
 /// Signing algorithms the authenticator supports.
-pub(crate) const SUPPORTED_ALGORITHMS: [iana::Algorithm; 5] = [
+pub(crate) const SUPPORTED_ALGORITHMS: [iana::Algorithm; 6] = [
     iana::Algorithm::ES256,
     iana::Algorithm::ES384,
     iana::Algorithm::ES512,
     iana::Algorithm::ML_DSA_44,
     iana::Algorithm::ML_DSA_65,
+    iana::Algorithm::ML_DSA_87,
 ];
 
 /// An elliptic curve used by an ECDSA passkey.
@@ -59,6 +61,8 @@ pub enum PasskeyAlgorithm {
     MlDsa44,
     /// ML-DSA-65 (FIPS 204).
     MlDsa65,
+    /// ML-DSA-87 (FIPS 204).
+    MlDsa87,
 }
 
 impl PasskeyAlgorithm {
@@ -70,6 +74,7 @@ impl PasskeyAlgorithm {
             iana::Algorithm::ES512 | iana::Algorithm::ESP512 => Some(Self::Ecdsa(Curve::P521)),
             iana::Algorithm::ML_DSA_44 => Some(Self::MlDsa44),
             iana::Algorithm::ML_DSA_65 => Some(Self::MlDsa65),
+            iana::Algorithm::ML_DSA_87 => Some(Self::MlDsa87),
             _ => None,
         }
     }
@@ -80,6 +85,7 @@ impl PasskeyAlgorithm {
             Self::Ecdsa(_) => "ECDSA",
             Self::MlDsa44 => "ML-DSA-44",
             Self::MlDsa65 => "ML-DSA-65",
+            Self::MlDsa87 => "ML-DSA-87",
         }
     }
 
@@ -87,7 +93,7 @@ impl PasskeyAlgorithm {
     pub fn key_curve(self) -> &'static str {
         match self {
             Self::Ecdsa(curve) => curve.as_str(),
-            Self::MlDsa44 | Self::MlDsa65 => "",
+            Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87 => "",
         }
     }
 }
@@ -136,6 +142,9 @@ impl CryptoBackend for BitwardenFidoCrypto {
             }
             iana::Algorithm::ML_DSA_65 => {
                 ml_dsa_65_primitives::SigningKey::generate().to_pkcs8_der()?
+            }
+            iana::Algorithm::ML_DSA_87 => {
+                ml_dsa_87_primitives::SigningKey::generate().to_pkcs8_der()?
             }
             _ => return Err(Box::new(UnsupportedAlgorithmError)),
         };

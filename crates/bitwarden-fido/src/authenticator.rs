@@ -337,7 +337,11 @@ impl<'a> Fido2Authenticator<'a> {
                 algorithm_override.push(iana::Algorithm::ES512);
             }
             if flags.ml_dsa_passkeys {
-                algorithm_override.extend([iana::Algorithm::ML_DSA_44, iana::Algorithm::ML_DSA_65]);
+                algorithm_override.extend([
+                    iana::Algorithm::ML_DSA_44,
+                    iana::Algorithm::ML_DSA_65,
+                    iana::Algorithm::ML_DSA_87,
+                ]);
             }
             authenticator
                 .set_algorithms(&algorithm_override)
