@@ -4,7 +4,7 @@
 //! [PasskeyCredential].
 
 use bitwarden_core::MissingFieldError;
-use bitwarden_crypto_primitives::{ml_dsa_44, ml_dsa_65};
+use bitwarden_crypto_primitives::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
 use bitwarden_fido::{Curve, InvalidGuidError, PasskeyAlgorithm, string_to_guid_bytes};
 use bitwarden_vault::{FieldType, Totp, TotpAlgorithm};
 use chrono::{DateTime, Utc};
@@ -37,6 +37,8 @@ const SECP521R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35")
 const ID_ML_DSA_44: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.17");
 /// `id-ml-dsa-65` (RFC 9881), stored as `ML-DSA-65`.
 const ID_ML_DSA_65: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.18");
+/// `id-ml-dsa-87` (RFC 9881), stored as `ML-DSA-87`.
+const ID_ML_DSA_87: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.19");
 
 /// Convert CXF OTPHashAlgorithm to Bitwarden's TotpAlgorithm
 /// Handles standard algorithms and special cases like Steam
@@ -191,6 +193,9 @@ fn passkey_algorithm(pkcs8_der: &[u8]) -> Result<PasskeyAlgorithm, UnsupportedPa
         ID_ML_DSA_65 => ml_dsa_65::SigningKey::from_pkcs8_der(pkcs8_der)
             .map(|_| PasskeyAlgorithm::MlDsa65)
             .map_err(|_| UnsupportedPasskeyKeyError::MlDsaKeyFormat),
+        ID_ML_DSA_87 => ml_dsa_87::SigningKey::from_pkcs8_der(pkcs8_der)
+            .map(|_| PasskeyAlgorithm::MlDsa87)
+            .map_err(|_| UnsupportedPasskeyKeyError::MlDsaKeyFormat),
         other => Err(UnsupportedPasskeyKeyError::Algorithm(other)),
     }
 }
@@ -199,8 +204,8 @@ fn passkey_algorithm(pkcs8_der: &[u8]) -> Result<PasskeyAlgorithm, UnsupportedPa
 #[derive(Error, Debug)]
 enum UnsupportedPasskeyKeyError {
     #[error(
-        "Passkey key algorithm {0} is not supported, expected id-ecPublicKey, id-ml-dsa-44 or \
-         id-ml-dsa-65"
+        "Passkey key algorithm {0} is not supported, expected id-ecPublicKey, id-ml-dsa-44, \
+         id-ml-dsa-65, or id-ml-dsa-87"
     )]
     Algorithm(ObjectIdentifier),
     #[error("Passkey key curve {0} is not supported, expected P-256, P-384 or P-521")]
@@ -513,6 +518,7 @@ mod tests {
         let der = match algorithm {
             "ML-DSA-44" => ml_dsa_44::SigningKey::from_seed(&seed).to_pkcs8_der(),
             "ML-DSA-65" => ml_dsa_65::SigningKey::from_seed(&seed).to_pkcs8_der(),
+            "ML-DSA-87" => ml_dsa_87::SigningKey::from_seed(&seed).to_pkcs8_der(),
             _ => unreachable!(),
         }
         .unwrap();
@@ -525,16 +531,24 @@ mod tests {
         0x30, 0x14, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
         0x04, 0x03, 0x11, 0x04, 0x02, 0x30, 0x00,
     ];
-    /// PKCS#8 `PrivateKeyInfo` for an `id-ml-dsa-87` key, which Bitwarden can't sign with. Only
-    /// the algorithm identifier is read, so the key is a placeholder.
-    const ML_DSA_87_PKCS8: &[u8] = &[
+
+    /// PKCS#8 `PrivateKeyInfo` for an `id-ml-dsa-65` key whose private key is a SEQUENCE, as in
+    /// the RFC 9881 `both` and `expandedKey` formats, rather than the seed-only `[0]` form.
+    const ML_DSA_65_NOT_SEED_ONLY_PKCS8: &[u8] = &[
+        0x30, 0x14, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+        0x04, 0x03, 0x12, 0x04, 0x02, 0x30, 0x00,
+    ];
+
+    /// PKCS#8 `PrivateKeyInfo` for an `id-ml-dsa-87` key whose private key is a SEQUENCE, as in
+    /// the RFC 9881 `both` and `expandedKey` formats, rather than the seed-only `[0]` form.
+    const ML_DSA_87_NOT_SEED_ONLY_PKCS8: &[u8] = &[
         0x30, 0x14, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
         0x04, 0x03, 0x13, 0x04, 0x02, 0x30, 0x00,
     ];
 
     #[test]
     fn test_to_login_ml_dsa_passkeys() {
-        for algorithm in ["ML-DSA-44", "ML-DSA-65"] {
+        for algorithm in ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] {
             let key = ml_dsa_pkcs8(algorithm);
             let login = import_passkey_login(&passkey_with_key(&key));
 
@@ -550,12 +564,14 @@ mod tests {
     fn test_to_login_skips_passkey_with_unsupported_key() {
         let secp256k1 = B64Url::from(SECP256K1_PKCS8).to_string();
         let ml_dsa_44_not_seed_only = B64Url::from(ML_DSA_44_NOT_SEED_ONLY_PKCS8).to_string();
-        let ml_dsa_87 = B64Url::from(ML_DSA_87_PKCS8).to_string();
+        let ml_dsa_65_not_seed_only = B64Url::from(ML_DSA_65_NOT_SEED_ONLY_PKCS8).to_string();
+        let ml_dsa_87_not_seed_only = B64Url::from(ML_DSA_87_NOT_SEED_ONLY_PKCS8).to_string();
         for key in [
             secp256k1.as_str(),
             ED25519_PKCS8,
             ml_dsa_44_not_seed_only.as_str(),
-            ml_dsa_87.as_str(),
+            ml_dsa_65_not_seed_only.as_str(),
+            ml_dsa_87_not_seed_only.as_str(),
         ] {
             let login = import_passkey_login(&passkey_with_key(key));
 
@@ -580,11 +596,6 @@ mod tests {
         assert!(matches!(
             passkey_algorithm(&decode(ED25519_PKCS8)),
             Err(UnsupportedPasskeyKeyError::Algorithm(oid)) if oid.to_string() == "1.3.101.112"
-        ));
-        assert!(matches!(
-            passkey_algorithm(ML_DSA_87_PKCS8),
-            Err(UnsupportedPasskeyKeyError::Algorithm(oid))
-                if oid.to_string() == "2.16.840.1.101.3.4.3.19"
         ));
         assert!(matches!(
             passkey_algorithm(ML_DSA_44_NOT_SEED_ONLY_PKCS8),
