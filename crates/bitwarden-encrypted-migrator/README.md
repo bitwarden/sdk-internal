@@ -27,7 +27,8 @@ calls a slow server keeps the user on the lock screen.
 On WASM, the SDK runs the migrations of each user 5 seconds after an unlock or a sync, so that the
 data of the unlock or the sync reaches state. A client that the host called
 `disable_local_unlock_migrations` on, for example the popup client next to the background client,
-and `reinit_user_crypto` do not schedule a run on unlock.
+and `reinit_user_crypto` do not schedule a run on unlock. The host can also schedule a run with
+`trigger_background_migrations`.
 
 Only one run of a user is in progress at a time. An unlock or a sync during a run schedules another
 run when the run ends, because a sync can bring data that the run did not see. A failed migration
