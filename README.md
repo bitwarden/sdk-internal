@@ -580,7 +580,8 @@ cache.
    ```
 
 4. Create `~/.config/kache/config.toml`. `local_max_size` caps the cache size; kache's default of 5%
-   of the disk is generally too little for sdk-internal.
+   of the disk is generally too little for sdk-internal. If you build all targets regularly, 100GiB
+   is recommended; otherwise 50GiB should be enough.
 
    ```toml
    [cache]
