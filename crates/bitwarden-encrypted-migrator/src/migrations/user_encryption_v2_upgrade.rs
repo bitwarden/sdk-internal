@@ -1,9 +1,12 @@
-//! Upgrades the V1 user key of a master password account to a V2 user key.
+//! Upgrades a V1 user key to a V2 user key with a key rotation.
 //!
-//! The upgrade is a key rotation that needs the master password. The migration reads it from the
-//! local account settings, so the upgrade also runs after an unlock with another method.
-//! `needs_migration` checks the local account data, and `run` runs the same checks on the synced
-//! account data before it rotates.
+//! The rotation re-wraps the user key for the unlock method of the account: a master password
+//! account with the stored master password, a TDE (trusted device encryption) account for each
+//! trusted device, and a Key Connector account with its Key Connector key. The migration reads the
+//! stored data from the local account settings, and runs after any unlock, for example with a PIN.
+//! Without a stored Key Connector key, `run` fetches it from Key Connector. `needs_migration`
+//! checks the local account data, and `run` runs the same checks on the synced account data before
+//! it rotates.
 
 use bitwarden_core::{Client, FlagsClient, FromClient};
 use bitwarden_local_account_settings::{LocalAccountSettingsClient, LocalAccountSettingsClientExt};
@@ -59,7 +62,10 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                 | UserEncryptionV2UpgradeOutcome::HasOldAttachments
                 | UserEncryptionV2UpgradeOutcome::HasEmergencyAccessGrantees
                 | UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod
-                | UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration,
+                | UserEncryptionV2UpgradeOutcome::KeyConnectorKeyOutdated
+                | UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch
+                | UserEncryptionV2UpgradeOutcome::NeedsKeyPairRegeneration
+                | UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey,
             )) => MigrationNeed::NotNeeded,
             // A locked client does not hold a user key.
             Err(_) => MigrationNeed::NotNeeded,
@@ -88,7 +94,7 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                 info!("Skipped, because the public key encryption key pair needs regeneration");
             }
             Ok(UserEncryptionV2UpgradeOutcome::UnsupportedUnlockMethod) => {
-                info!("Skipped, because the account does not have a master password");
+                info!("Skipped, because the server rejects a key rotation for this account");
             }
             Ok(UserEncryptionV2UpgradeOutcome::MasterPasswordOutdated) => {
                 info!(
@@ -104,9 +110,34 @@ impl EncryptedMigration for UserEncryptionV2UpgradeMigration {
                     warn!(error = ?e, "Failed to clear the outdated master password");
                 }
             }
+            Ok(UserEncryptionV2UpgradeOutcome::KeyConnectorKeyOutdated) => {
+                info!(
+                    "Skipped, because the stored Key Connector key does not unlock the account on \
+                     the server"
+                );
+                // The next Key Connector unlock stores the current Key Connector key.
+                if let Err(e) = self
+                    .local_account_settings
+                    .update(|settings| settings.key_connector_key = None)
+                    .await
+                {
+                    warn!(error = ?e, "Failed to clear the outdated Key Connector key");
+                }
+            }
+            Ok(UserEncryptionV2UpgradeOutcome::FetchedKeyConnectorKeyMismatch) => {
+                warn!(
+                    "Skipped, because the Key Connector key from Key Connector does not unwrap \
+                     the user key on the server to the user key of this client"
+                );
+            }
             Ok(UserEncryptionV2UpgradeOutcome::NeedsMasterPassword) => {
                 info!(
                     "Skipped, because the local account settings do not hold the master password"
+                );
+            }
+            Ok(UserEncryptionV2UpgradeOutcome::NeedsKeyConnectorKey) => {
+                info!(
+                    "Skipped, because the local account settings do not hold the Key Connector key"
                 );
             }
             Err(e) => warn!(error = ?e, "Failed to upgrade the user key to V2"),
@@ -203,18 +234,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_needs_migration_of_an_account_without_a_master_password_is_not_needed() {
+    async fn test_needs_migration_of_a_tde_account_is_needed() {
         let client = client().await;
         client
             .km_state_bridge()
             .clear_masterpassword_unlock_data()
             .await;
+        client
+            .local_account_settings()
+            .update(|settings| settings.master_password = None)
+            .await
+            .expect("the local user data key is in the context");
 
         let need = UserEncryptionV2UpgradeMigration::from_client(&client)
             .needs_migration()
             .await;
 
-        assert_eq!(need, MigrationNeed::NotNeeded);
+        assert_eq!(need, MigrationNeed::Needed);
     }
 
     #[tokio::test]

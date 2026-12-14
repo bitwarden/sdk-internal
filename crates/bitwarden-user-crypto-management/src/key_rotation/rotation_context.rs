@@ -237,7 +237,7 @@ mod tests {
 
     use super::{
         super::{
-            sync::SyncedAccountData,
+            sync::{AccountUnlockMethod, SyncedAccountData},
             unlock::{V1EmergencyAccessMembership, V1OrganizationMembership},
         },
         RotateUserKeysError, UpgradeTokenAction, UserKeyUpgrade, creates_v2_upgrade_token,
@@ -371,7 +371,7 @@ mod tests {
             trusted_devices: vec![],
             passkeys: vec![],
             kdf_and_salt: None,
-            master_password_unlock: None,
+            account_unlock_method: AccountUnlockMethod::Tde,
         }
     }
 

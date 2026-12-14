@@ -5,7 +5,7 @@ use bitwarden_core::key_management::{KeySlotIds, MasterPasswordUnlockData, Symme
 use bitwarden_crypto::{Kdf, KeyConnectorKey, KeyStoreContext};
 
 use crate::key_rotation::{
-    RotateUserKeysError, rotate_user_keys::KeyRotationMethod, sync::SyncedAccountData,
+    RotateUserKeysError, rotate_user_keys::RotationUnlockMethod, sync::SyncedAccountData,
     unlock::ReencryptError,
 };
 
@@ -26,13 +26,12 @@ pub(super) enum PrimaryUnlockMethod {
 }
 
 impl PrimaryUnlockMethod {
-    pub(super) fn from_key_rotation_method(
-        method: KeyRotationMethod,
+    pub(super) fn from_rotation_unlock_method(
+        method: RotationUnlockMethod,
         synced_account_data: &SyncedAccountData,
-        key_connector_key: Option<KeyConnectorKey>,
     ) -> Result<Self, RotateUserKeysError> {
         match method {
-            KeyRotationMethod::Password { password } => {
+            RotationUnlockMethod::Password { password } => {
                 let (kdf, salt) = synced_account_data
                     .kdf_and_salt
                     .clone()
@@ -43,12 +42,10 @@ impl PrimaryUnlockMethod {
                     salt,
                 })
             }
-            KeyRotationMethod::KeyConnector { .. } => {
-                let key_connector_key =
-                    key_connector_key.ok_or(RotateUserKeysError::KeyConnectorApi)?;
+            RotationUnlockMethod::KeyConnector { key_connector_key } => {
                 Ok(PrimaryUnlockMethod::KeyConnector { key_connector_key })
             }
-            KeyRotationMethod::Tde => Ok(PrimaryUnlockMethod::Tde),
+            RotationUnlockMethod::Tde => Ok(PrimaryUnlockMethod::Tde),
         }
     }
 }
@@ -106,7 +103,10 @@ mod tests {
     use bitwarden_crypto::{Kdf, KeyConnectorKey, KeyStore, KeyStoreContext};
 
     use super::*;
-    use crate::key_rotation::{rotate_user_keys::KeyRotationMethod, sync::SyncedAccountData};
+    use crate::key_rotation::{
+        rotate_user_keys::RotationUnlockMethod,
+        sync::{AccountUnlockMethod, SyncedAccountData},
+    };
 
     fn make_synced_account_data(kdf_and_salt: Option<(Kdf, String)>) -> SyncedAccountData {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
@@ -124,7 +124,7 @@ mod tests {
             trusted_devices: vec![],
             passkeys: vec![],
             kdf_and_salt,
-            master_password_unlock: None,
+            account_unlock_method: AccountUnlockMethod::Tde,
         }
     }
 
@@ -159,17 +159,16 @@ mod tests {
     }
 
     #[test]
-    fn test_from_key_rotation_method_password_returns_input() {
+    fn test_from_rotation_unlock_method_password_returns_input() {
         let kdf = create_test_kdf_pbkdf2();
         let salt = "test@example.com".to_string();
         let synced_data = make_synced_account_data(Some((kdf.clone(), salt.clone())));
 
-        let result = PrimaryUnlockMethod::from_key_rotation_method(
-            KeyRotationMethod::Password {
+        let result = PrimaryUnlockMethod::from_rotation_unlock_method(
+            RotationUnlockMethod::Password {
                 password: "pass".to_string(),
             },
             &synced_data,
-            None,
         );
 
         let input = result.expect("should succeed");
@@ -187,32 +186,30 @@ mod tests {
     }
 
     #[test]
-    fn test_from_key_rotation_method_password_no_kdf_returns_error() {
+    fn test_from_rotation_unlock_method_password_no_kdf_returns_error() {
         let synced_data = make_synced_account_data(None);
 
-        let result = PrimaryUnlockMethod::from_key_rotation_method(
-            KeyRotationMethod::Password {
+        let result = PrimaryUnlockMethod::from_rotation_unlock_method(
+            RotationUnlockMethod::Password {
                 password: "pass".to_string(),
             },
             &synced_data,
-            None,
         );
 
         assert!(matches!(result, Err(RotateUserKeysError::Api)));
     }
 
     #[test]
-    fn test_from_key_rotation_method_key_connector_returns_input() {
+    fn test_from_rotation_unlock_method_key_connector_returns_input() {
         let synced_data = make_synced_account_data(None);
         let key = KeyConnectorKey::make();
         let expected_b64: bitwarden_encoding::B64 = key.clone().into();
 
-        let result = PrimaryUnlockMethod::from_key_rotation_method(
-            KeyRotationMethod::KeyConnector {
-                key_connector_url: "https://kc.example.com".to_string(),
+        let result = PrimaryUnlockMethod::from_rotation_unlock_method(
+            RotationUnlockMethod::KeyConnector {
+                key_connector_key: key,
             },
             &synced_data,
-            Some(key),
         );
 
         let PrimaryUnlockMethod::KeyConnector { key_connector_key } =
@@ -222,21 +219,6 @@ mod tests {
         };
         let actual_b64: bitwarden_encoding::B64 = key_connector_key.into();
         assert_eq!(actual_b64.to_string(), expected_b64.to_string());
-    }
-
-    #[test]
-    fn test_from_key_rotation_method_key_connector_no_key_returns_error() {
-        let synced_data = make_synced_account_data(None);
-
-        let result = PrimaryUnlockMethod::from_key_rotation_method(
-            KeyRotationMethod::KeyConnector {
-                key_connector_url: "https://kc.example.com".to_string(),
-            },
-            &synced_data,
-            None,
-        );
-
-        assert!(matches!(result, Err(RotateUserKeysError::KeyConnectorApi)));
     }
 
     #[test]

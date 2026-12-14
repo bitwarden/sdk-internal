@@ -5,6 +5,7 @@
 uniffi::setup_scaffolding!();
 
 mod change_kdf;
+mod key_connector_key;
 mod key_connector_migration;
 mod key_id_backfill;
 mod key_rotation;
