@@ -180,7 +180,37 @@ function loadDir<T extends { name: string }>(subdir: string): T[] {
   return files.map((file) => JSON.parse(readFileSync(join(directory, file), "utf8")) as T);
 }
 
-export const loadUserVectors = (): UserVector[] => loadDir<UserVector>("users");
+/**
+ * An auth request unlock method as committed before `AuthRequestMethod` was removed:
+ * `{ authRequest: { request_private_key, method: { userKey: { protected_user_key } } } }`.
+ */
+interface LegacyAuthRequestMethod {
+  authRequest: {
+    request_private_key: string;
+    method: { userKey: { protected_user_key: UnsignedSharedKey } };
+  };
+}
+
+/** The unlock method in the shape the SDK takes today. Vectors stay as committed. */
+function currentUnlockMethod(method: InitUserCryptoMethod): InitUserCryptoMethod {
+  if (!("authRequest" in method) || !("method" in method.authRequest)) {
+    return method;
+  }
+
+  const legacy = (method as unknown as LegacyAuthRequestMethod).authRequest;
+  return {
+    authRequest: {
+      request_private_key: legacy.request_private_key,
+      protected_user_key: legacy.method.userKey.protected_user_key,
+    },
+  };
+}
+
+export const loadUserVectors = (): UserVector[] =>
+  loadDir<UserVector>("users").map((vector) => ({
+    ...vector,
+    unlockMethods: vector.unlockMethods.map(currentUnlockMethod),
+  }));
 export const loadOrganizationVectors = (): OrganizationVector[] =>
   loadDir<OrganizationVector>("organizations");
 export const loadEmergencyAccessVectors = (): EmergencyAccessVector[] =>
