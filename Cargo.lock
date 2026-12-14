@@ -1296,9 +1296,11 @@ dependencies = [
  "bitwarden-organizations",
  "bitwarden-state",
  "bitwarden-test",
+ "serde",
  "thiserror",
  "tokio",
  "tracing",
+ "tsify",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
