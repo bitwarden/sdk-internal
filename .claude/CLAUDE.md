@@ -29,6 +29,13 @@ Build & test:
   `cargo test --target wasm32-unknown-unknown -p bitwarden-state --features wasm,browser-tests`
   (needs chromedriver).
 
+Worktrees: create them inside the checkout under `.worktrees/`
+(`git worktree add .worktrees/<name> -b <branch>`), never as sibling directories. Cargo reads
+`.cargo/config.toml` from parent directories too, so a nested worktree picks up the main checkout's
+git-ignored `.cargo/config.local.toml` (the kache `rustc-wrapper`, see "kache" in the README) and
+shares its build cache; a sibling checkout doesn't. Claude Code's own `.claude/worktrees/` is nested
+as well, so those are fine.
+
 Lint & format:
 
 - `npm run lint` — every check CI runs (fmt, clippy, sort, udeps, dylint, doc, prettier,
