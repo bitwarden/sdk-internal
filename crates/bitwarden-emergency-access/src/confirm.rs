@@ -1,7 +1,7 @@
 use bitwarden_api_api::models::OrganizationUserConfirmRequestModel;
-use bitwarden_core::{ApiError, key_management::SymmetricKeySlotId};
-use bitwarden_crypto::{CryptoError, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey};
-use bitwarden_encoding::B64;
+use bitwarden_core::{ApiError, MissingFieldError, key_management::SymmetricKeySlotId, require};
+use bitwarden_crypto::{CryptoError, UnsignedSharedKey};
+use bitwarden_crypto_identity::{CryptoIdentityError, FingerprintEntityType, FingerprintTrust};
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
 
@@ -14,7 +14,13 @@ pub enum EmergencyAccessConfirmError {
     /// The request to the server failed.
     #[error(transparent)]
     Api(#[from] ApiError),
-    /// The grantee public key is malformed, or the user key could not be encapsulated to it.
+    /// The emergency access has no grantee.
+    #[error(transparent)]
+    MissingField(#[from] MissingFieldError),
+    /// The grantee's public key could not be fetched, or does not pass `trust`.
+    #[error(transparent)]
+    CryptoIdentity(#[from] CryptoIdentityError),
+    /// The user key could not be encapsulated to the grantee's public key.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
 }
@@ -23,18 +29,23 @@ pub enum EmergencyAccessConfirmError {
 impl EmergencyAccessClient {
     /// Shares the current user's user key with the grantee. Step 3 of the setup.
     ///
-    /// `grantee_public_key` is the base64 SPKI DER public key the user verified through the
-    /// grantee's fingerprint. It is never fetched here, so an unverified key can't slip in.
+    /// Fetches the grantee's public key and checks it against `trust` before sharing.
     ///
     /// Called by the grantor.
     pub async fn confirm(
         &self,
         emergency_access_id: EmergencyAccessId,
-        grantee_public_key: B64,
+        trust: FingerprintTrust,
     ) -> Result<(), EmergencyAccessConfirmError> {
-        // TODO: Use the trust log / KM APIs instead of a caller-supplied key.
-        let grantee_public_key =
-            PublicKey::from_der(&SpkiPublicKeyBytes::from(&grantee_public_key))?;
+        let emergency_access_api = self.api_configurations.api_client.emergency_access_api();
+
+        let details = emergency_access_api.get(emergency_access_id.into()).await?;
+        let grantee_id = require!(details.grantee_id);
+
+        let grantee_public_key = self
+            .crypto_identity
+            .trusted_public_key(FingerprintEntityType::User, grantee_id, &trust)
+            .await?;
 
         // Encapsulate inside the key store so the user key never leaves it.
         let key = UnsignedSharedKey::encapsulate(
@@ -49,9 +60,7 @@ impl EmergencyAccessClient {
             default_user_collection_name: None,
         };
 
-        self.api_configurations
-            .api_client
-            .emergency_access_api()
+        emergency_access_api
             .confirm(emergency_access_id.into(), Some(request))
             .await?;
 
@@ -63,11 +72,19 @@ impl EmergencyAccessClient {
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use bitwarden_api_api::{
+        apis::ApiClientMock,
+        models::{EmergencyAccessGranteeDetailsResponseModel, UserKeyResponseModel},
+    };
     use bitwarden_core::{
         Client,
         client::test_accounts::{test_bitwarden_com_account, test_bitwarden_com_account_v2},
         key_management::PrivateKeySlotId,
     };
+    use bitwarden_crypto::PublicKey;
+    use bitwarden_crypto_identity::{CryptoIdentityClientExt, Fingerprint};
+    use bitwarden_encoding::B64;
+    use uuid::Uuid;
 
     use super::*;
     use crate::{
@@ -75,25 +92,60 @@ mod tests {
         test_support::{TEST_VECTOR_GRANTOR_KEY, api_error, is_test_id, test_client, test_id},
     };
 
-    /// Base64 SPKI DER public key of the given client, as the clients pass it.
-    fn public_key_of(client: &Client) -> B64 {
-        let public_key = client
+    fn user_id_of(client: &Client) -> Uuid {
+        client.internal.get_user_id().unwrap().into()
+    }
+
+    fn public_key_of(client: &Client) -> PublicKey {
+        client
             .internal
             .get_key_store()
             .context()
             .get_public_key(PrivateKeySlotId::UserPrivateKey)
-            .unwrap();
+            .unwrap()
+    }
 
-        public_key.to_der().unwrap().into()
+    /// The fingerprint the grantor confirmed: the grantee's own fingerprint.
+    fn confirmed_fingerprint(grantee: &Client) -> FingerprintTrust {
+        FingerprintTrust::ManuallyTrusted {
+            fingerprint: grantee.crypto_identity().own_fingerprint().unwrap(),
+        }
+    }
+
+    /// Lists `grantee_id` as the grantee of the test emergency access, with `public_key`.
+    fn serve_grantee(mock: &mut ApiClientMock, grantee_id: Uuid, public_key: &PublicKey) {
+        let public_key = B64::from(public_key.to_der().unwrap().as_ref()).to_string();
+
+        mock.emergency_access_api
+            .expect_get()
+            .withf(is_test_id)
+            .returning(move |_| {
+                Ok(EmergencyAccessGranteeDetailsResponseModel {
+                    grantee_id: Some(grantee_id),
+                    ..Default::default()
+                })
+            });
+        mock.users_api
+            .expect_get_public_key()
+            .withf(move |id| *id == grantee_id)
+            .returning(move |id| {
+                Ok(UserKeyResponseModel {
+                    object: None,
+                    user_id: Some(id),
+                    public_key: Some(public_key.clone()),
+                })
+            });
     }
 
     #[tokio::test]
     async fn shares_user_key_with_grantee() {
         let grantee = Client::init_test_account(test_bitwarden_com_account_v2()).await;
+        let (grantee_id, grantee_key) = (user_id_of(&grantee), public_key_of(&grantee));
 
         let sent_key = Arc::new(Mutex::new(None));
         let captured = sent_key.clone();
         let grantor = test_client(test_bitwarden_com_account(), move |mock| {
+            serve_grantee(mock, grantee_id, &grantee_key);
             mock.emergency_access_api
                 .expect_confirm()
                 .withf(|id, _| is_test_id(id))
@@ -107,7 +159,7 @@ mod tests {
 
         grantor
             .emergency_access()
-            .confirm(test_id(), public_key_of(&grantee))
+            .confirm(test_id(), confirmed_fingerprint(&grantee))
             .await
             .unwrap();
 
@@ -134,27 +186,74 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fails_when_public_key_is_malformed() {
-        let grantor = test_client(test_bitwarden_com_account(), |mock| {
+    async fn refuses_a_swapped_grantee_key() {
+        let grantee = Client::init_test_account(test_bitwarden_com_account_v2()).await;
+        let grantee_id = user_id_of(&grantee);
+
+        // The server serves the grantor's key in place of the grantee's.
+        let attacker = Client::init_test_account(test_bitwarden_com_account()).await;
+        let swapped_key = public_key_of(&attacker);
+
+        let grantor = test_client(test_bitwarden_com_account(), move |mock| {
+            serve_grantee(mock, grantee_id, &swapped_key);
             mock.emergency_access_api.expect_confirm().never();
         })
         .await;
 
         let result = grantor
             .emergency_access()
-            .confirm(test_id(), B64::from(b"not a key".as_slice()))
+            .confirm(test_id(), confirmed_fingerprint(&grantee))
             .await;
 
         assert!(matches!(
             result,
-            Err(EmergencyAccessConfirmError::Crypto(_))
+            Err(EmergencyAccessConfirmError::CryptoIdentity(
+                CryptoIdentityError::UntrustedPublicKey
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn refuses_a_fingerprint_of_another_user() {
+        let grantee = Client::init_test_account(test_bitwarden_com_account_v2()).await;
+        let (grantee_id, grantee_key) = (user_id_of(&grantee), public_key_of(&grantee));
+
+        let other_user = Fingerprint {
+            entity_id: Uuid::new_v4(),
+            ..grantee.crypto_identity().own_fingerprint().unwrap()
+        };
+
+        let grantor = test_client(test_bitwarden_com_account(), move |mock| {
+            serve_grantee(mock, grantee_id, &grantee_key);
+            mock.emergency_access_api.expect_confirm().never();
+        })
+        .await;
+
+        let result = grantor
+            .emergency_access()
+            .confirm(
+                test_id(),
+                FingerprintTrust::ManuallyTrusted {
+                    fingerprint: other_user,
+                },
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(EmergencyAccessConfirmError::CryptoIdentity(
+                CryptoIdentityError::UntrustedPublicKey
+            ))
         ));
     }
 
     #[tokio::test]
     async fn fails_when_request_fails() {
         let grantee = Client::init_test_account(test_bitwarden_com_account_v2()).await;
-        let grantor = test_client(test_bitwarden_com_account(), |mock| {
+        let (grantee_id, grantee_key) = (user_id_of(&grantee), public_key_of(&grantee));
+
+        let grantor = test_client(test_bitwarden_com_account(), move |mock| {
+            serve_grantee(mock, grantee_id, &grantee_key);
             mock.emergency_access_api
                 .expect_confirm()
                 .returning(|_, _| api_error())
@@ -164,7 +263,7 @@ mod tests {
 
         let result = grantor
             .emergency_access()
-            .confirm(test_id(), public_key_of(&grantee))
+            .confirm(test_id(), confirmed_fingerprint(&grantee))
             .await;
 
         assert!(matches!(result, Err(EmergencyAccessConfirmError::Api(_))));

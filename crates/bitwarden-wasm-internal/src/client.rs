@@ -179,6 +179,11 @@ impl PasswordManagerClient {
         self.0.organization_domains()
     }
 
+    /// Fingerprints of user and organization public keys.
+    pub fn crypto_identity(&self) -> CryptoIdentityClient {
+        self.0.crypto_identity()
+    }
+
     /// Emergency access operations, performed as the grantee.
     pub fn emergency_access(&self) -> EmergencyAccessClient {
         self.0.emergency_access()

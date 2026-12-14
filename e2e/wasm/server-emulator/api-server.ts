@@ -90,6 +90,11 @@ export class ApiServer {
         json: KeysResponse.fromUser(user),
       })),
 
+      // Any authenticated user may fetch another user's public key to verify its fingerprint.
+      "GET /users/:id/public-key": authenticatedRoute(this.db, (_user, request) =>
+        this.userPublicKey(request.params.id),
+      ),
+
       "POST /accounts/kdf": authenticatedRoute(this.db, (user, request) =>
         this.changeKdf(user, request.json<ChangeKdfRequest>()),
       ),
@@ -223,6 +228,16 @@ export class ApiServer {
         .filter((entity) => entity.userId === user.userId)
         .map((entity) => entity.folder),
     };
+  }
+
+  /** Returns a user's public key, as `GET /users/{id}/public-key`. */
+  private userPublicKey(userId: string): MockReply {
+    const user = this.db.users.get(userId);
+    if (user === undefined) {
+      return error(HTTP_NOT_FOUND, "User not found.");
+    }
+
+    return { json: { object: "userKey", userId: user.userId, publicKey: user.publicKey } };
   }
 
   /**

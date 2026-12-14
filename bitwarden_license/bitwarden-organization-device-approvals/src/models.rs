@@ -1,15 +1,12 @@
 use bitwarden_api_api::models::PendingOrganizationAuthRequestResponseModel;
-use bitwarden_core::{UserId, require};
-use bitwarden_crypto::{SpkiPublicKeyBytes, fingerprint};
+use bitwarden_core::{AuthRequestId, UserId, auth::AuthRequestFingerprint, require};
+use bitwarden_crypto::{PublicKey, SpkiPublicKeyBytes};
 use bitwarden_encoding::B64;
 use bitwarden_organizations::OrganizationUserId;
-use bitwarden_uuid::uuid_newtype;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::OrganizationDeviceApprovalsError;
-
-uuid_newtype!(pub AuthRequestId);
 
 /// A pending admin device request awaiting approval by an organization admin.
 ///
@@ -36,9 +33,9 @@ pub struct PendingAdminDeviceRequestView {
     pub request_ip_address: String,
     /// When the request was created.
     pub creation_date: DateTime<Utc>,
-    /// The fingerprint phrase to verify the request. The admin compares this
-    /// with the phrase shown on the requesting device before approving.
-    pub device_fingerprint: String,
+    /// The fingerprint to verify the request. The admin compares it with the phrase shown on the
+    /// requesting device before approving.
+    pub fingerprint: AuthRequestFingerprint,
 }
 
 impl TryFrom<PendingOrganizationAuthRequestResponseModel> for PendingAdminDeviceRequestView {
@@ -51,10 +48,13 @@ impl TryFrom<PendingOrganizationAuthRequestResponseModel> for PendingAdminDevice
         let public_key: B64 = require!(response.public_key)
             .parse()
             .map_err(|_| OrganizationDeviceApprovalsError::ParseFailure("public_key"))?;
-        let fingerprint = fingerprint(&email, &SpkiPublicKeyBytes::from(&public_key))?;
+        let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))
+            .map_err(|_| OrganizationDeviceApprovalsError::ParseFailure("public_key"))?;
+        let id = AuthRequestId::new(require!(response.id));
+        let fingerprint = AuthRequestFingerprint::derive(id, &email, &public_key)?;
 
         Ok(Self {
-            id: AuthRequestId::new(require!(response.id)),
+            id,
             user_id: UserId::new(require!(response.user_id)),
             organization_user_id: OrganizationUserId::new(require!(response.organization_user_id)),
             email,
@@ -64,7 +64,7 @@ impl TryFrom<PendingOrganizationAuthRequestResponseModel> for PendingAdminDevice
             creation_date: require!(response.creation_date)
                 .parse()
                 .map_err(|_| OrganizationDeviceApprovalsError::ParseFailure("creation_date"))?,
-            device_fingerprint: fingerprint,
+            fingerprint,
         })
     }
 }
@@ -118,7 +118,10 @@ pub(crate) mod tests {
                 request_device_type: "Android".to_string(),
                 request_ip_address: "192.0.2.1".to_string(),
                 creation_date: CREATION_DATE.parse().unwrap(),
-                device_fingerprint: FINGERPRINT.to_string(),
+                fingerprint: AuthRequestFingerprint {
+                    auth_request_id: AuthRequestId::new(AUTH_REQUEST_ID),
+                    fingerprint_text: FINGERPRINT.to_string(),
+                },
             }
         );
     }

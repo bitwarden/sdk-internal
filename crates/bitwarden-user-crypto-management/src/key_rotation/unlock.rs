@@ -20,6 +20,7 @@ use bitwarden_core::{
 use bitwarden_crypto::{
     CoseKeyThumbprintExt, Kdf, KeyStoreContext, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey,
 };
+use bitwarden_crypto_identity::{Fingerprint, FingerprintEntityType};
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto::{account_recovery::AccountRecovery, trust_proof::TrustProof};
 use serde::{Deserialize, Serialize};
@@ -38,22 +39,28 @@ pub struct V1EmergencyAccessMembership {
     pub grantee_id: uuid::Uuid,
     pub name: String,
     pub public_key: PublicKey,
+    /// The fingerprint of `public_key`, for the user to verify before trusting it.
+    pub fingerprint: Fingerprint,
 }
 
 impl TryFrom<EmergencyAccessKeyDataResponseModel> for V1EmergencyAccessMembership {
     type Error = KeyRotationDataParseError;
 
     fn try_from(ea: EmergencyAccessKeyDataResponseModel) -> Result<Self, Self::Error> {
+        let grantee_id = require!(ea.grantee_id);
+        let public_key = parse_public_key(&require!(ea.public_key))?;
+
         Ok(Self {
             id: require!(ea.id),
-            grantee_id: require!(ea.grantee_id),
+            grantee_id,
             // The name can be null if a user does not set a name; fall back to the email and
             // then to "Unknown" so we always have a non-empty display name.
             name: ea
                 .grantee_name
                 .or(ea.grantee_email)
                 .unwrap_or_else(|| "Unknown".to_string()),
-            public_key: parse_public_key(&require!(ea.public_key))?,
+            fingerprint: Fingerprint::derive(FingerprintEntityType::User, grantee_id, &public_key)?,
+            public_key,
         })
     }
 }
@@ -66,17 +73,65 @@ pub struct V1OrganizationMembership {
     pub organization_id: uuid::Uuid,
     pub name: String,
     pub public_key: PublicKey,
+    /// The fingerprint of `public_key`, for the user to verify before trusting it.
+    pub fingerprint: Fingerprint,
 }
 
 impl TryFrom<OrganizationPasswordResetKeyDataResponseModel> for V1OrganizationMembership {
     type Error = KeyRotationDataParseError;
 
     fn try_from(o: OrganizationPasswordResetKeyDataResponseModel) -> Result<Self, Self::Error> {
+        let organization_id = require!(o.organization_id);
+        let public_key = parse_public_key(&require!(o.organization_public_key))?;
+
         Ok(Self {
-            organization_id: require!(o.organization_id),
+            organization_id,
             name: require!(o.organization_name),
-            public_key: parse_public_key(&require!(o.organization_public_key))?,
+            fingerprint: Fingerprint::derive(
+                FingerprintEntityType::Organization,
+                organization_id,
+                &public_key,
+            )?,
+            public_key,
         })
+    }
+}
+
+#[cfg(test)]
+impl V1EmergencyAccessMembership {
+    /// Builds a membership with the fingerprint of `public_key`.
+    pub(crate) fn for_test(
+        id: uuid::Uuid,
+        grantee_id: uuid::Uuid,
+        name: &str,
+        public_key: PublicKey,
+    ) -> Self {
+        Self {
+            id,
+            grantee_id,
+            name: name.to_string(),
+            fingerprint: Fingerprint::derive(FingerprintEntityType::User, grantee_id, &public_key)
+                .expect("fingerprint derives"),
+            public_key,
+        }
+    }
+}
+
+#[cfg(test)]
+impl V1OrganizationMembership {
+    /// Builds a membership with the fingerprint of `public_key`.
+    pub(crate) fn for_test(organization_id: uuid::Uuid, name: &str, public_key: PublicKey) -> Self {
+        Self {
+            organization_id,
+            name: name.to_string(),
+            fingerprint: Fingerprint::derive(
+                FingerprintEntityType::Organization,
+                organization_id,
+                &public_key,
+            )
+            .expect("fingerprint derives"),
+            public_key,
+        }
     }
 }
 
@@ -658,14 +713,13 @@ mod tests {
 
         let organization_private_key =
             ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-        let emergency_access = V1EmergencyAccessMembership {
-            id: Uuid::new_v4(),
-            grantee_id: Uuid::new_v4(),
-            name: "Test User".to_string(),
-            public_key: ctx
-                .get_public_key(organization_private_key)
+        let emergency_access = V1EmergencyAccessMembership::for_test(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            "Test User",
+            ctx.get_public_key(organization_private_key)
                 .expect("key exists"),
-        };
+        );
 
         let result = reencrypt_common_unlock_data(
             ReencryptCommonUnlockDataInput {
@@ -709,11 +763,11 @@ mod tests {
         let new_user_key_id = ctx.generate_symmetric_key();
 
         let org_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-        let org_membership = V1OrganizationMembership {
-            organization_id: Uuid::new_v4(),
-            name: "Test Org".to_string(),
-            public_key: ctx.get_public_key(org_key).expect("key exists"),
-        };
+        let org_membership = V1OrganizationMembership::for_test(
+            Uuid::new_v4(),
+            "Test Org",
+            ctx.get_public_key(org_key).expect("key exists"),
+        );
 
         let result = reencrypt_common_unlock_data(
             ReencryptCommonUnlockDataInput {
@@ -757,11 +811,11 @@ mod tests {
 
         let org_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
         let organization_id = Uuid::new_v4();
-        let org_membership = V1OrganizationMembership {
+        let org_membership = V1OrganizationMembership::for_test(
             organization_id,
-            name: "Test Org".to_string(),
-            public_key: ctx.get_public_key(org_key).expect("key exists"),
-        };
+            "Test Org",
+            ctx.get_public_key(org_key).expect("key exists"),
+        );
 
         let result = reencrypt_common_unlock_data(
             ReencryptCommonUnlockDataInput {

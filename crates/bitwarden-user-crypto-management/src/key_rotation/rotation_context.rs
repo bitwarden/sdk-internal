@@ -308,11 +308,11 @@ mod tests {
     ) -> (V1OrganizationMembership, PrivateKeySlotId) {
         let org_private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
         (
-            V1OrganizationMembership {
-                organization_id: Uuid::new_v4(),
-                name: "Test Org".to_string(),
-                public_key: ctx.get_public_key(org_private_key).expect("key exists"),
-            },
+            V1OrganizationMembership::for_test(
+                Uuid::new_v4(),
+                "Test Org",
+                ctx.get_public_key(org_private_key).expect("key exists"),
+            ),
             org_private_key,
         )
     }
@@ -322,12 +322,12 @@ mod tests {
     ) -> (V1EmergencyAccessMembership, PrivateKeySlotId) {
         let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
         (
-            V1EmergencyAccessMembership {
-                id: Uuid::new_v4(),
-                name: "Test User".to_string(),
-                public_key: ctx.get_public_key(private_key).expect("key exists"),
-                grantee_id: Uuid::new_v4(),
-            },
+            V1EmergencyAccessMembership::for_test(
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                "Test User",
+                ctx.get_public_key(private_key).expect("key exists"),
+            ),
             private_key,
         )
     }

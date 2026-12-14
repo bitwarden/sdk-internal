@@ -1,3 +1,4 @@
+import type { Fingerprint, Uuid } from "@bitwarden/sdk-internal";
 import { ClientSettings, PasswordManagerClient } from "@bitwarden/sdk-internal";
 
 import { HttpMock, installHttpMock } from "../../server-emulator/http-mock";
@@ -24,11 +25,15 @@ const PUBLIC_KEY = `GET /organizations/${ORG}/public-key`;
 const ENROLL = `PUT /organizations/${ORG}/users/${TEST_USER_ID as unknown as string}/reset-password-enrollment`;
 
 // A real RSA public key, so the SDK parses it and derives a genuine fingerprint rather than
-// being handed one. The phrase below is what `fingerprint()` produces for this key and
-// `TEST_ORGANIZATION_ID`; it is the string a member would be shown and asked to confirm.
+// being handed one. The fingerprint below is what the SDK derives for this key and
+// `TEST_ORGANIZATION_ID`; it is what a member would be shown and asked to confirm.
 const ORG_PUBLIC_KEY =
   "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2bCXaRQkCzI4b35uYBSRaacZoiEvou0BrqXYFHpXy/IxOvTObRFGEQ1hpbB8frAXb0MEygg2t4HAAZfhDV8AsagOsrU+1+GEF8YhprauYwRCiGIHnrWgUA5hnt+RysLlhoAKTdj9bpI1MP1pW4aQuLM6Ir/bKVwYDD8pp6vg0BFQrBfPwdEzz1/btSJNFouNjOsxl3KBqLpXLxp9UvVSvZ431vPVA/7HMlZ1WoCNe4ILix2M1uSIA1BVJRPyd0c2TciL/mBixiAMU6Lo13SNMNVNwUbwaCs+RkOvoMVdA8/qOFAQqWw7wkdOR7XGjG1qBz8Y/WPahre84xt9pPGiXwIDAQAB";
-const ORG_FINGERPRINT = "liver-amply-railing-marathon-armless";
+const ORG_FINGERPRINT: Fingerprint = {
+  entityId: TEST_ORGANIZATION_ID as unknown as Uuid,
+  entityType: "organization",
+  fingerprintText: "liver-amply-railing-marathon-armless",
+};
 
 const publicKeyReply =
   (publicKey: string = ORG_PUBLIC_KEY) =>
@@ -56,28 +61,26 @@ describe("account recovery enrollment", () => {
     mock.restore();
   });
 
-  describe("get_organization_public_key_fingerprint", () => {
-    it("returns the phrase derived from the organization's public key", async () => {
+  describe("organization_fingerprint", () => {
+    it("returns the fingerprint derived from the organization's public key", async () => {
       mock = installHttpMock({ [PUBLIC_KEY]: publicKeyReply() });
 
-      const phrase = await client
-        .account_recovery_member()
-        .get_organization_public_key_fingerprint(TEST_ORGANIZATION_ID);
+      const fingerprint = await client
+        .crypto_identity()
+        .organization_fingerprint(TEST_ORGANIZATION_ID);
 
       expect(mock.routes()).toEqual([PUBLIC_KEY]);
-      expect(phrase).toBe(ORG_FINGERPRINT);
+      expect(fingerprint).toEqual(ORG_FINGERPRINT);
     });
 
     it("rejects with a typed error when the key is not a public key", async () => {
       mock = installHttpMock({ [PUBLIC_KEY]: publicKeyReply("bm90LWEta2V5") });
 
       await expect(
-        client
-          .account_recovery_member()
-          .get_organization_public_key_fingerprint(TEST_ORGANIZATION_ID),
+        client.crypto_identity().organization_fingerprint(TEST_ORGANIZATION_ID),
       ).rejects.toMatchObject({
-        name: "AccountRecoveryMemberError",
-        variant: "InvalidOrganizationPublicKey",
+        name: "CryptoIdentityError",
+        variant: "InvalidPublicKey",
       });
     });
   });
@@ -92,7 +95,7 @@ describe("account recovery enrollment", () => {
           .enroll_in_account_recovery(
             TEST_ORGANIZATION_ID,
             { masterPassword: TEST_PASSWORD },
-            { manuallyTrustedFingerprint: { fingerprintPhrase: ORG_FINGERPRINT } },
+            { manuallyTrusted: { fingerprint: ORG_FINGERPRINT } },
           ),
       ).resolves.toBeUndefined();
 
@@ -132,11 +135,11 @@ describe("account recovery enrollment", () => {
           .enroll_in_account_recovery(
             TEST_ORGANIZATION_ID,
             { otp: "123456" },
-            { manuallyTrustedFingerprint: { fingerprintPhrase: ORG_FINGERPRINT } },
+            { manuallyTrusted: { fingerprint: ORG_FINGERPRINT } },
           ),
       ).rejects.toMatchObject({
         name: "AccountRecoveryMemberError",
-        variant: "AccountRecoveryMake",
+        variant: "CryptoIdentity",
       });
 
       // The user key must not reach a key the member did not confirm.

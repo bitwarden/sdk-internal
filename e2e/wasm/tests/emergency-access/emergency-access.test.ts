@@ -8,7 +8,7 @@ import {
 } from "../../server-emulator/dto/emergency-access";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
-import { asB64, asEmergencyAccessId } from "../type-assertion-helpers";
+import { asEmergencyAccessId, asUserId } from "../type-assertion-helpers";
 
 const UNLOCK_TIMEOUT = 120_000;
 const WAIT_TIME_DAYS = 7;
@@ -163,10 +163,12 @@ describe("emergency access", () => {
           waitTimeDays: WAIT_TIME_DAYS,
         });
 
-        // 2. The grantor seals their user key to the grantee. A real client reads the public key
-        //    from `GET /users/{id}/public-key` and has the user verify its fingerprint first.
-        const granteePublicKey = asB64(harness.server.getUser(grantee.email).publicKey);
-        await grantorClient.confirm(id, granteePublicKey);
+        // 2. The grantor verifies the grantee's fingerprint, then seals their user key to them
+        const fingerprint = await grantorEmulator
+          .getPasswordManagerClient()
+          .crypto_identity()
+          .user_fingerprint(asUserId(grantee.userId));
+        await grantorClient.confirm(id, { manuallyTrusted: { fingerprint } });
 
         // 3. The grantee requests access and the grantor approves it
         await granteeClient.initiate(id);

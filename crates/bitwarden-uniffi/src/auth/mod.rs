@@ -1,7 +1,10 @@
 use bitwarden_auth::AuthClientExt;
-use bitwarden_core::auth::{
-    AuthRequestResponse, KeyConnectorResponse, RegisterKeyResponse, RegisterTdeKeyResponse,
-    password::MasterPasswordPolicyOptions,
+use bitwarden_core::{
+    AuthRequestId,
+    auth::{
+        AuthRequestFingerprint, AuthRequestResponse, AuthRequestType, KeyConnectorResponse,
+        RegisterKeyResponse, RegisterTdeKeyResponse, password::MasterPasswordPolicyOptions,
+    },
 };
 use bitwarden_crypto::{
     EncString, HashPurpose, Kdf, TrustDeviceResponse, UnsignedSharedKey,
@@ -166,14 +169,47 @@ impl AuthClient {
             .validate_pin_protected_user_key_envelope(pin, pin_protected_user_key_envelope)
     }
 
-    /// Initialize a new auth request
-    pub fn new_auth_request(&self, email: String) -> Result<AuthRequestResponse> {
-        Ok(self.0.auth().new_auth_request(&email)?)
+    /// Generates an auth request key pair and access code, posts the request, and returns it with
+    /// its fingerprint.
+    pub async fn new_auth_request(
+        &self,
+        email: String,
+        device_identifier: String,
+        request_type: AuthRequestType,
+    ) -> Result<AuthRequestResponse> {
+        Ok(self
+            .0
+            .auth()
+            .new_auth_request(&email, device_identifier, request_type)
+            .await?)
     }
 
-    /// Approve an auth request
-    pub fn approve_auth_request(&self, public_key: B64) -> Result<UnsignedSharedKey> {
-        Ok(self.0.auth().approve_auth_request(public_key)?)
+    /// Fetches the auth request and returns the fingerprint of its public key for `email`, the
+    /// signed-in user's email.
+    pub async fn auth_request_fingerprint(
+        &self,
+        auth_request_id: AuthRequestId,
+        email: String,
+    ) -> Result<AuthRequestFingerprint> {
+        Ok(self
+            .0
+            .auth()
+            .auth_request_fingerprint(auth_request_id, &email)
+            .await?)
+    }
+
+    /// Fetches the auth request, checks its public key against the confirmed `fingerprint` for
+    /// `email`, and encapsulates the user key to it.
+    pub async fn approve_auth_request(
+        &self,
+        fingerprint: AuthRequestFingerprint,
+        email: String,
+    ) -> Result<UnsignedSharedKey> {
+        Ok(self
+            .0
+            .auth()
+            .approve_auth_request(fingerprint, &email)
+            .await?)
     }
 
     /// Trust the current device

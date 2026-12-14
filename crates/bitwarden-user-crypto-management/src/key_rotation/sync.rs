@@ -266,6 +266,7 @@ mod tests {
         },
     };
     use bitwarden_crypto::{PublicKey, SpkiPublicKeyBytes};
+    use bitwarden_crypto_identity::FingerprintEntityType;
     use bitwarden_encoding::B64;
     use bitwarden_send::SendId;
     use bitwarden_vault::{CipherId, FolderId};
@@ -483,6 +484,20 @@ mod tests {
         assert_eq!(data.organization_memberships.len(), 1);
         assert_eq!(data.organization_memberships[0].organization_id, org_id);
         assert_eq!(data.organization_memberships[0].name, "Test Org");
+        let org_fingerprint = &data.organization_memberships[0].fingerprint;
+        assert_eq!(org_fingerprint.entity_id, org_id);
+        assert_eq!(
+            org_fingerprint.entity_type,
+            FingerprintEntityType::Organization
+        );
+        assert_eq!(
+            org_fingerprint.fingerprint_text,
+            bitwarden_crypto::fingerprint(
+                &org_id.to_string(),
+                &TEST_RSA_PUBLIC_KEY_BYTES.to_vec().into()
+            )
+            .unwrap()
+        );
 
         assert_eq!(data.emergency_access_memberships.len(), 1);
         assert_eq!(data.emergency_access_memberships[0].id, ea_id);
@@ -490,6 +505,17 @@ mod tests {
         assert_eq!(
             data.emergency_access_memberships[0].name,
             "Emergency Contact"
+        );
+        let grantee_fingerprint = &data.emergency_access_memberships[0].fingerprint;
+        assert_eq!(grantee_fingerprint.entity_id, grantee_id);
+        assert_eq!(grantee_fingerprint.entity_type, FingerprintEntityType::User);
+        assert_eq!(
+            grantee_fingerprint.fingerprint_text,
+            bitwarden_crypto::fingerprint(
+                &grantee_id.to_string(),
+                &TEST_RSA_PUBLIC_KEY_BYTES.to_vec().into()
+            )
+            .unwrap()
         );
 
         assert_eq!(data.trusted_devices.len(), 1);

@@ -26,6 +26,7 @@ uniffi = [
     "bitwarden-collections/uniffi",
     "bitwarden-core/uniffi",
     "bitwarden-crypto-cipher-suite/uniffi",
+    "bitwarden-crypto-identity/uniffi",
     "bitwarden-crypto-sync-handler/uniffi",
     "bitwarden-exporters/uniffi",
     "bitwarden-fido/uniffi",
@@ -44,6 +45,7 @@ wasm = [
     "bitwarden-commercial-vault?/wasm",
     "bitwarden-core/wasm",
     "bitwarden-crypto-cipher-suite/wasm",
+    "bitwarden-crypto-identity/wasm",
     "bitwarden-crypto-sync-handler/wasm",
     "bitwarden-emergency-access/wasm",
     "bitwarden-encrypted-migrator/wasm",
@@ -84,6 +86,7 @@ bitwarden-commercial-vault = { workspace = true, optional = true }
 bitwarden-core = { workspace = true, features = ["internal"] }
 bitwarden-crypto = { workspace = true }
 bitwarden-crypto-cipher-suite = { workspace = true }
+bitwarden-crypto-identity = { workspace = true }
 bitwarden-crypto-sync-handler = { workspace = true }
 bitwarden-emergency-access = { workspace = true }
 bitwarden-encrypted-migrator = { workspace = true, optional = true }

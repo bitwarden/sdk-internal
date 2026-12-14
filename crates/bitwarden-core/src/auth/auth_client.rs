@@ -6,16 +6,20 @@ use bitwarden_crypto::{
 #[cfg(feature = "internal")]
 use bitwarden_encoding::B64;
 
-use crate::Client;
 #[cfg(any(feature = "internal", feature = "secrets"))]
 use crate::auth::login::LoginError;
 #[cfg(feature = "secrets")]
 use crate::auth::login::{AccessTokenLoginRequest, AccessTokenLoginResponse, login_access_token};
+use crate::{AuthRequestId, Client};
 #[cfg(feature = "internal")]
 use crate::{
     auth::{
-        AuthRequestResponse, AuthValidateError, RegisterKeyResponse,
-        auth_request::{ApproveAuthRequestError, approve_auth_request, new_auth_request},
+        AuthRequestError, AuthRequestFingerprint, AuthRequestResponse, AuthRequestType,
+        AuthValidateError, RegisterKeyResponse,
+        auth_request::{
+            ApproveAuthRequestError, approve_auth_request, auth_request_fingerprint,
+            new_auth_request,
+        },
         key_connector::{KeyConnectorResponse, make_key_connector_keys},
         login::{
             ApiKeyLoginRequest, ApiKeyLoginResponse, NewAuthRequestResponse, PasswordLoginRequest,
@@ -169,17 +173,35 @@ impl AuthClient {
         validate_pin_protected_user_key_envelope(&self.client, pin, pin_protected_user_key_envelope)
     }
 
-    #[allow(missing_docs)]
-    pub fn new_auth_request(&self, email: &str) -> Result<AuthRequestResponse, CryptoError> {
-        new_auth_request(email)
+    /// Generates an auth request key pair and access code, posts the request, and returns it with
+    /// its fingerprint for `email`.
+    pub async fn new_auth_request(
+        &self,
+        email: &str,
+        device_identifier: String,
+        request_type: AuthRequestType,
+    ) -> Result<AuthRequestResponse, AuthRequestError> {
+        new_auth_request(&self.client, email, device_identifier, request_type).await
     }
 
-    #[allow(missing_docs)]
-    pub fn approve_auth_request(
+    /// Fetches the auth request and returns the fingerprint of its public key for `email`, the
+    /// signed-in user's email.
+    pub async fn auth_request_fingerprint(
         &self,
-        public_key: B64,
+        auth_request_id: AuthRequestId,
+        email: &str,
+    ) -> Result<AuthRequestFingerprint, AuthRequestError> {
+        auth_request_fingerprint(&self.client, auth_request_id, email).await
+    }
+
+    /// Fetches the auth request, checks its public key against `fingerprint` for `email`, and
+    /// encapsulates the user key to it.
+    pub async fn approve_auth_request(
+        &self,
+        fingerprint: AuthRequestFingerprint,
+        email: &str,
     ) -> Result<UnsignedSharedKey, ApproveAuthRequestError> {
-        approve_auth_request(&self.client, public_key)
+        approve_auth_request(&self.client, fingerprint, email).await
     }
 
     #[allow(missing_docs)]

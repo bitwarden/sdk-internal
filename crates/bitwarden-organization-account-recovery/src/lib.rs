@@ -9,9 +9,7 @@ mod member_user_key;
 pub use account_recovery_administrator_client::{
     AccountRecoveryAdministratorClient, AccountRecoveryAdministratorClientExt,
 };
-pub use account_recovery_enrollment::{
-    AccountRecoveryEnrollmentTrust, AccountRecoveryEnrollmentVerification,
-};
+pub use account_recovery_enrollment::AccountRecoveryEnrollmentVerification;
 pub use account_recovery_member_client::{
     AccountRecoveryMemberClient, AccountRecoveryMemberClientExt, AccountRecoveryMemberError,
 };

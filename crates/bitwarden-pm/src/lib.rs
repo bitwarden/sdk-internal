@@ -19,6 +19,7 @@ use bitwarden_core::{
     client::tracing_middleware::ReqwestTracingMiddleware,
 };
 use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClientExt as _;
+use bitwarden_crypto_identity::CryptoIdentityClientExt as _;
 #[cfg(not(target_arch = "wasm32"))]
 use bitwarden_crypto_sync_handler::CryptoSyncHandler;
 use bitwarden_crypto_sync_handler::CryptoSyncHandlerClientExt as _;
@@ -51,6 +52,7 @@ pub mod clients {
     pub use bitwarden_collections::collection_client::CollectionsClient;
     pub use bitwarden_core::key_management::CryptoClient;
     pub use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClient;
+    pub use bitwarden_crypto_identity::CryptoIdentityClient;
     pub use bitwarden_crypto_sync_handler::CryptoSyncHandlerClient;
     pub use bitwarden_emergency_access::EmergencyAccessClient;
     pub use bitwarden_exporters::ExporterClient;
@@ -279,6 +281,11 @@ impl PasswordManagerClient {
         &self,
     ) -> bitwarden_organization_domains::OrganizationDomainsClient {
         self.0.organization_domains()
+    }
+
+    /// Fingerprints of user and organization public keys.
+    pub fn crypto_identity(&self) -> bitwarden_crypto_identity::CryptoIdentityClient {
+        self.0.crypto_identity()
     }
 
     /// Emergency access operations, performed as the grantee.

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bitwarden_core::{Client, platform::FingerprintRequest};
+use bitwarden_core::Client;
 use bitwarden_fido::ClientFido2Ext;
 use repository::create_uniffi_repositories;
 
@@ -25,16 +25,6 @@ pub struct PlatformClient(pub(crate) bitwarden_core::Client);
 
 #[uniffi::export(async_runtime = "tokio")]
 impl PlatformClient {
-    /// Fingerprint (public key)
-    pub fn fingerprint(&self, req: FingerprintRequest) -> Result<String> {
-        Ok(self.0.platform().fingerprint(&req)?)
-    }
-
-    /// Fingerprint using logged in user's public key
-    pub fn user_fingerprint(&self, fingerprint_material: String) -> Result<String> {
-        Ok(self.0.platform().user_fingerprint(fingerprint_material)?)
-    }
-
     /// Load feature flags into the client
     pub async fn load_flags(&self, flags: std::collections::HashMap<String, bool>) -> Result<()> {
         self.0.flags().load(flags).await;

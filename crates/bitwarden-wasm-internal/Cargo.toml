@@ -44,6 +44,7 @@ bitwarden-commercial-vault = { workspace = true, optional = true, features = [
 ] }
 bitwarden-core = { workspace = true, features = ["wasm", "internal"] }
 bitwarden-crypto = { workspace = true, features = ["wasm"] }
+bitwarden-crypto-identity = { workspace = true, features = ["wasm"] }
 bitwarden-crypto-primitives = { workspace = true }
 bitwarden-crypto-sync-handler = { workspace = true, features = ["wasm"] }
 bitwarden-emergency-access = { workspace = true, features = ["wasm"] }

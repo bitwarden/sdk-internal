@@ -10,6 +10,7 @@ mod ssh;
 mod test_scheduler;
 
 pub use bitwarden_autotype::wasm::*;
+pub use bitwarden_crypto_identity::*;
 pub use bitwarden_emergency_access::*;
 pub use bitwarden_ipc::wasm::*;
 pub use bitwarden_managed_settings::ManagedSettingsClient;

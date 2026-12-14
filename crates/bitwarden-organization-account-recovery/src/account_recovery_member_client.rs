@@ -6,6 +6,7 @@ use bitwarden_core::{
     key_management::{KeySlotIds, MasterPasswordError},
 };
 use bitwarden_crypto::KeyStore;
+use bitwarden_crypto_identity::CryptoIdentityError;
 use bitwarden_error::bitwarden_error;
 use bitwarden_organization_crypto::account_recovery::{
     AccountRecoveryMakeError, AccountRecoveryMakeUntrustedError,
@@ -25,9 +26,9 @@ pub enum AccountRecoveryMemberError {
     /// No user is signed in, so the member enrolling cannot be identified.
     #[error(transparent)]
     NotAuthenticated(#[from] NotAuthenticatedError),
-    /// The organization's public key is not valid base64, or not a valid public key.
-    #[error("The organization's public key is malformed")]
-    InvalidOrganizationPublicKey,
+    /// The organization's public key could not be fetched, or does not pass the member's trust.
+    #[error(transparent)]
+    CryptoIdentity(#[from] CryptoIdentityError),
     /// The member's master password unlock data is not available, so the master password hash
     /// cannot be derived.
     #[error("The master password unlock data is unavailable")]
