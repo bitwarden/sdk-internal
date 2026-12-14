@@ -84,6 +84,12 @@ impl DeviceKey {
     }
 }
 
+impl From<SymmetricCryptoKey> for DeviceKey {
+    fn from(key: SymmetricCryptoKey) -> Self {
+        DeviceKey(key)
+    }
+}
+
 impl TryFrom<String> for DeviceKey {
     type Error = CryptoError;
 

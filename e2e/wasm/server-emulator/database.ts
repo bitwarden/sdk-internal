@@ -124,4 +124,6 @@ export class Database {
     new SequentialUuidGenerator("emergency-access"),
   );
   readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
+  /** Ids of the users whose devices reported lost trust, in order. */
+  readonly lostDeviceTrust: string[] = [];
 }

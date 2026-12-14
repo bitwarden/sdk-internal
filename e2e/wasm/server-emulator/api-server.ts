@@ -94,6 +94,11 @@ export class ApiServer {
         this.changeKdf(user, request.json<ChangeKdfRequest>()),
       ),
 
+      "POST /devices/lost-trust": authenticatedRoute(this.db, (user) => {
+        this.db.lostDeviceTrust.push(user.userId);
+        return {};
+      }),
+
       "POST /accounts/key-management/user-key-id": authenticatedRoute(this.db, (user, request) =>
         this.recordUserKeyId(user, request.json<UserKeyIdRequest>()),
       ),

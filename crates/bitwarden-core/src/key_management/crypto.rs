@@ -38,7 +38,8 @@ use crate::{
         persisted_state::{ACCOUNT_CRYPTO_STATE, OrganizationSharedKey},
     },
     key_management::{
-        MasterPasswordError, SymmetricKeySlotId, V2UpgradeToken,
+        DeviceTrustSystem, MasterPasswordError, SymmetricKeySlotId, TrustedDeviceKeys,
+        V2UpgradeToken,
         account_cryptographic_state::{
             AccountCryptographyInitializationError, WrappedAccountCryptographicState,
         },
@@ -156,6 +157,11 @@ pub enum InitUserCryptoMethod {
         /// The user's symmetric crypto key, encrypted with the Device Key.
         device_protected_user_key: UnsignedSharedKey,
     },
+    /// Trusted device, where the device key is stored in client-managed state.
+    TrustedDevice {
+        /// Trusted device keys from the login response.
+        trusted_device: TrustedDeviceKeys,
+    },
     /// Key connector
     KeyConnector {
         /// Base64 encoded master key, retrieved from the key connector.
@@ -220,6 +226,7 @@ pub(super) async fn initialize_user_crypto(
             | InitUserCryptoMethod::DecryptedKey { .. }
             | InitUserCryptoMethod::PinEnvelope { .. }
             | InitUserCryptoMethod::PinState { .. }
+            | InitUserCryptoMethod::TrustedDevice { .. }
             | InitUserCryptoMethod::KeyConnectorUrl { .. }
             | InitUserCryptoMethod::AuthRequest { .. }
             | InitUserCryptoMethod::ClientManagedState { .. }
@@ -345,6 +352,18 @@ pub(super) async fn initialize_user_crypto(
             let device_key = DeviceKey::try_from(device_key)?;
             let user_key = device_key
                 .decrypt_user_key(protected_device_private_key, device_protected_user_key)?;
+
+            client.internal.initialize_user_crypto_decrypted_key(
+                user_key,
+                account_crypto_state,
+                &req.upgrade_token,
+            )?;
+        }
+        InitUserCryptoMethod::TrustedDevice { trusted_device } => {
+            let user_key = DeviceTrustSystem::with_client(client)
+                .unlock(trusted_device)
+                .await
+                .map_err(|_| EncryptionSettingsError::TrustedDeviceUnlockNotAvailable)?;
 
             client.internal.initialize_user_crypto_decrypted_key(
                 user_key,
@@ -1939,6 +1958,85 @@ mod tests {
             retrieved_symmetric_key, decrypted_user_key,
             "decrypted admin reset key should match the user's encryption key"
         );
+    }
+
+    /// Registers a TDE user and returns the registration plus a client holding the device key in
+    /// its state bridge.
+    fn tde_registration_and_client() -> (MakeTdeRegistrationResponse, Client) {
+        let org_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let org_public_key = B64::from(
+            org_key
+                .to_public_key()
+                .to_der()
+                .expect("valid public key DER")
+                .as_ref()
+                .to_vec(),
+        );
+        let registration = Client::new_test(None)
+            .crypto()
+            .make_user_tde_registration(org_public_key)
+            .expect("TDE registration should succeed");
+
+        let client = Client::new_test(None);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+        (registration, client)
+    }
+
+    fn trusted_device_request(registration: &MakeTdeRegistrationResponse) -> InitUserCryptoRequest {
+        InitUserCryptoRequest {
+            user_id: Some(UserId::new_v4()),
+            kdf_params: Kdf::default_pbkdf2(),
+            email: "test@bitwarden.com".to_owned(),
+            account_cryptographic_state: registration.account_cryptographic_state.clone(),
+            method: InitUserCryptoMethod::TrustedDevice {
+                trusted_device: TrustedDeviceKeys {
+                    encrypted_private_key: registration
+                        .trusted_device_keys
+                        .protected_device_private_key
+                        .clone(),
+                    encrypted_user_key: registration.trusted_device_keys.protected_user_key.clone(),
+                },
+            },
+            upgrade_token: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_trusted_device() {
+        let (registration, client) = tde_registration_and_client();
+        let device_key =
+            SymmetricCryptoKey::try_from(registration.trusted_device_keys.device_key.to_string())
+                .unwrap();
+        client.km_state_bridge().set_device_key(&device_key).await;
+
+        client
+            .crypto()
+            .initialize_user_crypto(trusted_device_request(&registration))
+            .await
+            .expect("trusted device unlock should succeed");
+
+        assert_eq!(
+            SymmetricCryptoKey::try_from(client.crypto().get_user_encryption_key().await.unwrap())
+                .unwrap(),
+            registration.user_key
+        );
+    }
+
+    #[tokio::test]
+    async fn test_initialize_user_crypto_trusted_device_not_trusted() {
+        let (registration, client) = tde_registration_and_client();
+
+        let result = client
+            .crypto()
+            .initialize_user_crypto(trusted_device_request(&registration))
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(EncryptionSettingsError::TrustedDeviceUnlockNotAvailable)
+        ));
     }
 
     #[tokio::test]

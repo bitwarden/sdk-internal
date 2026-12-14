@@ -38,6 +38,10 @@ pub enum EncryptionSettingsError {
     #[error("Pin unlock not available")]
     PinUnlockNotAvailable,
 
+    /// The device is not trusted, or its device key no longer matches the trusted device keys.
+    #[error("Trusted device unlock not available")]
+    TrustedDeviceUnlockNotAvailable,
+
     /// The user-key could not be set to the state, and the sdk will remain locked
     #[error("Unable to set user-key to state")]
     UserKeyStateUpdateFailed,
