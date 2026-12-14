@@ -1,5 +1,5 @@
 {
-  "description": "An organization with an XAES-256-GCM organization key and a composite ML-KEM key pair, whose only member has a composite ML-KEM key pair. The organization key is sealed to the member as a COSE UnsignedSharedKey. The member is enrolled in account recovery. Its ciphers stay legacy field-encrypted, because organization ciphers are never blob-encrypted.",
+  "description": "An organization with an XAES-256-GCM organization key and a composite ML-KEM key pair, whose only member has a composite ML-KEM key pair. The organization key is sealed to the member as a COSE UnsignedSharedKey. The member is enrolled in account recovery. Its ciphers are blob-encrypted, because the organization key is XAES-256-GCM.",
   "members": [
     {
       "accountRecoveryKey": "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",
@@ -15,7 +15,7 @@
   "vault": {
     "ciphers": [
       {
-        "blobEncrypted": false,
+        "blobEncrypted": true,
         "decrypted": {
           "attachmentDecryptionFailures": [],
           "attachments": [],
@@ -26,6 +26,7 @@
           "id": "bc026500-0000-4000-8000-000000000000",
           "key": "6Zt2dB+MxqyzfaMVxrLL5CmxjprViNE72kRS1v+gV9H8hcprLSR65++/4OUR7e8N0fZBXaczqkM6TsDnCfVVKw==",
           "login": {
+            "httpAuthenticationEnabled": false,
             "password": "keyed-password",
             "username": "keyed@example.com"
           },
@@ -43,16 +44,11 @@
           "attachments": [],
           "collectionIds": [],
           "creationDate": "2024-01-08T00:00:00Z",
+          "data": "{\"format_version\":1,\"wrapped_cek\":\"2.Z2c+XILnDeuW+fHjzZ1dhw==|tOGbMKjMtFLQwleqLdzPPU7WZMzn5KPaQJhFdxYRT2m5CY8EO8LeLeQSYM66x8/LL1iq2Nbra/A6ySyfr/TIUdjYHgHz3JL5RRImfE5MhLM=|IPSigHhMGi8uraj0Xo3veUTe/HUVVgI2U2GWdlyHRR4=\",\"envelope\":\"g1hHpQEDA3gjYXBwbGljYXRpb24veC5iaXR3YXJkZW4uY2Jvci1wYWRkZWQEUADW8LZmBGDk988v0vezJko6AAE4gQI6AAE4gAGhBUzsz2IN/xdkg5Pf6SRY+B1wXyQcd+sVtNBZDD7HcY9mcJ/pk7g34ugzwCkDJNdLxsfcI3/uIuW5COHi79whHDVHDX2HQ7DFPUifQOPWgT5AIRhukVOFC8I7jhkSUKcbJsx/5YZjo3D2opmgD1GwpZJJCUL+cIK0Ijp/dPrbrqiF9DId7X9TvrdEthEnzKoXxv9E2wQIVPA1ubTMUkMsb9q9kRBm09C0majtOJT/F5kP1zlJSOwq0qY6l00wvk6VqXIxEu+1KYoclDErEhKuQyPtFStLmYspQy1poHYsUZHSxkXBhGMbP8F8KACTbD8tWGIKIFii0ikdEfBZDrJ8pBRZ0mMrmkFn\"}",
           "edit": true,
           "favorite": false,
           "id": "bc026500-0000-4000-8000-000000000000",
-          "key": "7.g1g+owE6AAEReQN4ImFwcGxpY2F0aW9uL3guYml0d2FyZGVuLmxlZ2FjeS1rZXkEUA2NXkvR+TjI0qiHsg4jUsmhBVgYC/53mb8+Zg4vgHtKkQnae8z3hb/sViR9WFAAgYaWB6XfDsUL5vhTXqOT7NnpEJeyeU08tk/cJ+1CZ3/TogH07s5PaPgTcXdO56YunXzJlgJkZnipmVpI9ebdd8zXe1ENSP0vp0I0CYlkPQ==",
-          "login": {
-            "password": "2.U98pfRKckC6V7B52N+3ekg==|EBvOlIwUWXsv9fc+/99+og==|3SfFTdnxa1VuxxvE0pa3zPlun3bLtexWlNEB2zuVfb8=",
-            "username": "2.7dyPoL28cnSoCEHACw6dwQ==|LhWFK4r6t8UZbh//P6pqjOpa60xjvsWUXkTq+mMk9cM=|Gzr6oNx/oxE1WGOSbDjLUmPv4V+O7aDogbsiQV4fQDE="
-          },
-          "name": "2.GRQG1XgBojZ4rUiP84Hqug==|pRG9mDtUYUMDspCq481h5w==|EBYxROn89JAKVyVTidSVgdwLpNISnyJ1kIWWjgVw3yY=",
-          "notes": "2.opAFP3oZcYCp4+MlTpumUA==|HqYsSL/HTVAMFoclsOsTu82FH5/gMnVHmYLuDroC4a4tMvm7+mDR+35ZMysOQ2pa|ls/zpmai3dVaq4NqNdjDXn1U2wvAYVWfhzo0ValPTSg=",
+          "key": "7.g1g+owE6AAEReQN4ImFwcGxpY2F0aW9uL3guYml0d2FyZGVuLmxlZ2FjeS1rZXkEUA2NXkvR+TjI0qiHsg4jUsmhBVgYi0ZdCSzvE8nM6Yd7a1ScNOQoqwIlNbFqWFC9bUA4XkTsKTC7u4foev1JzRgsSx1ezgF3BoqEFV+Fwp6KpChEzUDOHCwLREJW8ZH6CtT5/kj4m0LaU6tlxMoYO/UTOok0ETWjsNVgPMWmrQ==",
           "organizationId": "bc056500-0000-4000-8000-000000000000",
           "organizationUseTotp": false,
           "reprompt": 0,

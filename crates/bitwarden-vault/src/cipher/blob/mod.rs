@@ -11,7 +11,8 @@ pub use encryption::BlobEncryptionError;
 #[cfg(test)]
 pub(crate) use encryption::encrypt_blob_cipher;
 pub(crate) use encryption::{
-    decrypt_blob_cipher, encrypt_blob_cipher_with_wrapping_key, try_parse_blob,
+    decrypt_blob_cipher, encrypt_blob_cipher_with_wrapping_key, organization_requires_blob,
+    reject_legacy_cipher, try_parse_blob,
 };
 pub(crate) use sealed::SealedCipherBlob;
 pub use sealed::SealedCipherBlobError;
