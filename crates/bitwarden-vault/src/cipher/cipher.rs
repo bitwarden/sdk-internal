@@ -23,7 +23,10 @@ use thiserror::Error;
 use super::{
     attachment, bank_account,
     bank_account::BankAccountListView,
-    blob::{decrypt_blob_cipher, encrypt_blob_cipher_with_wrapping_key, try_parse_blob},
+    blob::{
+        decrypt_blob_cipher, encrypt_blob_cipher_with_wrapping_key, reject_legacy_cipher,
+        try_parse_blob,
+    },
     card,
     card::CardListView,
     cipher_permissions::CipherPermissions,
@@ -1657,7 +1660,10 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, CipherView> for Cipher {
         }
         match try_parse_blob(self) {
             Some(sealed) => decrypt_blob_cipher(self, &sealed, ctx, key).map_err(CryptoError::from),
-            None => lenient_decrypt_cipher_view(self, ctx, key),
+            None => {
+                reject_legacy_cipher(self, ctx)?;
+                lenient_decrypt_cipher_view(self, ctx, key)
+            }
         }
     }
 }
@@ -1679,7 +1685,10 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, CipherListView> for Cipher {
         }
         match try_parse_blob(self) {
             Some(sealed) => decrypt_blob_cipher(self, &sealed, ctx, key)?.to_list_view(),
-            None => lenient_decrypt_cipher_list_view(self, ctx, key),
+            None => {
+                reject_legacy_cipher(self, ctx)?;
+                lenient_decrypt_cipher_list_view(self, ctx, key)
+            }
         }
     }
 }
@@ -1736,7 +1745,10 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, CipherView> for StrictDecrypt<C
             Some(sealed) => {
                 decrypt_blob_cipher(&self.0, &sealed, ctx, key).map_err(CryptoError::from)
             }
-            None => strict_decrypt_cipher_view(&self.0, ctx, key),
+            None => {
+                reject_legacy_cipher(&self.0, ctx)?;
+                strict_decrypt_cipher_view(&self.0, ctx, key)
+            }
         }
     }
 }
@@ -1849,7 +1861,10 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, CipherListView> for StrictDecry
         }
         match try_parse_blob(&self.0) {
             Some(sealed) => decrypt_blob_cipher(&self.0, &sealed, ctx, key)?.to_list_view(),
-            None => strict_decrypt_cipher_list_view(&self.0, ctx, key),
+            None => {
+                reject_legacy_cipher(&self.0, ctx)?;
+                strict_decrypt_cipher_list_view(&self.0, ctx, key)
+            }
         }
     }
 }

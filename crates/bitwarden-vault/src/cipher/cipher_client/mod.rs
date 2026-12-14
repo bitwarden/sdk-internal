@@ -18,7 +18,10 @@ use super::EncryptionContext;
 use crate::Fido2CredentialFullView;
 use crate::{
     Cipher, CipherError, CipherListView, CipherView, DecryptError, DecryptListError, EncryptError,
-    cipher::cipher::{DecryptCipherListResult, DecryptCipherResult, EncryptMode, StrictDecrypt},
+    cipher::{
+        blob::organization_requires_blob,
+        cipher::{DecryptCipherListResult, DecryptCipherResult, EncryptMode, StrictDecrypt},
+    },
     cipher_client::admin::CipherAdminClient,
 };
 
@@ -42,14 +45,18 @@ pub use restore::RestoreCipherError;
 mod share_cipher;
 
 /// Returns `true` when cipher data for the given scope should be written in the blob-encrypted
-/// format, based on the current security state version. Individual-vault ciphers qualify once the
-/// security state has reached [`BLOB_SECURITY_VERSION`]. Organization-vault support is tracked in
-/// PM-32430.
+/// format. Individual-vault ciphers qualify once the security state has reached
+/// [`BLOB_SECURITY_VERSION`]. Organization-vault ciphers qualify when the organization key is
+/// XAES-256-GCM.
 pub fn should_use_blob_encryption(
     ctx: &KeyStoreContext<KeySlotIds>,
     organization_id: Option<OrganizationId>,
 ) -> bool {
-    organization_id.is_none() && ctx.get_security_state_version() >= BLOB_SECURITY_VERSION
+    let Some(organization_id) = organization_id else {
+        return ctx.get_security_state_version() >= BLOB_SECURITY_VERSION;
+    };
+
+    organization_requires_blob(ctx, organization_id)
 }
 
 #[allow(missing_docs)]
@@ -1074,6 +1081,85 @@ mod tests {
                 .vault()
                 .ciphers()
                 .should_use_blob_encryption(Some(org_id))
+        );
+    }
+
+    const XAES_ORGANIZATION_ID: &str = "2cd9ac1e-f5aa-45f2-94bf-b181009709b8";
+
+    /// A test client holding an XAES-256-GCM key for [`XAES_ORGANIZATION_ID`].
+    async fn client_with_xaes_organization() -> (Client, OrganizationId) {
+        let client = Client::init_test_account(test_bitwarden_com_account()).await;
+        let organization_id: OrganizationId = XAES_ORGANIZATION_ID.parse().unwrap();
+        #[allow(deprecated)]
+        client
+            .internal
+            .get_key_store()
+            .context_mut()
+            .set_symmetric_key(
+                SymmetricKeySlotId::Organization(organization_id),
+                SymmetricCryptoKey::make(bitwarden_crypto::SymmetricKeyAlgorithm::XAes256Gcm),
+            )
+            .unwrap();
+
+        (client, organization_id)
+    }
+
+    #[tokio::test]
+    async fn should_use_blob_encryption_xaes_organization_returns_true() {
+        let (client, organization_id) = client_with_xaes_organization().await;
+
+        assert!(
+            client
+                .vault()
+                .ciphers()
+                .should_use_blob_encryption(Some(organization_id))
+        );
+    }
+
+    #[tokio::test]
+    async fn encrypt_xaes_organization_cipher_round_trips_as_blob() {
+        let (client, organization_id) = client_with_xaes_organization().await;
+        let mut view = test_cipher_view();
+        view.organization_id = Some(organization_id);
+
+        let ctx = client.vault().ciphers().encrypt(view).await.unwrap();
+        let decrypted = client
+            .vault()
+            .ciphers()
+            .decrypt(ctx.cipher.clone())
+            .await
+            .unwrap();
+
+        assert!(try_parse_blob(&ctx.cipher).is_some());
+        assert_eq!(decrypted.name, test_cipher_view().name);
+    }
+
+    #[tokio::test]
+    async fn decrypt_rejects_legacy_xaes_organization_cipher() {
+        let (client, organization_id) = client_with_xaes_organization().await;
+        let mut view = test_cipher_view();
+        view.organization_id = Some(organization_id);
+        let cipher = client
+            .internal
+            .get_key_store()
+            .encrypt(EncryptMode::Legacy(view))
+            .unwrap();
+
+        assert!(
+            client
+                .vault()
+                .ciphers()
+                .decrypt(cipher.clone())
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .vault()
+                .ciphers()
+                .decrypt_list(vec![cipher].into())
+                .await
+                .is_err()
         );
     }
 

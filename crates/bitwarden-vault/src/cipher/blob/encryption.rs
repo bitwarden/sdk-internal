@@ -1,6 +1,10 @@
-use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
+use bitwarden_core::{
+    OrganizationId,
+    key_management::{KeySlotIds, SymmetricKeySlotId},
+};
 use bitwarden_crypto::{
     CompositeEncryptable, CryptoError, Decryptable, IdentifyKey, KeyStoreContext,
+    SymmetricKeyAlgorithm,
 };
 use bitwarden_logging::instrument;
 use thiserror::Error;
@@ -58,6 +62,34 @@ fn seal_blob_content(
     let versioned: CipherBlob = blob.into();
     let sealed = SealedCipherBlob::seal(versioned, &cipher_key, ctx)?;
     Ok(sealed.to_opaque_string()?)
+}
+
+/// Returns `true` when `organization_id`'s key is XAES-256-GCM. Ciphers of such an organization
+/// are stored in the blob format only.
+pub(crate) fn organization_requires_blob(
+    ctx: &KeyStoreContext<KeySlotIds>,
+    organization_id: OrganizationId,
+) -> bool {
+    matches!(
+        ctx.get_symmetric_key_algorithm(SymmetricKeySlotId::Organization(organization_id)),
+        Ok(SymmetricKeyAlgorithm::XAes256Gcm)
+    )
+}
+
+/// Rejects a legacy-format `cipher` of an organization that requires the blob format.
+pub(crate) fn reject_legacy_cipher(
+    cipher: &Cipher,
+    ctx: &KeyStoreContext<KeySlotIds>,
+) -> Result<(), CryptoError> {
+    let Some(organization_id) = cipher.organization_id else {
+        return Ok(());
+    };
+
+    if organization_requires_blob(ctx, organization_id) {
+        return Err(CryptoError::WrongKeyType);
+    }
+
+    Ok(())
 }
 
 /// Returns the parsed [`SealedCipherBlob`] if `cipher.data` holds one. Returns
