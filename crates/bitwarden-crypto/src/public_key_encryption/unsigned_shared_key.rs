@@ -5,10 +5,10 @@ use bitwarden_encoding::{B64, FromStrVisitor};
 pub use internal::UnsignedSharedKey;
 use serde::Deserialize;
 
-use super::{from_b64_vec, split_enc_string};
 use crate::{
     BitwardenLegacyKeyBytes, KeySlotIds, KeyStoreContext, PrivateKey, PublicKey, RawPrivateKey,
     RawPublicKey, SymmetricCryptoKey,
+    enc_string::{from_b64_vec, split_enc_string},
     error::{CryptoError, EncStringParseError, Result},
     rsa::encrypt_rsa2048_oaep_sha1,
     slow_crypto_span::{SlowCryptoOp, measure},

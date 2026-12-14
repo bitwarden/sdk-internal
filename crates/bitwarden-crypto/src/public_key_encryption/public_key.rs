@@ -1,0 +1,225 @@
+use std::{fmt::Display, str::FromStr};
+
+use bitwarden_crypto_primitives::rsa::PublicKey as RsaPublicKey;
+use bitwarden_encoding::{B64, FromStrVisitor};
+use ciborium::{Value, value::Integer};
+use coset::iana::{EnumI64, KeyParameter, KeyType, RsaKeyParameter};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    CoseKeyThumbprint, SpkiPublicKeyBytes,
+    cose::{CoseKeyThumbprintExt, thumbprint_from_required_params},
+    error::{CryptoError, Result},
+};
+
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+const TS_CUSTOM_TYPES: &'static str = r#"
+export type PublicKey = Tagged<string, "PublicKey">;
+"#;
+
+bitwarden_ffi::impl_wire_string!(
+    PublicKey,
+    parse = |wire: String| {
+        let bytes: Vec<u8> = wire
+            .parse::<bitwarden_encoding::B64>()
+            .map_err(|err| err.to_string())?
+            .into();
+        PublicKey::from_der(&SpkiPublicKeyBytes::from(bytes)).map_err(|err| err.to_string())
+    },
+);
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum RawPublicKey {
+    RsaOaepSha1(RsaPublicKey),
+}
+
+/// Public key of a key pair used in a public key encryption scheme. It is used for
+/// encrypting data.
+#[derive(Clone, PartialEq)]
+pub struct PublicKey {
+    pub(super) inner: RawPublicKey,
+}
+
+impl std::fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let key_suffix = match &self.inner {
+            RawPublicKey::RsaOaepSha1(_) => "RsaOaepSha1",
+        };
+        let mut debug_struct = f.debug_struct(format!("PublicKey::{}", key_suffix).as_str());
+        match &self.inner {
+            RawPublicKey::RsaOaepSha1(_) => {
+                if let Ok(der) = self.to_der() {
+                    debug_struct.field("key", &hex::encode(der.as_ref()));
+                }
+            }
+        }
+        debug_struct.finish()
+    }
+}
+
+impl PublicKey {
+    pub(crate) fn inner(&self) -> &RawPublicKey {
+        &self.inner
+    }
+
+    /// Build a public key from the SubjectPublicKeyInfo DER.
+    #[bitwarden_logging::instrument(err)]
+    pub fn from_der(der: &SpkiPublicKeyBytes) -> Result<Self> {
+        Ok(PublicKey {
+            inner: RawPublicKey::RsaOaepSha1(
+                RsaPublicKey::from_spki_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
+            ),
+        })
+    }
+
+    /// Makes a SubjectPublicKeyInfo DER serialized version of the public key.
+    #[bitwarden_logging::instrument(err)]
+    pub fn to_der(&self) -> Result<SpkiPublicKeyBytes> {
+        match &self.inner {
+            RawPublicKey::RsaOaepSha1(public_key) => Ok(public_key
+                .to_spki_der()
+                .map_err(|_| CryptoError::InvalidKey)?
+                .into()),
+        }
+    }
+}
+
+impl CoseKeyThumbprintExt for PublicKey {
+    fn thumbprint(&self) -> Result<CoseKeyThumbprint> {
+        let params = match &self.inner {
+            RawPublicKey::RsaOaepSha1(key) => vec![
+                (
+                    KeyParameter::Kty.to_i64(),
+                    Value::Integer(Integer::from(KeyType::RSA.to_i64())),
+                ),
+                // Per RFC 8230, `n` and `e` are unsigned big-endian byte strings with no leading
+                // zero or sign byte; `modulus` and `exponent` return exactly this minimal form.
+                (RsaKeyParameter::N.to_i64(), Value::Bytes(key.modulus())),
+                (RsaKeyParameter::E.to_i64(), Value::Bytes(key.exponent())),
+            ],
+        };
+        Ok(thumbprint_from_required_params(params))
+    }
+}
+
+impl FromStr for PublicKey {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let bytes: Vec<u8> = s.parse::<B64>().map_err(|_| ())?.into();
+        Self::from_der(&SpkiPublicKeyBytes::from(bytes)).map_err(|_| ())
+    }
+}
+
+impl Display for PublicKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.to_der() {
+            Ok(der) => write!(f, "{}", B64::from(der.as_ref())),
+            Err(_) => write!(f, "[INVALID PUBLIC KEY]"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PublicKey {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_str(FromStrVisitor::new())
+    }
+}
+
+impl Serialize for PublicKey {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let der = self.to_der().map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&B64::from(der.as_ref()).to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bitwarden_encoding::B64;
+
+    use crate::PublicKey;
+
+    #[test]
+    fn test_asymmetric_public_crypto_key_from_str() {
+        let public_key_b64 = concat!(
+            "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArvcXfr5pCD6KhzXo7BWc",
+            "5Hdcbgp9U6hk0+wDYQBJ2yP8mlbd3GiN9JMFAtliE6BaTYLuxI9Mdk7XmDoKy63X",
+            "AuI8tUon5imL/792Wca3f3qrbZh9pOfPKWp7HkcByty1ZO8QPlEYUP24y4DzOfVd",
+            "LkdZfs9X5qKHiTxc+VklzTm3PSap4eORTQ/lP1GB10y0qJk5+44GRcSQSr3ku6ui",
+            "2re8AJ2GQhdnZz5oWaCb/kij5bQPBwBrIEBlgRdaeasVdR6wFJPJAQZxtqWo9MPK",
+            "eVDOkaQ3Qrryh+49S4rln3592/WeHYM5hO47DJr86ELcqcyCmksYas7xTqHfVfHS",
+            "XQIDAQAB",
+        );
+
+        // Test FromStr
+        let parsed_key: PublicKey = public_key_b64.parse().expect("should parse");
+
+        // Verify the key can be converted back to DER and then to B64
+        let der = parsed_key.to_der().expect("should convert to DER");
+        let b64_str = B64::from(der.as_ref()).to_string();
+        assert_eq!(b64_str, public_key_b64);
+    }
+
+    #[test]
+    fn test_asymmetric_public_crypto_key_from_str_invalid() {
+        // Invalid base64
+        let result: Result<PublicKey, _> = "not-valid-base64!!!".parse();
+        assert!(result.is_err());
+
+        // Valid base64 but invalid key data
+        let result: Result<PublicKey, _> = "aGVsbG8gd29ybGQ=".parse();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_asymmetric_public_crypto_key_serialize_deserialize() {
+        let public_key_b64 = concat!(
+            "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArvcXfr5pCD6KhzXo7BWc",
+            "5Hdcbgp9U6hk0+wDYQBJ2yP8mlbd3GiN9JMFAtliE6BaTYLuxI9Mdk7XmDoKy63X",
+            "AuI8tUon5imL/792Wca3f3qrbZh9pOfPKWp7HkcByty1ZO8QPlEYUP24y4DzOfVd",
+            "LkdZfs9X5qKHiTxc+VklzTm3PSap4eORTQ/lP1GB10y0qJk5+44GRcSQSr3ku6ui",
+            "2re8AJ2GQhdnZz5oWaCb/kij5bQPBwBrIEBlgRdaeasVdR6wFJPJAQZxtqWo9MPK",
+            "eVDOkaQ3Qrryh+49S4rln3592/WeHYM5hO47DJr86ELcqcyCmksYas7xTqHfVfHS",
+            "XQIDAQAB",
+        );
+
+        // Parse the key
+        let key: PublicKey = public_key_b64.parse().expect("should parse");
+
+        // Serialize to JSON
+        let serialized = serde_json::to_string(&key).expect("should serialize");
+        assert_eq!(serialized, format!("\"{}\"", public_key_b64));
+
+        // Deserialize from JSON
+        let deserialized: PublicKey =
+            serde_json::from_str(&serialized).expect("should deserialize");
+
+        // Verify the keys are equal by comparing their DER representations
+        assert_eq!(
+            key.to_der().expect("should convert to DER"),
+            deserialized.to_der().expect("should convert to DER")
+        );
+    }
+
+    #[test]
+    fn test_asymmetric_public_crypto_key_deserialize_invalid() {
+        // Invalid base64
+        let result: Result<PublicKey, _> = serde_json::from_str("\"not-valid-base64!!!\"");
+        assert!(result.is_err());
+
+        // Valid base64 but invalid key data
+        let result: Result<PublicKey, _> = serde_json::from_str("\"aGVsbG8gd29ybGQ=\"");
+        assert!(result.is_err());
+
+        // Not a string
+        let result: Result<PublicKey, _> = serde_json::from_str("123");
+        assert!(result.is_err());
+    }
+}
