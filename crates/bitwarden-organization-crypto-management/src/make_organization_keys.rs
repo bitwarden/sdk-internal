@@ -9,8 +9,9 @@ use bitwarden_core::{
     key_management::{KeySlotIds, PrivateKeySlotId, SymmetricKeySlotId},
 };
 use bitwarden_crypto::{
-    CryptoError, EncString, KeyStoreContext, PublicKey, PublicKeyEncryptionAlgorithm,
-    SymmetricKeyAlgorithm, UnsignedSharedKey, UnsignedSharedKeyNamespace,
+    CryptoError, EncString, KeyStoreContext, PrimitiveEncryptable, PublicKey,
+    PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
 };
 use bitwarden_error::bitwarden_error;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,8 @@ pub struct MakeOrganizationKeysResponse {
     pub organization_key: UnsignedSharedKey,
     /// The organization's key pair.
     pub key_pair: OrganizationKeyPair,
+    /// The name of the organization's default collection, encrypted with the organization key.
+    pub default_collection_name: EncString,
 }
 
 /// The public-key encryption key pair of an organization.
@@ -64,11 +67,13 @@ struct OrganizationKeyAlgorithms {
 #[bitwarden_ffi::wasm_export]
 impl OrganizationCryptoManagementClient {
     /// Makes the keys of a new organization: an organization key, encapsulated to the user's
-    /// public key, and a key pair whose private key is wrapped by the organization key.
+    /// public key, and a key pair whose private key is wrapped by the organization key. Encrypts
+    /// `default_collection_name` with the organization key.
     ///
     /// Returns [`MakeOrganizationKeysError::NotUnlocked`] when the client is locked.
     pub async fn make_org_keys(
         &self,
+        default_collection_name: String,
     ) -> Result<MakeOrganizationKeysResponse, MakeOrganizationKeysError> {
         let algorithms = self.organization_key_algorithms().await;
         let mut ctx = self.key_store.context();
@@ -83,6 +88,8 @@ impl OrganizationCryptoManagementClient {
             algorithms.key_pair,
             &mut ctx,
         )?;
+        let default_collection_name =
+            default_collection_name.encrypt(&mut ctx, organization_root_symmetric_key)?;
 
         Ok(MakeOrganizationKeysResponse {
             organization_key: UnsignedSharedKey::encapsulate(
@@ -92,6 +99,7 @@ impl OrganizationCryptoManagementClient {
                 &ctx,
             )?,
             key_pair: public_key_encryption_key_pair,
+            default_collection_name,
         })
     }
 
@@ -165,10 +173,12 @@ mod tests {
 
     use bitwarden_api_api::apis::ApiClient;
     use bitwarden_core::client::{ApiConfigurations, persisted_state::FLAGS};
-    use bitwarden_crypto::{KeyStore, PrivateKey, SymmetricCryptoKey};
+    use bitwarden_crypto::{Decryptable, KeyStore, PrivateKey, SymmetricCryptoKey};
     use bitwarden_state::registry::StateRegistry;
 
     use super::*;
+
+    const COLLECTION_NAME: &str = "Default collection";
 
     /// Whether the `post-quantum-e2e-crypto-m1` flag is on.
     #[derive(Clone, Copy)]
@@ -214,8 +224,8 @@ mod tests {
         }
     }
 
-    /// Decapsulates the organization key, then unwraps the private key with it, asserting the
-    /// algorithms of both.
+    /// Decapsulates the organization key, then unwraps the private key and decrypts the collection
+    /// name with it, asserting the algorithms of both keys.
     fn assert_keys(
         client: &OrganizationCryptoManagementClient,
         keys: &MakeOrganizationKeysResponse,
@@ -242,6 +252,12 @@ mod tests {
         assert_eq!(actual, organization_key_algorithm);
 
         assert_key_pair(&mut ctx, organization_key, &keys.key_pair);
+
+        let collection_name: String = keys
+            .default_collection_name
+            .decrypt(&mut ctx, organization_key)
+            .expect("the collection name is encrypted with the organization key");
+        assert_eq!(collection_name, COLLECTION_NAME);
     }
 
     /// Unwraps the private key with `organization_key` and checks it matches the public key.
@@ -263,7 +279,10 @@ mod tests {
     async fn test_make_org_keys_post_quantum() {
         let client = client(PostQuantum::On, OrganizationId::new_v4()).await;
 
-        let keys = client.make_org_keys().await.unwrap();
+        let keys = client
+            .make_org_keys(COLLECTION_NAME.to_string())
+            .await
+            .unwrap();
 
         assert!(keys.key_pair.public_key.key_id().is_some());
         assert_keys(&client, &keys, SymmetricKeyAlgorithm::XAes256Gcm);
@@ -273,7 +292,10 @@ mod tests {
     async fn test_make_org_keys_classic() {
         let client = client(PostQuantum::Off, OrganizationId::new_v4()).await;
 
-        let keys = client.make_org_keys().await.unwrap();
+        let keys = client
+            .make_org_keys(COLLECTION_NAME.to_string())
+            .await
+            .unwrap();
 
         assert!(keys.key_pair.public_key.to_der().is_ok());
         assert_keys(&client, &keys, SymmetricKeyAlgorithm::Aes256CbcHmac);
@@ -287,7 +309,7 @@ mod tests {
         };
 
         assert!(matches!(
-            client.make_org_keys().await,
+            client.make_org_keys(COLLECTION_NAME.to_string()).await,
             Err(MakeOrganizationKeysError::NotUnlocked)
         ));
     }
