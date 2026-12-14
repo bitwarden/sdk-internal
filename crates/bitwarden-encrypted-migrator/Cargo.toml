@@ -21,6 +21,7 @@ wasm = [
     "bitwarden-organization-account-recovery/wasm",
     "bitwarden-organizations/wasm",
     "bitwarden-threading/wasm",
+    "bitwarden-user-crypto-management/wasm",
 ]
 
 # Note: dependencies must be alphabetized to pass the cargo sort check in the CI pipeline.
@@ -32,6 +33,7 @@ bitwarden-organization-account-recovery = { workspace = true }
 bitwarden-organizations = { workspace = true }
 bitwarden-sensitive-value = { workspace = true }
 bitwarden-threading = { workspace = true }
+bitwarden-user-crypto-management = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

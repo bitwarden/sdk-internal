@@ -371,6 +371,7 @@ mod tests {
             trusted_devices: vec![],
             passkeys: vec![],
             kdf_and_salt: None,
+            master_password_unlock: None,
         }
     }
 

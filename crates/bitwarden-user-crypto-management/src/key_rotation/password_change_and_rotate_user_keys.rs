@@ -216,6 +216,7 @@ mod tests {
                 },
                 "test_salt".to_string(),
             )),
+            master_password_unlock: None,
         };
 
         (store, sync)
