@@ -1,16 +1,10 @@
-//! This module contains the definition for the key identifiers used by the rest of the crates.
-//! Any code that needs to interact with the [KeyStore] should use these types.
-//!
-//! - [SymmetricKeySlotId] is used to identify symmetric keys.
-//! - [PrivateKeySlotId] is used to identify private keys.
-//! - [KeySlotIds] is a helper type that combines both symmetric and private key identifiers. This
-//!   is usually used in the type bounds of [KeyStore],
-//!   [KeyStoreContext](bitwarden_crypto::KeyStoreContext),
-//!   [PrimitiveEncryptable](bitwarden_crypto::PrimitiveEncryptable),
-//!   [CompositeEncryptable](bitwarden_crypto::CompositeEncryptable), and
-//!   [Decryptable](bitwarden_crypto::Decryptable).
+//! Key management. The key slot identifiers ([SymmetricKeySlotId], [PrivateKeySlotId],
+//! [SigningKeySlotId] and [KeySlotIds]) are re-exported from [bitwarden_crypto::key_slots].
 
-use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey, key_slot_ids};
+pub use bitwarden_crypto::key_slots::{
+    KeySlotIds, PrivateKeySlotId, SigningKeySlotId, SymmetricKeySlotId,
+};
+use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey};
 
 #[cfg(feature = "internal")]
 pub mod account_cryptographic_state;
@@ -93,35 +87,6 @@ pub struct LocalUserDataKeyState {
 }
 
 bitwarden_state::register_repository_item!(UserId => LocalUserDataKeyState, "LocalUserDataKey");
-
-key_slot_ids! {
-    #[symmetric]
-    pub enum SymmetricKeySlotId {
-        Master,
-        User,
-        Organization(OrganizationId),
-        LocalUserData,
-        #[local]
-        Local(LocalId),
-    }
-
-    #[private]
-    pub enum PrivateKeySlotId {
-        Organization(OrganizationId),
-        UserPrivateKey,
-        #[local]
-        Local(LocalId),
-    }
-
-    #[signing]
-    pub enum SigningKeySlotId {
-        UserSigningKey,
-        #[local]
-        Local(LocalId),
-    }
-
-    pub KeySlotIds => SymmetricKeySlotId, PrivateKeySlotId, SigningKeySlotId;
-}
 
 /// This is a helper function to create a test KeyStore with a single user key.
 /// While this function is not marked as #[cfg(test)], it should only be used for testing purposes.
