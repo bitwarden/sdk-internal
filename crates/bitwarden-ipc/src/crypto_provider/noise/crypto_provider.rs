@@ -666,4 +666,62 @@ mod tests {
             .unwrap();
         expect_payload(&mut rx_b, 3).await;
     }
+
+    /// Both peers' sessions age out together, since one handshake creates both. When both then
+    /// send, they must not cross re-handshakes; afterwards traffic must still decrypt in both
+    /// directions.
+    #[tokio::test]
+    async fn traffic_decrypts_after_simultaneous_rehandshake() {
+        let (com_a, com_b) = TestTwoWayCommunicationBackend::new();
+        let provider_a = std::sync::Arc::new(NoiseCryptoProvider::new());
+        let provider_b = std::sync::Arc::new(NoiseCryptoProvider::new());
+        let sessions_a = std::sync::Arc::new(InMemorySessionRepository::new(HashMap::new()));
+        let sessions_b = std::sync::Arc::new(InMemorySessionRepository::new(HashMap::new()));
+
+        let mut rx_a = spawn_receive_loop(provider_a.clone(), com_a.clone(), sessions_a.clone());
+        let mut rx_b = spawn_receive_loop(provider_b.clone(), com_b.clone(), sessions_b.clone());
+        tokio::task::yield_now().await;
+
+        // Establish the session: A initiates.
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(1))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_b, 1).await;
+        provider_b
+            .send(&com_b, sessions_b.as_ref(), message(2))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_a, 2).await;
+
+        // Both sessions pass the re-handshake interval; both peers send at once.
+        let age = super::REHANDSHAKE_INTERVAL_SECS + 1;
+        age_session(&sessions_a, Endpoint::DesktopMain, age).await;
+        age_session(&sessions_b, Endpoint::DesktopMain, age).await;
+        let (res_a, res_b) = tokio::join!(
+            provider_a.send(&com_a, sessions_a.as_ref(), message(3)),
+            provider_b.send(&com_b, sessions_b.as_ref(), message(4)),
+        );
+        assert!(
+            res_a.is_ok() && res_b.is_ok(),
+            "both re-handshakes should complete"
+        );
+
+        // Drain whatever crossed during the re-handshake.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        while rx_a.try_recv().is_ok() {}
+        while rx_b.try_recv().is_ok() {}
+
+        // Traffic after the re-handshake must decrypt in both directions.
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(5))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_b, 5).await;
+        provider_b
+            .send(&com_b, sessions_b.as_ref(), message(6))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_a, 6).await;
+    }
 }

@@ -129,6 +129,17 @@ impl SharedUnlockTopology {
         *self.lock_started() = true;
     }
 
+    /// Holds every message in flight until [`Self::release_delivery`], so sends from several
+    /// devices cross on the wire.
+    pub(crate) fn hold_delivery(&self) {
+        self.transport.hold();
+    }
+
+    /// Delivers the held messages in send order and resumes delivery.
+    pub(crate) fn release_delivery(&self) {
+        self.transport.release();
+    }
+
     pub(crate) fn devices(&self) -> Vec<SimulatedDevice> {
         self.lock_devices().clone()
     }

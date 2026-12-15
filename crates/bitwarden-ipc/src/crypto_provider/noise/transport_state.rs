@@ -27,6 +27,15 @@ impl std::fmt::Debug for SymmetricKey {
     }
 }
 
+/// Which side of the handshake a session was established on.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum HandshakeRole {
+    Initiator,
+    // Sessions persisted before the role was recorded load as responder.
+    #[default]
+    Responder,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct PersistentTransportState {
     // The symmetric algorithm used for transport encryption
@@ -48,6 +57,9 @@ pub(crate) struct PersistentTransportState {
     receive_nonce: u64,
 
     last_handshake_time: u64,
+
+    #[serde(default)]
+    role: HandshakeRole,
 }
 
 impl PersistentTransportState {
@@ -56,6 +68,7 @@ impl PersistentTransportState {
         send_key: SymmetricKey,
         receive_key: SymmetricKey,
         transport_cipher: TransportCipher,
+        role: HandshakeRole,
     ) -> Self {
         Self {
             transport_cipher,
@@ -64,11 +77,18 @@ impl PersistentTransportState {
             send_nonce: 0,
             receive_nonce: 0,
             last_handshake_time: current_epoch_secs(),
+            role,
         }
     }
 
+    /// Both sides of a session age out together. The initiator re-handshakes after the interval;
+    /// the responder after twice the interval, when the initiator has been idle.
     pub(crate) fn should_rehandshake(&self, rehandshake_interval_secs: u64) -> bool {
-        self.is_older_than(current_epoch_secs(), rehandshake_interval_secs)
+        let max_age_secs = match self.role {
+            HandshakeRole::Initiator => rehandshake_interval_secs,
+            HandshakeRole::Responder => rehandshake_interval_secs * 2,
+        };
+        self.is_older_than(current_epoch_secs(), max_age_secs)
     }
 
     pub(crate) fn is_older_than(&self, now_epoch_secs: u64, max_age_secs: u64) -> bool {
@@ -234,10 +254,26 @@ mod tests {
             send_key.clone(),
             receive_key.clone(),
             TransportCipher::default(),
+            HandshakeRole::Initiator,
         );
-        let receiver =
-            PersistentTransportState::new(receive_key, send_key, TransportCipher::default());
+        let receiver = PersistentTransportState::new(
+            receive_key,
+            send_key,
+            TransportCipher::default(),
+            HandshakeRole::Responder,
+        );
         (sender, receiver)
+    }
+
+    #[test]
+    fn test_session_persisted_without_role_loads_as_responder() {
+        let (sender, _) = make_pair();
+        let mut json = serde_json::to_value(&sender).unwrap();
+        json.as_object_mut().unwrap().remove("role");
+
+        let loaded: PersistentTransportState = serde_json::from_value(json).unwrap();
+
+        assert_eq!(loaded.role, HandshakeRole::Responder);
     }
 
     #[test]

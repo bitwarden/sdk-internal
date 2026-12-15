@@ -31,6 +31,9 @@ impl IpcErrorKind for TransportError {
     }
 }
 
+/// A routed message waiting for delivery, with the queue it goes to.
+type HeldMessage = (broadcast::Sender<IncomingMessage>, IncomingMessage);
+
 pub(super) struct TransportPeer {
     name: String,
     incoming: broadcast::Sender<IncomingMessage>,
@@ -45,6 +48,8 @@ pub(crate) struct InMemoryIpcTransport {
     /// send is still delivered, so they keep their sessions and never race a fresh peer to a
     /// handshake.
     disconnected: Mutex<HashSet<String>>,
+    /// Messages routed while delivery is held, in send order. `None` while delivering.
+    held: Mutex<Option<Vec<HeldMessage>>>,
     topology: TopologyId,
 }
 
@@ -53,6 +58,7 @@ impl InMemoryIpcTransport {
         Arc::new(Self {
             peers: Mutex::new(HashMap::new()),
             disconnected: Mutex::new(HashSet::new()),
+            held: Mutex::new(None),
             topology,
         })
     }
@@ -88,6 +94,18 @@ impl InMemoryIpcTransport {
 
     pub(super) fn reconnect(&self, name: &str) {
         self.lock_disconnected().remove(name);
+    }
+
+    /// Queues every routed message instead of delivering it, until [`Self::release`].
+    pub(super) fn hold(&self) {
+        self.lock_held().get_or_insert_with(Vec::new);
+    }
+
+    /// Delivers the queued messages in send order and resumes delivery.
+    pub(super) fn release(&self) {
+        for (incoming, message) in self.lock_held().take().unwrap_or_default() {
+            let _ = incoming.send(message);
+        }
     }
 
     fn route(
@@ -129,13 +147,24 @@ impl InMemoryIpcTransport {
         );
 
         // A missing receiver means the message is dropped, not that the peer is unreachable.
-        let _ = peer.incoming.send(IncomingMessage {
+        let message = IncomingMessage {
             payload: message.payload,
             destination: message.destination,
             source: from_source.clone(),
             topic: message.topic,
-        });
+        };
+        if let Some(held) = self.lock_held().as_mut() {
+            held.push((peer.incoming.clone(), message));
+            return Ok(());
+        }
+        let _ = peer.incoming.send(message);
         Ok(())
+    }
+
+    fn lock_held(&self) -> std::sync::MutexGuard<'_, Option<Vec<HeldMessage>>> {
+        self.held
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn lock_disconnected(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {

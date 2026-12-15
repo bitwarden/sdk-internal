@@ -17,7 +17,7 @@ use std::fmt::{Display, Formatter};
 use serde::{Deserialize, Serialize};
 
 use crate::crypto_provider::noise::transport_state::{
-    PersistentTransportState, SymmetricKey, TransportCipher,
+    HandshakeRole, PersistentTransportState, SymmetricKey, TransportCipher,
 };
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
@@ -130,6 +130,7 @@ impl From<&mut HandshakeInitiator> for PersistentTransportState {
             SymmetricKey(i2r),
             SymmetricKey(r2i),
             initiator.ciphersuite.transport_cipher(),
+            HandshakeRole::Initiator,
         )
     }
 }
@@ -187,6 +188,7 @@ impl From<&mut HandshakeResponder> for PersistentTransportState {
             SymmetricKey(r2i),
             SymmetricKey(i2r),
             responder.ciphersuite.transport_cipher(),
+            HandshakeRole::Responder,
         )
     }
 }
