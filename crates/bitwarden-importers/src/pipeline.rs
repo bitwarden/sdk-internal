@@ -239,7 +239,7 @@ fn vault_cipher_type(t: &CipherType) -> bitwarden_vault::CipherType {
 }
 
 /// Counts ciphers by vault type, in a stable display order, omitting types with no entries.
-fn count_by_type(ciphers: &[ImportingCipher]) -> Vec<CipherTypeCount> {
+pub(crate) fn count_by_type(ciphers: &[ImportingCipher]) -> Vec<CipherTypeCount> {
     use bitwarden_vault::CipherType as V;
     const ORDER: [V; 8] = [
         V::Login,

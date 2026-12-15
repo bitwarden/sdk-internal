@@ -79,6 +79,8 @@ export class OrganizationInviteResponse {
 /** `AcceptOrganizationInviteLinkRequestModel`. */
 export class AcceptInviteLinkRequest extends InviteLinkCodeRequest {
   resetPasswordKey?: string | null;
+  /** The id of the user key that `resetPasswordKey` contains. */
+  resetPasswordKeyContainedKeyId?: string | null;
 }
 
 /** `ConfirmOrganizationInviteLinkRequestModel`: accepting and confirming in one step. */

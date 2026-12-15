@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -320,56 +319,27 @@ impl CiphersApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl CiphersApi for CiphersApiClient {
     async fn azure_validate_file(&self) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/attachment/validate/azure",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers/attachment/validate/azure")
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn delete<'a>(&self, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::DELETE, &format!("/ciphers/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn delete_admin<'a>(&self, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/admin",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::DELETE, &format!("/ciphers/{id}/admin", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn delete_attachment<'a>(
@@ -377,22 +347,18 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         attachment_id: &'a str,
     ) -> Result<models::DeleteAttachmentResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/{attachmentId}",
-            local_var_configuration.base_path,
-            id = id,
-            attachmentId = crate::apis::urlencode(attachment_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/ciphers/{id}/attachment/{attachmentId}",
+                    id = id,
+                    attachmentId = crate::apis::urlencode(attachment_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn delete_attachment_admin<'a>(
@@ -400,156 +366,93 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         attachment_id: &'a str,
     ) -> Result<models::DeleteAttachmentResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/{attachmentId}/admin",
-            local_var_configuration.base_path,
-            id = id,
-            attachmentId = crate::apis::urlencode(attachment_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/ciphers/{id}/attachment/{attachmentId}/admin",
+                    id = id,
+                    attachmentId = crate::apis::urlencode(attachment_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn delete_many<'a>(
         &self,
         cipher_bulk_delete_request_model: Option<models::CipherBulkDeleteRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_delete_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::DELETE, "/ciphers")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_delete_request_model)
+            .send_empty()
+            .await
     }
 
     async fn delete_many_admin<'a>(
         &self,
         cipher_bulk_delete_request_model: Option<models::CipherBulkDeleteRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/admin", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_delete_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::DELETE, "/ciphers/admin")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_delete_request_model)
+            .send_empty()
+            .await
     }
 
     async fn download_attachment<'a>(
         &self,
         token: Option<&'a str>,
     ) -> Result<std::path::PathBuf, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/attachment/download",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("token", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/ciphers/attachment/download")
+            .with_query("token", &token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get<'a>(&self, id: uuid::Uuid) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, &format!("/ciphers/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_admin<'a>(&self, id: &'a str) -> Result<models::CipherMiniResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/admin",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/ciphers/{id}/admin", id = crate::apis::urlencode(id)),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all(&self) -> Result<models::CipherDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/ciphers")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_assigned_organization_ciphers<'a>(
         &self,
         organization_id: Option<uuid::Uuid>,
     ) -> Result<models::CipherDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/organization-details/assigned",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = organization_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/ciphers/organization-details/assigned")
+            .with_query("organizationId", &organization_id)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_attachment_data<'a>(
@@ -557,22 +460,18 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         attachment_id: &'a str,
     ) -> Result<models::AttachmentResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/{attachmentId}",
-            local_var_configuration.base_path,
-            id = id,
-            attachmentId = crate::apis::urlencode(attachment_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/ciphers/{id}/attachment/{attachmentId}",
+                    id = id,
+                    attachmentId = crate::apis::urlencode(attachment_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_attachment_data_admin<'a>(
@@ -580,43 +479,29 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         attachment_id: &'a str,
     ) -> Result<models::AttachmentResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/{attachmentId}/admin",
-            local_var_configuration.base_path,
-            id = id,
-            attachmentId = crate::apis::urlencode(attachment_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/ciphers/{id}/attachment/{attachmentId}/admin",
+                    id = id,
+                    attachmentId = crate::apis::urlencode(attachment_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_details<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::CipherDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/details",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, &format!("/ciphers/{id}/details", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_organization_ciphers<'a>(
@@ -624,106 +509,61 @@ impl CiphersApi for CiphersApiClient {
         organization_id: Option<uuid::Uuid>,
         include_member_items: Option<bool>,
     ) -> Result<models::CipherMiniDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/organization-details",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = organization_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = include_member_items {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("includeMemberItems", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/ciphers/organization-details")
+            .with_query("organizationId", &organization_id)
+            .with_query("includeMemberItems", &include_member_items)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_organization_login_ciphers<'a>(
         &self,
         organization_id: Option<uuid::Uuid>,
     ) -> Result<models::CipherMiniDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/organization-details/logins",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = organization_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/ciphers/organization-details/logins")
+            .with_query("organizationId", &organization_id)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn move_many<'a>(
         &self,
         cipher_bulk_move_request_model: Option<models::CipherBulkMoveRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/move", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_move_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/move")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_move_request_model)
+            .send_empty()
+            .await
     }
 
     async fn post<'a>(
         &self,
         cipher_request_model: Option<models::CipherRequestModel>,
     ) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_admin<'a>(
         &self,
         cipher_create_request_model: Option<models::CipherCreateRequestModel>,
     ) -> Result<models::CipherMiniResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/admin", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_create_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers/admin")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_create_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_attachment<'a>(
@@ -731,43 +571,32 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         attachment_request_model: Option<models::AttachmentRequestModel>,
     ) -> Result<models::AttachmentUploadDataResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/v2",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&attachment_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/ciphers/{id}/attachment/v2", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&attachment_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_attachment_admin<'a>(
         &self,
         id: &'a str,
     ) -> Result<models::CipherMiniResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment-admin",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/ciphers/{id}/attachment-admin",
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn post_attachment_share<'a>(
@@ -778,32 +607,21 @@ impl CiphersApi for CiphersApiClient {
         organization_id: Option<uuid::Uuid>,
         key: Option<&'a str>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/{attachmentId}/share",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id),
-            attachmentId = crate::apis::urlencode(attachment_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = organization_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        let mut local_var_form = reqwest::multipart::Form::new();
-        if let Some(local_var_param_value) = key {
-            local_var_form = local_var_form.text("key", local_var_param_value.to_string());
-        }
         // TODO: support file upload for 'data' parameter
-        local_var_req_builder = local_var_req_builder.multipart(local_var_form);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/ciphers/{id}/attachment/{attachmentId}/share",
+                    id = crate::apis::urlencode(id),
+                    attachmentId = crate::apis::urlencode(attachment_id)
+                ),
+            )
+            .with_query("organizationId", &organization_id)
+            .with_extension(AuthRequired::Bearer)
+            .multipart(reqwest::multipart::Form::new().with_text("key", &key))
+            .send_empty()
+            .await
     }
 
     async fn post_bulk_shared_folders<'a>(
@@ -812,40 +630,24 @@ impl CiphersApi for CiphersApiClient {
             models::CipherBulkUpdateSharedFoldersRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/bulk-shared-folders",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&cipher_bulk_update_shared_folders_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers/bulk-shared-folders")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_update_shared_folders_request_model)
+            .send_empty()
+            .await
     }
 
     async fn post_create<'a>(
         &self,
         cipher_create_request_model: Option<models::CipherCreateRequestModel>,
     ) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/create", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_create_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers/create")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_create_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_file_for_existing_attachment<'a>(
@@ -854,25 +656,20 @@ impl CiphersApi for CiphersApiClient {
         attachment_id: &'a str,
         data: std::path::PathBuf,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/{attachmentId}",
-            local_var_configuration.base_path,
-            id = id,
-            attachmentId = crate::apis::urlencode(attachment_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        let mut local_var_form = reqwest::multipart::Form::new();
         // TODO: support file upload for 'data' parameter
-        local_var_req_builder = local_var_req_builder.multipart(local_var_form);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/ciphers/{id}/attachment/{attachmentId}",
+                    id = id,
+                    attachmentId = crate::apis::urlencode(attachment_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .multipart(reqwest::multipart::Form::new())
+            .send_empty()
+            .await
     }
 
     async fn post_purge<'a>(
@@ -880,22 +677,13 @@ impl CiphersApi for CiphersApiClient {
         organization_id: Option<uuid::Uuid>,
         secret_verification_request_model: Option<models::SecretVerificationRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/purge", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = organization_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&secret_verification_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers/purge")
+            .with_query("organizationId", &organization_id)
+            .with_extension(AuthRequired::Bearer)
+            .json(&secret_verification_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put<'a>(
@@ -903,22 +691,12 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         cipher_request_model: Option<models::CipherRequestModel>,
     ) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_admin<'a>(
@@ -926,131 +704,72 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         cipher_request_model: Option<models::CipherRequestModel>,
     ) -> Result<models::CipherMiniResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/admin",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/admin", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_archive<'a>(&self, id: uuid::Uuid) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/archive",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/archive", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn put_archive_many<'a>(
         &self,
         cipher_bulk_archive_request_model: Option<models::CipherBulkArchiveRequestModel>,
     ) -> Result<models::CipherResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/archive", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_archive_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/archive")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_archive_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_delete<'a>(&self, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/delete",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/delete", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn put_delete_admin<'a>(&self, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/delete-admin",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/delete-admin", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn put_delete_many<'a>(
         &self,
         cipher_bulk_delete_request_model: Option<models::CipherBulkDeleteRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/delete", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_delete_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/delete")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_delete_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put_delete_many_admin<'a>(
         &self,
         cipher_bulk_delete_request_model: Option<models::CipherBulkDeleteRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str =
-            format!("{}/ciphers/delete-admin", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_delete_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/delete-admin")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_delete_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put_partial<'a>(
@@ -1058,100 +777,58 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         cipher_partial_request_model: Option<models::CipherPartialRequestModel>,
     ) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/partial",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_partial_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/partial", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_partial_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_restore<'a>(&self, id: uuid::Uuid) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/restore",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/restore", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn put_restore_admin<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::CipherMiniResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/restore-admin",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/ciphers/{id}/restore-admin", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn put_restore_many<'a>(
         &self,
         cipher_bulk_restore_request_model: Option<models::CipherBulkRestoreRequestModel>,
     ) -> Result<models::CipherMiniResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/restore", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_restore_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/restore")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_restore_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_restore_many_admin<'a>(
         &self,
         cipher_bulk_restore_request_model: Option<models::CipherBulkRestoreRequestModel>,
     ) -> Result<models::CipherMiniResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/restore-admin",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_restore_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/restore-admin")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_restore_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_share<'a>(
@@ -1159,40 +836,24 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         cipher_share_request_model: Option<models::CipherShareRequestModel>,
     ) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/share",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_share_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/share", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_share_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_share_many<'a>(
         &self,
         cipher_bulk_share_request_model: Option<models::CipherBulkShareRequestModel>,
     ) -> Result<models::CipherMiniResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/share", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_share_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/share")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_share_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_shared_folders<'a>(
@@ -1200,22 +861,15 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         cipher_shared_folders_request_model: Option<models::CipherSharedFoldersRequestModel>,
     ) -> Result<models::CipherDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/shared-folders",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_shared_folders_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/ciphers/{id}/shared-folders", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_shared_folders_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_shared_folders_admin<'a>(
@@ -1223,22 +877,18 @@ impl CiphersApi for CiphersApiClient {
         id: &'a str,
         cipher_shared_folders_request_model: Option<models::CipherSharedFoldersRequestModel>,
     ) -> Result<models::CipherMiniDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/shared-folders-admin",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_shared_folders_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/ciphers/{id}/shared-folders-admin",
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_shared_folders_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_shared_folders_v_next<'a>(
@@ -1246,61 +896,38 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         cipher_shared_folders_request_model: Option<models::CipherSharedFoldersRequestModel>,
     ) -> Result<models::OptionalCipherDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/shared-folders_v2",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_shared_folders_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/ciphers/{id}/shared-folders_v2", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_shared_folders_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_unarchive<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::CipherResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/unarchive",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/ciphers/{id}/unarchive", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn put_unarchive_many<'a>(
         &self,
         cipher_bulk_unarchive_request_model: Option<models::CipherBulkUnarchiveRequestModel>,
     ) -> Result<models::CipherResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/unarchive", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_bulk_unarchive_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/ciphers/unarchive")
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_bulk_unarchive_request_model)
+            .send_json()
+            .await
     }
 
     async fn renew_file_upload_url<'a>(
@@ -1308,21 +935,17 @@ impl CiphersApi for CiphersApiClient {
         id: uuid::Uuid,
         attachment_id: &'a str,
     ) -> Result<models::AttachmentUploadDataResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/attachment/{attachmentId}/renew",
-            local_var_configuration.base_path,
-            id = id,
-            attachmentId = crate::apis::urlencode(attachment_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/ciphers/{id}/attachment/{attachmentId}/renew",
+                    id = id,
+                    attachmentId = crate::apis::urlencode(attachment_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 }

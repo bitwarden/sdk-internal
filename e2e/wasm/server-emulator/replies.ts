@@ -10,6 +10,7 @@ export const HTTP_UNAUTHORIZED = 401;
 export const HTTP_FORBIDDEN = 403;
 export const HTTP_NOT_FOUND = 404;
 export const HTTP_CONFLICT = 409;
+export const HTTP_UNPROCESSABLE_ENTITY = 422;
 
 /** A refusal, in the shape every Bitwarden service refuses with. */
 export function error(status: number, message: string): MockReply {
@@ -27,7 +28,10 @@ export function validationProblem(
   property: string,
   code: string,
   detail: string,
-  status: typeof HTTP_BAD_REQUEST | typeof HTTP_NOT_FOUND = HTTP_BAD_REQUEST,
+  status:
+    | typeof HTTP_BAD_REQUEST
+    | typeof HTTP_NOT_FOUND
+    | typeof HTTP_UNPROCESSABLE_ENTITY = HTTP_BAD_REQUEST,
 ): MockReply {
   const body: ValidationProblemResponse = {
     ...(status === HTTP_NOT_FOUND

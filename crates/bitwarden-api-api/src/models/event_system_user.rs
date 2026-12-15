@@ -92,6 +92,12 @@ impl std::fmt::Display for EventSystemUser {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for EventSystemUser {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for EventSystemUser {
     fn default() -> EventSystemUser {
         Self::Unknown

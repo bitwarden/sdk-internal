@@ -22,6 +22,7 @@ import type {
   OrganizationUserResetPasswordDetailsResponse,
   OrganizationUserResetPasswordRequest,
 } from "../server-emulator/dto/organization-keys";
+import { PolicyResponse } from "../server-emulator/dto/policies";
 import { ProfileOrganizationResponse, type SyncResponse } from "../server-emulator/dto/sync";
 import { CipherResponse, FolderResponse } from "../server-emulator/dto/vault";
 import type { ServerEmulator } from "../server-emulator/server-emulator";
@@ -161,6 +162,7 @@ export class ClientEmulator {
       organizations: synced.profile.organizations.map((organization) =>
         ProfileOrganizationResponse.toProfileOrganization(organization, synced.profile.id),
       ),
+      policies: synced.policies.map(PolicyResponse.toPolicy),
     });
   }
 
@@ -285,7 +287,7 @@ export class ClientEmulator {
     await this.unlockWith({
       authRequest: {
         request_private_key: asB64(request.privateKey),
-        method: { userKey: { protected_user_key: asUnsignedSharedKey(answered.key) } },
+        protected_user_key: asUnsignedSharedKey(answered.key),
       },
     });
   }

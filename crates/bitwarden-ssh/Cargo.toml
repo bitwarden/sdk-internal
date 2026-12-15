@@ -34,7 +34,7 @@ ed25519 = { version = "3.0.0", features = ["pkcs8"] }
 p384 = { version = "0.14.0", features = ["alloc", "pkcs8"], default-features = false }
 p521 = { version = "0.14.0", features = ["alloc", "pkcs8"], default-features = false }
 pem-rfc7468 = "1.0.0"
-pkcs8 = { version = "0.11.0", features = ["encryption"] }
+pkcs8 = { workspace = true, features = ["encryption"] }
 rand = { workspace = true }
 serde.workspace = true
 ssh-cipher = "0.4.0-rc.0"

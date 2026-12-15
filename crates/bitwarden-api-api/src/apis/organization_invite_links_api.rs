@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -116,62 +115,40 @@ impl OrganizationInviteLinksApi for OrganizationInviteLinksApiClient {
             models::CreateOrganizationInviteLinkRequestModel,
         >,
     ) -> Result<models::OrganizationInviteLinkResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/invite-link",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&create_organization_invite_link_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/invite-link", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&create_organization_invite_link_request_model)
+            .send_json()
+            .await
     }
 
     async fn delete<'a>(&self, org_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/invite-link",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!("/organizations/{orgId}/invite-link", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::OrganizationInviteLinkResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/invite-link",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/invite-link", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_policies<'a>(
@@ -180,22 +157,12 @@ impl OrganizationInviteLinksApi for OrganizationInviteLinksApiClient {
             models::GetOrganizationInviteLinkPoliciesRequestModel,
         >,
     ) -> Result<models::PolicyResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/invite-link/policies",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&get_organization_invite_link_policies_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/invite-link/policies")
+            .with_extension(AuthRequired::Bearer)
+            .json(&get_organization_invite_link_policies_request_model)
+            .send_json()
+            .await
     }
 
     async fn get_status<'a>(
@@ -204,22 +171,12 @@ impl OrganizationInviteLinksApi for OrganizationInviteLinksApiClient {
             models::GetOrganizationInviteLinkStatusRequestModel,
         >,
     ) -> Result<models::OrganizationInviteLinkStatusResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/invite-link/status",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&get_organization_invite_link_status_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/invite-link/status")
+            .with_extension(AuthRequired::Bearer)
+            .json(&get_organization_invite_link_status_request_model)
+            .send_json()
+            .await
     }
 
     async fn refresh<'a>(
@@ -229,23 +186,15 @@ impl OrganizationInviteLinksApi for OrganizationInviteLinksApiClient {
             models::RefreshOrganizationInviteLinkRequestModel,
         >,
     ) -> Result<models::OrganizationInviteLinkResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/invite-link/refresh",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&refresh_organization_invite_link_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/invite-link/refresh", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&refresh_organization_invite_link_request_model)
+            .send_json()
+            .await
     }
 
     async fn update<'a>(
@@ -255,23 +204,15 @@ impl OrganizationInviteLinksApi for OrganizationInviteLinksApiClient {
             models::UpdateOrganizationInviteLinkRequestModel,
         >,
     ) -> Result<models::OrganizationInviteLinkResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/invite-link",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&update_organization_invite_link_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/organizations/{orgId}/invite-link", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&update_organization_invite_link_request_model)
+            .send_json()
+            .await
     }
 
     async fn update_invite_support_confirm<'a>(
@@ -281,23 +222,18 @@ impl OrganizationInviteLinksApi for OrganizationInviteLinksApiClient {
             models::UpdateInviteSupportConfirmRequestModel,
         >,
     ) -> Result<models::OrganizationInviteLinkResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/invite-link/support-confirm",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&update_invite_support_confirm_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/invite-link/support-confirm",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&update_invite_support_confirm_request_model)
+            .send_json()
+            .await
     }
 
     async fn validate_email_domain<'a>(
@@ -306,21 +242,14 @@ impl OrganizationInviteLinksApi for OrganizationInviteLinksApiClient {
             models::OrganizationInviteLinkValidateEmailDomainRequestModel,
         >,
     ) -> Result<models::OrganizationInviteLinkValidateEmailDomainResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/invite-link/validate-email-domain",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder
-            .json(&organization_invite_link_validate_email_domain_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                "/organizations/invite-link/validate-email-domain",
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_invite_link_validate_email_domain_request_model)
+            .send_json()
+            .await
     }
 }
