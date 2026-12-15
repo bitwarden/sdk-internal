@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bitwarden_api_base::{AuthRequired, Configuration};
+use bitwarden_api_base::{AuthRequired, Configuration, RequestBuilderExt};
 use mockall::automock;
+use reqwest::Method;
 
 use crate::{
     apis::Error,
@@ -40,32 +41,29 @@ impl UserKeysApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl UserKeysApi for UserKeysApiClient {
     async fn get_user_key(&self) -> Result<UserKeyResponseModel, Error> {
-        let config = &self.configuration;
-        let request = config
-            .client
-            .get(format!("{}/user-keys", config.base_path))
-            .with_extension(AuthRequired::Bearer);
-        bitwarden_api_base::process_with_json_response(request).await
+        self.configuration
+            .request(Method::GET, "/user-keys")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn post_user_key(&self, request_model: UserKeyKeyRequestModel) -> Result<(), Error> {
-        let config = &self.configuration;
-        let request = config
-            .client
-            .post(format!("{}/user-keys", config.base_path))
+        self.configuration
+            .request(Method::POST, "/user-keys")
             .with_extension(AuthRequired::Bearer)
-            .json(&request_model);
-        bitwarden_api_base::process_with_empty_response(request).await
+            .json(&request_model)
+            .send_empty()
+            .await
     }
 
     async fn put_user_key(&self, request_model: UserKeyKeyRequestModel) -> Result<(), Error> {
-        let config = &self.configuration;
-        let request = config
-            .client
-            .put(format!("{}/user-keys", config.base_path))
+        self.configuration
+            .request(Method::PUT, "/user-keys")
             .with_extension(AuthRequired::Bearer)
-            .json(&request_model);
-        bitwarden_api_base::process_with_empty_response(request).await
+            .json(&request_model)
+            .send_empty()
+            .await
     }
 }
 

@@ -16,6 +16,7 @@ keywords.workspace = true
 async-trait = { workspace = true }
 bitwarden-api-base = { workspace = true }
 mockall = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }
 

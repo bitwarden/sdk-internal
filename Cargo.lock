@@ -658,6 +658,7 @@ dependencies = [
  "async-trait",
  "bitwarden-api-base",
  "mockall",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
