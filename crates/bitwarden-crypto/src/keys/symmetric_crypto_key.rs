@@ -924,8 +924,8 @@ mod tests {
     fn test_key_debug() {
         let aes_key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
         println!("{:?}", aes_key);
-        let xchacha_key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
-        println!("{:?}", xchacha_key);
+        let xaes_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+        println!("{:?}", xaes_key);
     }
 
     #[test]
@@ -1285,7 +1285,7 @@ mod tests {
 
     #[test]
     fn test_thumbprint_is_deterministic() {
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         assert_eq!(key.thumbprint().unwrap(), key.thumbprint().unwrap());
     }
 

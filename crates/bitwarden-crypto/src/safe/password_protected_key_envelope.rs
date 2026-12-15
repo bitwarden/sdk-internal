@@ -732,7 +732,7 @@ impl ContentNamespace for PasswordProtectedKeyEnvelopeNamespace {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KeyStore, SymmetricKeyAlgorithm, XChaCha20Poly1305Key, traits::tests::TestIds};
+    use crate::{KeyStore, SymmetricKeyAlgorithm, traits::tests::TestIds};
 
     const TEST_UNSEALED_COSEKEY_ENCODED: &[u8] = &[
         165, 1, 4, 2, 80, 63, 208, 189, 183, 204, 37, 72, 170, 179, 236, 190, 208, 22, 65, 227,
@@ -796,7 +796,7 @@ mod tests {
     #[test]
     #[ignore = "Manual test to verify debug format"]
     fn test_debug() {
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = PasswordProtectedKeyEnvelope::seal_ref(
             &key,
             "test_password",
@@ -855,7 +855,7 @@ mod tests {
     #[test]
     #[ignore = "Manual test to generate a FIPS (PBKDF2 + AES-GCM) test vector"]
     fn generate_fips_test_vector() {
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = PasswordProtectedKeyEnvelope::seal_ref_with_settings(
             &key,
             TESTVECTOR_PASSWORD,
@@ -974,7 +974,7 @@ mod tests {
 
     #[test]
     fn test_reseal_envelope() {
-        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let password = "test_password";
         let new_password = "new_test_password";
 
@@ -1147,7 +1147,7 @@ mod tests {
     fn test_standard_suite_uses_argon2_and_aes_gcm() {
         let key_store = key_store_with_suite(CipherSuite::Standard);
         let mut ctx = key_store.context_mut();
-        let test_key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
+        let test_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.add_local_symmetric_key(test_key);
 
         let envelope = PasswordProtectedKeyEnvelope::seal(
@@ -1173,7 +1173,7 @@ mod tests {
     fn test_fips_suite_uses_pbkdf2_and_aes_gcm() {
         let key_store = key_store_with_suite(CipherSuite::Fips);
         let mut ctx = key_store.context_mut();
-        let test_key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
+        let test_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.add_local_symmetric_key(test_key);
 
         let password = "test_password";
