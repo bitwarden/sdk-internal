@@ -2,17 +2,12 @@ use std::sync::Arc;
 
 use bitwarden_api_api::models::OrganizationUserBulkRequestModel;
 use bitwarden_core::{
-    ApiError, Client, FromClient, MissingFieldError, NotAuthenticatedError, OrganizationId,
-    client::{ApiConfigurations, FromClientPart},
-    key_management::{KeySlotIds, MasterPasswordError},
+    ApiError, Client, FromClient, MissingFieldError, OrganizationId, client::ApiConfigurations,
 };
-use bitwarden_crypto::KeyStore;
 use bitwarden_error::bitwarden_error;
-use bitwarden_organization_crypto::account_recovery::{
-    AccountRecoveryMakeError, AccountRecoveryMakeUntrustedError,
-};
 use bitwarden_organizations::OrganizationUserId;
 use thiserror::Error;
+use uuid::Uuid;
 
 use crate::{DirectOrganizationInvite, OrganizationUserBulkResponse};
 
@@ -26,38 +21,12 @@ pub enum OrganizationUsersManagementError {
     /// A required field was missing from the server response.
     #[error(transparent)]
     MissingField(#[from] MissingFieldError),
-    /// No user is signed in, so the member enrolling cannot be identified.
-    #[error(transparent)]
-    NotAuthenticated(#[from] NotAuthenticatedError),
-    /// The organization's public key is not valid base64, or not a valid public key.
-    #[error("The organization's public key is malformed")]
-    InvalidOrganizationPublicKey,
-    /// The member's master password unlock data is not available, so the master password hash
-    /// cannot be derived.
-    #[error("The master password unlock data is unavailable")]
-    MissingMasterPasswordUnlockData,
-    /// Deriving the master password hash failed.
-    #[error(transparent)]
-    MasterPassword(#[from] MasterPasswordError),
-    /// The member's user key could not be encapsulated to the organization's public key, which the
-    /// member trusted by confirming its fingerprint phrase. A phrase that does not match the key
-    /// the server returned fails here.
-    #[error(transparent)]
-    AccountRecoveryMake(#[from] AccountRecoveryMakeError),
-    /// The member's user key could not be encapsulated to the organization's public key, which was
-    /// used without being verified.
-    #[error(transparent)]
-    AccountRecoveryMakeUntrusted(#[from] AccountRecoveryMakeUntrustedError),
-    /// A cryptographic operation failed.
-    #[error(transparent)]
-    Crypto(#[from] bitwarden_crypto::CryptoError),
 }
 
 /// Client for administering the members of an organization.
 #[bitwarden_ffi::wasm_object]
+#[derive(FromClient)]
 pub struct OrganizationUsersManagementClient {
-    pub(crate) client: Client,
-    pub(crate) key_store: KeyStore<KeySlotIds>,
     pub(crate) api_configurations: Arc<ApiConfigurations>,
 }
 
@@ -106,6 +75,62 @@ impl OrganizationUsersManagementClient {
             .organization_users_api()
             .bulk_reinvite(
                 organization_id.into(),
+                Some(bulk_request(organization_user_ids)),
+            )
+            .await?;
+
+        // A missing list is treated as empty, matching how the clients parse list responses.
+        response
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| OrganizationUserBulkResponse::try_from(row).map_err(Into::into))
+            .collect()
+    }
+
+    /// Gives the given members access to Secrets Manager.
+    ///
+    /// Returns an `Err` if the entire request fails. Otherwise returns `Ok` containing success or
+    /// failure information for each member.
+    pub async fn bulk_enable_secrets_manager(
+        &self,
+        organization_id: OrganizationId,
+        organization_user_ids: Vec<OrganizationUserId>,
+    ) -> Result<Vec<OrganizationUserBulkResponse>, OrganizationUsersManagementError> {
+        let response = self
+            .api_configurations
+            .api_client
+            .organization_users_api()
+            .bulk_enable_secrets_manager_v_next(
+                &Uuid::from(organization_id).to_string(),
+                Some(bulk_request(organization_user_ids)),
+            )
+            .await?;
+
+        // A missing list is treated as empty, matching how the clients parse list responses.
+        response
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| OrganizationUserBulkResponse::try_from(row).map_err(Into::into))
+            .collect()
+    }
+
+    /// Gives the given members access to Privileged Access Management.
+    ///
+    /// Returns an `Err` if the entire request fails. Otherwise returns `Ok` containing success or
+    /// failure information for each member.
+    pub async fn bulk_enable_pam(
+        &self,
+        organization_id: OrganizationId,
+        organization_user_ids: Vec<OrganizationUserId>,
+    ) -> Result<Vec<OrganizationUserBulkResponse>, OrganizationUsersManagementError> {
+        let response = self
+            .api_configurations
+            .api_client
+            .organization_users_api()
+            .bulk_enable_pam_v_next(
+                &Uuid::from(organization_id).to_string(),
                 Some(bulk_request(organization_user_ids)),
             )
             .await?;
@@ -181,18 +206,6 @@ fn bulk_request(
 pub trait OrganizationUsersManagementClientExt {
     /// Organization member administration operations.
     fn organization_users_management(&self) -> OrganizationUsersManagementClient;
-}
-
-// Implemented by hand rather than derived, because `Client` is not a `FromClientPart` and the
-// enrollment operations need it for the signed-in user's id and the state bridge.
-impl FromClient for OrganizationUsersManagementClient {
-    fn from_client(client: &Client) -> Self {
-        Self {
-            client: client.clone(),
-            key_store: FromClientPart::get_part(client),
-            api_configurations: FromClientPart::get_part(client),
-        }
-    }
 }
 
 impl OrganizationUsersManagementClientExt for Client {

@@ -8,8 +8,10 @@ use crate::error::PamDecodeError;
 
 /// Errors returned from [`super::LeasesClient`] operations.
 ///
-/// [`VaultParse`](Self::VaultParse) and [`Crypto`](Self::Crypto) come only from
-/// [`leased_cipher`](super::LeasesClient::leased_cipher).
+/// [`VaultParse`](Self::VaultParse) comes only from
+/// [`leased_cipher`](super::LeasesClient::leased_cipher) and
+/// [`leased_cipher_encrypted`](super::LeasesClient::leased_cipher_encrypted);
+/// [`Crypto`](Self::Crypto) comes only from [`leased_cipher`](super::LeasesClient::leased_cipher).
 #[bitwarden_error(flat)]
 #[derive(Debug, Error)]
 pub enum AccessLeaseError {

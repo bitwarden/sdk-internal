@@ -22,3 +22,4 @@ hasher!(Sha1, sha1::Sha1, 20);
 hasher!(Sha256, sha2::Sha256, 32);
 hasher!(Sha384, sha2::Sha384, 48);
 hasher!(Sha512, sha2::Sha512, 64);
+hasher!(Sha3_256, sha3::Sha3_256, 32);

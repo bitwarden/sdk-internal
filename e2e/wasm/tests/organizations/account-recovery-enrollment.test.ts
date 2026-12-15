@@ -61,7 +61,7 @@ describe("account recovery enrollment", () => {
       mock = installHttpMock({ [PUBLIC_KEY]: publicKeyReply() });
 
       const phrase = await client
-        .organization_users_management()
+        .account_recovery_member()
         .get_organization_public_key_fingerprint(TEST_ORGANIZATION_ID);
 
       expect(mock.routes()).toEqual([PUBLIC_KEY]);
@@ -73,10 +73,10 @@ describe("account recovery enrollment", () => {
 
       await expect(
         client
-          .organization_users_management()
+          .account_recovery_member()
           .get_organization_public_key_fingerprint(TEST_ORGANIZATION_ID),
       ).rejects.toMatchObject({
-        name: "OrganizationUsersManagementError",
+        name: "AccountRecoveryMemberError",
         variant: "InvalidOrganizationPublicKey",
       });
     });
@@ -88,7 +88,7 @@ describe("account recovery enrollment", () => {
 
       await expect(
         client
-          .organization_users_management()
+          .account_recovery_member()
           .enroll_in_account_recovery(
             TEST_ORGANIZATION_ID,
             { masterPassword: TEST_PASSWORD },
@@ -110,7 +110,7 @@ describe("account recovery enrollment", () => {
       mock = installHttpMock({ [PUBLIC_KEY]: publicKeyReply(), [ENROLL]: () => ({}) });
 
       await client
-        .organization_users_management()
+        .account_recovery_member()
         .enroll_in_account_recovery(TEST_ORGANIZATION_ID, { otp: "123456" }, "untrusted");
 
       const body = mock.bodyFor(ENROLL) as Record<string, string>;
@@ -128,14 +128,14 @@ describe("account recovery enrollment", () => {
 
       await expect(
         client
-          .organization_users_management()
+          .account_recovery_member()
           .enroll_in_account_recovery(
             TEST_ORGANIZATION_ID,
             { otp: "123456" },
             { manuallyTrustedFingerprint: { fingerprintPhrase: ORG_FINGERPRINT } },
           ),
       ).rejects.toMatchObject({
-        name: "OrganizationUsersManagementError",
+        name: "AccountRecoveryMemberError",
         variant: "AccountRecoveryMake",
       });
 

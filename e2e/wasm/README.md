@@ -17,6 +17,43 @@ To rerun the tests without rebuilding, from `e2e/wasm/`:
 npm test
 ```
 
+## Running against the commercial build
+
+The commands above build and test the GPL SDK. The suite can also run against the commercial SDK,
+which is the GPL SDK plus the crates in `bitwarden_license/`. From the repository root:
+
+```sh
+npm run e2e:wasm:commercial
+```
+
+To rerun without rebuilding, from `e2e/wasm/`:
+
+```sh
+npm run test:commercial
+```
+
+A commercial run is the whole suite plus the tests in `bitwarden_license/tests/`, which need APIs
+that only the commercial build has. CI runs the commercial build only: it is a superset of the GPL
+build, so one run covers both. CI also typechecks the suite against the GPL build.
+
+The two builds are written to different folders (`crates/bitwarden-wasm-internal/npm` and
+`crates/bitwarden-wasm-internal/bitwarden_license/npm`), so both can be on disk at once. The
+`E2E_SDK_LICENSE` environment variable picks one: `gpl`, the default, or `commercial`. Every file
+imports the SDK as `@bitwarden/sdk-internal`, and a commercial run points that name at the
+commercial package, in `vitest.config.ts` for the tests and in `tsconfig.commercial.json` for the
+typecheck. Before each test file, `sdk-license-check.ts` fails the file if the SDK it loaded is not
+the build that was asked for.
+
+When writing tests:
+
+- Commercial-only tests go in `bitwarden_license/tests/<area>/`, along with any emulator code or
+  fixtures only they use. Everything in a directory named `bitwarden_license` is under the Bitwarden
+  SDK license only.
+- Nothing outside `bitwarden_license/` may import from it. The GPL typecheck catches an import that
+  brings in a commercial API, but not every import, so this is a rule to follow.
+- A file that Node loads without vitest, such as a worker thread, does not see the redirect. It has
+  to be told which package to import, as `tests/flight-recorder/client-context-worker.mjs` is.
+
 ## The server emulator
 
 `server-emulator/` is a model of the backend. Accounts can be loaded into the emulator's database.

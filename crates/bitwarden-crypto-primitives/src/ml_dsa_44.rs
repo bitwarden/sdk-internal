@@ -7,7 +7,7 @@ use crate::{Error, backend};
 /// Seed length in bytes.
 pub const SEED_LEN: usize = 32;
 
-/// ML-DSA-44 signing key. Holds the seed and the expanded key; zeroized on drop.
+/// ML-DSA-44 signing key. Holds the seed and the expanded key.
 #[derive(Clone)]
 pub struct SigningKey(backend::ml_dsa_44::SigningKey);
 

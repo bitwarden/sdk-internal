@@ -5,14 +5,18 @@
   "type": "module",
   "scripts": {
     "build:test": "bash ../../crates/bitwarden-wasm-internal/build.sh && npm run build:test-helpers && npm run test",
+    "build:test:commercial": "bash ../../crates/bitwarden-wasm-internal/build.sh -b && npm run build:test-helpers && npm run test:commercial",
     "build:test-helpers": "cargo build --example initiator_peer -p bitwarden-web-connector",
     "test": "npm run typecheck && vitest run",
+    "test:commercial": "npm run typecheck:commercial && E2E_SDK_LICENSE=commercial vitest run",
     "typecheck": "tsc --noEmit",
+    "typecheck:commercial": "tsc --noEmit -p tsconfig.commercial.json",
     "test:live": "npm run typecheck && vitest run --mode live",
     "perf": "vitest bench --run --mode benchmark",
     "perf:profile": "vitest bench --run --mode benchmark --execArgv=--expose-gc --execArgv=--cpu-prof --execArgv=--cpu-prof-dir=perf/profiles"
   },
   "dependencies": {
+    "@bitwarden/commercial-sdk-internal": "file:../../crates/bitwarden-wasm-internal/bitwarden_license/npm/",
     "@bitwarden/sdk-internal": "file:../../crates/bitwarden-wasm-internal/npm/"
   },
   "devDependencies": {

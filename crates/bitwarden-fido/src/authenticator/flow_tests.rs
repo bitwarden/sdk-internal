@@ -170,6 +170,8 @@ struct RecordingUi {
     /// not offer this yet; see the exclude-list tests.
     override_excluded: bool,
     events: Mutex<Vec<UiEvent>>,
+    /// `keyCurve` of every new credential shown to the user.
+    new_key_curves: Mutex<Vec<String>>,
 }
 
 impl RecordingUi {
@@ -179,11 +181,16 @@ impl RecordingUi {
             pick: None,
             override_excluded: false,
             events: Mutex::new(vec![]),
+            new_key_curves: Mutex::new(vec![]),
         }
     }
 
     fn events(&self) -> Vec<UiEvent> {
         self.events.lock().unwrap().clone()
+    }
+
+    fn new_key_curves(&self) -> Vec<String> {
+        self.new_key_curves.lock().unwrap().clone()
     }
 }
 
@@ -239,6 +246,10 @@ impl Fido2UserInterface for RecordingUi {
         self.events.lock().unwrap().push(UiEvent::NewCredential {
             user_name: new_credential.user_name.clone(),
         });
+        self.new_key_curves
+            .lock()
+            .unwrap()
+            .push(new_credential.key_curve.clone());
         let cipher = self
             .save_to
             .clone()
@@ -309,6 +320,18 @@ fn login(name: &str, username: Option<&str>, passkeys: Vec<Fido2CredentialView>)
 
 /// A saved item with one passkey, as if created earlier.
 fn saved_login(id: u32, name: &str, user_name: &str, counter: u32) -> CipherView {
+    saved_login_with_key(id, name, user_name, counter, "P-256", P256_KEY)
+}
+
+/// A saved item with one passkey with the given key, as if created earlier.
+fn saved_login_with_key(
+    id: u32,
+    name: &str,
+    user_name: &str,
+    counter: u32,
+    key_curve: &str,
+    pkcs8_key: &[u8],
+) -> CipherView {
     let mut cipher = login(
         name,
         None,
@@ -316,8 +339,8 @@ fn saved_login(id: u32, name: &str, user_name: &str, counter: u32) -> CipherView
             credential_id: format!("a36f3d35-5dae-4d07-8b24-{id:012}"),
             key_type: "public-key".to_string(),
             key_algorithm: "ECDSA".to_string(),
-            key_curve: "P-256".to_string(),
-            key_value: B64Url::from(P256_KEY).to_string(),
+            key_curve: key_curve.to_string(),
+            key_value: B64Url::from(pkcs8_key).to_string(),
             rp_id: RP_ID.to_string(),
             user_handle: Some(B64Url::from(user_name.as_bytes()).to_string()),
             user_name: Some(user_name.to_string()),
@@ -833,7 +856,7 @@ async fn test_unreadable_passkey_in_exclude_list_is_skipped() {
     assert_eq!(store.ciphers().len(), 2);
 }
 
-/// Passkeys are stored as P-256 keys, so only ES256 is offered.
+/// Passkeys are stored as ECDSA keys, so EdDSA is not offered.
 #[tokio::test]
 async fn test_unsupported_algorithm_creates_nothing() {
     let client = test_client().await;
@@ -926,5 +949,194 @@ async fn test_client_returns_the_credential_it_used() {
     assert_eq!(
         string_to_guid_bytes(&selected.credential.credential_id).unwrap(),
         registered.raw_id
+    );
+}
+
+const ES256: i64 = -7;
+const ES384: i64 = -35;
+
+fn with_algorithms(mut request: MakeCredentialRequest, algs: &[i64]) -> MakeCredentialRequest {
+    request.pub_key_cred_params = algs
+        .iter()
+        .map(|&alg| PublicKeyCredentialParameters {
+            ty: "public-key".to_string(),
+            alg,
+        })
+        .collect();
+    request
+}
+
+async fn enable_p384_passkeys(client: &Client) {
+    client
+        .flags()
+        .load([("p384-passkeys".to_string(), true)].into())
+        .await;
+}
+
+/// Verifies an assertion signature with the passkey's stored private key.
+fn verify_p384_assertion(passkey: &Fido2CredentialView, assertion: &GetAssertionResult) {
+    let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
+    let key = bitwarden_crypto_primitives::p384::SigningKey::from_pkcs8_der(pkcs8.as_bytes())
+        .expect("stored key is a P-384 key");
+    let signed = [assertion.authenticator_data.as_slice(), &[0u8; 32]].concat();
+    key.verifying_key()
+        .verify_der(&signed, &assertion.signature)
+        .expect("signature verifies");
+}
+
+#[tokio::test]
+async fn test_es384_is_not_created_while_the_flag_is_off() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("pia", None), &[ES384, ES256]);
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-256"]);
+    let passkey = &store.by_name("New item").get_fido2_credentials()[0];
+    assert_eq!(passkey.key_curve, "P-256");
+}
+
+#[tokio::test]
+async fn test_only_es384_creates_nothing_while_the_flag_is_off() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("quinn", None), &[ES384]);
+    let result = make_credential(&client, &ui, &store, request).await;
+
+    assert!(result.is_err());
+    assert_eq!(ui.events(), vec![]);
+    assert!(store.ciphers().is_empty());
+}
+
+#[tokio::test]
+async fn test_es384_passkey_is_created_and_signs_in() {
+    let client = test_client().await;
+    enable_p384_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("rosa", None), &[ES384, ES256]);
+    let created = make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-384"]);
+    let passkey = store.by_name("New item").get_fido2_credentials()[0].clone();
+    assert_eq!(passkey.key_algorithm, "ECDSA");
+    assert_eq!(passkey.key_curve, "P-384");
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![created.credential_id.clone()])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(assertion.credential_id, created.credential_id);
+    verify_p384_assertion(&passkey, &assertion);
+}
+
+/// ES384 is preferred over ES256 wherever the relying party lists it.
+#[tokio::test]
+async fn test_es384_is_preferred_over_es256_regardless_of_rp_order() {
+    let client = test_client().await;
+    enable_p384_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+
+    let request = with_algorithms(make_credential_request("sam", None), &[-8, ES256, ES384]);
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-384"]);
+    assert_eq!(
+        store.by_name("New item").get_fido2_credentials()[0].key_curve,
+        "P-384"
+    );
+}
+
+/// Signing with an existing P-384 passkey, e.g. one created on another client or imported, does
+/// not depend on the flag.
+#[tokio::test]
+async fn test_existing_p384_passkey_signs_in_while_the_flag_is_off() {
+    let client = test_client().await;
+    let p384_key = bitwarden_crypto_primitives::p384::SigningKey::generate()
+        .to_pkcs8_der()
+        .unwrap();
+    let saved = saved_login_with_key(1, "P-384 login", "tara", 0, "P-384", &p384_key);
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![saved.clone()]);
+
+    let assertion = get_assertion(
+        &client,
+        &ui,
+        &store,
+        get_assertion_request(Some(vec![credential_id(&saved)])),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(assertion.selected_credential.cipher.name, "P-384 login");
+    verify_p384_assertion(&saved.get_fido2_credentials()[0], &assertion);
+}
+
+#[tokio::test]
+async fn test_client_registers_an_es384_passkey() {
+    let client = test_client().await;
+    enable_p384_passkeys(&client).await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+    let mut fido2_client = crate::Fido2Client {
+        authenticator: Fido2Authenticator::new(&client, &ui, &store),
+    };
+
+    let registered = fido2_client
+        .register(
+            crate::Origin::Web(format!("https://{RP_ID}")),
+            serde_json::json!({
+                "publicKey": {
+                    "rp": { "id": RP_ID, "name": "Example" },
+                    "user": {
+                        "id": B64Url::from(b"uma".as_slice()).to_string(),
+                        "name": "uma",
+                        "displayName": "Uma",
+                    },
+                    "challenge": B64Url::from([1u8; 32].as_slice()).to_string(),
+                    "pubKeyCredParams": [{ "type": "public-key", "alg": ES384 }],
+                    "authenticatorSelection": {
+                        "residentKey": "required",
+                        "userVerification": "preferred",
+                    },
+                }
+            })
+            .to_string(),
+            crate::ClientData::DefaultWithCustomHash {
+                hash: vec![0u8; 32],
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(registered.response.public_key_algorithm, ES384);
+    assert_eq!(ui.new_key_curves(), vec!["P-384"]);
+    let passkey = &registered.selected_credential.credential;
+    assert_eq!(passkey.key_curve, "P-384");
+
+    // The response carries the SubjectPublicKeyInfo of the stored key.
+    let pkcs8 = B64Url::try_from(passkey.key_value.as_str()).unwrap();
+    let stored =
+        bitwarden_crypto_primitives::p384::SigningKey::from_pkcs8_der(pkcs8.as_bytes()).unwrap();
+    assert_eq!(
+        registered.response.public_key,
+        Some(stored.verifying_key().to_spki_der().unwrap())
     );
 }

@@ -3,7 +3,7 @@
 Bitwarden's internal cross-platform SDK: core business logic in Rust (edition 2024), consumed by web
 and desktop clients through WASM bindings and by mobile through UniFFI. Not for public use — the API
 is unstable and changes without warning. Two license zones: `crates/` (OSS) and `bitwarden_license/`
-(commercial: `bitwarden-sm`, `bitwarden-commercial-vault`).
+(commercial; every crate in that directory — see `bitwarden_license/CLAUDE.md` for the rules).
 
 Path-scoped rules live in `.claude/rules/` and load automatically when you touch matching files
 (crypto crates, generated API crates, binding crates, repo-wide Rust conventions). Several crates
@@ -28,6 +28,12 @@ Build & test:
   tests:
   `cargo test --target wasm32-unknown-unknown -p bitwarden-state --features wasm,browser-tests`
   (needs chromedriver).
+
+Worktrees: create them under `.claude/worktrees/` (the default for Claude Code's own worktrees; use
+`git worktree add .claude/worktrees/<name> <branch>` for an existing branch), never as sibling
+directories. Cargo reads `.cargo/config.toml` from parent directories too, so a nested worktree
+picks up the main checkout's git-ignored `.cargo/config.local.toml` (the kache `rustc-wrapper`, see
+"kache" in the README) and shares its build cache; a sibling checkout doesn't.
 
 Lint & format:
 
