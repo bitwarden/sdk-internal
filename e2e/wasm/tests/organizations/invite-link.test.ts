@@ -6,6 +6,7 @@ import {
   OrganizationInviteLinkView,
   OrganizationUserStatusType,
   OrganizationUserType,
+  PolicyType,
   isAcceptInviteLinkError,
   isInviteLinkError,
 } from "@bitwarden/sdk-internal";
@@ -21,6 +22,7 @@ import { testHarness, type TestHarness } from "../../test-harness";
 import { toSeedAccount } from "../../vectors/load";
 import { testVectors } from "../../vectors/test-vectors";
 import { asEncString } from "../type-assertion-helpers";
+import { rotateByPassword } from "../user-crypto-management/rotate-helpers";
 import { rejection } from "../utils";
 
 const TIMEOUT = 120_000; // KDF + wasm is slow
@@ -42,6 +44,8 @@ const INVITEES = testVectors.users
   .except(
     ...testVectors.organizations.get(ORGANIZATION).members.map((member) => member.userVectorName),
   );
+/** A V2 invitee outside {@link ORGANIZATION}, whose account has a user key id on the server. */
+const V2_INVITEE = "v2-pbkdf2-blob";
 /** The domain every vector account's email is on. */
 const VECTOR_DOMAIN = "test.bitwarden.com";
 
@@ -86,6 +90,17 @@ describe("invite link client", () => {
     });
     organizationId = org.organizationId;
     harness.server.seedUserTestVector(testVectors.users.get(invitee));
+  }
+
+  /**
+   * Saves the organization's account recovery policy with automatic enrollment, under which the
+   * server requires and stores the invitee's account recovery key.
+   */
+  function enrollMembersAutomatically(): void {
+    harness.server.setPolicy(organizationId, PolicyType.ResetPassword, {
+      enabled: true,
+      data: { autoEnrollEnabled: true },
+    });
   }
 
   function masterPassword(vectorName: string): string {
@@ -740,9 +755,10 @@ describe("invite link client", () => {
       );
 
       it(
-        "enrolls into account recovery when asked",
+        "enrolls into account recovery when the organization enrolls members automatically",
         async () => {
           seed();
+          enrollMembersAutomatically();
           const link = await createLink(await signIn(ADMIN), true);
           const invitee = await signIn(INVITEE);
           const { code, secret } = parseFragment(link);
@@ -759,6 +775,8 @@ describe("invite link client", () => {
           expect(member?.status).toBe(OrganizationUserStatusType.Confirmed);
           expect(member?.accountRecoveryKey).toMatch(/^\d+\./);
           expect(member?.accountRecoveryKey).not.toBe(member?.organizationKeySealedToMember);
+          // The invitee's account has no user key id, so the server stores no contained key id.
+          expect(member?.accountRecoveryKeyContainedKeyId).toBeUndefined();
 
           // 3. Verify local state: enrolling does not get in the way of joining
           await expectLocalVault(invitee, INVITEE, withOrganizationVault(INVITEE));
@@ -810,6 +828,7 @@ describe("invite link client", () => {
         "enrolls into account recovery while accepting without confirmation",
         async () => {
           seed();
+          enrollMembersAutomatically();
           const link = await createLink(await signIn(ADMIN), false);
           const invitee = await signIn(INVITEE);
           const { code, secret } = parseFragment(link);
@@ -836,7 +855,158 @@ describe("invite link client", () => {
         TIMEOUT,
       );
 
+      it(
+        "does not enroll into account recovery when the organization does not enroll members automatically",
+        async () => {
+          seed();
+          const link = await createLink(await signIn(ADMIN), true);
+          const invitee = await signIn(INVITEE);
+          const { code, secret } = parseFragment(link);
+
+          // 1. Redeem the link, asking to enroll into account recovery
+          await invitee
+            .getPasswordManagerClient()
+            .invite_link()
+            .user()
+            .accept_and_optionally_confirm(organizationId, code, secret, COLLECTION_NAME, true);
+
+          // 2. Verify the server holds a confirmed membership without the recovery key it ignored
+          const member = inviteeMembership();
+          expect(member?.status).toBe(OrganizationUserStatusType.Confirmed);
+          expect(member?.accountRecoveryKey).toBeUndefined();
+          expect(member?.accountRecoveryKeyContainedKeyId).toBeUndefined();
+        },
+        TIMEOUT,
+      );
+
+      it(
+        "stores the id of the invitee's current user key with the recovery key",
+        async () => {
+          seed({}, V2_INVITEE);
+          enrollMembersAutomatically();
+          const link = await createLink(await signIn(ADMIN), true);
+          const invitee = await signIn(V2_INVITEE);
+          const { code, secret } = parseFragment(link);
+
+          // 1. Redeem the link, enrolling into account recovery
+          await invitee
+            .getPasswordManagerClient()
+            .invite_link()
+            .user()
+            .accept_and_optionally_confirm(organizationId, code, secret, COLLECTION_NAME, true);
+
+          // 2. Verify the server stored the id it compared with the invitee's user key id
+          const userKeyId = harness.server.getUser(
+            testVectors.users.get(V2_INVITEE).account.email,
+          ).userKeyId;
+          expect(userKeyId).toEqual(expect.any(String));
+          expect(inviteeMembership(V2_INVITEE)?.accountRecoveryKeyContainedKeyId).toBe(userKeyId);
+        },
+        TIMEOUT,
+      );
+
       describe("failures", () => {
+        it(
+          "rejects with ResetPasswordKeyRequired when the organization enrolls members automatically and the invitee does not enroll",
+          async () => {
+            seed();
+            enrollMembersAutomatically();
+            const link = await createLink(await signIn(ADMIN), true);
+            const invitee = await signIn(INVITEE);
+            const { code, secret } = parseFragment(link);
+
+            // 1. Redeem the link without enrolling into account recovery
+            const error = await rejection(
+              invitee
+                .getPasswordManagerClient()
+                .invite_link()
+                .user()
+                .accept_and_optionally_confirm(
+                  organizationId,
+                  code,
+                  secret,
+                  COLLECTION_NAME,
+                  false,
+                ),
+              isAcceptInviteLinkError,
+            );
+
+            // 2. Verify it was refused
+            expect(error.variant).toBe("ResetPasswordKeyRequired");
+
+            // 3. Verify neither side moved
+            expect(inviteeMembership()).toBeUndefined();
+            await expectLocalVault(invitee, INVITEE, ownVault(INVITEE));
+          },
+          TIMEOUT,
+        );
+
+        /**
+         * A client unlocked before the invitee rotated its user key on another device still holds
+         * the old user key, and would hand the organization a key that no longer opens the vault.
+         * The server logs the invitee's other devices out on such a rotation, so the client logs in
+         * again.
+         *
+         *   stale    ── unlock ────────────────────── confirm ✗ ── login ─▶ unlock ─▶ confirm ✓
+         *   rotating ── unlock ─▶ rotate ─┘ (the server now knows the new user key id)
+         */
+        it(
+          "rejects with ResetPasswordKeyUserKeyNotCurrent from a client that holds a rotated user key, until it logs in again",
+          async () => {
+            seed({}, V2_INVITEE);
+            enrollMembersAutomatically();
+            const link = await createLink(await signIn(ADMIN), true);
+            const stale = await signIn(V2_INVITEE);
+            const { code, secret } = parseFragment(link);
+
+            // 1. Rotate the user key on another device
+            const rotating = await signIn(V2_INVITEE);
+            await rotateByPassword(
+              rotating.getPasswordManagerClient(),
+              masterPassword(V2_INVITEE),
+              "Skip",
+            );
+
+            // 2. Redeem the link from the stale client, enrolling into account recovery
+            const error = await rejection(
+              stale
+                .getPasswordManagerClient()
+                .invite_link()
+                .user()
+                .accept_and_optionally_confirm(organizationId, code, secret, COLLECTION_NAME, true),
+              isAcceptInviteLinkError,
+            );
+
+            // 3. Verify it was refused, and the invitee did not join
+            expect(error.variant).toBe("ResetPasswordKeyUserKeyNotCurrent");
+            expect(inviteeMembership(V2_INVITEE)).toBeUndefined();
+
+            // 4. Log the stale client in again on the same device, which brings it onto the new
+            //    user key, and redeem the link again
+            await stale.login(
+              testVectors.users.get(V2_INVITEE).account.email,
+              LoginMethod.Password,
+              masterPassword(V2_INVITEE),
+            );
+            await stale.unlock(masterPassword(V2_INVITEE));
+            await stale
+              .getPasswordManagerClient()
+              .invite_link()
+              .user()
+              .accept_and_optionally_confirm(organizationId, code, secret, COLLECTION_NAME, true);
+
+            // 5. Verify the server holds a confirmed membership whose recovery key contains the
+            //    rotated user key
+            const userKeyId = harness.server.getUser(
+              testVectors.users.get(V2_INVITEE).account.email,
+            ).userKeyId;
+            const member = inviteeMembership(V2_INVITEE);
+            expect(member?.status).toBe(OrganizationUserStatusType.Confirmed);
+            expect(member?.accountRecoveryKeyContainedKeyId).toBe(userKeyId);
+          },
+          TIMEOUT,
+        );
+
         it(
           "rejects with OrganizationHasNoAvailableSeats when the plan is full",
           async () => {
@@ -1033,6 +1203,7 @@ describe("invite link client", () => {
     "$name round-trips an invite from an admin creating a link to joining with it",
     async (vector) => {
       seed({}, vector.name);
+      enrollMembersAutomatically();
 
       // 1. The admin creates a link
       const admin = await signIn(ADMIN);
@@ -1051,10 +1222,14 @@ describe("invite link client", () => {
         .user()
         .accept_and_optionally_confirm(organizationId, code, secret, COLLECTION_NAME, true);
 
-      // 3. Verify the server holds a confirmed membership with a recovery key
+      // 3. Verify the server holds a confirmed membership with a recovery key, and the id of the
+      //    user key it contains where the account has a user key id to compare it with
       const member = inviteeMembership(vector.name);
       expect(member?.status).toBe(OrganizationUserStatusType.Confirmed);
       expect(member?.accountRecoveryKey).toEqual(expect.any(String));
+      expect(member?.accountRecoveryKeyContainedKeyId).toBe(
+        harness.server.getUser(vector.account.email).userKeyId,
+      );
 
       // 4. Verify the invite secret lives in the link, never on the wire
       expectNeverSent(secret);
