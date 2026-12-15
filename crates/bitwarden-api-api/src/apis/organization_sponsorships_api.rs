@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -112,22 +111,18 @@ impl OrganizationSponsorshipsApi for OrganizationSponsorshipsApiClient {
         organization_id: uuid::Uuid,
         sponsored_friendly_name: &'a str,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/{organizationId}/{sponsoredFriendlyName}/revoke",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            sponsoredFriendlyName = crate::apis::urlencode(sponsored_friendly_name)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organization/sponsorship/{organizationId}/{sponsoredFriendlyName}/revoke",
+                    organizationId = organization_id,
+                    sponsoredFriendlyName = crate::apis::urlencode(sponsored_friendly_name)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn create_sponsorship<'a>(
@@ -137,86 +132,61 @@ impl OrganizationSponsorshipsApi for OrganizationSponsorshipsApiClient {
             models::OrganizationSponsorshipCreateRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/{sponsoringOrgId}/families-for-enterprise",
-            local_var_configuration.base_path,
-            sponsoringOrgId = sponsoring_org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_sponsorship_create_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organization/sponsorship/{sponsoringOrgId}/families-for-enterprise",
+                    sponsoringOrgId = sponsoring_org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_sponsorship_create_request_model)
+            .send_empty()
+            .await
     }
 
     async fn get_sponsored_organizations<'a>(
         &self,
         sponsoring_org_id: uuid::Uuid,
     ) -> Result<models::OrganizationSponsorshipInvitesResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/{sponsoringOrgId}/sponsored",
-            local_var_configuration.base_path,
-            sponsoringOrgId = sponsoring_org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organization/sponsorship/{sponsoringOrgId}/sponsored",
+                    sponsoringOrgId = sponsoring_org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_sync_status<'a>(&self, sponsoring_org_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/{sponsoringOrgId}/sync-status",
-            local_var_configuration.base_path,
-            sponsoringOrgId = sponsoring_org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organization/sponsorship/{sponsoringOrgId}/sync-status",
+                    sponsoringOrgId = sponsoring_org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn pre_validate_sponsorship_token<'a>(
         &self,
         sponsorship_token: Option<&'a str>,
     ) -> Result<models::PreValidateSponsorshipResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/validate-token",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = sponsorship_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("sponsorshipToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organization/sponsorship/validate-token")
+            .with_query("sponsorshipToken", &sponsorship_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn redeem_sponsorship<'a>(
@@ -226,65 +196,38 @@ impl OrganizationSponsorshipsApi for OrganizationSponsorshipsApiClient {
             models::OrganizationSponsorshipRedeemRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/redeem",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = sponsorship_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("sponsorshipToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_sponsorship_redeem_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organization/sponsorship/redeem")
+            .with_query("sponsorshipToken", &sponsorship_token)
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_sponsorship_redeem_request_model)
+            .send_empty()
+            .await
     }
 
     async fn remove_sponsorship<'a>(&self, sponsored_org_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/sponsored/{sponsoredOrgId}",
-            local_var_configuration.base_path,
-            sponsoredOrgId = sponsored_org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organization/sponsorship/sponsored/{sponsoredOrgId}",
+                    sponsoredOrgId = sponsored_org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn resend_own_sponsorship_offer<'a>(
         &self,
         organization_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/{organizationId}/families-for-enterprise/resend-self",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, &format!("/organization/sponsorship/{organizationId}/families-for-enterprise/resend-self", organizationId = organization_id))
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn resend_sponsorship_offer<'a>(
@@ -292,43 +235,32 @@ impl OrganizationSponsorshipsApi for OrganizationSponsorshipsApiClient {
         organization_id: uuid::Uuid,
         sponsored_friendly_name: Option<&'a str>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/{organizationId}/families-for-enterprise/resend",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = sponsored_friendly_name {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("sponsoredFriendlyName", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organization/sponsorship/{organizationId}/families-for-enterprise/resend",
+                    organizationId = organization_id
+                ),
+            )
+            .with_query("sponsoredFriendlyName", &sponsored_friendly_name)
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn revoke_sponsorship<'a>(&self, organization_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/{organizationId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organization/sponsorship/{organizationId}",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn sync<'a>(
@@ -337,21 +269,11 @@ impl OrganizationSponsorshipsApi for OrganizationSponsorshipsApiClient {
             models::OrganizationSponsorshipSyncRequestModel,
         >,
     ) -> Result<models::OrganizationSponsorshipSyncResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/sponsorship/sync",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_sponsorship_sync_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organization/sponsorship/sync")
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_sponsorship_sync_request_model)
+            .send_json()
+            .await
     }
 }

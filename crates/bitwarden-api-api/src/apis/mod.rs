@@ -37,6 +37,7 @@ pub mod organization_integration_api;
 pub mod organization_integration_configuration_api;
 pub mod organization_invite_links_api;
 pub mod organization_keys_api;
+pub mod organization_metadata_api;
 pub mod organization_reports_api;
 pub mod organization_sponsorships_api;
 pub mod organization_subscriptions_api;
@@ -135,6 +136,7 @@ struct ApiClientReal {
     organization_integration_configuration_api: organization_integration_configuration_api::OrganizationIntegrationConfigurationApiClient,
     organization_invite_links_api: organization_invite_links_api::OrganizationInviteLinksApiClient,
     organization_keys_api: organization_keys_api::OrganizationKeysApiClient,
+    organization_metadata_api: organization_metadata_api::OrganizationMetadataApiClient,
     organization_reports_api: organization_reports_api::OrganizationReportsApiClient,
     organization_sponsorships_api: organization_sponsorships_api::OrganizationSponsorshipsApiClient,
     organization_subscriptions_api: organization_subscriptions_api::OrganizationSubscriptionsApiClient,
@@ -221,6 +223,7 @@ pub struct ApiClientMock {
     pub organization_integration_configuration_api: organization_integration_configuration_api::MockOrganizationIntegrationConfigurationApi,
     pub organization_invite_links_api: organization_invite_links_api::MockOrganizationInviteLinksApi,
     pub organization_keys_api: organization_keys_api::MockOrganizationKeysApi,
+    pub organization_metadata_api: organization_metadata_api::MockOrganizationMetadataApi,
     pub organization_reports_api: organization_reports_api::MockOrganizationReportsApi,
     pub organization_sponsorships_api: organization_sponsorships_api::MockOrganizationSponsorshipsApi,
     pub organization_subscriptions_api: organization_subscriptions_api::MockOrganizationSubscriptionsApi,
@@ -308,6 +311,7 @@ impl ApiClient {
             organization_integration_configuration_api: organization_integration_configuration_api::OrganizationIntegrationConfigurationApiClient::new(configuration.clone()),
             organization_invite_links_api: organization_invite_links_api::OrganizationInviteLinksApiClient::new(configuration.clone()),
             organization_keys_api: organization_keys_api::OrganizationKeysApiClient::new(configuration.clone()),
+            organization_metadata_api: organization_metadata_api::OrganizationMetadataApiClient::new(configuration.clone()),
             organization_reports_api: organization_reports_api::OrganizationReportsApiClient::new(configuration.clone()),
             organization_sponsorships_api: organization_sponsorships_api::OrganizationSponsorshipsApiClient::new(configuration.clone()),
             organization_subscriptions_api: organization_subscriptions_api::OrganizationSubscriptionsApiClient::new(configuration.clone()),
@@ -396,6 +400,7 @@ impl ApiClient {
             organization_integration_configuration_api: organization_integration_configuration_api::MockOrganizationIntegrationConfigurationApi::new(),
             organization_invite_links_api: organization_invite_links_api::MockOrganizationInviteLinksApi::new(),
             organization_keys_api: organization_keys_api::MockOrganizationKeysApi::new(),
+            organization_metadata_api: organization_metadata_api::MockOrganizationMetadataApi::new(),
             organization_reports_api: organization_reports_api::MockOrganizationReportsApi::new(),
             organization_sponsorships_api: organization_sponsorships_api::MockOrganizationSponsorshipsApi::new(),
             organization_subscriptions_api: organization_subscriptions_api::MockOrganizationSubscriptionsApi::new(),
@@ -718,6 +723,15 @@ impl ApiClient {
             ApiClient::Real(real) => &real.organization_keys_api,
             #[cfg(feature = "mockall")]
             ApiClient::Mock(mock) => &mock.organization_keys_api,
+        }
+    }
+    pub fn organization_metadata_api(
+        &self,
+    ) -> &dyn organization_metadata_api::OrganizationMetadataApi {
+        match self {
+            ApiClient::Real(real) => &real.organization_metadata_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.organization_metadata_api,
         }
     }
     pub fn organization_reports_api(

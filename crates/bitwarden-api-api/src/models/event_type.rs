@@ -603,6 +603,12 @@ impl std::fmt::Display for EventType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for EventType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for EventType {
     fn default() -> EventType {
         Self::User_LoggedIn

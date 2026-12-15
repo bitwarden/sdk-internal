@@ -36,6 +36,7 @@ src/apis/organization_integration_api.rs
 src/apis/organization_integration_configuration_api.rs
 src/apis/organization_invite_links_api.rs
 src/apis/organization_keys_api.rs
+src/apis/organization_metadata_api.rs
 src/apis/organization_reports_api.rs
 src/apis/organization_sponsorships_api.rs
 src/apis/organization_subscriptions_api.rs
