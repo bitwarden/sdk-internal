@@ -1,0 +1,7 @@
+{
+  "accountRecoveryKey": "4.UZP/dC2atUE9/znUDXF8ByFetfqijAJMRLxtS8eV5boVnJhVWdBy//6n4AClTzfb73P1idJqw1LyW5tJwEGuWpGBESaLWu1Fdo8Zl6CGk2BrQqfFcfYumY8IiI3K5q8au0ZXfKEzUS/D2OZ+8ceLqLk6SUgNXP4xP+Sqwgswsp15gWTLL1x+6t9N6cHerB1P3jv8LLD+BTXCKP7gCCbpBVT1r2p8BgIYsYbvS11F0vmQaVznWkshJ3wSc7StYLPE7D5SVCTaRKaA+d4GF/TZ/0bp3FAgxc+C/UL5NZ5YoDHAF7jRl5iPa5E1ro43YBYE4jCpaYVwh39Ua6hKiYlSoA==",
+  "description": "A trusted-device member of device-approval-org with a V2 user key and no master password, enrolled in account recovery.",
+  "memberVectorName": "v2-argon2id-tde",
+  "name": "device-approval-org-v2-argon2id-tde",
+  "organizationVectorName": "device-approval-org"
+}
