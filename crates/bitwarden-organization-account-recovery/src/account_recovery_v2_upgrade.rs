@@ -52,7 +52,7 @@ use bitwarden_core::{
 use bitwarden_crypto::{EncString, KeyId, KeyStoreContext, PublicKey};
 use bitwarden_error::bitwarden_error;
 use bitwarden_organization_crypto::{
-    account_recovery::{AccountRecovery, AccountRecoveryMakeError, AccountRecoveryUnsealError},
+    account_recovery::{AccountRecovery, AccountRecoveryMakeError},
     organization_private_key::OrganizationPrivateKey,
 };
 use bitwarden_organizations::OrganizationUserType;
@@ -60,7 +60,10 @@ use thiserror::Error;
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::AccountRecoveryAdministratorClient;
+use crate::{
+    AccountRecoveryAdministratorClient,
+    member_user_key::{MemberUserKeyError, unseal_member_user_key},
+};
 
 /// Errors returned when upgrading members' account recovery keys.
 #[bitwarden_error(flat)]
@@ -403,20 +406,23 @@ fn make_new_account_recovery_key(
         .parse()
         .map_err(|_| PendingMembershipError::MalformedAccountRecoveryKey)?;
 
-    let v1_user_key = account_recovery
-        .unseal_member_user_key(organization_private_key, ctx)
-        .map_err(|error| match error {
-            AccountRecoveryUnsealError::DecapsulationFailed => {
-                PendingMembershipError::AccountRecoveryKeyDecapsulationFailed
-            }
-            AccountRecoveryUnsealError::PrivateKeyNotInContext => {
-                PendingMembershipError::OrganizationPrivateKeyNotInContext
-            }
-        })?;
-    // Unwrapping cross-validates both halves of the token, so a tampered token fails here.
-    let v2_user_key = upgrade_token
-        .unwrap_v2(v1_user_key, ctx)
-        .map_err(|_| PendingMembershipError::UpgradeTokenUnwrapFailed)?;
+    let v2_user_key = unseal_member_user_key(
+        &account_recovery,
+        Some(&upgrade_token),
+        organization_private_key,
+        ctx,
+    )
+    .map_err(|error| match error {
+        MemberUserKeyError::AccountRecoveryKeyDecapsulationFailed => {
+            PendingMembershipError::AccountRecoveryKeyDecapsulationFailed
+        }
+        MemberUserKeyError::OrganizationPrivateKeyNotInContext => {
+            PendingMembershipError::OrganizationPrivateKeyNotInContext
+        }
+        MemberUserKeyError::UpgradeTokenUnwrapFailed => {
+            PendingMembershipError::UpgradeTokenUnwrapFailed
+        }
+    })?;
 
     // The key id is sent back to the server as it reported it, so the server's check against the
     // member's user row cannot detect a token carrying a different key.

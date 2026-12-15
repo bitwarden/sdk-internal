@@ -1,5 +1,6 @@
 import {
   OrganizationUserType,
+  PureCrypto,
   reset_test_encrypted_migrator_scheduler,
   set_test_encrypted_migrator_scheduler,
 } from "@bitwarden/sdk-internal";
@@ -8,7 +9,7 @@ import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-e
 import type { OrganizationMember } from "../../server-emulator/entities";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
-import { asCipherId, asKeyId } from "../type-assertion-helpers";
+import { asKeyId } from "../type-assertion-helpers";
 import { rotateByPassword } from "../user-crypto-management/rotate-helpers";
 
 const TIMEOUT = 120_000;
@@ -23,13 +24,13 @@ const ORGANIZATION_VECTOR = testVectors.organizations.get("example-org");
 const ORGANIZATION_ID = String(ORGANIZATION_VECTOR.organizationId);
 
 /** A member of {@link ORGANIZATION_VECTOR} that is not enrolled in account recovery. */
-const ADMIN_VECTOR = testVectors.users.withMasterPassword().get("v1-argon2id-password");
+const ADMIN_VECTOR = testVectors.users.withMasterPassword().get("v1-pbkdf2-password");
 
-/** A V1 member of {@link ORGANIZATION_VECTOR} that is enrolled in account recovery. */
-const MEMBER_VECTOR = testVectors.users.withMasterPassword().get("v1-pbkdf2-password");
-
-/** The cipher of {@link MEMBER_VECTOR} with a V0 attachment, which blocks a rotation. */
-const V0_ATTACHMENT_CIPHER_ID = asCipherId("bc020102-0000-4000-8000-000000000000");
+/**
+ * A member of {@link ORGANIZATION_VECTOR} with a V1 user key, enrolled in account recovery by the
+ * seed.
+ */
+const MEMBER_VECTOR = testVectors.users.withMasterPassword().get("v1-argon2id-password");
 
 type PasswordVector = typeof MEMBER_VECTOR;
 
@@ -37,6 +38,8 @@ const PENDING_ROUTE = `GET /organizations/${ORGANIZATION_ID}/users/keys/pending-
 const UPGRADES_ROUTE = `POST /organizations/${ORGANIZATION_ID}/users/keys/v2-upgrades`;
 
 const FORCE_UPGRADE_V2 = new Map([["force-upgrade-v2-encryption", true]]);
+
+const NEW_MASTER_PASSWORD = "recovered-master-password";
 
 /** A well-formed key id of a key that no account holds. */
 const UNRELATED_KEY_ID = "000102030405060708090a0b0c0d0e0f";
@@ -65,6 +68,7 @@ describe("account recovery V2 upgrade migration", () => {
     harness.server.seedOrganizationTestVector(ORGANIZATION_VECTOR, {
       roles: { [ADMIN_VECTOR.name]: adminType },
     });
+    harness.server.seedAccountRecoveryTestVector(testVectors.accountRecovery.get("v1-argon2id"));
   }
 
   async function unlock(
@@ -83,7 +87,6 @@ describe("account recovery V2 upgrade migration", () => {
   /** Upgrades the member to V2, which leaves the membership pending an admin upgrade. */
   async function upgradeMemberToV2(): Promise<void> {
     const member = await unlock(MEMBER_VECTOR);
-    await member.getPasswordManagerClient().vault().ciphers().delete(V0_ATTACHMENT_CIPHER_ID);
     await rotateByPassword(
       member.getPasswordManagerClient(),
       MEMBER_VECTOR.account.password,
@@ -92,15 +95,7 @@ describe("account recovery V2 upgrade migration", () => {
   }
 
   function membership(): OrganizationMember {
-    const userId = harness.server.getUser(MEMBER_VECTOR.account.email).userId;
-    const member = harness.server
-      .getOrganization(ORGANIZATION_ID)
-      .members.find((candidate) => candidate.userId === userId);
-    if (member === undefined) {
-      throw new Error(`${MEMBER_VECTOR.name} is not a member of ${ORGANIZATION_ID}`);
-    }
-
-    return member;
+    return harness.server.getOrganizationMember(ORGANIZATION_ID, MEMBER_VECTOR.account.email);
   }
 
   function postedUpgrades(): PostedUpgrades[] {
@@ -152,6 +147,50 @@ describe("account recovery V2 upgrade migration", () => {
       TIMEOUT,
     );
   }
+
+  it(
+    "upgrades the account recovery key of a member whose account an administrator recovered",
+    async () => {
+      seedOrganization(OrganizationUserType.Owner);
+      await upgradeMemberToV2();
+
+      // 1. The administrator recovers the member's account. Without the
+      //    force-upgrade-v2-encryption flag, the encrypted migrator does not run yet.
+      const recovering = await unlock(ADMIN_VECTOR);
+      await recovering.recoverOrganizationMemberAccount(
+        ORGANIZATION_VECTOR.organizationId,
+        membership().organizationUserId,
+        NEW_MASTER_PASSWORD,
+      );
+
+      // 2. Unlock the administrator with the flag
+      await unlock(ADMIN_VECTOR, FORCE_UPGRADE_V2);
+
+      // 3. Verify the new account recovery key holds the user key that the new master password
+      //    unlocks
+      await waitForUpgrade();
+      const unlockData = harness.server.getUser(MEMBER_VECTOR.account.email).masterPasswordUnlock!;
+      const userKey = PureCrypto.decrypt_user_key_with_master_password(
+        String(unlockData.masterKeyWrappedUserKey),
+        NEW_MASTER_PASSWORD,
+        unlockData.salt,
+        unlockData.kdf,
+      );
+      const organizationPrivateKey = PureCrypto.unwrap_public_key_encryption_private_key(
+        String(ORGANIZATION_VECTOR.wrappedPrivateKey),
+        Buffer.from(String(ORGANIZATION_VECTOR.organizationKey), "base64"),
+      );
+      expect(
+        Buffer.from(
+          PureCrypto.decapsulate_key_unsigned(
+            membership().accountRecoveryKey!,
+            organizationPrivateKey,
+          ),
+        ),
+      ).toEqual(Buffer.from(userKey));
+    },
+    TIMEOUT,
+  );
 
   for (const adminType of [OrganizationUserType.Custom, OrganizationUserType.User]) {
     it(

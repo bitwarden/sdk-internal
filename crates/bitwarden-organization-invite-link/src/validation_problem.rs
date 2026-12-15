@@ -1,7 +1,7 @@
 //! Parses the server's RFC 7807 validation problem error format.
 //!
 //! Endpoints that expose stable error codes answer a failed request with a validation problem on
-//! `400`:
+//! `400` or `422`:
 //!
 //! ```json
 //! {
@@ -39,13 +39,16 @@ pub(crate) struct ValidationError {
 
 impl ValidationProblem {
     /// Parses the validation problem carried by an API error, or returns `None` if the error is not
-    /// a `400` response with a validation problem body (e.g. a transport error, another status, or
-    /// the legacy error format).
+    /// a `400` or `422` response with a validation problem body (e.g. a transport error, another
+    /// status, or the legacy error format).
     pub(crate) fn from_api_error(error: &ApiError) -> Option<Self> {
         let ApiError::Response(content) = error else {
             return None;
         };
-        if content.status != StatusCode::BAD_REQUEST {
+        if !matches!(
+            content.status,
+            StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+        ) {
             return None;
         }
         serde_json::from_str(&content.message).ok()
@@ -92,6 +95,12 @@ pub(crate) mod tests {
         let error = first_error(400, &validation_problem("code", "some_code")).unwrap();
         assert_eq!(error.code, "some_code");
         assert_eq!(error.detail.as_deref(), Some("Some detail."));
+    }
+
+    #[test]
+    fn parses_unprocessable_entity() {
+        let code = first_code(422, &validation_problem("code", "some_code"));
+        assert_eq!(code.as_deref(), Some("some_code"));
     }
 
     #[test]

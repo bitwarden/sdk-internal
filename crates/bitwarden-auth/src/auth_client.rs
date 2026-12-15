@@ -1,4 +1,5 @@
-use bitwarden_core::Client;
+use bitwarden_core::{Client, auth::AuthRequestResponse};
+use bitwarden_crypto::CryptoError;
 
 use crate::{login::LoginClient, registration::RegistrationClient, send_access::SendAccessClient};
 
@@ -34,6 +35,14 @@ impl AuthClient {
     /// Client for initializing user account cryptography and unlock methods after JIT provisioning
     pub fn registration(&self) -> RegistrationClient {
         RegistrationClient::new(self.client.clone())
+    }
+
+    /// Generates the key pair, fingerprint phrase and access code for a new auth request.
+    ///
+    /// The caller posts the public key to the server and keeps the private key to open the user
+    /// key an approver shares back.
+    pub fn new_auth_request(&self, email: String) -> Result<AuthRequestResponse, CryptoError> {
+        self.client.auth().new_auth_request(&email)
     }
 }
 

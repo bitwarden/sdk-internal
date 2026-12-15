@@ -11,7 +11,7 @@ macro_rules! nist_curve_module {
         /// Uncompressed SEC1 point length in bytes (`0x04 || x || y`).
         pub const SEC1_UNCOMPRESSED_LEN: usize = 1 + 2 * SCALAR_LEN;
 
-        /// Secret scalar. Zeroized on drop.
+        /// Secret scalar.
         #[derive(Clone)]
         pub struct SecretKey(backend::$module::SecretKey);
 

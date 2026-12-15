@@ -4,10 +4,12 @@ import type { InitUserCryptoMethod } from "@bitwarden/sdk-internal";
 
 import {
   hasMasterPassword,
+  loadAccountRecoveryVectors,
   loadEmergencyAccessVectors,
   loadOrganizationVectors,
   loadUserVectors,
   unlockMethodName,
+  type AccountRecoveryVector,
   type EmergencyAccessVector,
   type OrganizationVector,
   type MasterPasswordUserVector,
@@ -153,8 +155,36 @@ class OrganizationVectors {
   }
 }
 
+/**
+ * The account recovery vectors: one organization member's enrollment each, seeded on top of its
+ * organization.
+ *
+ * ```ts
+ * harness.server.seedAccountRecoveryTestVector(testVectors.accountRecovery.get("v1-argon2id"));
+ * ```
+ */
+class AccountRecoveryVectors {
+  constructor(private readonly vectors: readonly AccountRecoveryVector[]) {}
+
+  /** The named vector. Throws, listing the selection, when it is not in it. */
+  get(name: string): AccountRecoveryVector {
+    const found = this.vectors.find((vector) => vector.name === name);
+    if (found === undefined) {
+      const available = this.vectors.map((vector) => vector.name).join(", ");
+      throw new Error(`no account recovery vector ${name}; have ${available}`);
+    }
+
+    return found;
+  }
+
+  all(): AccountRecoveryVector[] {
+    return [...this.vectors];
+  }
+}
+
 export const testVectors = {
   users: new UserVectors(loadUserVectors()),
   organizations: new OrganizationVectors(loadOrganizationVectors()),
   emergencyAccess: new EmergencyAccessVectors(loadEmergencyAccessVectors()),
+  accountRecovery: new AccountRecoveryVectors(loadAccountRecoveryVectors()),
 };

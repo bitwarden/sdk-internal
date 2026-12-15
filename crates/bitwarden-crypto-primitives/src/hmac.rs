@@ -24,7 +24,7 @@ pub fn hmac(alg: HashAlg, key: &[u8], data: &[u8]) -> Vec<u8> {
     mac.finalize()
 }
 
-/// Incremental HMAC. Key material is zeroized on drop.
+/// Incremental HMAC.
 #[derive(Clone)]
 pub struct Hmac(backend::hmac::Hmac);
 

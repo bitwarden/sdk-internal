@@ -20,7 +20,7 @@ pub enum KeySize {
     Rsa2048,
 }
 
-/// Big-endian, minimal-length private key components. Secret parts are zeroized on drop.
+/// Big-endian, minimal-length private key components.
 pub struct PrivateComponents {
     /// Modulus.
     pub n: Vec<u8>,

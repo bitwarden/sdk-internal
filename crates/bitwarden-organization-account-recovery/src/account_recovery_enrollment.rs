@@ -142,7 +142,7 @@ impl AccountRecoveryMemberClient {
 
         // The key store context is not `Send`, so it is confined to this synchronous scope and
         // yields the owned request payload posted after the `await` below.
-        let reset_password_key = {
+        let (reset_password_key, reset_password_key_contained_key_id) = {
             let ctx = self.key_store.context();
 
             let account_recovery = match trust {
@@ -164,7 +164,10 @@ impl AccountRecoveryMemberClient {
                 )?,
             };
 
-            String::from(&account_recovery)
+            (
+                String::from(&account_recovery),
+                ctx.get_symmetric_key_id(SymmetricKeySlotId::User),
+            )
         };
 
         self.api_configurations
@@ -175,8 +178,9 @@ impl AccountRecoveryMemberClient {
                 user_id.into(),
                 Some(OrganizationUserResetPasswordEnrollmentRequestModel {
                     reset_password_key: Some(reset_password_key),
+                    reset_password_key_contained_key_id: reset_password_key_contained_key_id
+                        .map(|key_id| key_id.to_string()),
                     master_password_hash: Some(master_password_hash),
-                    reset_password_key_contained_key_id: None,
                 }),
             )
             .await?;
@@ -422,6 +426,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_enroll_posts_the_key_id_of_the_user_key() {
+        let organization_id = OrganizationId::new_v4();
+        let (public_key_b64, _) = organization_key_pair();
+        let posted_key_id = Arc::new(Mutex::new(None::<String>));
+        let captured_key_id = posted_key_id.clone();
+
+        let client = test_client(Some(public_key_b64), move |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .once()
+                .withf(move |_, _, body| {
+                    *captured_key_id.lock().unwrap() = body
+                        .as_ref()
+                        .unwrap()
+                        .reset_password_key_contained_key_id
+                        .clone();
+                    true
+                })
+                .returning(|_, _, _| Ok(()));
+        })
+        .await;
+
+        client
+            .enroll_in_account_recovery(
+                organization_id,
+                AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
+                AccountRecoveryEnrollmentTrust::Untrusted,
+            )
+            .await
+            .unwrap();
+
+        let user_key_id = client
+            .key_store
+            .context()
+            .get_symmetric_key_id(SymmetricKeySlotId::User)
+            .unwrap();
+        assert_eq!(
+            posted_key_id.lock().unwrap().as_deref(),
+            Some(user_key_id.to_string().as_str())
+        );
+    }
+
+    #[tokio::test]
     async fn test_otp_is_sent_in_the_master_password_hash_field_unchanged() {
         let organization_id = OrganizationId::new_v4();
         let (public_key_b64, _) = organization_key_pair();
@@ -566,18 +613,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_withdrawal_posts_neither_a_reset_password_key_nor_a_master_password_hash() {
+    async fn test_withdrawal_posts_an_empty_enrollment_request() {
         let client = test_client(None, |mock| {
             mock.organization_users_api
                 .expect_put_reset_password_enrollment()
                 .once()
                 .withf(|_, _, body| {
-                    let body = body.as_ref().unwrap();
                     // An absent key is what the server reads as a withdrawal. An empty string
-                    // would store an unusable key instead of removing it.
-                    assert_eq!(body.reset_password_key, None);
-                    // Removing the caller's own key needs no proof of identity.
-                    assert_eq!(body.master_password_hash, None);
+                    // would store an unusable key instead of removing it. Removing the caller's
+                    // own key needs no proof of identity, so no master password hash is posted.
+                    assert_eq!(
+                        *body,
+                        Some(OrganizationUserResetPasswordEnrollmentRequestModel {
+                            reset_password_key: None,
+                            reset_password_key_contained_key_id: None,
+                            master_password_hash: None,
+                        })
+                    );
                     true
                 })
                 .returning(|_, _, _| Ok(()));

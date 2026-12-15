@@ -20,6 +20,7 @@ mod dh;
 mod digital_signatures;
 mod hash;
 mod kdf;
+mod kem;
 mod public_key_encryption;
 mod symmetric_encryption;
 
@@ -95,6 +96,8 @@ enum Verdict {
 struct CaseInfo {
     #[serde(rename = "tcId")]
     tc_id: u32,
+    /// Absent in the ML-KEM schemas.
+    #[serde(default)]
     comment: String,
     result: Verdict,
 }

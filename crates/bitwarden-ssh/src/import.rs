@@ -373,6 +373,32 @@ mod tests {
         assert_eq!(result.public_key, public_key);
     }
 
+    /// OpenSSH writes a scalar with a leading zero byte as a minimal `mpint`, e.g. 31 bytes for
+    /// P-256. Import must keep that encoding byte for byte.
+    #[test]
+    fn import_ecdsa_p256_short_scalar_openssh_unencrypted() {
+        let private_key =
+            include_str!("../resources/import/ecdsa_p256_short_scalar_openssh_unencrypted");
+        let result = import_key(private_key.to_string(), None).unwrap();
+        assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
+    }
+
+    #[test]
+    fn import_ecdsa_p384_short_scalar_openssh_unencrypted() {
+        let private_key =
+            include_str!("../resources/import/ecdsa_p384_short_scalar_openssh_unencrypted");
+        let result = import_key(private_key.to_string(), None).unwrap();
+        assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
+    }
+
+    #[test]
+    fn import_ecdsa_p521_short_scalar_openssh_unencrypted() {
+        let private_key =
+            include_str!("../resources/import/ecdsa_p521_short_scalar_openssh_unencrypted");
+        let result = import_key(private_key.to_string(), None).unwrap();
+        assert_eq!(result.private_key, private_key.replace("\r\n", "\n"));
+    }
+
     #[test]
     fn import_mldsa44_ed25519_openssh_unencrypted() {
         let private_key = include_str!("../resources/generator/mldsa44_ed25519_key");
