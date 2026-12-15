@@ -1,7 +1,6 @@
 //! A single simulated client process, running one real `SharedUnlockPeer`.
 
 use std::{
-    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -12,7 +11,8 @@ use std::{
 use bitwarden_core::UserId;
 use bitwarden_crypto::SymmetricCryptoKey;
 use bitwarden_ipc::{
-    Endpoint, IpcClient, IpcClientImpl, NoiseCryptoProvider, NoiseCryptoProviderState, Source,
+    Endpoint, InMemorySessionRepository, IpcClient, IpcClientImpl, NoiseCryptoProvider,
+    NoiseCryptoProviderState, SessionRepository, Source,
 };
 use bitwarden_shared_unlock::{DeviceEvent, SharedUnlockClient, SharedUnlockPeer};
 use bitwarden_threading::{cancellation_token::CancellationToken, time::sleep};
@@ -131,7 +131,34 @@ pub(super) struct DeviceInner {
 struct DeviceRuntime {
     store: LockStateStore,
     peer: SharedUnlockPeer<LockStateStore>,
+    sessions: Sessions,
     token: CancellationToken,
+}
+
+/// The device's Noise sessions, kept reachable after the IPC client takes ownership.
+#[derive(Clone, Default)]
+struct Sessions(Arc<InMemorySessionRepository<NoiseCryptoProviderState>>);
+
+impl SessionRepository<NoiseCryptoProviderState> for Sessions {
+    type GetError = ();
+    type SaveError = ();
+    type RemoveError = ();
+
+    async fn get(&self, destination: Endpoint) -> Result<Option<NoiseCryptoProviderState>, ()> {
+        self.0.get(destination).await
+    }
+
+    async fn save(
+        &self,
+        destination: Endpoint,
+        session: NoiseCryptoProviderState,
+    ) -> Result<(), ()> {
+        self.0.save(destination, session).await
+    }
+
+    async fn remove(&self, destination: Endpoint) -> Result<(), ()> {
+        self.0.remove(destination).await
+    }
 }
 
 impl SimulatedDevice {
@@ -252,12 +279,11 @@ impl SimulatedDevice {
         };
 
         let token = CancellationToken::new();
+        let sessions = Sessions::default();
         let ipc: Arc<dyn IpcClient> = Arc::new(IpcClientImpl::new(
             NoiseCryptoProvider::new(),
             backend,
-            bitwarden_ipc::InMemorySessionRepository::<NoiseCryptoProviderState>::new(
-                HashMap::new(),
-            ),
+            sessions.clone(),
         ));
         ipc.start(Some(token.clone()))
             .await
@@ -288,7 +314,12 @@ impl SimulatedDevice {
             return;
         }
 
-        *self.lock_runtime() = Some(DeviceRuntime { store, peer, token });
+        *self.lock_runtime() = Some(DeviceRuntime {
+            store,
+            peer,
+            sessions,
+            token,
+        });
     }
 
     /// Simulates a process reload: the running peer is aborted and a brand-new transport, IPC
@@ -452,6 +483,25 @@ impl SimulatedDevice {
                 device.process_reload().await;
             });
         }
+    }
+
+    /// Rewrites every Noise session this device holds through its serialized form, e.g. to backdate
+    /// or corrupt it. Returns how many sessions were rewritten.
+    pub(crate) async fn edit_sessions(&self, edit: impl Fn(&mut serde_json::Value)) -> usize {
+        let sessions = self
+            .lock_runtime()
+            .as_ref()
+            .expect("Device should be booted")
+            .sessions
+            .clone();
+
+        let mut map = sessions.0.write().await;
+        for session in map.values_mut() {
+            let mut json = serde_json::to_value(&*session).expect("Session should serialize");
+            edit(&mut json);
+            *session = serde_json::from_value(json).expect("Edited session should deserialize");
+        }
+        map.len()
     }
 
     fn lock_runtime(&self) -> std::sync::MutexGuard<'_, Option<DeviceRuntime>> {

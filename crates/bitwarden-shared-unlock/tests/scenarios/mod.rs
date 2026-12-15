@@ -2,6 +2,7 @@
 
 mod cli_unlock;
 mod client_quirks;
+mod noise_session;
 mod peer_unavailable;
 mod relock_regressions;
 mod restart;

@@ -11,7 +11,9 @@ use crate::{
             CipherSuite, HandshakeFinishMessage, HandshakeInitiator, HandshakeResponder,
             HandshakeStartMessage,
         },
-        transport_state::{PersistentTransportState, TransportFrame},
+        transport_state::{
+            PersistentTransportState, ReceiveError, TransportFrame, current_epoch_secs,
+        },
     },
     error::{ErrorKind, IpcErrorKind},
     message::{IncomingMessage, OutgoingMessage},
@@ -402,10 +404,40 @@ where
                         continue;
                     };
 
-                    let payload = state.state.receive(&transport_frame);
-                    let Ok(payload) = payload else {
-                        info!("Failed to decrypt message from {:?}", message.source);
-                        continue;
+                    let payload = match state.state.receive(&transport_frame) {
+                        Ok(payload) => payload,
+                        Err(ReceiveError::NonceReplay) => continue,
+                        // Frames sealed under the previous session can still arrive right after a
+                        // handshake; drop them without tearing down the new session.
+                        Err(ReceiveError::Decryption)
+                            if !state
+                                .state
+                                .is_older_than(current_epoch_secs(), HANDSHAKE_TIMEOUT_SECS) =>
+                        {
+                            info!("Failed to decrypt message from {:?}", message.source);
+                            continue;
+                        }
+                        // The peers hold different keys. Reset both sides; the next send
+                        // re-handshakes.
+                        Err(ReceiveError::Decryption) => {
+                            info!(
+                                "Failed to decrypt message from {:?}, invalidating session",
+                                message.source
+                            );
+                            sessions
+                                .remove(source_endpoint.clone())
+                                .await
+                                .expect("Delete session should not fail");
+                            communication
+                                .send(OutgoingMessage {
+                                    payload: Frame::CryptoInvalidated.to_cbor(),
+                                    destination: source_endpoint,
+                                    topic: None,
+                                })
+                                .await
+                                .map_err(transport_send_error)?;
+                            continue;
+                        }
                     };
 
                     sessions
@@ -467,11 +499,17 @@ mod tests {
 
     use crate::{
         IpcClientImpl,
-        crypto_provider::noise::crypto_provider::NoiseCryptoProvider,
+        crypto_provider::noise::{
+            crypto_provider::{NoiseCryptoProvider, NoiseCryptoProviderState},
+            transport_state::current_epoch_secs,
+        },
         endpoint::Endpoint,
         ipc_client_trait::IpcClient,
         message::OutgoingMessage,
-        traits::{InMemorySessionRepository, TestTwoWayCommunicationBackend},
+        traits::{
+            CommunicationBackend, CryptoProvider, InMemorySessionRepository, SessionRepository,
+            TestTwoWayCommunicationBackend,
+        },
     };
 
     #[tokio::test]
@@ -522,5 +560,110 @@ mod tests {
         });
 
         let _ = tokio::join!(handle_1, handle_2);
+    }
+
+    /// Runs `provider.receive` in a loop and forwards every decrypted payload to the returned
+    /// channel.
+    fn spawn_receive_loop(
+        provider: std::sync::Arc<NoiseCryptoProvider>,
+        communication: TestTwoWayCommunicationBackend,
+        sessions: std::sync::Arc<InMemorySessionRepository<NoiseCryptoProviderState>>,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<Vec<u8>> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let receiver = communication.subscribe().await;
+            loop {
+                let Ok(message) = provider
+                    .receive(&receiver, &communication, sessions.as_ref())
+                    .await
+                else {
+                    continue;
+                };
+                let _ = tx.send(message.payload);
+            }
+        });
+        rx
+    }
+
+    /// Backdates the session with `peer` by `age_secs`.
+    async fn age_session(
+        sessions: &InMemorySessionRepository<NoiseCryptoProviderState>,
+        peer: Endpoint,
+        age_secs: u64,
+    ) {
+        let mut session = sessions.get(peer.clone()).await.unwrap().unwrap();
+        session
+            .state
+            .set_last_handshake_epoch_secs_for_test(current_epoch_secs() - age_secs);
+        sessions.save(peer, session).await.unwrap();
+    }
+
+    async fn expect_payload(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>, want: u8) {
+        let got = tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("payload {want} was not decrypted by the peer"))
+            .unwrap();
+        assert_eq!(got, vec![want]);
+    }
+
+    fn message(val: u8) -> OutgoingMessage {
+        OutgoingMessage {
+            payload: vec![val],
+            destination: Endpoint::DesktopMain,
+            topic: None,
+        }
+    }
+
+    /// A peer that cannot decrypt a transport frame invalidates the session (see
+    /// [`super::Frame::CryptoInvalidated`]), so later traffic re-handshakes and decrypts.
+    #[tokio::test]
+    async fn traffic_recovers_after_desynced_session() {
+        let (com_a, com_b) = TestTwoWayCommunicationBackend::new();
+        let provider_a = std::sync::Arc::new(NoiseCryptoProvider::new());
+        let provider_b = std::sync::Arc::new(NoiseCryptoProvider::new());
+        let sessions_a = std::sync::Arc::new(InMemorySessionRepository::new(HashMap::new()));
+        let sessions_b = std::sync::Arc::new(InMemorySessionRepository::new(HashMap::new()));
+
+        let _rx_a = spawn_receive_loop(provider_a.clone(), com_a.clone(), sessions_a.clone());
+        let mut rx_b = spawn_receive_loop(provider_b.clone(), com_b.clone(), sessions_b.clone());
+        tokio::task::yield_now().await;
+
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(1))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_b, 1).await;
+
+        // Desync: B holds keys that do not match A's, established past the handshake grace.
+        let wrong = sessions_a
+            .get(Endpoint::DesktopMain)
+            .await
+            .unwrap()
+            .unwrap();
+        sessions_b.save(Endpoint::DesktopMain, wrong).await.unwrap();
+        age_session(&sessions_b, Endpoint::DesktopMain, 10).await;
+
+        // The first frame is lost and resets both sides; the next ones must get through.
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(2))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while sessions_a
+                .get(Endpoint::DesktopMain)
+                .await
+                .unwrap()
+                .is_some()
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("A should drop the session on CryptoInvalidated");
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(3))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_b, 3).await;
     }
 }
