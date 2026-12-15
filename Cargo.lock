@@ -632,6 +632,7 @@ dependencies = [
  "tracing",
  "uniffi",
  "url",
+ "uuid",
 ]
 
 [[package]]
