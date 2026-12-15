@@ -94,6 +94,11 @@ impl SigningKey {
         }
     }
 
+    /// Returns the key ID.
+    pub(crate) fn key_id(&self) -> &KeyId {
+        &self.id
+    }
+
     /// Derives the verifying key from the signing key. The key id is the same for the signing and
     /// verifying key, since they are a pair.
     pub fn to_verifying_key(&self) -> VerifyingKey {

@@ -253,6 +253,13 @@ impl PrivateKey {
         }
     }
 
+    /// Returns the algorithm.
+    pub(crate) fn algorithm(&self) -> PublicKeyEncryptionAlgorithm {
+        match &self.inner {
+            RawPrivateKey::RsaOaepSha1(_) => PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+        }
+    }
+
     /// Derives the public key corresponding to this private key. This is deterministic
     /// and always derives the same public key.
     pub fn to_public_key(&self) -> PublicKey {

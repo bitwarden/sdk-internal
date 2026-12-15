@@ -594,6 +594,25 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
         key.key_id()
     }
 
+    /// Returns the key ID of a signing key stored in the context.
+    ///
+    /// # Errors
+    /// Returns [`CryptoError::MissingKeyId`] if the key id does not exist in the context.
+    pub fn get_signing_key_id(&self, key_id: Ids::Signing) -> Result<KeyId> {
+        Ok(self.get_signing_key(key_id)?.key_id().clone())
+    }
+
+    /// Returns the algorithm of a private key stored in the context.
+    ///
+    /// # Errors
+    /// Returns [`CryptoError::MissingKeyId`] if the key id does not exist in the context.
+    pub fn get_private_key_algorithm(
+        &self,
+        key_id: Ids::Private,
+    ) -> Result<PublicKeyEncryptionAlgorithm> {
+        Ok(self.get_private_key(key_id)?.algorithm())
+    }
+
     /// Return a reference to a signing key stored in the context.
     ///
     /// Deprecated: intended only for internal use and tests. This exposes the underlying
@@ -925,8 +944,9 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use crate::{
-        CompositeEncryptable, CryptoError, Decryptable, EncString, SignatureAlgorithm, SigningKey,
-        SigningNamespace, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        CompositeEncryptable, CryptoError, Decryptable, EncString, PublicKeyEncryptionAlgorithm,
+        SignatureAlgorithm, SigningKey, SigningNamespace, SymmetricCryptoKey,
+        SymmetricKeyAlgorithm,
         store::{
             KeyStore,
             tests::{Data, DataView},
@@ -945,6 +965,45 @@ mod tests {
             .context_mut()
             .set_signing_key(key_a0_id, key_a0)
             .unwrap();
+    }
+
+    #[test]
+    fn test_get_signing_key_id() {
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+
+        let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
+        let expected_id = key.key_id().clone();
+        ctx.set_signing_key(TestSigningKey::A(0), key).unwrap();
+
+        assert_eq!(
+            ctx.get_signing_key_id(TestSigningKey::A(0)).unwrap(),
+            expected_id
+        );
+    }
+
+    #[test]
+    fn test_get_signing_key_id_missing_key() {
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let ctx = store.context();
+
+        assert!(matches!(
+            ctx.get_signing_key_id(TestSigningKey::A(0)),
+            Err(CryptoError::MissingKeyId(_))
+        ));
+    }
+
+    #[test]
+    fn test_get_private_key_algorithm() {
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+
+        let key_id = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+
+        assert!(matches!(
+            ctx.get_private_key_algorithm(key_id),
+            Ok(PublicKeyEncryptionAlgorithm::RsaOaepSha1)
+        ));
     }
 
     #[test]
