@@ -26,6 +26,7 @@ pub mod ed25519;
 pub mod hkdf;
 pub mod hmac;
 pub mod ml_dsa_44;
+pub mod ml_dsa_65;
 pub mod ml_kem_1024;
 pub mod ml_kem_768;
 pub mod p256;
