@@ -144,14 +144,14 @@ run_doc() {
 
 run_prettier() {
   if (( FIX )); then
-    npm run prettier
+    pnpm run prettier
   else
-    npm run lint:prettier
+    pnpm run lint:prettier
   fi
 }
 
 run_dep_ownership() {
-  npm run lint:dep-ownership
+  pnpm run lint:dep-ownership
 }
 
 run_cargo_lock() {

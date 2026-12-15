@@ -12,7 +12,7 @@ VERSION=$(grep '^version = ".*"' Cargo.toml | cut -d '"' -f 2)
 rm -rf crates/bitwarden-api-identity/src
 
 # Generate new Identity bindings
-npx openapi-generator-cli generate \
+pnpm exec openapi-generator-cli generate \
     -i artifacts/identity.json \
     -g rust \
     -o crates/bitwarden-api-identity \
@@ -20,4 +20,4 @@ npx openapi-generator-cli generate \
     -t ./support/openapi-template \
     --additional-properties=library=reqwest-trait,mockall,topLevelApiClient,supportMiddleware=true,packageVersion=$VERSION,packageDescription=\"API bindings for Bitwarden Identity.\"
 
-npm run prettier
+pnpm run prettier

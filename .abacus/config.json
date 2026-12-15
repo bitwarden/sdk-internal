@@ -2,7 +2,7 @@
   "abacus_version": 1,
   "default_branch": "main",
   "gate": "cargo test --workspace --all-features",
-  "fast_check": "npm run lint:prettier",
+  "fast_check": "pnpm run lint:prettier",
   "fix_rounds": {
     "lite": 1,
     "full": 2

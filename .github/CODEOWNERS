@@ -128,5 +128,6 @@ crates/bw/src/vault/** @bitwarden/team-vault-dev
 ## No ownership for root dependency management files to allow Renovate to manage updates
 /Cargo.lock
 /Cargo.toml
-/package-lock.json
+/pnpm-lock.yaml
+/pnpm-workspace.yaml
 /package.json

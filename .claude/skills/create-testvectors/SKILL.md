@@ -6,7 +6,7 @@ description:
   formats), or when the user asks to "create a test vector", "record a serialized format", or "lock
   in the wire format". Generates output with a temporary ignored test, then pins it in a permanent
   deserialization unit test.
-allowed-tools: Bash(cargo test:*), Bash(npm run lint)
+allowed-tools: Bash(cargo test:*), Bash(pnpm run lint)
 ---
 
 # Create a serialization test vector
@@ -112,7 +112,7 @@ fn test_data_envelope_test_vector() {
 
 ```
 cargo test -p <crate> <module>::tests::test_..._test_vector
-npm run lint
+pnpm run lint
 ```
 
 ## Rules

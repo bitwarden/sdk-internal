@@ -32,7 +32,7 @@ mkdir -p "$OUT_DIR"
 cargo run --quiet --manifest-path support/protobuf/Cargo.toml --bin build-keeper-proto -- "$PROTO_DIR" "$OUT_DIR"
 
 # Format generated code to match rustfmt settings in rustfmt.toml
-npm run lint:fix -- --only fmt > /dev/null
+pnpm run lint:fix --only fmt > /dev/null
 
 echo "✓ Keeper protobuf code regenerated successfully"
 echo ""

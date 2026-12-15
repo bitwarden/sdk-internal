@@ -19,7 +19,7 @@
 //   PERF_RUNS        timed runs per operation                   (default 5)
 //   PERF_LABEL       writes perf/results/<label>/<task>.json when set
 //
-// Run one scenario with vitest's name filter, e.g. `npm run perf -- -t "v2 encryption"`.
+// Run one scenario with vitest's name filter, e.g. `pnpm run perf -t "v2 encryption"`.
 
 import { ok, strictEqual } from "node:assert/strict";
 

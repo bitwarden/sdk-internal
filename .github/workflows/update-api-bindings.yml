@@ -141,10 +141,13 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ env._NODE_VERSION }}
-          # A restored npm cache would let npm ci skip the Aikido proxy.
+          # A restored package-manager cache would let pnpm install skip the Aikido proxy.
           package-manager-cache: false
         env:
           _NODE_VERSION: ${{ steps.retrieve-node-version.outputs.node_version }}
+
+      - name: Enable corepack
+        run: corepack enable
 
       - name: Set up Aikido Endpoint Protection
         uses: bitwarden/gh-actions/setup-aikido-endpoint-protection@main
@@ -153,8 +156,8 @@ jobs:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
 
-      - name: NPM setup
-        run: npm ci
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Set Commit Info
         id: commit-info

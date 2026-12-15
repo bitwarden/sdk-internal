@@ -29,7 +29,8 @@ are:
 
 - [Rust](https://www.rust-lang.org/tools/install) latest stable version - (preferably installed via
   [rustup](https://rustup.rs/)).
-- NodeJS and NPM.
+- NodeJS (see `.nvmrc`) and [pnpm](https://pnpm.io/installation), pinned by the `packageManager`
+  field in `package.json`. The easiest way to get the right version is `corepack enable`.
 
 ## Setup instructions
 
@@ -43,7 +44,7 @@ are:
 2.  Install the dependencies:
 
     ```bash
-    npm ci
+    pnpm install --frozen-lockfile
     ```
 
 ## Building
@@ -625,12 +626,12 @@ recommended to run the checks before submitting a PR.
 ### Running the checks
 
 ```
-npm run lint           # run every check (check-only, matches CI)
-npm run lint:fix       # auto-fix where supported, then run the rest
+pnpm run lint           # run every check (check-only, matches CI)
+pnpm run lint:fix       # auto-fix where supported, then run the rest
 
 # Run a single check:
-npm run lint -- --only fmt
-npm run lint -- --only clippy
+pnpm run lint --only fmt
+pnpm run lint --only clippy
 ```
 
 The list of available checks: `fmt`, `clippy`, `sort`, `udeps`, `dylint`, `doc`, `prettier`,
@@ -656,7 +657,7 @@ Bootstrap once:
 cargo install cargo-run-bin --locked
 ```
 
-After that, `npm run lint` (or `scripts/lint.sh` directly) handles installation of any missing tool
+After that, `pnpm run lint` (or `scripts/lint.sh` directly) handles installation of any missing tool
 on first invocation. The underlying tools are:
 
 - Nightly [cargo fmt](https://github.com/rust-lang/rustfmt) and
@@ -667,7 +668,7 @@ on first invocation. The underlying tools are:
 - [cargo deny](https://github.com/EmbarkStudios/cargo-deny)
 - [prettier](https://github.com/prettier/prettier)
 
-If `cargo-run-bin` itself is missing locally, `npm run lint` will tell you how to install it.
+If `cargo-run-bin` itself is missing locally, `pnpm run lint` will tell you how to install it.
 
 ## Documentation
 

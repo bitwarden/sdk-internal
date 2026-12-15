@@ -28,4 +28,4 @@ Each process registers the handlers for the requests it receives, backed by its 
 Coverage lives in the TypeScript integration tests under `e2e/wasm/tests/autotype/`, which test the
 `serialize → encrypt → decrypt → deserialize` path over a paired in-memory transport.
 
-Run the tests with `npm run e2e:wasm` from the repository root.
+Run the tests with `pnpm run e2e:wasm` from the repository root.
