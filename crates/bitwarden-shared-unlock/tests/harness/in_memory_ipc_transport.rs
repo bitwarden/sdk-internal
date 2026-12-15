@@ -10,7 +10,7 @@ use bitwarden_ipc::{
     CommunicationBackend, CommunicationBackendReceiver, Endpoint, ErrorKind, IncomingMessage,
     IpcErrorKind, OutgoingMessage, Source,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 use super::logs::{TopologyId, emit_log, kind};
 
@@ -45,7 +45,32 @@ pub(crate) struct InMemoryIpcTransport {
     /// send is still delivered, so they keep their sessions and never race a fresh peer to a
     /// handshake.
     disconnected: Mutex<HashSet<String>>,
+    /// Per device name, a send that stalls until released: signals when it is reached, then waits.
+    stalls: Mutex<HashMap<String, PendingStall>>,
     topology: TopologyId,
+}
+
+/// The transport's side of a [`SendStall`]: signals when reached, then waits for release.
+type PendingStall = (oneshot::Sender<()>, oneshot::Receiver<()>);
+
+/// A device's send held in flight by [`InMemoryIpcTransport::stall_next_send`].
+pub(crate) struct SendStall {
+    reached: oneshot::Receiver<()>,
+    release: oneshot::Sender<()>,
+}
+
+impl SendStall {
+    /// Waits until the device's send reaches the transport.
+    pub(crate) async fn reached(&mut self) {
+        (&mut self.reached)
+            .await
+            .expect("stalled send should be reached");
+    }
+
+    /// Lets the stalled send through.
+    pub(crate) fn release(self) {
+        let _ = self.release.send(());
+    }
 }
 
 impl InMemoryIpcTransport {
@@ -53,6 +78,7 @@ impl InMemoryIpcTransport {
         Arc::new(Self {
             peers: Mutex::new(HashMap::new()),
             disconnected: Mutex::new(HashSet::new()),
+            stalls: Mutex::new(HashMap::new()),
             topology,
         })
     }
@@ -88,6 +114,30 @@ impl InMemoryIpcTransport {
 
     pub(super) fn reconnect(&self, name: &str) {
         self.lock_disconnected().remove(name);
+    }
+
+    /// Holds the next send from the device `name` in flight until the returned stall is released.
+    pub(super) fn stall_next_send(&self, name: &str) -> SendStall {
+        let (reached_tx, reached) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        self.stalls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(name.to_owned(), (reached_tx, release_rx));
+        SendStall { reached, release }
+    }
+
+    /// Stalls this send if one was requested for the device `name`.
+    async fn stall(&self, name: &str) {
+        let stall = self
+            .stalls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(name);
+        if let Some((reached, release)) = stall {
+            let _ = reached.send(());
+            let _ = release.await;
+        }
     }
 
     fn route(
@@ -167,6 +217,7 @@ impl CommunicationBackend for TransportBackend {
     type Receiver = TransportReceiver;
 
     async fn send(&self, message: OutgoingMessage) -> Result<(), Self::SendError> {
+        self.transport.stall(&self.name).await;
         self.transport.route(&self.name, &self.source, message)
     }
 

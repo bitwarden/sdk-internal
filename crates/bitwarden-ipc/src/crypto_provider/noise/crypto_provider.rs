@@ -379,6 +379,9 @@ where
                     let crypto_state = NoiseCryptoProviderState {
                         state: (&mut responder).into(),
                     };
+                    // Serializes with `send`, which saves the session it read last. Taken after
+                    // the reply is sent.
+                    let _crypto_state_guard = self.crypto_state_guard.lock().await;
                     sessions
                         .save(source_endpoint, crypto_state)
                         .await
@@ -564,9 +567,9 @@ mod tests {
 
     /// Runs `provider.receive` in a loop and forwards every decrypted payload to the returned
     /// channel.
-    fn spawn_receive_loop(
+    fn spawn_receive_loop<Com: CommunicationBackend + Clone + 'static>(
         provider: std::sync::Arc<NoiseCryptoProvider>,
-        communication: TestTwoWayCommunicationBackend,
+        communication: Com,
         sessions: std::sync::Arc<InMemorySessionRepository<NoiseCryptoProviderState>>,
     ) -> tokio::sync::mpsc::UnboundedReceiver<Vec<u8>> {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -665,5 +668,130 @@ mod tests {
             .await
             .unwrap();
         expect_payload(&mut rx_b, 3).await;
+    }
+
+    /// A send held by [`GatedBackend`]: signals when reached, then waits to be opened.
+    type Gate = (
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    );
+
+    /// A backend whose next send waits for [`GatedBackend::open_after_next_send`]'s sender.
+    #[derive(Clone)]
+    struct GatedBackend {
+        inner: TestTwoWayCommunicationBackend,
+        gate: std::sync::Arc<std::sync::Mutex<Option<Gate>>>,
+    }
+
+    impl GatedBackend {
+        fn new(inner: TestTwoWayCommunicationBackend) -> Self {
+            Self {
+                inner,
+                gate: Default::default(),
+            }
+        }
+
+        /// Holds the next send in flight until the returned sender fires. The returned receiver
+        /// fires once the send is held.
+        fn open_after_next_send(
+            &self,
+        ) -> (
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        ) {
+            let (open, gate) = tokio::sync::oneshot::channel();
+            let (held_tx, held) = tokio::sync::oneshot::channel();
+            *self.gate.lock().expect("gate lock") = Some((held_tx, gate));
+            (open, held)
+        }
+    }
+
+    impl CommunicationBackend for GatedBackend {
+        type SendError = ();
+        type Receiver = <TestTwoWayCommunicationBackend as CommunicationBackend>::Receiver;
+
+        async fn send(&self, message: OutgoingMessage) -> Result<(), Self::SendError> {
+            let gate = self.gate.lock().expect("gate lock").take();
+            if let Some((held, gate)) = gate {
+                let _ = held.send(());
+                let _ = gate.await;
+            }
+            self.inner.send(message).await
+        }
+
+        async fn subscribe(&self) -> Self::Receiver {
+            self.inner.subscribe().await
+        }
+    }
+
+    /// A send in flight while the peer re-handshakes must not overwrite the new session with the
+    /// one it read before the handshake.
+    #[tokio::test]
+    async fn traffic_decrypts_after_rehandshake_during_send() {
+        let (com_a, com_b) = TestTwoWayCommunicationBackend::new();
+        let com_b = GatedBackend::new(com_b);
+        let provider_a = std::sync::Arc::new(NoiseCryptoProvider::new());
+        let provider_b = std::sync::Arc::new(NoiseCryptoProvider::new());
+        let sessions_a = std::sync::Arc::new(InMemorySessionRepository::new(HashMap::new()));
+        let sessions_b = std::sync::Arc::new(InMemorySessionRepository::new(HashMap::new()));
+
+        let mut rx_a = spawn_receive_loop(provider_a.clone(), com_a.clone(), sessions_a.clone());
+        let mut rx_b = spawn_receive_loop(provider_b.clone(), com_b.clone(), sessions_b.clone());
+        tokio::task::yield_now().await;
+
+        // Establish the session: A initiates.
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(1))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_b, 1).await;
+
+        // B starts a send and stalls in the transport, holding the session it read.
+        let (open, held) = com_b.open_after_next_send();
+        let send_b = {
+            let (provider_b, com_b, sessions_b) =
+                (provider_b.clone(), com_b.clone(), sessions_b.clone());
+            tokio::spawn(async move {
+                provider_b
+                    .send(&com_b, sessions_b.as_ref(), message(2))
+                    .await
+                    .unwrap();
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(3), held)
+            .await
+            .expect("B's send should reach the transport")
+            .unwrap();
+
+        // Meanwhile A's session expires and A re-handshakes.
+        age_session(
+            &sessions_a,
+            Endpoint::DesktopMain,
+            super::REHANDSHAKE_INTERVAL_SECS + 1,
+        )
+        .await;
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(3))
+            .await
+            .unwrap();
+
+        // B's send completes.
+        open.send(()).unwrap();
+        send_b.await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        while rx_a.try_recv().is_ok() {}
+        while rx_b.try_recv().is_ok() {}
+
+        // Both directions must decrypt on the re-handshaked session.
+        provider_a
+            .send(&com_a, sessions_a.as_ref(), message(4))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_b, 4).await;
+        provider_b
+            .send(&com_b, sessions_b.as_ref(), message(5))
+            .await
+            .unwrap();
+        expect_payload(&mut rx_a, 5).await;
     }
 }

@@ -20,7 +20,7 @@ use bitwarden_threading::{cancellation_token::CancellationToken, time::sleep};
 use super::{
     FAST_DELAYS, Timing,
     client_type::ClientType,
-    in_memory_ipc_transport::{InMemoryIpcTransport, TransportBackend},
+    in_memory_ipc_transport::{InMemoryIpcTransport, SendStall, TransportBackend},
     logs::{
         REPLAYED_MANUAL_LOCK, TEST_MANUAL_LOCK, TEST_MANUAL_UNLOCK, TopologyId, emit_log, kind,
     },
@@ -483,6 +483,11 @@ impl SimulatedDevice {
                 device.process_reload().await;
             });
         }
+    }
+
+    /// Holds this device's next send in flight, after it has read its session.
+    pub(crate) fn stall_next_send(&self) -> SendStall {
+        self.0.transport.stall_next_send(&self.0.name)
     }
 
     /// Rewrites every Noise session this device holds through its serialized form, e.g. to backdate
