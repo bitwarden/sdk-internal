@@ -15,13 +15,39 @@ license-file = "../../LICENSE_SDK.txt"
 keywords.workspace = true
 
 [features]
-wasm = ["bitwarden-ffi/wasm", "dep:wasm-bindgen"]
+wasm = [
+    "bitwarden-core/wasm",
+    "bitwarden-error/wasm",
+    "bitwarden-ffi/wasm",
+    "bitwarden-organizations/wasm",
+    "dep:tsify",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+]
 
 [dependencies]
+bitwarden-api-api = { workspace = true }
 bitwarden-commercial-marker = { workspace = true }
-bitwarden-core = { workspace = true }
+bitwarden-core = { workspace = true, features = ["internal"] }
+bitwarden-crypto = { workspace = true }
+bitwarden-encoding = { workspace = true }
+bitwarden-error = { workspace = true }
 bitwarden-ffi = { workspace = true }
+bitwarden-organizations = { workspace = true }
+bitwarden-uuid = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tsify = { workspace = true, optional = true }
+uuid = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+
+[dev-dependencies]
+bitwarden-api-api = { workspace = true, features = ["mockall"] }
+bitwarden-core = { workspace = true, features = ["internal", "test-fixtures"] }
+tokio = { workspace = true, features = ["rt"] }
 
 [lints]
 workspace = true

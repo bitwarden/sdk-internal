@@ -23,6 +23,8 @@ use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClientExt as _;
 use bitwarden_crypto_sync_handler::CryptoSyncHandler;
 use bitwarden_crypto_sync_handler::CryptoSyncHandlerClientExt as _;
 use bitwarden_emergency_access::EmergencyAccessClientExt as _;
+#[cfg(feature = "wasm")]
+use bitwarden_encrypted_migrator::EncryptedMigratorClientExt as _;
 use bitwarden_exporters::ExporterClientExt as _;
 use bitwarden_generators::GeneratorClientsExt as _;
 use bitwarden_importers::ImporterClientExt as _;
@@ -204,6 +206,12 @@ impl PasswordManagerClient {
     /// Key management operations that run on every sync
     pub fn crypto_sync_handler(&self) -> bitwarden_crypto_sync_handler::CryptoSyncHandlerClient {
         self.0.crypto_sync_handler()
+    }
+
+    /// Background encrypted migrations of the account
+    #[cfg(feature = "wasm")]
+    pub fn encrypted_migrator(&self) -> bitwarden_encrypted_migrator::EncryptedMigratorClient {
+        self.0.encrypted_migrator()
     }
 
     /// Operations that manage the cryptographic machinery of a user account, including key-rotation

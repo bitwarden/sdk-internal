@@ -15,6 +15,7 @@ mod import;
 mod importer_client;
 pub use importer_client::{ImporterClient, ImporterClientExt};
 mod importers;
+mod onepassword_account;
 pub(crate) use importers::keeper;
 pub use importers::onepassword::access::{
     Credentials, EnrollmentStatus as OnePasswordSsoEnrollmentStatus, SignInAddress, SignInDomain,
@@ -26,6 +27,7 @@ pub use importers::onepassword::access::{
     VerificationCodeResult as OnePasswordVerificationCodeResult,
     model::{ItemCategory, SkippedItem, SkippedReason, SkippedVault},
 };
+pub use onepassword_account::OnePasswordAccount;
 mod pipeline;
 #[cfg(feature = "wasm")]
 mod wasm;

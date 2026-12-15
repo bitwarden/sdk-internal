@@ -8,6 +8,7 @@ use bitwarden_core::{
 use crate::scheduler;
 
 /// Schedules the background encrypted migrations of the account.
+#[bitwarden_ffi::wasm_object]
 pub struct EncryptedMigratorClient {
     // The whole client, because each run creates the migrations again from the client.
     client: Client,
@@ -21,6 +22,7 @@ impl FromClient for EncryptedMigratorClient {
     }
 }
 
+#[bitwarden_ffi::wasm_export]
 impl EncryptedMigratorClient {
     /// Schedules the background migrations of the client's user after a short delay, replacing a
     /// scheduled run that has not started.
