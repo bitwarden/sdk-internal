@@ -108,7 +108,7 @@ pub(crate) fn wasm_import(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// How a wrapper reaches the import it wraps.
 enum Callee {
     /// A `method` import: the wrapper is a method on the receiver's type.
-    Method { self_ty: Type, by_ref: bool },
+    Method { self_ty: Box<Type>, by_ref: bool },
     /// A `static_method_of = Class` import: the wrapper is an associated function of `Class`.
     Static(syn::Path),
     /// A free function.
@@ -151,11 +151,11 @@ fn wrap_import(function: &mut ForeignItemFn) -> syn::Result<Option<TokenStream>>
         };
         match &*this.ty {
             Type::Reference(reference) => Callee::Method {
-                self_ty: (*reference.elem).clone(),
+                self_ty: Box::new((*reference.elem).clone()),
                 by_ref: true,
             },
             ty => Callee::Method {
-                self_ty: ty.clone(),
+                self_ty: Box::new(ty.clone()),
                 by_ref: false,
             },
         }
