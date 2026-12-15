@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -73,18 +72,12 @@ impl ProjectsApi for ProjectsApiClient {
         &self,
         uuid_colon_colon_uuid: Option<Vec<uuid::Uuid>>,
     ) -> Result<models::BulkDeleteResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/projects/delete", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&uuid_colon_colon_uuid);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/projects/delete")
+            .with_extension(AuthRequired::Bearer)
+            .json(&uuid_colon_colon_uuid)
+            .send_json()
+            .await
     }
 
     async fn create<'a>(
@@ -92,61 +85,43 @@ impl ProjectsApi for ProjectsApiClient {
         organization_id: uuid::Uuid,
         project_create_request_model: Option<models::ProjectCreateRequestModel>,
     ) -> Result<models::ProjectResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/projects",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&project_create_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/projects",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&project_create_request_model)
+            .send_json()
+            .await
     }
 
     async fn get<'a>(&self, id: uuid::Uuid) -> Result<models::ProjectResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/projects/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, &format!("/projects/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn list_by_organization<'a>(
         &self,
         organization_id: uuid::Uuid,
     ) -> Result<models::ProjectResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/projects",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/projects",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn update<'a>(
@@ -154,21 +129,11 @@ impl ProjectsApi for ProjectsApiClient {
         id: uuid::Uuid,
         project_update_request_model: Option<models::ProjectUpdateRequestModel>,
     ) -> Result<models::ProjectResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/projects/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&project_update_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/projects/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&project_update_request_model)
+            .send_json()
+            .await
     }
 }

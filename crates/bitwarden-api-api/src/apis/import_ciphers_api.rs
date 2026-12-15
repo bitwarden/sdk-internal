@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -59,18 +58,12 @@ impl ImportCiphersApi for ImportCiphersApiClient {
         &self,
         import_ciphers_request_model: Option<models::ImportCiphersRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/ciphers/import", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&import_ciphers_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers/import")
+            .with_extension(AuthRequired::Bearer)
+            .json(&import_ciphers_request_model)
+            .send_empty()
+            .await
     }
 
     async fn post_import_organization<'a>(
@@ -80,25 +73,12 @@ impl ImportCiphersApi for ImportCiphersApiClient {
             models::ImportOrganizationCiphersRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/import-organization",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = organization_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&import_organization_ciphers_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/ciphers/import-organization")
+            .with_query("organizationId", &organization_id)
+            .with_extension(AuthRequired::Bearer)
+            .json(&import_organization_ciphers_request_model)
+            .send_empty()
+            .await
     }
 }

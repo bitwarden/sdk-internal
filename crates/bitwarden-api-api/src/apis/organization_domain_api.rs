@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -89,64 +88,46 @@ impl OrganizationDomainApi for OrganizationDomainApiClient {
         org_id: uuid::Uuid,
         id: uuid::Uuid,
     ) -> Result<models::OrganizationDomainResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/domain/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/domain/{id}",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::OrganizationDomainResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/domain",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/domain", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all_mini<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::OrganizationDomainMiniResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/domain/mini",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/domain/mini", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_verified_org_domain_sso_details<'a>(
@@ -155,22 +136,12 @@ impl OrganizationDomainApi for OrganizationDomainApiClient {
             models::OrganizationDomainSsoDetailsRequestModel,
         >,
     ) -> Result<models::VerifiedOrganizationDomainSsoDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/domain/sso/verified",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_domain_sso_details_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/domain/sso/verified")
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_domain_sso_details_request_model)
+            .send_json()
+            .await
     }
 
     async fn post<'a>(
@@ -178,41 +149,30 @@ impl OrganizationDomainApi for OrganizationDomainApiClient {
         org_id: uuid::Uuid,
         organization_domain_request_model: Option<models::OrganizationDomainRequestModel>,
     ) -> Result<models::OrganizationDomainResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/domain",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_domain_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/domain", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_domain_request_model)
+            .send_json()
+            .await
     }
 
     async fn remove_domain<'a>(&self, org_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/domain/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organizations/{orgId}/domain/{id}",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn verify<'a>(
@@ -220,21 +180,17 @@ impl OrganizationDomainApi for OrganizationDomainApiClient {
         org_id: uuid::Uuid,
         id: uuid::Uuid,
     ) -> Result<models::OrganizationDomainResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/domain/{id}/verify",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/domain/{id}/verify",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 }

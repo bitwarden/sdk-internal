@@ -3,12 +3,11 @@ use std::sync::Arc;
 use bitwarden_api_api::models::OrganizationUserBulkRequestModel;
 use bitwarden_core::{
     ApiError, Client, FromClient, MissingFieldError, OrganizationId, client::ApiConfigurations,
-    key_management::KeySlotIds,
 };
-use bitwarden_crypto::KeyStore;
 use bitwarden_error::bitwarden_error;
 use bitwarden_organizations::OrganizationUserId;
 use thiserror::Error;
+use uuid::Uuid;
 
 use crate::{DirectOrganizationInvite, OrganizationUserBulkResponse};
 
@@ -22,16 +21,12 @@ pub enum OrganizationUsersManagementError {
     /// A required field was missing from the server response.
     #[error(transparent)]
     MissingField(#[from] MissingFieldError),
-    /// A cryptographic operation failed.
-    #[error(transparent)]
-    Crypto(#[from] bitwarden_crypto::CryptoError),
 }
 
 /// Client for administering the members of an organization.
 #[bitwarden_ffi::wasm_object]
 #[derive(FromClient)]
 pub struct OrganizationUsersManagementClient {
-    pub(crate) key_store: KeyStore<KeySlotIds>,
     pub(crate) api_configurations: Arc<ApiConfigurations>,
 }
 
@@ -80,6 +75,62 @@ impl OrganizationUsersManagementClient {
             .organization_users_api()
             .bulk_reinvite(
                 organization_id.into(),
+                Some(bulk_request(organization_user_ids)),
+            )
+            .await?;
+
+        // A missing list is treated as empty, matching how the clients parse list responses.
+        response
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| OrganizationUserBulkResponse::try_from(row).map_err(Into::into))
+            .collect()
+    }
+
+    /// Gives the given members access to Secrets Manager.
+    ///
+    /// Returns an `Err` if the entire request fails. Otherwise returns `Ok` containing success or
+    /// failure information for each member.
+    pub async fn bulk_enable_secrets_manager(
+        &self,
+        organization_id: OrganizationId,
+        organization_user_ids: Vec<OrganizationUserId>,
+    ) -> Result<Vec<OrganizationUserBulkResponse>, OrganizationUsersManagementError> {
+        let response = self
+            .api_configurations
+            .api_client
+            .organization_users_api()
+            .bulk_enable_secrets_manager_v_next(
+                &Uuid::from(organization_id).to_string(),
+                Some(bulk_request(organization_user_ids)),
+            )
+            .await?;
+
+        // A missing list is treated as empty, matching how the clients parse list responses.
+        response
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| OrganizationUserBulkResponse::try_from(row).map_err(Into::into))
+            .collect()
+    }
+
+    /// Gives the given members access to Privileged Access Management.
+    ///
+    /// Returns an `Err` if the entire request fails. Otherwise returns `Ok` containing success or
+    /// failure information for each member.
+    pub async fn bulk_enable_pam(
+        &self,
+        organization_id: OrganizationId,
+        organization_user_ids: Vec<OrganizationUserId>,
+    ) -> Result<Vec<OrganizationUserBulkResponse>, OrganizationUsersManagementError> {
+        let response = self
+            .api_configurations
+            .api_client
+            .organization_users_api()
+            .bulk_enable_pam_v_next(
+                &Uuid::from(organization_id).to_string(),
                 Some(bulk_request(organization_user_ids)),
             )
             .await?;

@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -53,7 +52,7 @@ pub trait CollectionsApi: Send + Sync {
     async fn get_all_with_access<'a>(
         &self,
         org_id: uuid::Uuid,
-    ) -> Result<models::CollectionAccessDetailsResponseModelListResponseModel, Error>;
+    ) -> Result<models::CollectionAssignmentsResponseModelListResponseModel, Error>;
 
     /// GET /organizations/{orgId}/collections/{id}/details
     async fn get_details<'a>(
@@ -85,7 +84,7 @@ pub trait CollectionsApi: Send + Sync {
         &self,
         org_id: uuid::Uuid,
         create_collection_request_model: Option<models::CreateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error>;
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error>;
 
     /// POST /organizations/{orgId}/collections/bulk-access
     async fn post_bulk_collection_access<'a>(
@@ -100,7 +99,7 @@ pub trait CollectionsApi: Send + Sync {
         org_id: uuid::Uuid,
         id: &'a str,
         update_collection_request_model: Option<models::UpdateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error>;
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error>;
 }
 
 pub struct CollectionsApiClient {
@@ -117,22 +116,18 @@ impl CollectionsApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl CollectionsApi for CollectionsApiClient {
     async fn delete<'a>(&self, org_id: uuid::Uuid, id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organizations/{orgId}/collections/{id}",
+                    orgId = org_id,
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn delete_many<'a>(
@@ -140,22 +135,15 @@ impl CollectionsApi for CollectionsApiClient {
         org_id: uuid::Uuid,
         collection_bulk_delete_request_model: Option<models::CollectionBulkDeleteRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&collection_bulk_delete_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!("/organizations/{orgId}/collections", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&collection_bulk_delete_request_model)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(
@@ -163,64 +151,46 @@ impl CollectionsApi for CollectionsApiClient {
         org_id: uuid::Uuid,
         id: &'a str,
     ) -> Result<models::CollectionResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/collections/{id}",
+                    orgId = org_id,
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::CollectionResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/collections", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all_with_access<'a>(
         &self,
         org_id: uuid::Uuid,
-    ) -> Result<models::CollectionAccessDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/access",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+    ) -> Result<models::CollectionAssignmentsResponseModelListResponseModel, Error> {
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/collections/access", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_details<'a>(
@@ -228,59 +198,42 @@ impl CollectionsApi for CollectionsApiClient {
         org_id: uuid::Uuid,
         id: uuid::Uuid,
     ) -> Result<models::CollectionAccessDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/{id}/details",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/collections/{id}/details",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_many_with_details<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::CollectionAccessDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/details",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/collections/details", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_user(
         &self,
     ) -> Result<models::CollectionDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/collections", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/collections")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_users<'a>(
@@ -288,45 +241,34 @@ impl CollectionsApi for CollectionsApiClient {
         org_id: uuid::Uuid,
         id: &'a str,
     ) -> Result<Vec<models::SelectionReadOnlyResponseModel>, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/{id}/users",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/collections/{id}/users",
+                    orgId = org_id,
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn post<'a>(
         &self,
         org_id: uuid::Uuid,
         create_collection_request_model: Option<models::CreateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&create_collection_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error> {
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/collections", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&create_collection_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_bulk_collection_access<'a>(
@@ -334,22 +276,18 @@ impl CollectionsApi for CollectionsApiClient {
         org_id: uuid::Uuid,
         bulk_collection_access_request_model: Option<models::BulkCollectionAccessRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/bulk-access",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&bulk_collection_access_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/collections/bulk-access",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&bulk_collection_access_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put<'a>(
@@ -357,23 +295,19 @@ impl CollectionsApi for CollectionsApiClient {
         org_id: uuid::Uuid,
         id: &'a str,
         update_collection_request_model: Option<models::UpdateCollectionRequestModel>,
-    ) -> Result<models::CollectionResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/collections/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&update_collection_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+    ) -> Result<models::CollectionAccessDetailsResponseModel, Error> {
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/collections/{id}",
+                    orgId = org_id,
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&update_collection_request_model)
+            .send_json()
+            .await
     }
 }

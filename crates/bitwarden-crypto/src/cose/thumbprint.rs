@@ -22,8 +22,8 @@ use ciborium::{Value, value::Integer};
 /// ```no_run
 /// use bitwarden_crypto::{CoseKeyThumbprintExt, SignatureAlgorithm, SigningKey};
 ///
-/// let key = SigningKey::make(SignatureAlgorithm::Ed25519);
-/// let thumbprint = key.thumbprint().expect("Ed25519 keys are always COSE-representable");
+/// let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
+/// let thumbprint = key.thumbprint().expect("ML-DSA-44 keys are always COSE-representable");
 /// println!("{}", thumbprint); // e.g. "SHA256:50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"
 /// ```
 #[derive(Clone, PartialEq, Eq)]

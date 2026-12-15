@@ -30,7 +30,7 @@
     "./bitwarden_wasm_internal.js"
   ],
   "dependencies": {
-    "type-fest": "^5.0.0"
+    "type-fest": "^6.0.0"
   },
   "devDependencies": {
     "typescript": "6.0.2"

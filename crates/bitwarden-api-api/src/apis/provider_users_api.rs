@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -126,23 +125,19 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         id: uuid::Uuid,
         provider_user_accept_request_model: Option<models::ProviderUserAcceptRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/{id}/accept",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&provider_user_accept_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/users/{id}/accept",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_accept_request_model)
+            .send_empty()
+            .await
     }
 
     async fn bulk_confirm<'a>(
@@ -152,23 +147,18 @@ impl ProviderUsersApi for ProviderUsersApiClient {
             models::ProviderUserBulkConfirmRequestModel,
         >,
     ) -> Result<models::ProviderUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/confirm",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&provider_user_bulk_confirm_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/users/confirm",
+                    providerId = provider_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_bulk_confirm_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_delete<'a>(
@@ -176,22 +166,15 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         provider_id: uuid::Uuid,
         provider_user_bulk_request_model: Option<models::ProviderUserBulkRequestModel>,
     ) -> Result<models::ProviderUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&provider_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!("/providers/{providerId}/users", providerId = provider_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_reinvite<'a>(
@@ -199,22 +182,18 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         provider_id: uuid::Uuid,
         provider_user_bulk_request_model: Option<models::ProviderUserBulkRequestModel>,
     ) -> Result<models::ProviderUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/reinvite",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&provider_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/users/reinvite",
+                    providerId = provider_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn confirm<'a>(
@@ -223,42 +202,34 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         id: uuid::Uuid,
         provider_user_confirm_request_model: Option<models::ProviderUserConfirmRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/{id}/confirm",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&provider_user_confirm_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/users/{id}/confirm",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_confirm_request_model)
+            .send_empty()
+            .await
     }
 
     async fn delete<'a>(&self, provider_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/{id}",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/providers/{providerId}/users/{id}",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(
@@ -266,43 +237,32 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         provider_id: uuid::Uuid,
         id: uuid::Uuid,
     ) -> Result<models::ProviderUserResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/{id}",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/providers/{providerId}/users/{id}",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all<'a>(
         &self,
         provider_id: uuid::Uuid,
     ) -> Result<models::ProviderUserUserDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/providers/{providerId}/users", providerId = provider_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn invite<'a>(
@@ -310,22 +270,18 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         provider_id: uuid::Uuid,
         provider_user_invite_request_model: Option<models::ProviderUserInviteRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/invite",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&provider_user_invite_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/users/invite",
+                    providerId = provider_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_invite_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put<'a>(
@@ -334,42 +290,34 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         id: uuid::Uuid,
         provider_user_update_request_model: Option<models::ProviderUserUpdateRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/{id}",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&provider_user_update_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/providers/{providerId}/users/{id}",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_update_request_model)
+            .send_empty()
+            .await
     }
 
     async fn reinvite<'a>(&self, provider_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/{id}/reinvite",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/users/{id}/reinvite",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn user_public_keys<'a>(
@@ -377,21 +325,17 @@ impl ProviderUsersApi for ProviderUsersApiClient {
         provider_id: uuid::Uuid,
         provider_user_bulk_request_model: Option<models::ProviderUserBulkRequestModel>,
     ) -> Result<models::ProviderUserPublicKeyResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/public-keys",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&provider_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/users/public-keys",
+                    providerId = provider_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_user_bulk_request_model)
+            .send_json()
+            .await
     }
 }

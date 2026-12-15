@@ -77,6 +77,12 @@ impl std::fmt::Display for Saml2SigningBehavior {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for Saml2SigningBehavior {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for Saml2SigningBehavior {
     fn default() -> Saml2SigningBehavior {
         Self::IfIdpWantAuthnRequestsSigned

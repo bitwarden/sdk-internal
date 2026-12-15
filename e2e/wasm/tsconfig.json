@@ -11,5 +11,6 @@
     "allowImportingTsExtensions": false,
     "types": ["vitest/globals", "node"]
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "bitwarden_license"]
 }

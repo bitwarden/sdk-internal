@@ -2,6 +2,8 @@ import { Worker } from "node:worker_threads";
 
 import type { Endpoint, FlightRecorderCollectorRole, Source } from "@bitwarden/sdk-internal";
 
+import { SDK_LICENSE, SDK_PACKAGE, assertSdkVersionMatches } from "../../sdk-license";
+
 export type RecordedEvent = { message: string; process?: string };
 
 type IpcMessage = { payload: Uint8Array; destination: Endpoint; topic?: string };
@@ -11,7 +13,11 @@ type IpcMessage = { payload: Uint8Array; destination: Endpoint; topic?: string }
  * The Flight Recorder is global to a wasm instance, so contexts sharing one would share a buffer.
  */
 export class ClientContext {
-  private readonly worker = new Worker(new URL("./client-context-worker.mjs", import.meta.url));
+  // Node loads the worker file itself, so the worker does not see the redirect that makes a
+  // commercial run load the commercial SDK. It is told which package to import instead.
+  private readonly worker = new Worker(new URL("./client-context-worker.mjs", import.meta.url), {
+    workerData: { sdkPackage: SDK_PACKAGE },
+  });
   private nextId = 0;
   private readonly calls = new Map<
     number,
@@ -30,11 +36,26 @@ export class ClientContext {
       this.calls.delete(msg.id);
       msg.error === undefined ? call.resolve(msg.result) : call.reject(new Error(msg.error));
     });
+    // A worker that fails to load would otherwise leave its callers waiting until the test times
+    // out.
+    this.worker.on("error", (error) => {
+      for (const call of this.calls.values()) {
+        call.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+      this.calls.clear();
+    });
   }
 
   /** Create a context with its IPC client started. */
   static async start(): Promise<ClientContext> {
     const context = new ClientContext();
+    try {
+      // The worker has its own SDK instance, so the check the test files get does not cover it.
+      assertSdkVersionMatches(await context.call<string>("version"), SDK_LICENSE);
+    } catch (error) {
+      await context.worker.terminate();
+      throw error;
+    }
     await context.call("start");
     return context;
   }

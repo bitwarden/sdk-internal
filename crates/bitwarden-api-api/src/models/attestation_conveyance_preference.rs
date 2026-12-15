@@ -41,6 +41,12 @@ impl std::fmt::Display for AttestationConveyancePreference {
     }
 }
 
+impl bitwarden_api_base::ParamValue for AttestationConveyancePreference {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for AttestationConveyancePreference {
     fn default() -> AttestationConveyancePreference {
         Self::None

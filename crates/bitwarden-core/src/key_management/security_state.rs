@@ -182,9 +182,8 @@ mod tests {
     use super::*;
     use crate::key_management::KeySlotIds;
 
-    const TEST_SIGNED_SECURITY_STATE: &str = "hFgepAEnAxg8BFBHo5ojcqDqbynNymOZGgJzOgABOH8CoFgkomhlbnRpdHlJZFBHmj2OTpBFO7aDLgeNnbZPZ3ZlcnNpb24CWEA4mQbYRRoPpc77tVHH4LlwY52Vz6tutThv8b/BV3ntQmjuKUxbzIGRxSyOhzCn3ouFJGEVnfsl6SqSm6K9XcME";
-    const TEST_VERIFYING_KEY: &str =
-        "pgEBAlBHo5ojcqDqbynNymOZGgJzAycEgQIgBiFYIK9hIvbLIdnzKhykPt8jT/ktXAlzPUfx4Nyx4EYTpIp7";
+    const TEST_SIGNED_SECURITY_STATE: &str = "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";
+    const TEST_VERIFYING_KEY: &str = "pQEHAlCUtfc9IVVFoav7f1vqonNYAzgvBIECIFkFIBAgbd6vGDN3Axvxi2tPqUSEXbwpR02cf/oomAGu7Kn0OzX43mOWJXJ4anDmoNUBPqBPFY7zlaPeTK67uCQRJUfBB33K89AhEN3vhClrLM2wRQVCb4exTpeHpRrleNS4goeYG6kYMf31O758Ql4ORQ+1E+uD5BA9X1D/ux3QZMnCAzguQ/XrmsAewB583JIVsYa6dqfW4RHT3cb+04OP1Cof53Ja/xRNbBRPAOczMNn7NWubQpZgoeqzGrZZdIU1TTbaN6WPZ9PGrKZswHW95JmyCjl12eNBX1HGkGHpemUHSHYIKkLWbl9/ZEnOf1hcVZy1RHN7Vbvt4kDi9LHpyz1WYEs0S+rJPPtS0Ne9fk+NYKNwY6bWX+upsy/IM8McTY9ayBB8Ybeo0AYsUs73xEwIbtDron2eFuRbg5MKYMqk9FF+Ksr7zq4mE5SFpo6VuY53U650Ygr9dvhJj8o8r9UKXabNTKNs9t3HozkAUm83ESy0gmxIdRON0x3jBjLElaoQbr46+XILJfkk+4zI+88AuvhBWE0ffpohHe2GFpvz6M1bSdhKsxKfllzL6V1FNUWAGAvPtL3IP39r/z2lsWfSbJLXEEKpbbdCoHcpZECGhfH4Yap4W671XWRrAurn2pWxiLmcD7JAajnU3PRKZDyafFDmN7rUQE3753jApusyx1X6yAuQtWgDTYQv8esOrGGiLUsNw0v49BEWKf1sSgg8pSXamDvwxuA50+0hJ4CqPBoTa5oEGuSZhHbFOy08SSv+7z8BF9g28VZ1XeAyaV/8dbIoBYwU5XymONkiykkf2zNWjB4lIZxbCZONVpNaYYjFdir+y/yx0oVnOdh2Z9oEMrFoCZkZwjU8YUrW4AKcf1utwiIy1jO5EV3ZYkt+xsarWxGUS99LBKuOVJ7RYJXVHunKNap/Etno+E2lPhhvaPtRVKtlV5TpuaFQvC/qU6QRjGR1CfRBtey1exgTxoEf0rNOhHUdGtuwsPv202rFuSyp4AyJNvJ7jqrklYQM1N4AVz8tkQkwPj48xw0PRaLz6L0+iqYFa/5SLAXbwdW5xWOlpLSr/Q7BbuplvXpeY0rNNerBM7yI7L2pImJ4P/69NDtI9tw7FTkHp9sWcWc+pIm1uqha/J9/i7anCrrgUz96X4BpVV9N+9AkkT+DJo7DzhxDm40xEVXTaT3i8NYrwMdIpVhS81t9buXy4BJMvg82k6wCKTWLGOtu3kZL19aFmYx1CD594aUG1+TblXN2oMYqhJh4e1YfUmw0WCUZO53ynftsY3YUPerc6PDVg4MEKAi3pa2FbGQ1ejBNiytxQBzADGTQpYRL0UAF06SywSjNeHGEmNbIe5eQ1/OwRma6ysNqm7/Yrbf98Ro4MTjqaXoUvn66I9DVvZKu25gVFkqqiv7RcWBTyjWOziq7c+ifOFSgUT+2dIGkUhlj4U62ItgliAxVcOUNpkecBtPIetniDj3ONN+/1TFh/7s594sZTC9O5kInLB8pnqGSdj1LsjiISfHTUOKRtbWGOChU3KW98lZLdVktILGQMpcY2biDLc29jbvmC/f8uIjHZ6FtBU6uksx1UpvGGemQLURFo19F1PjXua4iGXw9N66l8aWlS7xLm4xlLxIpwfTV5c0LgVAc+rg3GFuSV4Bzqe2QVjhvMwRLOPYMnqIS51kYqxK5nrQ7jQfhblwVUQrCG/KDrnhkiTHX8TKKo9USVsXpl1ezk6la2G54F6tPUExaR1g=";
 
     #[test]
     #[ignore = "Manual test for debug logs"]
@@ -193,7 +192,7 @@ mod tests {
         let mut ctx = store.context_mut();
 
         let security_state = SecurityState::new();
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
         let key = ctx.add_local_signing_key(signing_key.clone());
         let signed_security_state = security_state.sign(key, &mut ctx).unwrap();
 
@@ -207,7 +206,7 @@ mod tests {
         let mut ctx = store.context_mut();
 
         let security_state = SecurityState::new();
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
         let key = ctx.add_local_signing_key(signing_key.clone());
         let signed_security_state = security_state.sign(key, &mut ctx).unwrap();
         let verifying_key = signing_key.to_verifying_key();
@@ -228,7 +227,7 @@ mod tests {
         let mut ctx = store.context_mut();
 
         let security_state = SecurityState::new();
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
         let key = ctx.add_local_signing_key(signing_key.clone());
         let signed_security_state = security_state.sign(key, &mut ctx).unwrap();
 

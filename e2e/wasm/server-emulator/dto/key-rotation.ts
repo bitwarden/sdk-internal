@@ -11,6 +11,7 @@ import {
   MasterPasswordAuthenticationDataModel,
   MasterPasswordUnlockDataModel,
 } from "./master-password";
+import type { OrganizationEntity } from "../entities";
 import { V2UpgradeTokenResponse } from "./sync";
 import { CipherRequest } from "./vault";
 
@@ -28,10 +29,20 @@ export class UnlockMethodRequest {
 /** `CommonUnlockDataRequestModel` — the unlock paths a rotation re-wraps for. */
 export class CommonUnlockDataRequest {
   emergencyAccessUnlockData!: unknown[] | null;
-  organizationAccountRecoveryUnlockData!: unknown[] | null;
+  organizationAccountRecoveryUnlockData!: OrganizationAccountRecoveryRequest[] | null;
   passkeyUnlockData!: unknown[] | null;
   deviceKeyUnlockData!: unknown[] | null;
   v2UpgradeToken?: V2UpgradeTokenResponse;
+}
+
+/**
+ * `OrganizationUserAccountRecoveryRequestModel` — the account recovery key of one membership.
+ *
+ * A V1 to V2 rotation sends no `resetPasswordKey`, and an admin upgrades the stored one.
+ */
+export class OrganizationAccountRecoveryRequest {
+  organizationId!: string;
+  resetPasswordKey?: string | null;
 }
 
 /** `AccountDataRequestModel` — the vault, re-encrypted under the new user key. */
@@ -113,7 +124,7 @@ export class RotateUserAccountKeysAndDataRequest {
  * omitted field fails the rotation rather than reading as "none".
  */
 export class KeyRotationDataResponse {
-  organizationPasswordResetKeyData!: unknown[];
+  organizationPasswordResetKeyData!: OrganizationPasswordResetKeyDataResponse[];
   emergencyAccessKeyData!: unknown[];
   trustedDeviceKeyData!: unknown[];
   passkeyKeyData!: unknown[];
@@ -127,6 +138,33 @@ export class KeyRotationDataResponse {
       passkeyKeyData: [],
     };
   }
+
+  /** An account enrolled in account recovery in `organizations`. */
+  static forOrganizations(organizations: OrganizationEntity[]): KeyRotationDataResponse {
+    return {
+      ...KeyRotationDataResponse.empty(),
+      organizationPasswordResetKeyData: organizations.flatMap((organization) =>
+        organization.publicKey === undefined
+          ? []
+          : [
+              {
+                object: "organizationPasswordResetKeyData" as const,
+                organizationId: organization.organizationId,
+                organizationName: organization.name,
+                organizationPublicKey: organization.publicKey,
+              },
+            ],
+      ),
+    };
+  }
+}
+
+/** `OrganizationPasswordResetKeyDataResponseModel` — an organization the account is enrolled in. */
+export class OrganizationPasswordResetKeyDataResponse {
+  object!: "organizationPasswordResetKeyData";
+  organizationId!: string;
+  organizationName!: string;
+  organizationPublicKey!: string;
 }
 
 /** The body of `POST /accounts/key-management/user-key-id`. */

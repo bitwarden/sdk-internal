@@ -45,10 +45,6 @@ pub use message::SerializedMessage;
 /// The type of key / signature scheme used for signing and verifying.
 #[derive(Debug, PartialEq)]
 pub enum SignatureAlgorithm {
-    /// Ed25519 is the modern, secure recommended option for digital signatures on eliptic curves,
-    /// safe under the assumption that an attacker does not have access to a large-scale quantum
-    /// computer.
-    Ed25519,
     /// ML-DSA-44 is the NIST post-quantum digital signature standard (FIPS 204), security category
     /// 2.
     MlDsa44,
@@ -64,7 +60,6 @@ impl SignatureAlgorithm {
 impl std::fmt::Display for SignatureAlgorithm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SignatureAlgorithm::Ed25519 => write!(f, "ed25519"),
             SignatureAlgorithm::MlDsa44 => write!(f, "mldsa44"),
         }
     }
@@ -86,8 +81,9 @@ mod tests {
     /// Once rolled out to user accounts, this function can be removed, because at that point we
     /// cannot introduce format-breaking changes anymore.
     #[test]
+    #[ignore = "Run manually to generate test vectors"]
     fn make_test_vectors() {
-        let signing_key = SigningKey::make(SignatureAlgorithm::Ed25519);
+        let signing_key = SigningKey::make(SignatureAlgorithm::MlDsa44);
         let verifying_key = signing_key.to_verifying_key();
         let test_message = TestMessage {
             field1: "Test message".to_string(),
@@ -98,24 +94,21 @@ mod tests {
         let signed_object = signing_key
             .sign(&test_message, &SigningNamespace::ExampleNamespace)
             .unwrap();
-        let raw_signed_array = signing_key.sign_raw("Test message".as_bytes());
-        println!("const SIGNING_KEY: &[u8] = &{:?};", signing_key.to_cose());
         println!(
-            "const VERIFYING_KEY: &[u8] = &{:?};",
-            verifying_key.to_cose()
-        );
-        println!("const SIGNATURE: &[u8] = &{:?};", signature.to_cose());
-        println!(
-            "const SERIALIZED_MESSAGE: &[u8] = &{:?};",
-            serialized_message.as_bytes()
+            "const VERIFYING_KEY: &str = \"{}\";",
+            hex::encode(verifying_key.to_cose().as_ref())
         );
         println!(
-            "const SIGNED_OBJECT: &[u8] = &{:?};",
-            signed_object.to_cose()
+            "const SIGNATURE: &str = \"{}\";",
+            hex::encode(signature.to_cose().as_ref())
         );
         println!(
-            "const SIGNED_OBJECT_RAW: &[u8] = &{:?};",
-            raw_signed_array.as_slice()
+            "const SERIALIZED_MESSAGE: &str = \"{}\";",
+            hex::encode(serialized_message.as_bytes())
+        );
+        println!(
+            "const SIGNED_OBJECT: &str = \"{}\";",
+            hex::encode(signed_object.to_cose().as_ref())
         );
     }
 }

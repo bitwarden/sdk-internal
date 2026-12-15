@@ -216,7 +216,7 @@ pub fn env_prefix(target_id: Uuid) -> String {
     let mut s = target_id.to_string().to_uppercase();
     s = s.replace('-', "_");
     s.push('_');
-    s
+    format!("BWAC_{s}")
 }
 
 pub fn make_cfg(

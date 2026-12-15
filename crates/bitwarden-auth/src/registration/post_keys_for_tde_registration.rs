@@ -189,6 +189,10 @@ async fn legacy_post_keys_for_tde_registration(
                         .reset_password_key
                         .to_string(),
                 ),
+                reset_password_key_contained_key_id: tde_registration_crypto_result
+                    .user_key
+                    .key_id()
+                    .map(|key_id| key_id.to_string()),
                 master_password_hash: None,
             }),
         )
@@ -256,14 +260,20 @@ fn make_device_keys_request(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, str::FromStr};
+    use std::{
+        collections::HashMap,
+        str::FromStr,
+        sync::{Arc, Mutex},
+    };
 
     use bitwarden_api_api::{
         apis::ApiClient,
         models::{DeviceResponseModel, KeysResponseModel},
     };
     use bitwarden_core::Client;
-    use bitwarden_crypto::{EncString, UnsignedSharedKey};
+    use bitwarden_crypto::{
+        BitwardenLegacyKeyBytes, EncString, SymmetricCryptoKey, UnsignedSharedKey,
+    };
 
     use super::*;
 
@@ -293,8 +303,10 @@ mod tests {
     async fn test_post_keys_for_tde_registration_success() {
         let client = Client::new(None);
         let registration_client = RegistrationClient::new(client);
+        let posted_key_id = Arc::new(Mutex::new(None::<String>));
+        let posted_key_id_mock = posted_key_id.clone();
 
-        let api_client = ApiClient::new_mocked(|mock| {
+        let api_client = ApiClient::new_mocked(move |mock| {
             mock.accounts_api
                 .expect_post_keys()
                 .once()
@@ -325,7 +337,7 @@ mod tests {
             mock.organization_users_api
                 .expect_put_reset_password_enrollment()
                 .once()
-                .withf(|org_id, user_id, body| {
+                .withf(move |org_id, user_id, body| {
                     assert_eq!(*org_id, uuid::uuid!(TEST_ORG_ID));
                     assert_eq!(*user_id, uuid::uuid!(TEST_USER_ID));
                     let body = body.as_ref().unwrap();
@@ -334,6 +346,8 @@ mod tests {
                             .is_ok()
                     );
                     assert!(body.master_password_hash.is_none());
+                    *posted_key_id_mock.lock().unwrap() =
+                        body.reset_password_key_contained_key_id.clone();
                     true
                 })
                 .returning(move |_org_id, _user_id, _body| Ok(()));
@@ -381,6 +395,13 @@ mod tests {
                 .await;
 
         assert!(result.is_ok());
+        let user_key =
+            SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(&result.unwrap().user_key))
+                .unwrap();
+        assert_eq!(
+            posted_key_id.lock().unwrap().as_deref(),
+            Some(user_key.key_id().unwrap().to_string().as_str())
+        );
         // Assert that the mock expectations were met
         if let ApiClient::Mock(mut mock) = api_client {
             mock.accounts_api.checkpoint();

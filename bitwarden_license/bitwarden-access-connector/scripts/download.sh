@@ -12,7 +12,7 @@
 set -eu
 
 # Updated by the version bump workflow (.github/workflows/version-bump.yml).
-DEFAULT_BWAC_VERSION="0.1.0"
+DEFAULT_BWAC_VERSION="2026.12.0"
 BWAC_VERSION="${BWAC_VERSION:-$DEFAULT_BWAC_VERSION}"
 BWAC_DIR="${BWAC_DIR:-$(pwd)/bitwarden-access-connector-${BWAC_VERSION}}"
 RELEASE_URL="https://github.com/bitwarden/access-connector/releases/download/v${BWAC_VERSION}"

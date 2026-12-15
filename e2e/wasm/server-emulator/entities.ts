@@ -6,6 +6,7 @@ import type {
   KeyId,
   OrganizationUserStatusType,
   OrganizationUserType,
+  PolicyType,
   UnsignedSharedKey,
   V2UpgradeToken,
   WrappedAccountCryptographicState,
@@ -83,6 +84,8 @@ export interface FolderEntity {
 
 /** A member of an organization, as the server holds it. */
 export interface OrganizationMember {
+  /** The id an admin addresses the membership by. */
+  organizationUserId: string;
   userId: string;
   /** The member's role, which the server authorizes administrative changes by. */
   type: OrganizationUserType;
@@ -95,6 +98,18 @@ export interface OrganizationMember {
   organizationKeySealedToMember: string | null;
   /** Present only for a member enrolled in account recovery. */
   accountRecoveryKey?: string;
+  /**
+   * The id of the user key that {@link accountRecoveryKey} contains.
+   *
+   * The server stores only an id that it compared with the user's key id, so this is absent for a
+   * key stored before the server recorded ids, and for a member whose account has no user key id.
+   */
+  accountRecoveryKeyContainedKeyId?: KeyId;
+  /**
+   * Written by a V1 to V2 rotation, which leaves {@link accountRecoveryKey} wrapping the old user
+   * key. The membership is pending an admin upgrade while this is set.
+   */
+  v2UpgradeToken?: V2UpgradeToken;
   /**
    * The name of the member's default collection, encrypted with the organization key. Present only
    * for a member that confirmed itself through an invite link, which names the collection.
@@ -122,6 +137,24 @@ export interface OrganizationEntity {
   useInviteLinks: boolean;
   /** How many members the plan allows, `null` for no limit. */
   seats: number | null;
+  /** Whether the organization's plan includes policies. */
+  usePolicies: boolean;
+  /** Whether the organization's plan includes account recovery. */
+  useResetPassword: boolean;
+}
+
+/**
+ * An organization's policy, as the server holds it. An organization has at most one policy of each
+ * type.
+ */
+export interface PolicyEntity {
+  id: string;
+  organizationId: string;
+  type: PolicyType;
+  enabled: boolean;
+  /** The policy's settings, which the server stores as JSON. `null` for a policy with none. */
+  data: Record<string, unknown> | null;
+  revisionDate: string;
 }
 
 /**
@@ -156,4 +189,31 @@ export interface EmergencyAccessEntity {
   keyEncrypted: UnsignedSharedKey | null;
   /** The token the invite email carries, which the grantee accepts with. */
   inviteToken: string;
+}
+
+/**
+ * A request from a device that is logged in but cannot unlock, as the server holds it.
+ *
+ * Only admin approval requests are modelled, so every request belongs to an organization. The
+ * server's other types, where the member's own devices answer, carry none.
+ */
+export interface AuthRequestEntity {
+  id: string;
+  userId: AccountId;
+  organizationId: string;
+  /** The requesting device's public key: base64, SPKI DER. */
+  publicKey: string;
+  requestDeviceIdentifier: string;
+  /**
+   * The device type's display name (`Android`, `Chrome`…), which is what the server serves. The
+   * server stores the numeric `DeviceType` and looks the name up on the way out.
+   */
+  requestDeviceType: string;
+  /** The numeric `DeviceType` the device sent. */
+  requestDeviceTypeValue: number;
+  requestIpAddress: string;
+  requestCountryName: string | null;
+  /** The code the device chose. The server holds it; an admin never sees it. */
+  accessCode: string;
+  creationDate: string;
 }

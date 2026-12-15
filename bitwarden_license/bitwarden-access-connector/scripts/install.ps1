@@ -41,7 +41,7 @@ param(
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
   # Updated by the version bump workflow (.github/workflows/version-bump.yml).
-  $defaultBwacVersion = "0.1.0"
+  $defaultBwacVersion = "2026.12.0"
   $version = if ($env:BWAC_VERSION) { $env:BWAC_VERSION } else { $defaultBwacVersion }
   $releaseUrl = "https://github.com/bitwarden/access-connector/releases/download/v$version"
   $installer = "bwac\install.ps1"

@@ -662,7 +662,7 @@ mod tests {
         // new variant.
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let secret = testvector_secret();
 
         let envelope = SecretProtectedKeyEnvelope::seal(
@@ -695,7 +695,7 @@ mod tests {
     #[test]
     #[ignore = "Manual test to verify debug format"]
     fn test_debug() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = SecretProtectedKeyEnvelope::seal_ref(
             &key,
             &testvector_secret(),
@@ -754,7 +754,7 @@ mod tests {
     fn test_make_envelope() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let secret = testvector_secret();
 
@@ -834,7 +834,7 @@ mod tests {
 
     #[test]
     fn test_reseal_envelope() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let secret = testvector_secret();
         let new_secret = HighEntropySecret::make(32).unwrap();
 
@@ -869,7 +869,7 @@ mod tests {
     fn test_wrong_secret() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let secret = testvector_secret();
         let wrong_secret = HighEntropySecret::make(32).unwrap();
@@ -900,7 +900,7 @@ mod tests {
     fn test_wrong_safe_namespace() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let secret = testvector_secret();
 
         let mut envelope = SecretProtectedKeyEnvelope::seal(
@@ -942,7 +942,7 @@ mod tests {
     fn test_key_id() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.get_symmetric_key(test_key).unwrap().key_id().unwrap();
 
         let secret = testvector_secret();

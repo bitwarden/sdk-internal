@@ -36,6 +36,7 @@ crates/bitwarden-api-key-connector/src/** @bitwarden/team-key-management-dev
 
 # Team-owned crates
 bitwarden_license/bitwarden-access-connector/** @bitwarden/team-pam-dev
+bitwarden_license/bitwarden-organization-device-approvals/** @bitwarden/team-admin-console-dev
 bitwarden_license/bitwarden-pam/** @bitwarden/team-pam-dev
 bitwarden_license/bitwarden-pam-sealed/** @bitwarden/team-pam-dev
 bitwarden_license/bitwarden-sm/** @bitwarden/team-secrets-manager-dev @bitwarden/team-platform-dev
@@ -51,9 +52,11 @@ crates/bitwarden-crypto-sync-handler/** @bitwarden/team-key-management-dev
 crates/bitwarden-emergency-access/** @bitwarden/team-auth-dev
 crates/bitwarden-encrypted-migrator/** @bitwarden/team-key-management-dev
 crates/bitwarden-exporters/** @bitwarden/team-tools-dev
+crates/bitwarden-fido/** @bitwarden/team-skunkworks @bitwarden/team-passkeys-dev @bitwarden/team-platform-dev
 crates/bitwarden-generators/** @bitwarden/team-tools-dev
 crates/bitwarden-importers/** @bitwarden/team-tools-dev
 crates/bitwarden-member-administration/** @bitwarden/team-admin-console-dev
+crates/bitwarden-organization-account-recovery/** @bitwarden/team-admin-console-dev
 crates/bitwarden-organization-crypto/** @bitwarden/team-key-management-dev
 crates/bitwarden-organization-crypto-management/** @bitwarden/team-key-management-dev
 crates/bitwarden-organization-domains/** @bitwarden/team-admin-console-dev
@@ -69,10 +72,12 @@ crates/bitwarden-state-bridge-macro/** @bitwarden/team-key-management-dev
 crates/bitwarden-unlock/** @bitwarden/team-key-management-dev
 crates/bitwarden-user-crypto-management/** @bitwarden/team-key-management-dev
 crates/bitwarden-vault/** @bitwarden/team-vault-dev
+crates/bitwarden-web-connector/** @bitwarden/team-skunkworks @bitwarden/team-platform-dev
 protocols/** @bitwarden/team-key-management-dev
 
 # Team-owned folders in other crates (to be avoided if possible)
-# E2E tests and test vectors are shared between teams; only team folders have an owner.
+# E2E tests and test vectors are shared between teams; only team folders have an owner. That
+# includes team folders under e2e/wasm/bitwarden_license, which holds the commercial-only tests.
 e2e/wasm/**
 test-vectors/**
 e2e/wasm/server-emulator/emergency-access-server.ts @bitwarden/team-auth-dev
@@ -86,10 +91,12 @@ e2e/wasm/tests/policies/** @bitwarden/team-admin-console-dev
 e2e/wasm/tests/registration/** @bitwarden/team-auth-dev
 e2e/wasm/tests/unlock/** @bitwarden/team-key-management-dev
 e2e/wasm/tests/user-crypto-management/** @bitwarden/team-key-management-dev
+e2e/wasm/bitwarden_license/tests/device-approvals/** @bitwarden/team-admin-console-dev
 crates/bitwarden-wasm-internal/src/pure_crypto.rs @bitwarden/team-key-management-dev
 crates/bitwarden-core/src/key_management/** @bitwarden/team-key-management-dev
 crates/bitwarden-ipc/src/crypto_provider/noise/ @bitwarden/team-key-management-dev
-crates/bitwarden-member-administration/src/account_recovery_v2_upgrade.rs @bitwarden/team-key-management-dev
+crates/bitwarden-organization-account-recovery/src/account_recovery_v2_upgrade.rs @bitwarden/team-key-management-dev
+third_party/wycheproof/** @bitwarden/team-key-management-dev
 
 # BW CLI
 crates/bw/src/admin_console/** @bitwarden/team-platform-dev
@@ -98,10 +105,10 @@ crates/bw/src/key_management/** @bitwarden/team-key-management-dev
 crates/bw/src/tools/** @bitwarden/team-tools-dev @bitwarden/team-platform-dev
 crates/bw/src/vault/** @bitwarden/team-vault-dev
 
-# BRE for publish workflow changes
-.github/workflows/publish-*.yml @bitwarden/dept-bre
-.github/workflows/release-rust-crates.yml @bitwarden/dept-bre
-.github/workflows/release-swift.yml @bitwarden/dept-bre
+# Release Tooling for publish workflow changes
+.github/workflows/publish-*.yml @bitwarden/team-release-tooling
+.github/workflows/release-rust-crates.yml @bitwarden/team-release-tooling
+.github/workflows/release-swift.yml @bitwarden/team-release-tooling
 
 ## Multiple owners
 .github/workflows/build-* @bitwarden/team-platform-dev
@@ -110,10 +117,10 @@ crates/bw/src/vault/** @bitwarden/team-vault-dev
 .github/workflows/version-bump.yml @bitwarden/team-platform-dev
 
 # Docker-related files
-**/Dockerfile @bitwarden/team-appsec @bitwarden/dept-bre
-**/*.dockerignore @bitwarden/team-appsec @bitwarden/dept-bre
-**/entrypoint.sh @bitwarden/team-appsec @bitwarden/dept-bre
-**/docker-compose.yml @bitwarden/team-appsec @bitwarden/dept-bre
+**/Dockerfile @bitwarden/team-appsec @bitwarden/team-build-tooling
+**/*.dockerignore @bitwarden/team-appsec @bitwarden/team-build-tooling
+**/entrypoint.sh @bitwarden/team-appsec @bitwarden/team-build-tooling
+**/docker-compose.yml @bitwarden/team-appsec @bitwarden/team-build-tooling
 
 # UniFFI config files. Platform owns to avoid review bingo when they are all changed.
 **/uniffi.toml @bitwarden/team-platform-dev
