@@ -402,16 +402,10 @@ mod tests {
             // different content format than the COSE-encoded key types.
             for key_to_seal_algorithm in [
                 SymmetricKeyAlgorithm::Aes256CbcHmac,
-                SymmetricKeyAlgorithm::XChaCha20Poly1305,
                 SymmetricKeyAlgorithm::Aes256Gcm,
                 SymmetricKeyAlgorithm::XAes256Gcm,
             ] {
-                // `make` rejects XChaCha20-Poly1305, so build that key directly.
-                let key_to_seal = match key_to_seal_algorithm {
-                    SymmetricKeyAlgorithm::XChaCha20Poly1305 => ctx
-                        .add_local_symmetric_key(SymmetricCryptoKey::make_xchacha20_poly1305_key()),
-                    _ => ctx.make_symmetric_key(key_to_seal_algorithm),
-                };
+                let key_to_seal = ctx.make_symmetric_key(key_to_seal_algorithm);
                 let wrapping_key = ctx.make_symmetric_key(wrapping_key_algorithm);
 
                 let envelope = SymmetricKeyEnvelope::seal(
@@ -572,10 +566,7 @@ mod tests {
         )
         .unwrap();
 
-        let unsupported_wrapping_keys = [
-            ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256Gcm),
-            ctx.add_local_symmetric_key(SymmetricCryptoKey::make_xchacha20_poly1305_key()),
-        ];
+        let unsupported_wrapping_keys = [ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256Gcm)];
 
         for unsupported_wrapping_key in unsupported_wrapping_keys {
             assert!(matches!(

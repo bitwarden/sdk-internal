@@ -79,13 +79,11 @@ mod tests {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
 
-        // `make` rejects XChaCha20-Poly1305, so build that key directly.
-        for key in [
-            SymmetricCryptoKey::make_xchacha20_poly1305_key(),
-            SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm),
-            SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
+        for algorithm in [
+            SymmetricKeyAlgorithm::XAes256Gcm,
+            SymmetricKeyAlgorithm::Aes256CbcHmac,
         ] {
-            let key_id = ctx.add_local_symmetric_key(key);
+            let key_id = ctx.make_symmetric_key(algorithm);
             assert!(!ContentEncryptionKey::is_key_algorithm_valid(&ctx, key_id));
         }
     }

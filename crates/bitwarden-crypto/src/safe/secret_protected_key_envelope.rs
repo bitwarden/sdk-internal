@@ -587,7 +587,7 @@ impl ContentNamespace for SecretProtectedKeyEnvelopeNamespace {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KeyStore, SymmetricKeyAlgorithm, traits::tests::TestIds};
+    use crate::{KeyStore, SymmetricKeyAlgorithm, XChaCha20Poly1305Key, traits::tests::TestIds};
 
     // A fixed, high-entropy (random) 32-byte secret. The envelope only accepts high-entropy
     // secrets, so the test vectors must be sealed with random bytes rather than ASCII text.
@@ -695,7 +695,7 @@ mod tests {
     #[test]
     #[ignore = "Manual test to verify debug format"]
     fn test_debug() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
         let envelope = SecretProtectedKeyEnvelope::seal_ref(
             &key,
             &testvector_secret(),
@@ -834,7 +834,7 @@ mod tests {
 
     #[test]
     fn test_reseal_envelope() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
         let secret = testvector_secret();
         let new_secret = HighEntropySecret::make(32).unwrap();
 
