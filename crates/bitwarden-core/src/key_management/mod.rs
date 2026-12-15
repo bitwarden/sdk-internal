@@ -1,5 +1,5 @@
-//! Key management. The key slot identifiers ([SymmetricKeySlotId], [PrivateKeySlotId],
-//! [SigningKeySlotId] and [KeySlotIds]) are re-exported from [bitwarden_crypto::key_slots].
+//! The key slot identifiers ([SymmetricKeySlotId], [PrivateKeySlotId], [SigningKeySlotId] and
+//! [KeySlotIds]) are re-exported from [bitwarden_crypto::key_slots].
 
 pub use bitwarden_crypto::key_slots::{
     KeySlotIds, PrivateKeySlotId, SigningKeySlotId, SymmetricKeySlotId,
