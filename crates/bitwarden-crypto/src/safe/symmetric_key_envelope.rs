@@ -380,7 +380,7 @@ mod tests {
     fn test_debug() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
-        let key1 = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key1 = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let key2 = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let envelope = SymmetricKeyEnvelope::seal(
@@ -406,7 +406,12 @@ mod tests {
                 SymmetricKeyAlgorithm::Aes256Gcm,
                 SymmetricKeyAlgorithm::XAes256Gcm,
             ] {
-                let key_to_seal = ctx.make_symmetric_key(key_to_seal_algorithm);
+                // `make` rejects XChaCha20-Poly1305, so build that key directly.
+                let key_to_seal = match key_to_seal_algorithm {
+                    SymmetricKeyAlgorithm::XChaCha20Poly1305 => ctx
+                        .add_local_symmetric_key(SymmetricCryptoKey::make_xchacha20_poly1305_key()),
+                    _ => ctx.make_symmetric_key(key_to_seal_algorithm),
+                };
                 let wrapping_key = ctx.make_symmetric_key(wrapping_key_algorithm);
 
                 let envelope = SymmetricKeyEnvelope::seal(
@@ -442,7 +447,7 @@ mod tests {
         let mut ctx = key_store.context_mut();
 
         for (wrapping_key_algorithm, _) in wrapping_key_algorithms() {
-            let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+            let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
             let wrapping_key = ctx.make_symmetric_key(wrapping_key_algorithm);
 
             let envelope = SymmetricKeyEnvelope::seal(
@@ -487,7 +492,7 @@ mod tests {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
 
-        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let envelope = SymmetricKeyEnvelope::seal(
@@ -526,7 +531,7 @@ mod tests {
         let mut ctx = key_store.context_mut();
 
         for (wrapping_key_algorithm, _) in wrapping_key_algorithms() {
-            let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+            let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
             let wrapping_key = ctx.make_symmetric_key(wrapping_key_algorithm);
             let wrong_key = ctx.make_symmetric_key(wrapping_key_algorithm);
 
@@ -557,7 +562,7 @@ mod tests {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
 
-        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = SymmetricKeyEnvelope::seal(
             key_to_seal,
@@ -569,7 +574,7 @@ mod tests {
 
         let unsupported_wrapping_keys = [
             ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256Gcm),
-            ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305),
+            ctx.add_local_symmetric_key(SymmetricCryptoKey::make_xchacha20_poly1305_key()),
         ];
 
         for unsupported_wrapping_key in unsupported_wrapping_keys {
@@ -600,7 +605,7 @@ mod tests {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
 
-        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let envelope = SymmetricKeyEnvelope::seal(
@@ -626,7 +631,7 @@ mod tests {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
 
-        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let missing_key = TestSymmKey::A(0);
 
         assert!(matches!(
@@ -645,7 +650,7 @@ mod tests {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
 
-        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let envelope = SymmetricKeyEnvelope::seal(
             key_to_seal,

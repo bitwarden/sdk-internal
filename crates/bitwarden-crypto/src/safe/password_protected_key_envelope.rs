@@ -894,7 +894,7 @@ mod tests {
     fn test_make_envelope() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let password = "test_password";
 
@@ -1021,7 +1021,7 @@ mod tests {
     fn test_wrong_password() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let password = "test_password";
         let wrong_password = "wrong_password";
@@ -1052,7 +1052,7 @@ mod tests {
     fn test_wrong_safe_namespace() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let password = "test_password";
 
         let mut envelope = PasswordProtectedKeyEnvelope::seal(
@@ -1096,7 +1096,7 @@ mod tests {
     fn test_key_id() {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx: KeyStoreContext<'_, TestIds> = key_store.context_mut();
-        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let test_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
         let key_id = ctx.get_symmetric_key(test_key).unwrap().key_id().unwrap();
 
         let password = "test_password";
@@ -1214,7 +1214,7 @@ mod tests {
     fn test_fips_wrong_password() {
         let key_store = key_store_with_suite(CipherSuite::Fips);
         let mut ctx = key_store.context_mut();
-        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let envelope = PasswordProtectedKeyEnvelope::seal(
             key_id,
@@ -1238,7 +1238,7 @@ mod tests {
     fn test_reseal_preserves_fips_suite() {
         let key_store = key_store_with_suite(CipherSuite::Fips);
         let mut ctx = key_store.context_mut();
-        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
 
         let envelope = PasswordProtectedKeyEnvelope::seal(
             key_id,
@@ -1272,9 +1272,6 @@ mod tests {
                 PasswordProtectedKeyEnvelopeNamespace::ExampleNamespace,
             )
             .unwrap();
-        assert!(matches!(
-            unsealed,
-            SymmetricCryptoKey::XChaCha20Poly1305Key(_)
-        ));
+        assert!(matches!(unsealed, SymmetricCryptoKey::XAes256GcmKey(_)));
     }
 }

@@ -1014,10 +1014,7 @@ mod tests {
                 cbc,
                 SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
             ),
-            (
-                xchacha,
-                SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XChaCha20Poly1305),
-            ),
+            (xchacha, SymmetricCryptoKey::make_xchacha20_poly1305_key()),
             (
                 aes_gcm,
                 SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256Gcm),
