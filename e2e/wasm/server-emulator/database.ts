@@ -4,11 +4,13 @@ import type { Send } from "@bitwarden/sdk-internal";
 
 import type {
   CipherEntity,
+  DeviceEntity,
   EmergencyAccessEntity,
   FolderEntity,
   OrganizationEntity,
   OrganizationInviteLinkEntity,
   PolicyEntity,
+  SessionEntity,
   UserEntity,
 } from "./entities";
 
@@ -125,5 +127,6 @@ export class Database {
   readonly emergencyAccess = new Table<EmergencyAccessEntity>(
     new SequentialUuidGenerator("emergency-access"),
   );
-  readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
+  readonly devices = new Table<DeviceEntity>(new SequentialUuidGenerator("devices"));
+  readonly sessions = new Table<SessionEntity>(new SequentialUuidGenerator("sessions"));
 }

@@ -165,7 +165,7 @@ describe("emergency access", () => {
 
         // 2. The grantor seals their user key to the grantee. A real client reads the public key
         //    from `GET /users/{id}/public-key` and has the user verify its fingerprint first.
-        const granteePublicKey = asB64(harness.server.getUser(grantee.email).publicKey);
+        const granteePublicKey = asB64(harness.server.getUser(grantee.email).publicKey!);
         await grantorClient.confirm(id, granteePublicKey);
 
         // 3. The grantee requests access and the grantor approves it
