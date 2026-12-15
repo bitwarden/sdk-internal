@@ -189,10 +189,10 @@ mod tests {
                     .once()
                     .returning(move || {
                         Err(bitwarden_api_key_connector::apis::Error::Response(
-                            bitwarden_api_key_connector::apis::ResponseContent {
-                                status: reqwest::StatusCode::NOT_FOUND,
-                                message: "Not Found".to_string(),
-                            },
+                            bitwarden_api_key_connector::apis::ResponseContent::new(
+                                reqwest::StatusCode::NOT_FOUND,
+                                "Not Found".to_string(),
+                            ),
                         ))
                     });
                 mock.user_keys_api
@@ -241,10 +241,10 @@ mod tests {
                     .once()
                     .returning(move || {
                         Err(bitwarden_api_key_connector::apis::Error::Response(
-                            bitwarden_api_key_connector::apis::ResponseContent {
-                                status: reqwest::StatusCode::NOT_FOUND,
-                                message: "Not Found".to_string(),
-                            },
+                            bitwarden_api_key_connector::apis::ResponseContent::new(
+                                reqwest::StatusCode::NOT_FOUND,
+                                "Not Found".to_string(),
+                            ),
                         ))
                     });
                 mock.user_keys_api
@@ -304,10 +304,10 @@ mod tests {
                     .once()
                     .returning(move || {
                         Err(bitwarden_api_key_connector::apis::Error::Response(
-                            bitwarden_api_key_connector::apis::ResponseContent {
-                                status: reqwest::StatusCode::NOT_FOUND,
-                                message: "Not Found".to_string(),
-                            },
+                            bitwarden_api_key_connector::apis::ResponseContent::new(
+                                reqwest::StatusCode::NOT_FOUND,
+                                "Not Found".to_string(),
+                            ),
                         ))
                     });
                 mock.user_keys_api
@@ -358,10 +358,10 @@ mod tests {
                 .once()
                 .returning(move || {
                     Err(bitwarden_api_key_connector::apis::Error::Response(
-                        bitwarden_api_key_connector::apis::ResponseContent {
-                            status: reqwest::StatusCode::NOT_FOUND,
-                            message: "Not Found".to_string(),
-                        },
+                        bitwarden_api_key_connector::apis::ResponseContent::new(
+                            reqwest::StatusCode::NOT_FOUND,
+                            "Not Found".to_string(),
+                        ),
                     ))
                 });
             mock.user_keys_api
