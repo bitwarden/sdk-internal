@@ -1357,6 +1357,8 @@ dependencies = [
  "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
+ "bitwarden-organization-account-recovery",
+ "bitwarden-organization-crypto",
  "bitwarden-organizations",
  "bitwarden-uuid",
  "chrono",
