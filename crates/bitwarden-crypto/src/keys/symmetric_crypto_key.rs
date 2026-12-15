@@ -432,6 +432,10 @@ impl SymmetricCryptoKey {
 
     /// Make a new [SymmetricCryptoKey] for the specified algorithm
     pub fn make(algorithm: SymmetricKeyAlgorithm) -> Self {
+        if algorithm == SymmetricKeyAlgorithm::XChaCha20Poly1305 {
+            panic!("{algorithm:?} must not be used for new keys");
+        }
+
         match algorithm {
             SymmetricKeyAlgorithm::Aes256CbcHmac => Self::make_aes256_cbc_hmac_key(),
             SymmetricKeyAlgorithm::XChaCha20Poly1305 => Self::make_xchacha20_poly1305_key(),
