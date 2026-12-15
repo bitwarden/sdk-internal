@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -78,83 +77,55 @@ impl SecurityTaskApi for SecurityTaskApiClient {
             models::BulkCreateSecurityTasksRequestModel,
         >,
     ) -> Result<models::SecurityTasksResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/tasks/{orgId}/bulk-create",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&bulk_create_security_tasks_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/tasks/{orgId}/bulk-create", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&bulk_create_security_tasks_request_model)
+            .send_json()
+            .await
     }
 
     async fn complete<'a>(&self, task_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/tasks/{taskId}/complete",
-            local_var_configuration.base_path,
-            taskId = task_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PATCH, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PATCH,
+                &format!("/tasks/{taskId}/complete", taskId = task_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(
         &self,
         status: Option<models::SecurityTaskStatus>,
     ) -> Result<models::SecurityTasksResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/tasks", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = status {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("status", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/tasks")
+            .with_query("status", &status)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_task_metrics_for_organization<'a>(
         &self,
         organization_id: uuid::Uuid,
     ) -> Result<models::SecurityTaskMetricsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/tasks/{organizationId}/metrics",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/tasks/{organizationId}/metrics",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn list_for_organization<'a>(
@@ -162,24 +133,12 @@ impl SecurityTaskApi for SecurityTaskApiClient {
         organization_id: Option<uuid::Uuid>,
         status: Option<models::SecurityTaskStatus>,
     ) -> Result<models::SecurityTasksResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/tasks/organization", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = organization_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationId", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = status {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("status", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/tasks/organization")
+            .with_query("organizationId", &organization_id)
+            .with_query("status", &status)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 }

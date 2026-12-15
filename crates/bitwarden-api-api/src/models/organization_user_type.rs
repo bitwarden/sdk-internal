@@ -80,6 +80,12 @@ impl std::fmt::Display for OrganizationUserType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for OrganizationUserType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for OrganizationUserType {
     fn default() -> OrganizationUserType {
         Self::Owner

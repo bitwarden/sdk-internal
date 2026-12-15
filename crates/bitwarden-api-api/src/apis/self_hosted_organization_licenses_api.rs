@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -68,52 +67,31 @@ impl SelfHostedOrganizationLicensesApi for SelfHostedOrganizationLicensesApiClie
         license: std::path::PathBuf,
         collection_name: Option<&'a str>,
     ) -> Result<models::OrganizationResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/licenses/self-hosted",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.query(&[("key", &key.to_string())]);
-        if let Some(ref param_value) = collection_name {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("collectionName", &param_value.to_string())]);
-        }
-        local_var_req_builder =
-            local_var_req_builder.query(&[("keys.publicKey", &keys_public_key.to_string())]);
-        local_var_req_builder = local_var_req_builder.query(&[(
-            "keys.encryptedPrivateKey",
-            &keys_encrypted_private_key.to_string(),
-        )]);
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        let mut local_var_form = reqwest::multipart::Form::new();
         // TODO: support file upload for 'license' parameter
-        local_var_req_builder = local_var_req_builder.multipart(local_var_form);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/licenses/self-hosted")
+            .with_query("key", &key)
+            .with_query("collectionName", &collection_name)
+            .with_query("keys.publicKey", &keys_public_key)
+            .with_query("keys.encryptedPrivateKey", &keys_encrypted_private_key)
+            .with_extension(AuthRequired::Bearer)
+            .multipart(reqwest::multipart::Form::new())
+            .send_json()
+            .await
     }
 
     async fn sync_license<'a>(&self, id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/licenses/self-hosted/{id}/sync",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/licenses/self-hosted/{id}/sync",
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn update_license<'a>(
@@ -121,23 +99,18 @@ impl SelfHostedOrganizationLicensesApi for SelfHostedOrganizationLicensesApiClie
         id: &'a str,
         license: std::path::PathBuf,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/licenses/self-hosted/{id}",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        let mut local_var_form = reqwest::multipart::Form::new();
         // TODO: support file upload for 'license' parameter
-        local_var_req_builder = local_var_req_builder.multipart(local_var_form);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/licenses/self-hosted/{id}",
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .multipart(reqwest::multipart::Form::new())
+            .send_empty()
+            .await
     }
 }

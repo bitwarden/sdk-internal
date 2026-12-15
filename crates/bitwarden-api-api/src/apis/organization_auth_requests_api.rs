@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -79,44 +78,29 @@ impl OrganizationAuthRequestsApi for OrganizationAuthRequestsApiClient {
             models::BulkDenyAdminAuthRequestRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/auth-requests/deny",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&bulk_deny_admin_auth_request_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/auth-requests/deny", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&bulk_deny_admin_auth_request_request_model)
+            .send_empty()
+            .await
     }
 
     async fn get_pending_requests<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::PendingOrganizationAuthRequestResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/auth-requests",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/auth-requests", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn update_auth_request<'a>(
@@ -125,24 +109,19 @@ impl OrganizationAuthRequestsApi for OrganizationAuthRequestsApiClient {
         request_id: uuid::Uuid,
         admin_auth_request_update_request_model: Option<models::AdminAuthRequestUpdateRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/auth-requests/{requestId}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            requestId = request_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&admin_auth_request_update_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/auth-requests/{requestId}",
+                    orgId = org_id,
+                    requestId = request_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&admin_auth_request_update_request_model)
+            .send_empty()
+            .await
     }
 
     async fn update_many_auth_requests<'a>(
@@ -152,22 +131,14 @@ impl OrganizationAuthRequestsApi for OrganizationAuthRequestsApiClient {
             Vec<models::OrganizationAuthRequestUpdateManyRequestModel>,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/auth-requests",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_auth_request_update_many_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/auth-requests", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_auth_request_update_many_request_model)
+            .send_empty()
+            .await
     }
 }
