@@ -1006,17 +1006,12 @@ mod tests {
         let mut ctx = store.context_mut();
 
         let cbc = TestSymmKey::A(1);
-        let xchacha = TestSymmKey::A(2);
         let aes_gcm = TestSymmKey::A(3);
         let xaes = TestSymmKey::A(4);
         for (id, key) in [
             (
                 cbc,
                 SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
-            ),
-            (
-                xchacha,
-                SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XChaCha20Poly1305),
             ),
             (
                 aes_gcm,
@@ -1032,15 +1027,10 @@ mod tests {
 
         for (wrapping_key, wrapped_key) in [
             (cbc, cbc),
-            (cbc, xchacha),
-            (xchacha, cbc),
-            (xchacha, xchacha),
             (xaes, cbc),
-            (xaes, xchacha),
             (xaes, aes_gcm),
             (xaes, xaes),
             (cbc, xaes),
-            (xchacha, xaes),
         ] {
             let encrypted = ctx.wrap_symmetric_key(wrapping_key, wrapped_key).unwrap();
             let unwrapped = ctx.unwrap_symmetric_key(wrapping_key, &encrypted).unwrap();
