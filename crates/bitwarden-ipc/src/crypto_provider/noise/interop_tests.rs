@@ -163,13 +163,21 @@ impl Net {
         payloads
     }
 
+    /// Wipes `side`'s sessions, as a process reload does.
+    async fn clear_session(&self, side: Side) {
+        match side {
+            A => self.a_sessions.0.write().await.clear(),
+            B => self.b_sessions.clear(),
+        }
+    }
+
     async fn assert_idle(&self) {
         assert_eq!(self.net.queued(A).await, 0, "frames left for A");
         assert_eq!(self.net.queued(B).await, 0, "frames left for B");
     }
 
     /// Sends `payload` over the existing session and asserts it arrives.
-    async fn exchange(&mut self, from: Side, payload: u8) {
+    async fn send_transport_message(&mut self, from: Side, payload: u8) {
         let send = self.send(from, payload);
         self.pump(&[(peer(from), "TransportFrame")]).await;
         send.await.unwrap().unwrap();
@@ -194,10 +202,10 @@ impl Net {
     }
 
     /// Exchanges `rounds` messages in each direction, starting at payload `first`.
-    async fn chat(&mut self, first: u8, rounds: u8) {
+    async fn perform_pingpong_test(&mut self, first: u8, rounds: u8) {
         for i in 0..rounds {
-            self.exchange(A, first + 2 * i).await;
-            self.exchange(B, first + 2 * i + 1).await;
+            self.send_transport_message(A, first + 2 * i).await;
+            self.send_transport_message(B, first + 2 * i + 1).await;
         }
     }
 }
@@ -228,17 +236,17 @@ async fn interop_session_lifecycle() {
 
     // The vendored side connects first.
     net.handshake(A, 1).await;
-    net.chat(10, 20).await;
+    net.perform_pingpong_test(10, 20).await;
 
     // Its session ages past 300s. The next send re-handshakes, and B replaces its session.
     net.a_sessions.expire().await;
     net.handshake(A, 100).await;
-    net.chat(110, 20).await;
+    net.perform_pingpong_test(110, 20).await;
 
     // B reloads and handshakes. The vendored side replaces its session.
-    net.b_sessions.clear();
+    net.clear_session(B).await;
     net.handshake(B, 200).await;
-    net.chat(210, 20).await;
+    net.perform_pingpong_test(210, 20).await;
 }
 
 /// B's frame is in flight when the vendored side re-handshakes. The vendored side decrypts it
@@ -247,7 +255,7 @@ async fn interop_session_lifecycle() {
 async fn interop_rehandshake_inflight() {
     let mut net = Net::start().await;
     net.handshake(A, 1).await;
-    net.chat(10, 5).await;
+    net.perform_pingpong_test(10, 5).await;
 
     let inflight = net.send(B, 50);
     inflight.await.unwrap().unwrap();
@@ -274,7 +282,7 @@ async fn interop_rehandshake_inflight() {
     assert!(net.b_sessions.has_session(&A.endpoint()));
     net.assert_idle().await;
 
-    net.chat(70, 5).await;
+    net.perform_pingpong_test(70, 5).await;
 }
 
 /// The vendored side reloads while B holds a session. B's next frame gets CryptoInvalidated
@@ -283,9 +291,9 @@ async fn interop_rehandshake_inflight() {
 async fn interop_vendored_reload() {
     let mut net = Net::start().await;
     net.handshake(A, 1).await;
-    net.chat(10, 5).await;
+    net.perform_pingpong_test(10, 5).await;
 
-    net.a_sessions.0.write().await.clear();
+    net.clear_session(A).await;
     let lost = net.send(B, 50);
     net.pump(&[(A, "TransportFrame"), (B, "CryptoInvalidated")])
         .await;
@@ -295,5 +303,5 @@ async fn interop_vendored_reload() {
     net.assert_idle().await;
 
     net.handshake(B, 60).await;
-    net.chat(70, 5).await;
+    net.perform_pingpong_test(70, 5).await;
 }
