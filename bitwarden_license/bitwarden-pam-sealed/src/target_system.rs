@@ -1,13 +1,13 @@
 use bitwarden_crypto::{
-    EncString, KeySlotIds, KeyStoreContext, generate_versioned_sealable,
-    safe::{
-        DataEnvelope, DataEnvelopeError, DataEnvelopeNamespace, SealableData, SealableVersionedData,
-    },
+    KeySlotIds, KeyStoreContext,
+    compat::LegacyCompatSymmetricKeyEnvelope,
+    generate_versioned_sealable,
+    safe::{DataEnvelope, DataEnvelopeNamespace, SealableData, SealableVersionedData},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Sealed, policy::SealedPasswordPolicy};
+use crate::{Sealed, SealedError, policy::SealedPasswordPolicy};
 
 /// Whether a target's credentials are rotated automatically or by hand.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,24 +61,18 @@ pub fn seal_target_system<Ids: KeySlotIds>(
     data: TargetSystemSealedV1,
     org_key: &Ids::Symmetric,
     ctx: &mut KeyStoreContext<Ids>,
-) -> Result<Sealed, DataEnvelopeError> {
-    let versioned: TargetSystemSealed = data.into();
-    let (envelope, wrapped_key) = DataEnvelope::seal_with_wrapping_key(versioned, org_key, ctx)?;
-    Ok(Sealed {
-        envelope,
-        wrapped_key,
-    })
+) -> Result<Sealed, SealedError> {
+    crate::seal::<Ids, TargetSystemSealed>(data.into(), org_key, ctx)
 }
 
 /// Unseals a [`TargetSystemSealedV1`] from the output of [`seal_target_system`].
 pub fn unseal_target_system<Ids: KeySlotIds>(
     envelope: &DataEnvelope,
-    wrapped_key: &EncString,
+    wrapped_key: &LegacyCompatSymmetricKeyEnvelope,
     org_key: &Ids::Symmetric,
     ctx: &mut KeyStoreContext<Ids>,
-) -> Result<TargetSystemSealedV1, DataEnvelopeError> {
-    let versioned: TargetSystemSealed =
-        envelope.unseal_with_wrapping_key(org_key, wrapped_key, ctx)?;
+) -> Result<TargetSystemSealedV1, SealedError> {
+    let versioned: TargetSystemSealed = crate::unseal(envelope, wrapped_key, org_key, ctx)?;
     let TargetSystemSealed::TargetSystemSealedV1(data) = versioned;
     Ok(data)
 }
@@ -138,7 +132,7 @@ mod tests {
             wrapped_key,
         } = seal_target_system(data.clone(), &org_key, &mut ctx).unwrap();
         let envelope: DataEnvelope = envelope.to_string().parse().unwrap();
-        let wrapped_key: EncString = wrapped_key.to_string().parse().unwrap();
+        let wrapped_key = LegacyCompatSymmetricKeyEnvelope::from(wrapped_key.to_string());
 
         let unsealed = unseal_target_system(&envelope, &wrapped_key, &org_key, &mut ctx).unwrap();
         assert_eq!(unsealed, data);
@@ -172,7 +166,10 @@ mod tests {
         } = seal_target_system(sample(), &org_key, &mut ctx).unwrap();
         let result = unseal_rotation_config::<TestIds>(&envelope, &wrapped_key, &org_key, &mut ctx);
 
-        assert!(matches!(result, Err(DataEnvelopeError::InvalidNamespace)));
+        assert!(matches!(
+            result,
+            Err(SealedError::DataEnvelope(DataEnvelopeError::InvalidNamespace))
+        ));
     }
 
     #[test]
@@ -230,7 +227,7 @@ mod tests {
         let org_key_id = ctx.add_local_symmetric_key(org_key);
 
         let envelope = DataEnvelope::from_str(TEST_VECTOR_TARGET_SYSTEM_SEALED_DATA).unwrap();
-        let wrapped_key = EncString::from_str(TEST_VECTOR_TARGET_SYSTEM_WRAPPED_KEY).unwrap();
+        let wrapped_key = LegacyCompatSymmetricKeyEnvelope::from(TEST_VECTOR_TARGET_SYSTEM_WRAPPED_KEY);
         let unsealed = unseal_target_system(&envelope, &wrapped_key, &org_key_id, &mut ctx).expect(
             "TargetSystemSealed wire format has changed in a backwards-incompatible way. \
                  Existing sealed data must remain deserializable.",

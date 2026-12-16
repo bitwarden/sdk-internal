@@ -1,6 +1,7 @@
 use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
 use bitwarden_crypto::{
     CompositeEncryptable, CryptoError, Decryptable, IdentifyKey, KeyStoreContext,
+    safe::SymmetricKeyEnvelopeNamespace,
 };
 use bitwarden_logging::instrument;
 use thiserror::Error;
@@ -44,7 +45,12 @@ fn seal_cipher(
     cipher_key: SymmetricKeySlotId,
 ) -> Result<String, BlobEncryptionError> {
     let blob = CipherBlobLatest::from_cipher_view(view)?;
-    seal_blob_content(blob, cipher_key, ctx)
+    seal_blob_content(
+        blob,
+        cipher_key,
+        SymmetricKeyEnvelopeNamespace::VaultItemDataCek,
+        ctx,
+    )
 }
 
 /// Seals a constructed `CipherBlobLatest` under `cipher_key`, returning the
@@ -52,11 +58,12 @@ fn seal_cipher(
 /// don't each re-implement the versioned-enum wrap + COSE seal + base64 chain.
 fn seal_blob_content(
     blob: CipherBlobLatest,
-    cipher_key: SymmetricKeySlotId,
+    wrapping_key: SymmetricKeySlotId,
+    namespace: SymmetricKeyEnvelopeNamespace,
     ctx: &mut KeyStoreContext<KeySlotIds>,
 ) -> Result<String, BlobEncryptionError> {
     let versioned: CipherBlob = blob.into();
-    let sealed = SealedCipherBlob::seal(versioned, &cipher_key, ctx)?;
+    let sealed = SealedCipherBlob::seal(versioned, &wrapping_key, namespace, ctx)?;
     Ok(sealed.to_opaque_string()?)
 }
 
@@ -162,7 +169,11 @@ pub(crate) fn decrypt_blob_cipher(
 ) -> Result<CipherView, BlobEncryptionError> {
     let cipher_key = Cipher::decrypt_cipher_key(ctx, wrapping_key, &cipher.key)?;
 
-    let CipherBlob::CipherBlobV1(blob) = sealed.unseal(&cipher_key, ctx)?;
+    let CipherBlob::CipherBlobV1(blob) = sealed.unseal(
+        &cipher_key,
+        SymmetricKeyEnvelopeNamespace::VaultItemDataCek,
+        ctx,
+    )?;
 
     let (attachments, attachment_decryption_failures) =
         attachment::decrypt_attachments_with_failures(
@@ -244,7 +255,12 @@ impl CipherView {
         }
 
         let blob = CipherBlobLatest::from_cipher_view(self)?;
-        Ok(seal_blob_content(blob, key, ctx)?)
+        Ok(seal_blob_content(
+            blob,
+            key,
+            SymmetricKeyEnvelopeNamespace::SendItemDataCek,
+            ctx,
+        )?)
     }
 
     /// Unseals a blob produced by [`CipherView::seal_blob_for_item_sends`]. Metadata absent
@@ -257,7 +273,7 @@ impl CipherView {
         let sealed =
             SealedCipherBlob::from_opaque_string(data).map_err(BlobEncryptionError::from)?;
         let CipherBlob::CipherBlobV1(blob) = sealed
-            .unseal(&key, ctx)
+            .unseal(&key, SymmetricKeyEnvelopeNamespace::SendItemDataCek, ctx)
             .map_err(BlobEncryptionError::from)?;
 
         let mut view = CipherView {

@@ -12,7 +12,9 @@ use bitwarden_core::{
     key_management::{KeySlotIds, SymmetricKeySlotId},
     require,
 };
-use bitwarden_crypto::{EncString, KeyStore, safe::DataEnvelope};
+use bitwarden_crypto::{
+    KeyStore, compat::LegacyCompatSymmetricKeyEnvelope, safe::DataEnvelope,
+};
 use bitwarden_generators::PasswordGeneratorRequest;
 use bitwarden_pam_sealed::{
     GENERATOR_MAX_LENGTH, GENERATOR_MIN_LENGTH, PasswordPolicyError, RotationConfigSealedV1,
@@ -265,7 +267,7 @@ impl WorkSnapshot {
 
         let target: TargetSystemSealedV1 = unseal_target_system::<KeySlotIds>(
             &target_envelope,
-            &EncString::from(target_key),
+            &LegacyCompatSymmetricKeyEnvelope::from(target_key),
             &org_slot,
             &mut ctx,
         )
@@ -273,7 +275,7 @@ impl WorkSnapshot {
 
         let config: RotationConfigSealedV1 = unseal_rotation_config::<KeySlotIds>(
             &config_envelope,
-            &EncString::from(config_key),
+            &LegacyCompatSymmetricKeyEnvelope::from(config_key),
             &org_slot,
             &mut ctx,
         )
