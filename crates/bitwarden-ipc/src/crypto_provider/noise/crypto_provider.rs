@@ -1,43 +1,41 @@
-use std::time::Duration;
-
-use bitwarden_threading::time::timeout;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, error, info, warn};
+use tracing::warn;
 
+use super::peer_crypto_provider::PeerMap;
+#[cfg(test)]
+pub(crate) use super::peer_crypto_provider::SessionsProbe;
 use crate::{
     crypto_provider::noise::{
         NOISE_MAX_MESSAGE_LEN, NOISE_TAG_LEN,
-        handshake::{
-            CipherSuite, HandshakeFinishMessage, HandshakeInitiator, HandshakeResponder,
-            HandshakeStartMessage,
-        },
-        transport_state::{PersistentTransportState, TransportFrame},
+        handshake::{HandshakeFinishMessage, HandshakeStartMessage},
+        transport_state::TransportFrame,
     },
+    endpoint::Endpoint,
     error::{ErrorKind, IpcErrorKind},
     message::{IncomingMessage, OutgoingMessage},
-    timeline::{self, Entry, Track},
     traits::{
         CommunicationBackend, CommunicationBackendReceiver, CryptoProvider, SessionRepository,
     },
 };
 
 /// A `CryptoProvider` that encrypts IPC traffic using the Noise protocol.
+///
+/// Sessions live in memory for the lifetime of the provider. The [`SessionRepository`] passed to
+/// [`CryptoProvider`] methods is not used.
 #[derive(Default)]
 pub struct NoiseCryptoProvider {
-    /// Serializes access to the persisted transport state, so that two concurrent sends cannot
-    /// read the same copy and reuse a nonce.
-    ///
-    /// Held per provider, and so per [`IpcClientImpl`](crate::IpcClientImpl), rather than per
-    /// process: the state it protects belongs to one client's session repository, and a
-    /// process-wide lock would let one client's handshake — which can wait
-    /// [`HANDSHAKE_TIMEOUT_SECS`] for a reply — stall every other client's traffic.
-    crypto_state_guard: tokio::sync::Mutex<()>,
+    peers: PeerMap,
 }
 
 impl NoiseCryptoProvider {
     /// Creates a provider with no sessions established.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn probe(&self) -> SessionsProbe {
+        SessionsProbe(self.peers.clone())
     }
 }
 
@@ -57,6 +55,11 @@ pub enum NoiseCryptoProviderError {
     TransportReceive { kind: ErrorKind },
     /// A cryptographic error. In most cases, such messages are just dropped.
     DecryptionFailure,
+    /// The handshake ended without a session: a collision, an invalidation, or an invalid
+    /// response. The next send handshakes again.
+    HandshakeAborted,
+    /// The session was reset between the handshake and encrypting the message.
+    SessionReset,
 }
 
 impl IpcErrorKind for NoiseCryptoProviderError {
@@ -65,6 +68,10 @@ impl IpcErrorKind for NoiseCryptoProviderError {
             // A bad/missing handshake frame from one peer does not affect the shared client; the
             // peer can retry the handshake.
             NoiseCryptoProviderError::HandshakeProtocol => ErrorKind::Other,
+            // The next send handshakes again.
+            NoiseCryptoProviderError::HandshakeAborted => ErrorKind::Other,
+            // The next send handshakes again.
+            NoiseCryptoProviderError::SessionReset => ErrorKind::Other,
             // The handshake is retryable on a subsequent send.
             NoiseCryptoProviderError::Timeout => ErrorKind::Other,
             // A decryption failure only affects the offending message, which is dropped.
@@ -78,124 +85,9 @@ impl IpcErrorKind for NoiseCryptoProviderError {
     }
 }
 
-/// Classify a transport send failure: an unreachable destination becomes the dedicated
-/// [`NoiseCryptoProviderError::TransportUnreachable`], while every other failure preserves the
-/// underlying backend's fatal/recoverable classification.
-fn transport_send_error<E: IpcErrorKind>(e: E) -> NoiseCryptoProviderError {
-    match e.kind() {
-        ErrorKind::Unreachable => NoiseCryptoProviderError::TransportUnreachable,
-        kind => NoiseCryptoProviderError::TransportSend { kind },
-    }
-}
-
-impl NoiseCryptoProvider {
-    async fn perform_handshake<Com, Ses>(
-        communication: &Com,
-        sessions: &Ses,
-        destination: crate::endpoint::Endpoint,
-    ) -> Result<(), NoiseCryptoProviderError>
-    where
-        Com: CommunicationBackend,
-        Ses: SessionRepository<NoiseCryptoProviderState>,
-    {
-        debug!("Starting noise handshake with {:?}", destination);
-        let _span = timeline::span(Track::Handshakes, timeline::Duration::Actual, || {
-            handshake_entry("Initiator", &destination)
-        });
-
-        let mut initiator = HandshakeInitiator::new(&CipherSuite::default());
-        let message = initiator
-            .write_start_message()
-            .expect("Handshake start message should be buildable");
-        let receiver = communication.subscribe().await;
-
-        let handshake_frame = Frame::HandshakeStart(message);
-        communication
-            .send(OutgoingMessage {
-                payload: handshake_frame.to_cbor(),
-                destination: destination.clone(),
-                topic: None,
-            })
-            .await
-            .map_err(transport_send_error)?;
-
-        // Wait for the handshake response (with timeout)
-        timeout(Duration::from_secs(HANDSHAKE_TIMEOUT_SECS), async {
-            loop {
-                let incoming = receiver
-                    .receive()
-                    .await
-                    .map_err(|e| NoiseCryptoProviderError::TransportReceive { kind: e.kind() })?;
-
-                // For concurrent handshakes, ignore messages
-                if incoming.source.to_endpoint() != destination {
-                    continue;
-                }
-
-                // Malformed messages will cancel the handshake
-                let Ok(response_frame) = Frame::from_cbor(&incoming.payload) else {
-                    return Err(NoiseCryptoProviderError::HandshakeProtocol);
-                };
-
-                // Only accept handshake finish messages until the handshake is complete
-                if let Frame::HandshakeFinish(handshake_finish) = response_frame {
-                    if initiator.read_response_message(&handshake_finish).is_err() {
-                        error!("Failed to read handshake response message");
-                        return Err(NoiseCryptoProviderError::HandshakeProtocol);
-                    }
-                    break;
-                }
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|_| {
-            debug!(
-                "Noise handshake with {:?} timed out after {} seconds",
-                destination, HANDSHAKE_TIMEOUT_SECS
-            );
-            NoiseCryptoProviderError::Timeout
-            // Both the timeout error, and errors from within the handshake loop are propagated
-            // here, hence the double question mark.
-        })??;
-
-        let crypto_state = NoiseCryptoProviderState {
-            state: (&mut initiator).into(),
-        };
-        sessions
-            .save(destination.clone(), crypto_state)
-            .await
-            .expect("Save session should not fail");
-
-        info!(
-            "Noise handshake with {:?} completed, session established",
-            destination
-        );
-
-        Ok(())
-    }
-}
-
-/// Timeline entry for a handshake, e.g. "Noise handshake" as "Initiator" with "DesktopMain".
-fn handshake_entry(role: &str, peer: &crate::endpoint::Endpoint) -> Entry {
-    Entry {
-        name: "Noise handshake".to_owned(),
-        properties: vec![("Role", role.to_owned()), ("Peer", format!("{peer:?}"))],
-    }
-}
-
-/// Re-handshake interval in seconds. Sessions older than this will automatically
-/// re-key on the next send operation.
-const REHANDSHAKE_INTERVAL_SECS: u64 = 300;
-
-/// Timeout for waiting for a handshake response from the remote peer.
-const HANDSHAKE_TIMEOUT_SECS: u64 = 2;
-
-/// Session state for the Noise crypto provider.
+/// Session state for the Noise crypto provider. Unused: the provider keeps sessions in memory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NoiseCryptoProviderState {
-    state: PersistentTransportState,
-}
+pub struct NoiseCryptoProviderState;
 
 impl<Com, Ses> CryptoProvider<Com, Ses> for NoiseCryptoProvider
 where
@@ -213,225 +105,43 @@ where
     async fn send(
         &self,
         communication: &Com,
-        sessions: &Ses,
+        _sessions: &Ses,
         message: OutgoingMessage,
     ) -> Result<(), Self::SendError> {
-        // Send operations *MUST* be serialized, otherwise nonce re-use may happen since
-        // concurrent sends may acquire the same copy of the transport state before nonce
-        // updating.
-        let _crypto_state_guard = self.crypto_state_guard.lock().await;
-
-        let destination = message.destination.clone();
-
-        let crypto_state = sessions
-            .get(destination.clone())
+        self.peers
+            .get(&message.destination)
+            .send(communication, message)
             .await
-            .expect("Get session should not fail");
-
-        let mut should_handshake = crypto_state.is_none();
-        if let Some(state) = crypto_state.as_ref()
-            && state.state.should_rehandshake(REHANDSHAKE_INTERVAL_SECS)
-        {
-            info!(
-                "Noise session with {:?} is older than {}s, re-handshaking",
-                destination, REHANDSHAKE_INTERVAL_SECS
-            );
-            sessions
-                .remove(destination.clone())
-                .await
-                .expect("Delete session should not fail");
-            should_handshake = true;
-        }
-
-        if should_handshake {
-            if crypto_state.is_none() {
-                debug!(
-                    "Noise handshake with {:?} initiated for new session establishment",
-                    destination
-                );
-            } else {
-                debug!(
-                    "Noise re-handshake with {:?} due to re-handshake interval",
-                    destination
-                );
-            }
-
-            // Propagate every handshake failure, including an unreachable transport. The
-            // unreachable case surfaces as `NoiseCryptoProviderError::TransportUnreachable`
-            // (non-fatal), which the logging layers intentionally do not log — so it no longer
-            // needs to be swallowed here to avoid spam.
-            Self::perform_handshake(communication, sessions, destination.clone()).await?;
-        }
-
-        let mut crypto_state = sessions
-            .get(destination.clone())
-            .await
-            .expect("Get session should not fail")
-            .expect("Session should exist after handshake");
-
-        // Encrypt and send the payload
-        let transport_frame = crypto_state
-            .state
-            .send(message.payload.into())
-            .map_err(|_| NoiseCryptoProviderError::DecryptionFailure)?;
-        if let Err(e) = communication
-            .send(OutgoingMessage {
-                payload: Frame::TransportFrame(transport_frame).to_cbor(),
-                destination: destination.clone(),
-                topic: message.topic,
-            })
-            .await
-            .map_err(transport_send_error)
-        {
-            match e.kind() {
-                ErrorKind::Fatal => {
-                    error!(
-                        "{:?} fatal error sending message. Clearing cryptographic sessions.",
-                        destination
-                    );
-                    sessions
-                        .remove(destination.clone())
-                        .await
-                        .expect("Delete session should not fail");
-                    return Err(e);
-                }
-                ErrorKind::Unreachable => {
-                    // If a destination goes offline, the cryptographic session is torn down.
-                    // The next time the destination comes back online, a new handshake will be
-                    // performed. If this were not done, then the first message
-                    // would always be dropped by the destination,
-                    // after the destination process-reloads because it would not be decryptable by
-                    // the destination.
-                    info!(
-                        "{:?} is unreachable. Clearing cryptographic sessions.",
-                        destination
-                    );
-                    sessions
-                        .remove(destination.clone())
-                        .await
-                        .expect("Delete session should not fail");
-                    return Err(e);
-                }
-                // Every other recoverable send failure is still surfaced.
-                ErrorKind::Other => {
-                    error!(
-                        "Recoverable error sending message to {:?}: {:?}",
-                        destination, e
-                    );
-                }
-            }
-        }
-
-        sessions
-            .save(destination, crypto_state)
-            .await
-            .expect("Save session should not fail");
-
-        Ok(())
     }
 
     async fn receive(
         &self,
         receiver: &Com::Receiver,
         communication: &Com,
-        sessions: &Ses,
+        _sessions: &Ses,
     ) -> Result<IncomingMessage, Self::ReceiveError> {
         loop {
             let message = receiver
                 .receive()
                 .await
                 .map_err(|e| NoiseCryptoProviderError::TransportReceive { kind: e.kind() })?;
+            let peer: Endpoint = message.source.clone().into();
 
-            // Ensure session exists
-            let source_endpoint: crate::endpoint::Endpoint = message.source.clone().into();
-
-            // Decode outer transport frame from wire
-            let Ok(transport_frame) = Frame::from_cbor(&message.payload) else {
+            let Ok(frame) = Frame::from_cbor(&message.payload) else {
                 warn!("Received malformed cbor message, ignoring");
                 continue;
             };
 
-            match transport_frame {
-                Frame::HandshakeStart(handshake_start) => {
-                    let _span =
-                        timeline::span(Track::Handshakes, timeline::Duration::Actual, || {
-                            handshake_entry("Responder", &source_endpoint)
-                        });
-                    let mut responder = HandshakeResponder::new(&handshake_start.ciphersuite);
-                    responder
-                        .read_start_message(&handshake_start)
-                        .map_err(|_| NoiseCryptoProviderError::HandshakeProtocol)?;
-                    let response_message = responder
-                        .write_response_message()
-                        .map_err(|_| NoiseCryptoProviderError::HandshakeProtocol)?;
-                    let handshake_frame = Frame::HandshakeFinish(response_message);
-                    communication
-                        .send(OutgoingMessage {
-                            payload: handshake_frame.to_cbor(),
-                            destination: source_endpoint.clone(),
-                            topic: None,
-                        })
-                        .await
-                        .map_err(transport_send_error)?;
-
-                    let crypto_state = NoiseCryptoProviderState {
-                        state: (&mut responder).into(),
-                    };
-                    sessions
-                        .save(source_endpoint, crypto_state)
-                        .await
-                        .expect("Save session should not fail");
-                }
-                Frame::TransportFrame(transport_frame) => {
-                    let _crypto_state_guard = self.crypto_state_guard.lock().await;
-                    let crypto_state = sessions
-                        .get(source_endpoint.clone())
-                        .await
-                        .expect("Get session should not fail");
-                    let Some(mut state) = crypto_state else {
-                        debug!("No session for {:?}, waiting for handshake", message.source);
-                        let frame = Frame::CryptoInvalidated.to_cbor();
-                        communication
-                            .send(OutgoingMessage {
-                                payload: frame,
-                                destination: source_endpoint,
-                                topic: None,
-                            })
-                            .await
-                            .map_err(transport_send_error)?;
-                        continue;
-                    };
-
-                    let payload = state.state.receive(&transport_frame);
-                    let Ok(payload) = payload else {
-                        info!("Failed to decrypt message from {:?}", message.source);
-                        continue;
-                    };
-
-                    sessions
-                        .save(source_endpoint, state)
-                        .await
-                        .expect("Save session should not fail");
-
-                    return Ok(IncomingMessage {
-                        payload: payload.as_ref().to_vec(),
-                        destination: message.destination,
-                        source: message.source,
-                        topic: message.topic,
-                    });
-                }
-                Frame::CryptoInvalidated => {
-                    info!(
-                        "Invalidated session for {:?} due to crypto error, deleting session and waiting for handshake",
-                        message.source
-                    );
-                    sessions
-                        .remove(source_endpoint)
-                        .await
-                        .expect("Delete session should not fail");
-                }
-                _ => continue,
-            }
+            let received = self.peers.get(&peer).receive(communication, frame).await?;
+            let Some(payload) = received else {
+                continue;
+            };
+            return Ok(IncomingMessage {
+                payload,
+                destination: message.destination,
+                source: message.source,
+                topic: message.topic,
+            });
         }
     }
 }
@@ -463,15 +173,24 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{collections::HashMap, time::Duration};
+
+    use serde_bytes::ByteBuf;
 
     use crate::{
         IpcClientImpl,
-        crypto_provider::noise::crypto_provider::NoiseCryptoProvider,
-        endpoint::Endpoint,
+        crypto_provider::noise::{
+            crypto_provider::{Frame, NoiseCryptoProvider},
+            handshake::{CipherSuite, HandshakeInitiator},
+            transport_state::TransportFrame,
+        },
+        endpoint::{Endpoint, Source},
         ipc_client_trait::IpcClient,
-        message::OutgoingMessage,
-        traits::{InMemorySessionRepository, TestTwoWayCommunicationBackend},
+        message::{IncomingMessage, OutgoingMessage},
+        traits::{
+            CommunicationBackend, CryptoProvider, InMemorySessionRepository,
+            TestCommunicationBackend, TestTwoWayCommunicationBackend,
+        },
     };
 
     #[tokio::test]
@@ -522,5 +241,58 @@ mod tests {
         });
 
         let _ = tokio::join!(handle_1, handle_2);
+    }
+
+    #[tokio::test]
+    async fn undecryptable_invalidates() {
+        let backend = TestCommunicationBackend::new();
+        let sessions = InMemorySessionRepository::new(HashMap::new());
+        let provider = NoiseCryptoProvider::new();
+        let probe = provider.probe();
+        let receiver = backend.subscribe().await;
+
+        // Establish a session for the peer, then send a frame its keys cannot decrypt.
+        let mut initiator =
+            HandshakeInitiator::new(&CipherSuite::Noise_NN_25519_ChaChaPoly_BLAKE2s);
+        let start = initiator.write_start_message().unwrap();
+        let undecryptable = TransportFrame {
+            payload: ByteBuf::from(vec![0u8; 32]),
+            nonce: 1,
+        };
+        for frame in [
+            Frame::HandshakeStart(start),
+            Frame::TransportFrame(undecryptable),
+        ] {
+            backend.push_incoming(IncomingMessage {
+                payload: frame.to_cbor(),
+                destination: Endpoint::DesktopMain,
+                source: Source::DesktopMain,
+                topic: None,
+            });
+        }
+
+        // `receive` loops until a frame decrypts, so bound it.
+        let _ = tokio::time::timeout(
+            Duration::from_millis(100),
+            provider.receive(&receiver, &backend, &sessions),
+        )
+        .await;
+
+        let replies: Vec<_> = backend
+            .outgoing()
+            .await
+            .iter()
+            .map(|m| Frame::from_cbor(&m.payload))
+            .collect();
+        assert!(
+            replies
+                .iter()
+                .any(|f| matches!(f, Ok(Frame::CryptoInvalidated))),
+            "expected a CryptoInvalidated reply"
+        );
+        assert!(
+            !probe.has_session(&Endpoint::DesktopMain),
+            "expected the local session to be dropped"
+        );
     }
 }
