@@ -85,7 +85,7 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use std::{io, mem, os::windows::io::AsRawHandle as _, ptr};
+    use std::{io, mem, ptr};
 
     use tokio::process::{Child, Command};
     use windows_sys::Win32::{
