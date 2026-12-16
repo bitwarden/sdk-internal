@@ -533,7 +533,9 @@ fn handshake_entry(role: &str, peer: &Endpoint) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto_provider::noise::transport_state::TransportFrame;
+    use crate::{
+        crypto_provider::noise::transport_state::TransportFrame, traits::TestCommunicationBackend,
+    };
 
     /// Returns two locked sessions sharing keys, the first as initiator. Their mutexes are leaked
     /// to outlive the test.
@@ -606,15 +608,45 @@ mod tests {
         assert!(matches!(*a, PeerSession::Handshaking { .. }));
     }
 
-    #[test]
-    fn broken_state_fixed() {
-        let (mut a, inbox_recv) = create_handshaking_session();
+    /// A send whose caller gives up mid-handshake, e.g. on its own timeout, drops the handshake's
+    /// future and leaves `Handshaking` behind. The next send starts a new handshake at once instead
+    /// of waiting on the abandoned one.
+    #[tokio::test(start_paused = true)]
+    async fn dropped_handshake_resets() {
+        let backend = TestCommunicationBackend::new();
+        let session = AsyncMutex::new(PeerSession::Uninitialized);
+        let peer = Endpoint::DesktopMain;
+        let handle = PeerSessionHandle::new(&session, &peer);
+        let caller_timeout = Duration::from_millis(10);
 
-        a.fix_broken_state();
-        assert!(matches!(*a, PeerSession::Handshaking { .. }));
-        drop(inbox_recv);
-        a.fix_broken_state();
-        assert!(matches!(*a, PeerSession::Uninitialized));
+        // No peer answers. The caller times out, which drops the handshake's future.
+        let abandoned = tokio::time::timeout(
+            caller_timeout,
+            handle.establish_connection_if_necessary(&backend),
+        )
+        .await;
+        assert!(abandoned.is_err());
+        assert!(matches!(
+            *SessionGuard::try_lock(&session).unwrap(),
+            PeerSession::Handshaking { .. }
+        ));
+
+        // The next send sends its own HandshakeStart within the caller's timeout, well before
+        // the abandoned handshake would have timed out.
+        let retry = tokio::time::timeout(
+            caller_timeout,
+            handle.establish_connection_if_necessary(&backend),
+        )
+        .await;
+        assert!(retry.is_err(), "no peer answers");
+
+        let starts = backend
+            .outgoing()
+            .await
+            .iter()
+            .filter(|m| matches!(Frame::from_cbor(&m.payload), Ok(Frame::HandshakeStart(_))))
+            .count();
+        assert_eq!(starts, 2, "the retry must start its own handshake");
     }
 
     #[test]
