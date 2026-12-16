@@ -25,8 +25,10 @@ use crate::{
 
 /// Timeout for waiting for a handshake response from the remote peer.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(1);
-/// Frames for a pending handshake.
+/// Sending end of a pending handshake's inbox. The receive loop writes the peer's frames to it.
 type InboxSend = mpsc::UnboundedSender<Frame>;
+/// Receiving end of a pending handshake's inbox. [`PeerSessionHandle::perform_handshake`] reads
+/// it.
 type InboxRecv = mpsc::UnboundedReceiver<Frame>;
 
 /// A peer's session.
@@ -43,11 +45,18 @@ pub(super) enum PeerSession {
     /// No keys, and no handshake pending.
     #[default]
     Uninitialized,
-    /// This side sent a HandshakeStart and waits for the HandshakeFinish. Every frame from the
-    /// peer goes to `inbox_send`.
+    /// This device is performing a handshake as the initiator.
     Handshaking {
+        /// Forwards every frame from the peer receive loop to the running handshake. Closed when
+        /// the handshake's future is dropped; [`SessionGuard::fix_broken_state`] then resets the
+        /// state.
+        ///
+        /// ```text
+        ///   receive loop ── inbox_send ──► perform_handshake ──► Established / Uninitialized
+        /// ```
         inbox_send: InboxSend,
-        /// Dropped when the state changes, which wakes sends waiting on this handshake.
+        /// Never sent on. Replacing the state drops it, which wakes the sends waiting in
+        /// [`PeerSessionHandle::establish_connection_if_necessary`].
         settled: watch::Sender<()>,
     },
     /// Transport keys are established.
