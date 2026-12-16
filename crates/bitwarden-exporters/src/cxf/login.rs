@@ -4,7 +4,8 @@
 //! [PasskeyCredential].
 
 use bitwarden_core::MissingFieldError;
-use bitwarden_fido::{InvalidGuidError, string_to_guid_bytes};
+use bitwarden_crypto_primitives::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
+use bitwarden_fido::{Curve, InvalidGuidError, PasskeyAlgorithm, string_to_guid_bytes};
 use bitwarden_vault::{FieldType, Totp, TotpAlgorithm};
 use chrono::{DateTime, Utc};
 use credential_exchange_format::{
@@ -32,6 +33,12 @@ const SECP256R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.
 const SECP384R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 /// `secp521r1` named curve (RFC 5480), stored as `P-521`.
 const SECP521R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
+/// `id-ml-dsa-44` (RFC 9881), stored as `ML-DSA-44`.
+const ID_ML_DSA_44: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.17");
+/// `id-ml-dsa-65` (RFC 9881), stored as `ML-DSA-65`.
+const ID_ML_DSA_65: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.18");
+/// `id-ml-dsa-87` (RFC 9881), stored as `ML-DSA-87`.
+const ID_ML_DSA_87: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.19");
 
 /// Convert CXF OTPHashAlgorithm to Bitwarden's TotpAlgorithm
 /// Handles standard algorithms and special cases like Steam
@@ -116,9 +123,9 @@ pub(super) fn to_login(
         password,
         login_uris,
         totp: totp.map(|t| totp_credential_to_totp(t).to_string()),
-        // A passkey whose key is known not to be P-256, P-384 or P-521 is left out, the same way
-        // an SSH key that can't be imported is. The rest of the login (username, URIs, password,
-        // TOTP) is still imported.
+        // A passkey whose key does not use a supported algorithm or key format (e.g. ML-DSA with
+        // expanded private keys) is left out, the same way an SSH key that can't be imported is.
+        // The rest of the login (username, URIs, password, TOTP) is still imported.
         fido2_credentials: passkey
             .and_then(|p| to_fido2_credential(p, creation_date).ok())
             .map(|credential| vec![credential]),
@@ -129,19 +136,19 @@ pub(super) fn to_login(
 
 /// Convert a CXF [PasskeyCredential] to a Bitwarden [Fido2Credential].
 ///
-/// The PKCS#8 key is stored unchanged, labelled with the curve read from the key.
+/// The PKCS#8 key is stored unchanged, labelled with the algorithm and curve read from the key.
 fn to_fido2_credential(
     passkey: &PasskeyCredential,
     creation_date: DateTime<Utc>,
 ) -> Result<Fido2Credential, UnsupportedPasskeyKeyError> {
     let key_bytes: &[u8] = passkey.key.as_ref();
-    let key_curve = passkey_key_curve(key_bytes)?;
+    let algorithm = passkey_algorithm(key_bytes)?;
 
     Ok(Fido2Credential {
         credential_id: format!("b64.{}", passkey.credential_id),
         key_type: "public-key".to_string(),
-        key_algorithm: "ECDSA".to_string(),
-        key_curve: key_curve.to_string(),
+        key_algorithm: algorithm.key_algorithm().to_string(),
+        key_curve: algorithm.key_curve().to_string(),
         key_value: passkey.key.to_string(),
         rp_id: passkey.rp_id.clone(),
         user_handle: Some(passkey.user_handle.to_string()),
@@ -154,41 +161,57 @@ fn to_fido2_credential(
     })
 }
 
-/// Read the curve name to store for a passkey's PKCS#8 private key.
+/// Read the algorithm and curve to store for a passkey's PKCS#8 private key.
 ///
-/// CXF requires passkey keys to be PKCS#8, which names the curve in the EC parameters of the
-/// `AlgorithmIdentifier`. Only that identifier is read; the private key itself is not validated.
+/// CXF requires passkey keys to be PKCS#8, which names the algorithm in the `AlgorithmIdentifier`.
 ///
-/// A key is rejected only when the identifier names another algorithm or another curve, because no
-/// Bitwarden authenticator can sign with it. A key whose curve can't be read is stored as `P-256`:
-/// the parser here is strict DER, and WebCrypto accepts some P-256 keys it rejects, such as keys
-/// with explicit curve parameters or a version 0 key that carries a public key. Dropping those
-/// would lose passkeys that work.
-fn passkey_key_curve(pkcs8_der: &[u8]) -> Result<&'static str, UnsupportedPasskeyKeyError> {
+/// For ECDSA, the curve is read from the EC parameters; the private key itself is not validated.
+/// A key is rejected only when the identifier names an unknown algorithm or curve, because no
+/// Bitwarden authenticator can sign with it. A key whose algorithm can't be read is stored as
+/// `P-256`: the parser here is strict DER, and WebCrypto accepts some P-256 keys it rejects, such
+/// as keys with explicit curve parameters or a version 0 key that carries a public key. Dropping
+/// those would lose passkeys that work.
+///
+/// ML-DSA keys are parsed in full, because RFC 9881 allows three private key formats and the
+/// authenticator can only sign with the seed-only one.
+fn passkey_algorithm(pkcs8_der: &[u8]) -> Result<PasskeyAlgorithm, UnsupportedPasskeyKeyError> {
     let Ok(private_key_info) = PrivateKeyInfoRef::try_from(pkcs8_der) else {
-        return Ok("P-256");
+        return Ok(PasskeyAlgorithm::Ecdsa(Curve::P256));
     };
     let algorithm = &private_key_info.algorithm;
 
-    if algorithm.oid != ID_EC_PUBLIC_KEY {
-        return Err(UnsupportedPasskeyKeyError::Algorithm(algorithm.oid));
-    }
-
-    match algorithm.parameters_oid() {
-        Ok(SECP256R1) | Err(_) => Ok("P-256"),
-        Ok(SECP384R1) => Ok("P-384"),
-        Ok(SECP521R1) => Ok("P-521"),
-        Ok(other) => Err(UnsupportedPasskeyKeyError::Curve(other)),
+    match algorithm.oid {
+        ID_EC_PUBLIC_KEY => match algorithm.parameters_oid() {
+            Ok(SECP256R1) | Err(_) => Ok(PasskeyAlgorithm::Ecdsa(Curve::P256)),
+            Ok(SECP384R1) => Ok(PasskeyAlgorithm::Ecdsa(Curve::P384)),
+            Ok(SECP521R1) => Ok(PasskeyAlgorithm::Ecdsa(Curve::P521)),
+            Ok(other) => Err(UnsupportedPasskeyKeyError::Curve(other)),
+        },
+        ID_ML_DSA_44 => ml_dsa_44::SigningKey::from_pkcs8_der(pkcs8_der)
+            .map(|_| PasskeyAlgorithm::MlDsa44)
+            .map_err(|_| UnsupportedPasskeyKeyError::MlDsaKeyFormat),
+        ID_ML_DSA_65 => ml_dsa_65::SigningKey::from_pkcs8_der(pkcs8_der)
+            .map(|_| PasskeyAlgorithm::MlDsa65)
+            .map_err(|_| UnsupportedPasskeyKeyError::MlDsaKeyFormat),
+        ID_ML_DSA_87 => ml_dsa_87::SigningKey::from_pkcs8_der(pkcs8_der)
+            .map(|_| PasskeyAlgorithm::MlDsa87)
+            .map_err(|_| UnsupportedPasskeyKeyError::MlDsaKeyFormat),
+        other => Err(UnsupportedPasskeyKeyError::Algorithm(other)),
     }
 }
 
-/// A CXF passkey key that is known not to be a P-256, P-384 or P-521 key.
+/// A CXF passkey key that no Bitwarden authenticator can sign with.
 #[derive(Error, Debug)]
 enum UnsupportedPasskeyKeyError {
-    #[error("Passkey key algorithm {0} is not supported, expected id-ecPublicKey")]
+    #[error(
+        "Passkey key algorithm {0} is not supported, expected id-ecPublicKey, id-ml-dsa-44, \
+         id-ml-dsa-65, or id-ml-dsa-87"
+    )]
     Algorithm(ObjectIdentifier),
     #[error("Passkey key curve {0} is not supported, expected P-256, P-384 or P-521")]
     Curve(ObjectIdentifier),
+    #[error("ML-DSA passkey key is not a seed-only PKCS#8 private key")]
+    MlDsaKeyFormat,
 }
 
 /// Creates a LoginUri from a URL string
@@ -488,10 +511,68 @@ mod tests {
         }
     }
 
+    /// Seed-only ML-DSA PKCS#8 private keys (RFC 9881), from the seed in
+    /// draft-ietf-lamps-dilithium-certificates-07 appendix C.
+    fn ml_dsa_pkcs8(algorithm: &str) -> String {
+        let seed: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let der = match algorithm {
+            "ML-DSA-44" => ml_dsa_44::SigningKey::from_seed(&seed).to_pkcs8_der(),
+            "ML-DSA-65" => ml_dsa_65::SigningKey::from_seed(&seed).to_pkcs8_der(),
+            "ML-DSA-87" => ml_dsa_87::SigningKey::from_seed(&seed).to_pkcs8_der(),
+            _ => unreachable!(),
+        }
+        .unwrap();
+        B64Url::from(der.as_slice()).to_string()
+    }
+
+    /// PKCS#8 `PrivateKeyInfo` for an `id-ml-dsa-44` key whose private key is a SEQUENCE, as in
+    /// the RFC 9881 `both` and `expandedKey` formats, rather than the seed-only `[0]` form.
+    const ML_DSA_44_NOT_SEED_ONLY_PKCS8: &[u8] = &[
+        0x30, 0x14, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+        0x04, 0x03, 0x11, 0x04, 0x02, 0x30, 0x00,
+    ];
+
+    /// PKCS#8 `PrivateKeyInfo` for an `id-ml-dsa-65` key whose private key is a SEQUENCE, as in
+    /// the RFC 9881 `both` and `expandedKey` formats, rather than the seed-only `[0]` form.
+    const ML_DSA_65_NOT_SEED_ONLY_PKCS8: &[u8] = &[
+        0x30, 0x14, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+        0x04, 0x03, 0x12, 0x04, 0x02, 0x30, 0x00,
+    ];
+
+    /// PKCS#8 `PrivateKeyInfo` for an `id-ml-dsa-87` key whose private key is a SEQUENCE, as in
+    /// the RFC 9881 `both` and `expandedKey` formats, rather than the seed-only `[0]` form.
+    const ML_DSA_87_NOT_SEED_ONLY_PKCS8: &[u8] = &[
+        0x30, 0x14, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+        0x04, 0x03, 0x13, 0x04, 0x02, 0x30, 0x00,
+    ];
+
+    #[test]
+    fn test_to_login_ml_dsa_passkeys() {
+        for algorithm in ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] {
+            let key = ml_dsa_pkcs8(algorithm);
+            let login = import_passkey_login(&passkey_with_key(&key));
+
+            let credentials = login.fido2_credentials.unwrap();
+            assert_eq!(credentials.len(), 1, "{algorithm}");
+            assert_eq!(credentials[0].key_algorithm, algorithm);
+            assert_eq!(credentials[0].key_curve, "", "{algorithm}");
+            assert_eq!(credentials[0].key_value, key, "{algorithm}");
+        }
+    }
+
     #[test]
     fn test_to_login_skips_passkey_with_unsupported_key() {
         let secp256k1 = B64Url::from(SECP256K1_PKCS8).to_string();
-        for key in [secp256k1.as_str(), ED25519_PKCS8] {
+        let ml_dsa_44_not_seed_only = B64Url::from(ML_DSA_44_NOT_SEED_ONLY_PKCS8).to_string();
+        let ml_dsa_65_not_seed_only = B64Url::from(ML_DSA_65_NOT_SEED_ONLY_PKCS8).to_string();
+        let ml_dsa_87_not_seed_only = B64Url::from(ML_DSA_87_NOT_SEED_ONLY_PKCS8).to_string();
+        for key in [
+            secp256k1.as_str(),
+            ED25519_PKCS8,
+            ml_dsa_44_not_seed_only.as_str(),
+            ml_dsa_65_not_seed_only.as_str(),
+            ml_dsa_87_not_seed_only.as_str(),
+        ] {
             let login = import_passkey_login(&passkey_with_key(key));
 
             assert!(login.fido2_credentials.is_none(), "key: {key}");
@@ -505,21 +586,25 @@ mod tests {
     }
 
     #[test]
-    fn test_passkey_key_curve_errors() {
+    fn test_passkey_algorithm_errors() {
         let decode = |key: &str| Vec::<u8>::from(B64Url::try_from(key).unwrap());
 
         assert!(matches!(
-            passkey_key_curve(SECP256K1_PKCS8),
+            passkey_algorithm(SECP256K1_PKCS8),
             Err(UnsupportedPasskeyKeyError::Curve(oid)) if oid.to_string() == "1.3.132.0.10"
         ));
         assert!(matches!(
-            passkey_key_curve(&decode(ED25519_PKCS8)),
+            passkey_algorithm(&decode(ED25519_PKCS8)),
             Err(UnsupportedPasskeyKeyError::Algorithm(oid)) if oid.to_string() == "1.3.101.112"
+        ));
+        assert!(matches!(
+            passkey_algorithm(ML_DSA_44_NOT_SEED_ONLY_PKCS8),
+            Err(UnsupportedPasskeyKeyError::MlDsaKeyFormat)
         ));
     }
 
     #[test]
-    fn test_passkey_key_curve_without_named_curve_is_p256() {
+    fn test_passkey_algorithm_without_named_curve_is_p256() {
         // PrivateKeyInfo { version 0, AlgorithmIdentifier { id-ecPublicKey }, OCTET STRING }
         // with the EC parameters absent.
         let absent_parameters: &[u8] = &[
@@ -532,8 +617,14 @@ mod tests {
             0x02, 0x01, 0x05, 0x00, 0x04, 0x02, 0x30, 0x00,
         ];
 
-        assert!(matches!(passkey_key_curve(absent_parameters), Ok("P-256")));
-        assert!(matches!(passkey_key_curve(null_parameters), Ok("P-256")));
+        assert_eq!(
+            passkey_algorithm(absent_parameters).unwrap(),
+            PasskeyAlgorithm::Ecdsa(Curve::P256)
+        );
+        assert_eq!(
+            passkey_algorithm(null_parameters).unwrap(),
+            PasskeyAlgorithm::Ecdsa(Curve::P256)
+        );
     }
 
     #[test]

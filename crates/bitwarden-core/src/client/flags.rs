@@ -26,6 +26,9 @@ pub struct Flags {
     /// user key, so older devices that cannot read V2 data keep working.
     pub force_upgrade_v2_encryption: bool,
 
+    /// Allow creating ML-DSA passkeys. Signing with existing ML-DSA passkeys is not gated.
+    pub ml_dsa_passkeys: bool,
+
     /// Allow creating ES384 (P-384) passkeys. Signing with existing P-384 passkeys is not gated.
     pub p384_passkeys: bool,
 
