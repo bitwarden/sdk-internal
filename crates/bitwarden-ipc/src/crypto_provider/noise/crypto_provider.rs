@@ -323,14 +323,6 @@ pub struct NoiseCryptoProviderState {
     state: PersistentTransportState,
 }
 
-#[cfg(test)]
-impl NoiseCryptoProviderState {
-    /// Moves the handshake time to the Unix epoch, so the next send re-handshakes.
-    pub(super) fn expire(&mut self) {
-        self.state.set_last_handshake_epoch_secs_for_test(0);
-    }
-}
-
 impl<Com, Ses> CryptoProvider<Com, Ses> for NoiseCryptoProvider
 where
     Com: CommunicationBackend,
@@ -610,15 +602,25 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{
+        collections::{HashMap, VecDeque},
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
+    use tokio::sync::broadcast;
+
+    use super::{Frame, HANDSHAKE_TIMEOUT_SECS, NoiseCryptoProviderState};
     use crate::{
         IpcClientImpl,
         crypto_provider::noise::crypto_provider::NoiseCryptoProvider,
-        endpoint::Endpoint,
+        endpoint::{Endpoint, Source},
         ipc_client_trait::IpcClient,
-        message::OutgoingMessage,
-        traits::{InMemorySessionRepository, TestTwoWayCommunicationBackend},
+        message::{IncomingMessage, OutgoingMessage},
+        traits::{
+            CommunicationBackend, CommunicationBackendReceiver, CryptoProvider,
+            InMemorySessionRepository, TestTwoWayCommunicationBackend,
+        },
     };
 
     #[tokio::test]
@@ -669,5 +671,264 @@ mod tests {
         });
 
         let _ = tokio::join!(handle_1, handle_2);
+    }
+
+    /// Backend that holds sent frames until the test delivers them.
+    #[derive(Clone)]
+    struct Wire {
+        /// Frames sent and not yet delivered, oldest first.
+        sent: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        /// Frames delivered to this peer.
+        delivered: broadcast::Sender<Vec<u8>>,
+    }
+
+    struct WireReceiver(tokio::sync::Mutex<broadcast::Receiver<Vec<u8>>>);
+
+    impl CommunicationBackend for Wire {
+        type SendError = ();
+        type Receiver = WireReceiver;
+
+        async fn send(&self, message: OutgoingMessage) -> Result<(), ()> {
+            self.sent.lock().unwrap().push_back(message.payload);
+            Ok(())
+        }
+
+        async fn subscribe(&self) -> WireReceiver {
+            WireReceiver(tokio::sync::Mutex::new(self.delivered.subscribe()))
+        }
+    }
+
+    impl CommunicationBackendReceiver for WireReceiver {
+        type ReceiveError = ();
+
+        async fn receive(&self) -> Result<IncomingMessage, ()> {
+            let payload = self
+                .0
+                .lock()
+                .await
+                .recv()
+                .await
+                .expect("Wire should stay open");
+            Ok(IncomingMessage {
+                payload,
+                destination: Endpoint::DesktopMain,
+                source: Source::DesktopMain,
+                topic: None,
+            })
+        }
+    }
+
+    /// A peer whose frames the test delivers by hand.
+    #[derive(Clone)]
+    struct Peer {
+        provider: Arc<NoiseCryptoProvider>,
+        wire: Wire,
+        sessions: Arc<InMemorySessionRepository<NoiseCryptoProviderState>>,
+        /// Payloads this peer decrypted.
+        received: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Peer {
+        /// Starts a peer that decrypts every frame delivered to it.
+        async fn start(provider: NoiseCryptoProvider) -> Self {
+            let peer = Self {
+                provider: Arc::new(provider),
+                wire: Wire {
+                    sent: Arc::default(),
+                    delivered: broadcast::channel(16).0,
+                },
+                sessions: Arc::default(),
+                received: Arc::default(),
+            };
+
+            let receiver = peer.wire.subscribe().await;
+            let this = peer.clone();
+            tokio::spawn(async move {
+                loop {
+                    let received = this
+                        .provider
+                        .receive(&receiver, &this.wire, &*this.sessions)
+                        .await;
+                    if let Ok(message) = received {
+                        this.received.lock().unwrap().extend(message.payload);
+                    }
+                }
+            });
+            peer
+        }
+
+        /// Sends `payload` to the other peer in the background.
+        fn send(&self, payload: u8) -> tokio::task::JoinHandle<()> {
+            let this = self.clone();
+            tokio::spawn(async move {
+                let message = OutgoingMessage {
+                    payload: vec![payload],
+                    destination: Endpoint::DesktopMain,
+                    topic: None,
+                };
+                let _ = this
+                    .provider
+                    .send(&this.wire, &*this.sessions, message)
+                    .await;
+            })
+        }
+
+        /// Delivers this peer's oldest sent frame to `to`. Returns whether there was one.
+        fn deliver_to(&self, to: &Peer) -> bool {
+            let Some(frame) = self.wire.sent.lock().unwrap().pop_front() else {
+                return false;
+            };
+            let _ = to.wire.delivered.send(frame);
+            true
+        }
+
+        /// The start frame of the handshake this peer sent first.
+        fn start_frame(&self) -> Vec<u8> {
+            let sent = self.wire.sent.lock().unwrap();
+            let Ok(Frame::HandshakeStart(start)) = Frame::from_cbor(&sent[0]) else {
+                panic!("Peer should have sent a handshake start");
+            };
+            start.noise_frame
+        }
+    }
+
+    /// Runs spawned tasks until each waits for a frame or a timer.
+    async fn settle() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    /// Delivers frames both ways until none are left.
+    async fn flush(a: &Peer, b: &Peer) {
+        loop {
+            settle().await;
+            let a_sent = a.deliver_to(b);
+            let b_sent = b.deliver_to(a);
+            if !a_sent && !b_sent {
+                return;
+            }
+        }
+    }
+
+    /// Returns whether a message reaches the other peer in both directions.
+    async fn connected(a: &Peer, b: &Peer) -> bool {
+        const A_TO_B: u8 = 1;
+        const B_TO_A: u8 = 2;
+
+        let send = a.send(A_TO_B);
+        flush(a, b).await;
+        send.await.expect("Send task should not panic");
+
+        let send = b.send(B_TO_A);
+        flush(a, b).await;
+        send.await.expect("Send task should not panic");
+
+        b.received.lock().unwrap().contains(&A_TO_B) && a.received.lock().unwrap().contains(&B_TO_A)
+    }
+
+    /// The peer whose start frame is lower.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Winner {
+        A,
+        B,
+    }
+
+    /// How `b`'s frames reach `a` after `b` reads `a`'s start frame.
+    #[derive(Clone, Copy)]
+    enum Arrival {
+        /// `a` handles each frame before the next arrives.
+        OneByOne,
+        /// `b`'s start frame and its answer to `a` arrive together.
+        Together,
+    }
+
+    /// Both peers start a handshake at once:
+    ///
+    /// ```text
+    /// A ── Start(a) ──▶ B        B reads Start(a)
+    /// A ◀── Start(b) ── B
+    /// A ◀── Finish ──── B        if B answers Start(a)
+    /// ```
+    ///
+    /// Retries with new keys until `winner`'s start frame is lower.
+    async fn handshake_at_once(
+        a: fn() -> NoiseCryptoProvider,
+        b: fn() -> NoiseCryptoProvider,
+        winner: Winner,
+        arrival: Arrival,
+    ) -> (Peer, Peer) {
+        let (a, b) = loop {
+            let (a, b) = (Peer::start(a()).await, Peer::start(b()).await);
+            drop((a.send(0), b.send(0)));
+            settle().await;
+
+            let a_wins = a.start_frame() < b.start_frame();
+            if a_wins == (winner == Winner::A) {
+                break (a, b);
+            }
+        };
+
+        a.deliver_to(&b);
+        settle().await;
+        while b.deliver_to(&a) {
+            if let Arrival::OneByOne = arrival {
+                settle().await;
+            }
+        }
+        flush(&a, &b).await;
+
+        // Lets a handshake nobody answers time out.
+        tokio::time::sleep(Duration::from_secs(HANDSHAKE_TIMEOUT_SECS + 1)).await;
+        (a, b)
+    }
+
+    const WINNERS: [Winner; 2] = [Winner::A, Winner::B];
+    const ARRIVALS: [Arrival; 2] = [Arrival::OneByOne, Arrival::Together];
+
+    #[tokio::test(start_paused = true)]
+    async fn connects_after_simultaneous_handshake() {
+        for winner in WINNERS {
+            for arrival in ARRIVALS {
+                let (a, b) = handshake_at_once(
+                    NoiseCryptoProvider::new,
+                    NoiseCryptoProvider::new,
+                    winner,
+                    arrival,
+                )
+                .await;
+                assert!(connected(&a, &b).await);
+            }
+        }
+    }
+
+    /// Repeats each scenario, as `tokio::select!` picks among ready branches at random.
+    const ROUNDS: usize = 32;
+
+    #[tokio::test(start_paused = true)]
+    async fn connects_with_released_peer_after_simultaneous_handshake() {
+        let current = NoiseCryptoProvider::new as fn() -> NoiseCryptoProvider;
+        let released = NoiseCryptoProvider::released as fn() -> NoiseCryptoProvider;
+        for (a, b) in [(current, released), (released, current)] {
+            for winner in WINNERS {
+                for arrival in ARRIVALS {
+                    for _ in 0..ROUNDS {
+                        let (a, b) = handshake_at_once(a, b, winner, arrival).await;
+                        assert!(connected(&a, &b).await);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Released peers keep mismatched sessions. Shows the scenario reaches the collision.
+    #[tokio::test(start_paused = true)]
+    async fn released_peers_disconnect_after_simultaneous_handshake() {
+        let (a, b) = handshake_at_once(
+            NoiseCryptoProvider::released,
+            NoiseCryptoProvider::released,
+            Winner::A,
+            Arrival::OneByOne,
+        )
+        .await;
+        assert!(!connected(&a, &b).await);
     }
 }
