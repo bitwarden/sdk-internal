@@ -55,9 +55,9 @@ pub(super) enum PeerSession {
         ///   receive loop ── inbox_send ──► perform_handshake ──► Established / Uninitialized
         /// ```
         inbox_send: InboxSend,
-        /// Never sent on. Replacing the state drops it, which wakes the sends waiting in
-        /// [`PeerSessionHandle::establish_connection_if_necessary`].
-        settled: watch::Sender<()>,
+        /// Closes when the handshake ends or its future is dropped, which wakes the sends waiting
+        /// in [`PeerSessionHandle::establish_connection_if_necessary`].
+        settled: watch::Receiver<()>,
     },
     /// Transport keys are established.
     Established(TransportState),
@@ -77,7 +77,7 @@ impl PeerSession {
     /// Returns a receiver that wakes when a pending handshake ends.
     fn subscribe(&self) -> Option<watch::Receiver<()>> {
         match self {
-            PeerSession::Handshaking { settled, .. } => Some(settled.subscribe()),
+            PeerSession::Handshaking { settled, .. } => Some(settled.clone()),
             _ => None,
         }
     }
@@ -238,9 +238,11 @@ impl<'a> PeerSessionHandle<'a> {
             .expect("Handshake start message should be buildable");
 
         let (inbox_send, mut inbox_recv): (InboxSend, InboxRecv) = mpsc::unbounded_channel();
+        // Dropped with this future, which wakes waiting sends however the handshake ends.
+        let (_settled, settled) = watch::channel(());
         session.set_state(PeerSession::Handshaking {
             inbox_send,
-            settled: watch::Sender::new(()),
+            settled,
         });
 
         if let Err(e) =
@@ -578,7 +580,7 @@ mod tests {
         let (inbox_send, inbox_recv) = mpsc::unbounded_channel();
         let state = PeerSession::Handshaking {
             inbox_send,
-            settled: watch::Sender::new(()),
+            settled: watch::channel(()).1,
         };
         let session = SessionGuard::try_lock(Box::leak(Box::new(AsyncMutex::new(state)))).unwrap();
         (session, inbox_recv)
