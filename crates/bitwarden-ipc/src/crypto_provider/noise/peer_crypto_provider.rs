@@ -38,7 +38,7 @@ impl PeerCryptoProvider {
     {
         let session = self.handle();
         session
-            .establish_connection_or_return(communication)
+            .establish_connection_if_necessary(communication)
             .await?;
         session.send_transport_message(communication, message).await
     }

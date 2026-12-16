@@ -107,7 +107,7 @@ impl<'a> PeerSessionHandle<'a> {
 
     /// Handshakes as initiator unless a session is established. Waits for a pending handshake
     /// first.
-    pub(super) async fn establish_connection_or_return<Com>(
+    pub(super) async fn establish_connection_if_necessary<Com>(
         &self,
         communication: &Com,
     ) -> Result<(), NoiseCryptoProviderError>
