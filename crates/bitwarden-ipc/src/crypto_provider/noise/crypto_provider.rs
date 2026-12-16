@@ -36,15 +36,9 @@ pub struct NoiseCryptoProvider {
     /// [`HANDSHAKE_TIMEOUT_SECS`] for a reply — stall every other client's traffic.
     crypto_state_guard: tokio::sync::Mutex<()>,
 
-    /// Handshakes we initiated and have not completed, by peer.
-    pending_handshakes: PendingHandshakes,
-
-    /// Skips the tie-break, as released peers do.
-    #[cfg(test)]
-    released: bool,
+    /// Resolves simultaneous handshakes with the same peer.
+    handshakes: HandshakeTracker,
 }
-
-type PendingHandshakes = std::sync::Mutex<HashMap<crate::endpoint::Endpoint, PendingHandshake>>;
 
 /// A handshake we initiated and have not completed.
 ///
@@ -78,16 +72,13 @@ enum Collision {
 
 /// Removes our pending handshake with a peer when dropped.
 struct PendingGuard<'a> {
-    pending: &'a PendingHandshakes,
+    tracker: &'a HandshakeTracker,
     peer: crate::endpoint::Endpoint,
 }
 
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.peer);
+        self.tracker.lock().remove(&self.peer);
     }
 }
 
@@ -101,14 +92,29 @@ impl NoiseCryptoProvider {
     #[cfg(test)]
     pub(super) fn released() -> Self {
         Self {
-            released: true,
+            handshakes: HandshakeTracker {
+                released: true,
+                ..HandshakeTracker::default()
+            },
             ..Self::default()
         }
     }
+}
 
+/// Handshakes we initiated and have not completed, by peer.
+#[derive(Default)]
+struct HandshakeTracker {
+    pending: std::sync::Mutex<HashMap<crate::endpoint::Endpoint, PendingHandshake>>,
+
+    /// Skips the tie-break, as released peers do.
+    #[cfg(test)]
+    released: bool,
+}
+
+impl HandshakeTracker {
     /// Records our handshake with `peer` until the returned guard drops. The receiver yields the
     /// responder session if the peer's simultaneous handshake wins.
-    fn track_handshake(
+    fn track_own_handshake(
         &self,
         peer: &crate::endpoint::Endpoint,
         start: &HandshakeStartMessage,
@@ -117,7 +123,7 @@ impl NoiseCryptoProvider {
         tokio::sync::oneshot::Receiver<NoiseCryptoProviderState>,
     ) {
         let (superseded, superseded_rx) = tokio::sync::oneshot::channel();
-        self.lock_pending().insert(
+        self.lock().insert(
             peer.clone(),
             PendingHandshake {
                 start: start.noise_frame.clone(),
@@ -126,7 +132,7 @@ impl NoiseCryptoProvider {
         );
 
         let guard = PendingGuard {
-            pending: &self.pending_handshakes,
+            tracker: self,
             peer: peer.clone(),
         };
         (guard, superseded_rx)
@@ -143,7 +149,7 @@ impl NoiseCryptoProvider {
             return Collision::None;
         }
 
-        let mut pending = self.lock_pending();
+        let mut pending = self.lock();
         let hash_map::Entry::Occupied(ours) = pending.entry(peer.clone()) else {
             return Collision::None;
         };
@@ -153,10 +159,10 @@ impl NoiseCryptoProvider {
         Collision::TheirsWins(ours.remove().superseded)
     }
 
-    fn lock_pending(
+    fn lock(
         &self,
     ) -> std::sync::MutexGuard<'_, HashMap<crate::endpoint::Endpoint, PendingHandshake>> {
-        self.pending_handshakes
+        self.pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -230,7 +236,8 @@ impl NoiseCryptoProvider {
             .write_start_message()
             .expect("Handshake start message should be buildable");
         let receiver = communication.subscribe().await;
-        let (_pending, mut superseded) = self.track_handshake(&destination, &message);
+        let (_pending, mut superseded) =
+            self.handshakes.track_own_handshake(&destination, &message);
 
         let handshake_frame = Frame::HandshakeStart(message);
         communication
@@ -481,11 +488,12 @@ where
             match transport_frame {
                 Frame::HandshakeStart(handshake_start) => {
                     // Both peers may start a handshake at once. See `PendingHandshake`.
-                    let superseded = match self.collide(&source_endpoint, &handshake_start) {
-                        Collision::None => None,
-                        Collision::OursWins => continue,
-                        Collision::TheirsWins(superseded) => Some(superseded),
-                    };
+                    let superseded =
+                        match self.handshakes.collide(&source_endpoint, &handshake_start) {
+                            Collision::None => None,
+                            Collision::OursWins => continue,
+                            Collision::TheirsWins(superseded) => Some(superseded),
+                        };
 
                     let _span =
                         timeline::span(Track::Handshakes, timeline::Duration::Actual, || {
