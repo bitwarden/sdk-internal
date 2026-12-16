@@ -253,7 +253,8 @@ impl<'a> PeerSessionHandle<'a> {
         // The receive loop locks the session to forward the peer's frames to the inbox.
         drop(session);
 
-        // 2. Read the peer's frames until the handshake ends.
+        // 2. Read the peer's frames until the handshake ends. The receive loop sends them over the
+        //    inbox channel.
         let wait = timeout(HANDSHAKE_TIMEOUT, async {
             while let Some(frame) = inbox_recv.recv().await {
                 match frame {
