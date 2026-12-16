@@ -538,7 +538,8 @@ The script runs with:
 
 - an empty environment, with no `PATH` or `HOME`
 - stdout and stderr discarded
-- a time limit of `script_timeout` seconds, after which it's killed without a chance to clean up
+- a time limit of `script_timeout` seconds, after which it and every process it started are killed
+  without a chance to clean up
 
 `SCRIPT` must be the path to a single file, with no arguments. The file must be executable with a
 shebang line, or a `.ps1` file.
@@ -669,6 +670,10 @@ esac
 - [ ] Secrets aren't passed as command-line arguments inside the script either.
 - [ ] Nothing logs `newPassword`, and there's no `set -x`.
 - [ ] The script finishes well within `script_timeout`.
+- [ ] Every network call inside the script has its own timeout, well below `script_timeout`. At the
+      timeout the connector kills the script's whole process tree, but a request the target has
+      already received can still be applied late. A shorter call timeout narrows that window; it
+      can't close it completely.
 
 There are minimal shell and PowerShell examples in `bundle/examples/`. `always-succeeds` and
 `succeeds-half-the-time` don't rotate anything, so you can use them to test the connector's setup

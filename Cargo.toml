@@ -115,6 +115,7 @@ keepass = { version = ">=0.13.7, <0.18", default-features = false }
 ldap3 = { version = "=0.12.1", default-features = false, features = [
     "tls-rustls-ring",
 ] }
+libc = ">=0.2.150, <0.3"
 mockall = { version = ">=0.13.1, <0.16" }
 password-rules-parser = ">=1.1.0, <2"
 pbkdf2 = { version = "0.13.0", default-features = false }
@@ -177,6 +178,7 @@ wasm-bindgen = { version = "=0.2.130", features = ["serde-serialize"] }
 wasm-bindgen-cli = "=0.2.130"
 wasm-bindgen-futures = "0.4.80"
 wasm-bindgen-test = "0.3.80"
+windows-sys = ">=0.59.0, <0.62"
 wiremock = ">=0.6.0, <0.7"
 zeroize = { version = ">=1.7.0, <2.0" }
 zxcvbn = ">=3.0.1, <4.0"
