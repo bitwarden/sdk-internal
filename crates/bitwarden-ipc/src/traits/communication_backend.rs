@@ -327,3 +327,201 @@ pub(crate) mod test_support {
         }
     }
 }
+
+/// Two connected test backends whose messages wait in the receiving side's inbox until the test
+/// delivers them one at a time, so tests can assert the exact order of every frame.
+///
+/// ```text
+///   client A ── send ──► inbox B ── pump(B) ──► client B
+///   client A ◄── pump(A) ── inbox A ◄── send ── client B
+/// ```
+#[cfg(test)]
+pub(crate) mod pumped {
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot};
+
+    use super::*;
+    use crate::endpoint::Source;
+
+    /// Fits every message delivered by a single `pump`.
+    const DELIVERY_CAPACITY: usize = 16;
+
+    /// One side of a [`PumpedNetwork`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Side {
+        /// Appears to its peer as [`Source::DesktopRenderer`].
+        A,
+        /// Appears to its peer as [`Source::DesktopMain`].
+        B,
+    }
+
+    impl Side {
+        /// The source this side's messages carry when they reach the peer.
+        pub(crate) fn source(self) -> Source {
+            match self {
+                Side::A => Source::DesktopRenderer,
+                Side::B => Source::DesktopMain,
+            }
+        }
+
+        /// The endpoint the peer addresses this side with.
+        pub(crate) fn endpoint(self) -> Endpoint {
+            self.source().to_endpoint()
+        }
+
+        fn peer(self) -> Side {
+            match self {
+                Side::A => Side::B,
+                Side::B => Side::A,
+            }
+        }
+
+        fn index(self) -> usize {
+            match self {
+                Side::A => 0,
+                Side::B => 1,
+            }
+        }
+    }
+
+    struct Shared {
+        /// Messages sent to each side and not yet pumped.
+        inboxes: Mutex<[VecDeque<OutgoingMessage>; 2]>,
+        /// Hands a pumped message to every current receiver of a side.
+        delivery: [broadcast::Sender<IncomingMessage>; 2],
+        /// The next send of each side waits until the test drops the matching sender.
+        held_sends: Mutex<[Option<oneshot::Receiver<()>>; 2]>,
+    }
+
+    /// Controls delivery between the two backends returned by [`PumpedNetwork::new`].
+    pub(crate) struct PumpedNetwork {
+        shared: Arc<Shared>,
+    }
+
+    impl PumpedNetwork {
+        /// Returns the controller and the backends for sides A and B.
+        pub(crate) fn new() -> (Self, PumpedBackend, PumpedBackend) {
+            let shared = Arc::new(Shared {
+                inboxes: Mutex::new([VecDeque::new(), VecDeque::new()]),
+                delivery: [
+                    broadcast::channel(DELIVERY_CAPACITY).0,
+                    broadcast::channel(DELIVERY_CAPACITY).0,
+                ],
+                held_sends: Mutex::new([None, None]),
+            });
+            let backend = |side| PumpedBackend {
+                side,
+                shared: shared.clone(),
+            };
+
+            (
+                PumpedNetwork {
+                    shared: shared.clone(),
+                },
+                backend(Side::A),
+                backend(Side::B),
+            )
+        }
+
+        /// Delivers the oldest message in `to`'s inbox to every receiver of `to`, waits until
+        /// every task is idle, and returns the message. Panics if the inbox is empty.
+        ///
+        /// Needs a runtime with a paused clock (`#[tokio::test(start_paused = true)]`): tokio
+        /// only advances a paused clock once every task is idle, so the sleeps below return after
+        /// the receivers handled the message and queued their replies.
+        pub(crate) async fn pump(&self, to: Side) -> OutgoingMessage {
+            settle().await;
+
+            let message = self.shared.inboxes.lock().unwrap()[to.index()]
+                .pop_front()
+                .unwrap_or_else(|| panic!("inbox {to:?} is empty"));
+            self.shared.delivery[to.index()]
+                .send(IncomingMessage {
+                    payload: message.payload.clone(),
+                    destination: message.destination.clone(),
+                    source: to.peer().source(),
+                    topic: message.topic.clone(),
+                })
+                .unwrap_or_else(|_| panic!("side {to:?} has no receiver"));
+
+            settle().await;
+            message
+        }
+
+        /// Blocks the next send from `side` inside the backend until the returned sender drops.
+        /// Later sends pass.
+        pub(crate) fn hold_next_send(&self, side: Side) -> oneshot::Sender<()> {
+            let (release, held) = oneshot::channel();
+            self.shared.held_sends.lock().unwrap()[side.index()] = Some(held);
+            release
+        }
+
+        /// Returns how many messages wait in `to`'s inbox, after every task is idle.
+        pub(crate) async fn queued(&self, to: Side) -> usize {
+            settle().await;
+            self.shared.inboxes.lock().unwrap()[to.index()].len()
+        }
+    }
+
+    /// Returns once every other task is idle. See [`PumpedNetwork::pump`].
+    async fn settle() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    /// One side's backend. Sends queue in the peer's inbox.
+    pub(crate) struct PumpedBackend {
+        side: Side,
+        shared: Arc<Shared>,
+    }
+
+    impl CommunicationBackend for PumpedBackend {
+        type SendError = ();
+        type Receiver = PumpedReceiver;
+
+        async fn send(&self, message: OutgoingMessage) -> Result<(), Self::SendError> {
+            let held = self.shared.held_sends.lock().unwrap()[self.side.index()].take();
+            if let Some(held) = held {
+                let _ = held.await;
+            }
+
+            let peer = self.side.peer();
+            assert_eq!(
+                message.destination,
+                peer.endpoint(),
+                "side {:?} addressed an endpoint other than its peer",
+                self.side
+            );
+
+            self.shared.inboxes.lock().unwrap()[peer.index()].push_back(message);
+            Ok(())
+        }
+
+        async fn subscribe(&self) -> Self::Receiver {
+            PumpedReceiver(AsyncMutex::new(
+                self.shared.delivery[self.side.index()].subscribe(),
+            ))
+        }
+    }
+
+    /// Receives the messages pumped to one side after it subscribed.
+    pub(crate) struct PumpedReceiver(AsyncMutex<broadcast::Receiver<IncomingMessage>>);
+
+    impl CommunicationBackendReceiver for PumpedReceiver {
+        type ReceiveError = ();
+
+        async fn receive(&self) -> Result<IncomingMessage, Self::ReceiveError> {
+            Ok(self
+                .0
+                .lock()
+                .await
+                .recv()
+                .await
+                .expect("Failed to receive pumped message"))
+        }
+    }
+}
