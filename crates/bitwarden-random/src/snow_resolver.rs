@@ -20,7 +20,7 @@ pub struct SdkCryptoResolver;
 
 impl CryptoResolver for SdkCryptoResolver {
     fn resolve_rng(&self) -> Option<Box<dyn Random>> {
-        Some(Box::new(SdkRngImpl::default()))
+        Some(Box::new(crate::rng()))
     }
 
     fn resolve_dh(&self, choice: &DHChoice) -> Option<Box<dyn Dh>> {
