@@ -3,7 +3,7 @@
 //! Every frame waits in the receiver's inbox until the test pumps it, so each test pins one
 //! interleaving of handshakes, transport frames, reloads, and invalidations.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use Side::{A, B};
 use tokio::task::JoinHandle;
@@ -449,8 +449,8 @@ async fn stale_finish_during_handshake() {
 
 /// The send that started A's handshake is cancelled while a second send waits on it.
 ///
-/// The second send handshakes itself instead of failing. A answers the cancelled handshake's
-/// Finish with CryptoInvalidated.
+/// The second send handshakes itself at once, without waiting for the handshake timeout. A ignores
+/// the cancelled handshake's Finish.
 #[tokio::test(start_paused = true)]
 async fn waiter_retries_after_cancel() {
     let (net, a, mut b) = start_peers().await;
@@ -458,15 +458,24 @@ async fn waiter_retries_after_cancel() {
     let first = a.send(1);
     let second = a.send(2);
     assert_eq!(net.queued(B).await, 1, "trigger: one handshake pending");
+    let started = tokio::time::Instant::now();
     first.abort();
+
+    // Nothing reaches A, so only the cancelled handshake can wake the waiting send.
+    assert_eq!(
+        net.queued(B).await,
+        2,
+        "the waiting send must handshake without waiting for the handshake timeout"
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
 
     deliver_in_order(
         &net,
         &[
             (B, "HandshakeStart"),
-            (A, "HandshakeFinish"),
-            (B, "CryptoInvalidated"),
             (B, "HandshakeStart"),
+            // The cancelled handshake's Finish does not verify and is ignored.
+            (A, "HandshakeFinish"),
             (A, "HandshakeFinish"),
             (B, "TransportFrame"),
         ],
