@@ -246,12 +246,13 @@ impl NoiseCryptoProvider {
         let crypto_state = timeout(Duration::from_secs(HANDSHAKE_TIMEOUT_SECS), async {
             loop {
                 let incoming = tokio::select! {
-                    incoming = receiver.receive() => incoming
-                        .map_err(|e| NoiseCryptoProviderError::TransportReceive { kind: e.kind() })?,
+                    biased;
                     // The peer's simultaneous handshake won. See `PendingHandshake`.
                     Ok(crypto_state) = &mut superseded, if !superseded.is_terminated() => {
                         return Ok(crypto_state);
                     }
+                    incoming = receiver.receive() => incoming
+                        .map_err(|e| NoiseCryptoProviderError::TransportReceive { kind: e.kind() })?,
                 };
 
                 // For concurrent handshakes, ignore messages

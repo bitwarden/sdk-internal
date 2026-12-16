@@ -176,9 +176,9 @@ fn message(payload: u8) -> OutgoingMessage {
 type Provider = fn() -> NoiseCryptoProvider;
 
 /// Both peers start their first handshake at once, then exchange messages.
-async fn first_handshake_at_once(provider: Provider) -> Vec<Failure> {
+async fn first_handshake_at_once(a: Provider, b: Provider) -> Vec<Failure> {
     for_every_interleaving(SEEDS, |scheduler| async move {
-        let mut peers = Peers::new(provider(), provider()).await;
+        let mut peers = Peers::new(a(), b()).await;
         peers.send_at_once(&scheduler).await;
         peers.connected().await
     })
@@ -187,9 +187,9 @@ async fn first_handshake_at_once(provider: Provider) -> Vec<Failure> {
 
 /// Both peers' sessions expire together, as both stamp the handshake time when it completes. Both
 /// then send (e.g. the shared-unlock sync every 5s), so both re-handshake at once.
-async fn rehandshake_at_once(provider: Provider) -> Vec<Failure> {
+async fn rehandshake_at_once(a: Provider, b: Provider) -> Vec<Failure> {
     for_every_interleaving(SEEDS, |scheduler| async move {
-        let mut peers = Peers::new(provider(), provider()).await;
+        let mut peers = Peers::new(a(), b()).await;
         assert!(peers.connected().await, "Initial handshake connects");
 
         peers.a_sessions.expire().await;
@@ -202,13 +202,14 @@ async fn rehandshake_at_once(provider: Provider) -> Vec<Failure> {
 
 #[tokio::test(start_paused = true)]
 async fn connects_after_simultaneous_first_handshake() {
-    let failures = first_handshake_at_once(NoiseCryptoProvider::new).await;
+    let failures =
+        first_handshake_at_once(NoiseCryptoProvider::new, NoiseCryptoProvider::new).await;
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[tokio::test(start_paused = true)]
 async fn connects_after_simultaneous_rehandshake() {
-    let failures = rehandshake_at_once(NoiseCryptoProvider::new).await;
+    let failures = rehandshake_at_once(NoiseCryptoProvider::new, NoiseCryptoProvider::new).await;
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -235,13 +236,27 @@ async fn connects_after_one_sided_rehandshake() {
 #[tokio::test(start_paused = true)]
 async fn released_peers_disconnect_after_simultaneous_handshake() {
     assert!(
-        !first_handshake_at_once(NoiseCryptoProvider::released)
+        !first_handshake_at_once(NoiseCryptoProvider::released, NoiseCryptoProvider::released)
             .await
             .is_empty()
     );
     assert!(
-        !rehandshake_at_once(NoiseCryptoProvider::released)
+        !rehandshake_at_once(NoiseCryptoProvider::released, NoiseCryptoProvider::released)
             .await
             .is_empty()
     );
+}
+
+/// A current peer stays connected to a released peer after a simultaneous handshake, whichever
+/// side runs which version.
+#[tokio::test(start_paused = true)]
+async fn connects_with_released_peer_after_simultaneous_handshake() {
+    let current = NoiseCryptoProvider::new as Provider;
+    let released = NoiseCryptoProvider::released as Provider;
+    for (a, b) in [(current, released), (released, current)] {
+        let failures = first_handshake_at_once(a, b).await;
+        assert!(failures.is_empty(), "{failures:#?}");
+        let failures = rehandshake_at_once(a, b).await;
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 }
