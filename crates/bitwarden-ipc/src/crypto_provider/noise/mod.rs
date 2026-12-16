@@ -84,6 +84,8 @@ mod peer_session;
 mod transport_state;
 
 #[cfg(test)]
+mod interop_tests;
+#[cfg(test)]
 mod order_tests;
 #[cfg(test)]
 mod provider_tests;
