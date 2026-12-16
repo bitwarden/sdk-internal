@@ -180,7 +180,7 @@ jobs:
 
       - name: Enable corepack
         if: matrix.needs_node
-        run: corepack enable
+        run: corepack enable && corepack prepare --activate
 
       - name: Install Node dependencies
         if: matrix.needs_node

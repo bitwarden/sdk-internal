@@ -1,3 +1,6 @@
+# Settings for the root tooling project only. There is deliberately no `packages:` list:
+# e2e/wasm and the crates/bitwarden-wasm-internal npm folders are independent projects with their
+# own lockfiles, not members of a workspace.
 allowBuilds:
   "@openapitools/openapi-generator-cli": false
   esbuild: false

@@ -78,12 +78,9 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           # A restored package-manager cache would let pnpm install skip the Aikido proxy.
           package-manager-cache: false
-
-      - name: Enable corepack
-        run: corepack enable
 
       - name: Set up Aikido Endpoint Protection
         uses: bitwarden/gh-actions/setup-aikido-endpoint-protection@main
@@ -91,6 +88,10 @@ jobs:
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+
+      # Runs after Aikido so Corepack's pnpm download goes through the proxy too.
+      - name: Enable corepack
+        run: corepack enable && corepack prepare --activate
 
       # Provides wasm-opt and wasm2js (binaryen) and terser, which build.sh puts on PATH.
       - name: Install root dependencies
@@ -192,12 +193,9 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           # A restored package-manager cache would let pnpm install skip the Aikido proxy.
           package-manager-cache: false
-
-      - name: Enable corepack
-        run: corepack enable
 
       - name: Set up Aikido Endpoint Protection
         uses: bitwarden/gh-actions/setup-aikido-endpoint-protection@main
@@ -205,6 +203,10 @@ jobs:
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+
+      # Runs after Aikido so Corepack's pnpm download goes through the proxy too.
+      - name: Enable corepack
+        run: corepack enable && corepack prepare --activate
 
       # The tests run against the commercial build. The GPL build is only here for the typecheck
       # below.

@@ -172,7 +172,7 @@ jobs:
 
       - name: Enable corepack
         if: ${{ steps.version-changed.outputs.changes_to_commit == 'TRUE' }}
-        run: corepack enable
+        run: corepack enable && corepack prepare --activate
 
       - name: Run prettier
         if: ${{ steps.version-changed.outputs.changes_to_commit == 'TRUE' }}

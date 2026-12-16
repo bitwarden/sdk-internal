@@ -30,7 +30,8 @@ are:
 - [Rust](https://www.rust-lang.org/tools/install) latest stable version - (preferably installed via
   [rustup](https://rustup.rs/)).
 - NodeJS (see `.nvmrc`) and [pnpm](https://pnpm.io/installation), pinned by the `packageManager`
-  field in `package.json`. The easiest way to get the right version is `corepack enable`.
+  field in `package.json`. The easiest way to get the right version is `corepack enable`. Node 25
+  and later no longer bundle Corepack; install it first with `npm install -g corepack`.
 
 ## Setup instructions
 

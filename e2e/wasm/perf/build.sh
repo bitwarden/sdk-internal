@@ -16,6 +16,9 @@ WASM_CPU=${PERF_WASM_CPU:--Ctarget-cpu=mvp -Ctarget-feature=+simd128,+bulk-memor
 
 cd "$(dirname "$0")/../../.."
 
+# wasm-opt comes from the `binaryen` devDependency (run `pnpm install` at the repo root)
+export PATH="$PWD/node_modules/.bin:$PATH"
+
 OUT=crates/bitwarden-wasm-internal/npm/node
 WASM=./target/wasm32-unknown-unknown/release/bitwarden_wasm_internal.wasm
 

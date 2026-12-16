@@ -146,15 +146,16 @@ jobs:
         env:
           _NODE_VERSION: ${{ steps.retrieve-node-version.outputs.node_version }}
 
-      - name: Enable corepack
-        run: corepack enable
-
       - name: Set up Aikido Endpoint Protection
         uses: bitwarden/gh-actions/setup-aikido-endpoint-protection@main
         with:
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+
+      # Runs after Aikido so Corepack's pnpm download goes through the proxy too.
+      - name: Enable corepack
+        run: corepack enable && corepack prepare --activate
 
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
