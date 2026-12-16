@@ -261,7 +261,10 @@ impl<'a> PeerSessionHandle<'a> {
                     // Both sides initiated at once. Reset, and make the peer reset too.
                     Frame::HandshakeStart(_) => {
                         info!("Handshake collision with {peer:?}, resetting session");
-                        self.set_state(PeerSession::Uninitialized).await;
+                        // Sent under the lock, so the peer resets before a waiting send's
+                        // HandshakeStart.
+                        let mut session = self.acquire_lock().await;
+                        session.set_state(PeerSession::Uninitialized);
                         reply(communication, peer, Frame::CryptoInvalidated).await?;
                         return Err(NoiseCryptoProviderError::HandshakeAborted);
                     }
