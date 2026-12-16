@@ -21,7 +21,7 @@ use crate::{
 /// A `CryptoProvider` that encrypts IPC traffic using the Noise protocol.
 ///
 /// Sessions live in memory for the lifetime of the provider. The [`SessionRepository`] passed to
-/// [`CryptoProvider`] methods is not used.
+/// `CryptoProvider` methods is not used.
 #[derive(Default)]
 pub struct NoiseCryptoProvider {
     peers: PeerMap,
