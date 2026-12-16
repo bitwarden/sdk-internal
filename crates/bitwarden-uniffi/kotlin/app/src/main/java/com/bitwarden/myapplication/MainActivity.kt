@@ -30,7 +30,7 @@ import com.bitwarden.core.InitUserCryptoMethod
 import com.bitwarden.core.InitUserCryptoRequest
 import com.bitwarden.core.MasterPasswordUnlockData
 import com.bitwarden.core.WrappedAccountCryptographicState
-import com.bitwarden.core.Uuid
+import com.bitwarden.uuid.Uuid
 import com.bitwarden.crypto.HashPurpose
 import com.bitwarden.crypto.Kdf
 import com.bitwarden.myapplication.ui.theme.MyApplicationTheme
