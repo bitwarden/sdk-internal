@@ -21,6 +21,7 @@ pub(crate) use error::Result;
 pub use error::{CryptoError, EncodingError};
 mod fingerprint;
 pub use fingerprint::fingerprint;
+pub mod key_slots;
 mod keys;
 pub use keys::*;
 mod rsa;

@@ -46,6 +46,7 @@ bitwarden-logging = { workspace = true }
 bitwarden-random = { workspace = true }
 bitwarden-sensitive-value = { workspace = true }
 bitwarden-uniffi-error = { workspace = true, optional = true }
+bitwarden-uuid = { workspace = true }
 ciborium = { workspace = true }
 coset = { version = ">=0.4.2, <0.5" }
 hex = { version = ">=0.4.0, <0.5" }
