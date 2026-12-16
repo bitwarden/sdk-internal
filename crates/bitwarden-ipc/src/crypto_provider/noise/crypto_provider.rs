@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    collections::{HashMap, hash_map},
+    time::Duration,
+};
 
 use bitwarden_threading::time::timeout;
 use serde::{Deserialize, Serialize};
@@ -32,12 +35,130 @@ pub struct NoiseCryptoProvider {
     /// process-wide lock would let one client's handshake — which can wait
     /// [`HANDSHAKE_TIMEOUT_SECS`] for a reply — stall every other client's traffic.
     crypto_state_guard: tokio::sync::Mutex<()>,
+
+    /// Handshakes we initiated and have not completed, by peer.
+    pending_handshakes: PendingHandshakes,
+
+    /// Skips the tie-break, as released peers do.
+    #[cfg(test)]
+    released: bool,
+}
+
+type PendingHandshakes = std::sync::Mutex<HashMap<crate::endpoint::Endpoint, PendingHandshake>>;
+
+/// A handshake we initiated and have not completed.
+///
+/// Both peers may start a handshake at the same time, e.g. when both sessions expire together.
+/// Each then receives the other's start frame. The handshake with the lower start frame wins on
+/// both sides, so both keep keys from the same handshake:
+///
+/// ```text
+/// A ── Start(a) ──▶ B
+/// A ◀── Start(b) ── B        a < b
+///
+/// A ignores Start(b)         B answers Start(a), abandons its own handshake
+/// A keeps the initiator      B keeps the responder session
+/// ```
+struct PendingHandshake {
+    /// The start frame we sent.
+    start: Vec<u8>,
+    /// Passes the responder session to our handshake when the peer's start frame wins.
+    superseded: tokio::sync::oneshot::Sender<NoiseCryptoProviderState>,
+}
+
+/// How a peer's start frame relates to our pending handshake with that peer.
+enum Collision {
+    /// No pending handshake with the peer.
+    None,
+    /// Our start frame is lower. The peer answers ours, so we ignore theirs.
+    OursWins,
+    /// The peer's start frame is lower. We answer it and pass the session to our handshake.
+    TheirsWins(tokio::sync::oneshot::Sender<NoiseCryptoProviderState>),
+}
+
+/// Removes our pending handshake with a peer when dropped.
+struct PendingGuard<'a> {
+    pending: &'a PendingHandshakes,
+    peer: crate::endpoint::Endpoint,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.peer);
+    }
 }
 
 impl NoiseCryptoProvider {
     /// Creates a provider with no sessions established.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a provider that handles simultaneous handshakes like a released peer.
+    #[cfg(test)]
+    pub(super) fn released() -> Self {
+        Self {
+            released: true,
+            ..Self::default()
+        }
+    }
+
+    /// Records our handshake with `peer` until the returned guard drops. The receiver yields the
+    /// responder session if the peer's simultaneous handshake wins.
+    fn track_handshake(
+        &self,
+        peer: &crate::endpoint::Endpoint,
+        start: &HandshakeStartMessage,
+    ) -> (
+        PendingGuard<'_>,
+        tokio::sync::oneshot::Receiver<NoiseCryptoProviderState>,
+    ) {
+        let (superseded, superseded_rx) = tokio::sync::oneshot::channel();
+        self.lock_pending().insert(
+            peer.clone(),
+            PendingHandshake {
+                start: start.noise_frame.clone(),
+                superseded,
+            },
+        );
+
+        let guard = PendingGuard {
+            pending: &self.pending_handshakes,
+            peer: peer.clone(),
+        };
+        (guard, superseded_rx)
+    }
+
+    /// Resolves a peer's start frame against our pending handshake with that peer.
+    fn collide(
+        &self,
+        peer: &crate::endpoint::Endpoint,
+        start: &HandshakeStartMessage,
+    ) -> Collision {
+        #[cfg(test)]
+        if self.released {
+            return Collision::None;
+        }
+
+        let mut pending = self.lock_pending();
+        let hash_map::Entry::Occupied(ours) = pending.entry(peer.clone()) else {
+            return Collision::None;
+        };
+        if ours.get().start < start.noise_frame {
+            return Collision::OursWins;
+        }
+        Collision::TheirsWins(ours.remove().superseded)
+    }
+
+    fn lock_pending(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<crate::endpoint::Endpoint, PendingHandshake>> {
+        self.pending_handshakes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -90,6 +211,7 @@ fn transport_send_error<E: IpcErrorKind>(e: E) -> NoiseCryptoProviderError {
 
 impl NoiseCryptoProvider {
     async fn perform_handshake<Com, Ses>(
+        &self,
         communication: &Com,
         sessions: &Ses,
         destination: crate::endpoint::Endpoint,
@@ -108,6 +230,7 @@ impl NoiseCryptoProvider {
             .write_start_message()
             .expect("Handshake start message should be buildable");
         let receiver = communication.subscribe().await;
+        let (_pending, mut superseded) = self.track_handshake(&destination, &message);
 
         let handshake_frame = Frame::HandshakeStart(message);
         communication
@@ -120,12 +243,16 @@ impl NoiseCryptoProvider {
             .map_err(transport_send_error)?;
 
         // Wait for the handshake response (with timeout)
-        timeout(Duration::from_secs(HANDSHAKE_TIMEOUT_SECS), async {
+        let crypto_state = timeout(Duration::from_secs(HANDSHAKE_TIMEOUT_SECS), async {
             loop {
-                let incoming = receiver
-                    .receive()
-                    .await
-                    .map_err(|e| NoiseCryptoProviderError::TransportReceive { kind: e.kind() })?;
+                let incoming = tokio::select! {
+                    incoming = receiver.receive() => incoming
+                        .map_err(|e| NoiseCryptoProviderError::TransportReceive { kind: e.kind() })?,
+                    // The peer's simultaneous handshake won. See `PendingHandshake`.
+                    Ok(crypto_state) = &mut superseded, if !superseded.is_terminated() => {
+                        return Ok(crypto_state);
+                    }
+                };
 
                 // For concurrent handshakes, ignore messages
                 if incoming.source.to_endpoint() != destination {
@@ -143,10 +270,11 @@ impl NoiseCryptoProvider {
                         error!("Failed to read handshake response message");
                         return Err(NoiseCryptoProviderError::HandshakeProtocol);
                     }
-                    break;
+                    return Ok(NoiseCryptoProviderState {
+                        state: (&mut initiator).into(),
+                    });
                 }
             }
-            Ok(())
         })
         .await
         .map_err(|_| {
@@ -159,9 +287,6 @@ impl NoiseCryptoProvider {
             // here, hence the double question mark.
         })??;
 
-        let crypto_state = NoiseCryptoProviderState {
-            state: (&mut initiator).into(),
-        };
         sessions
             .save(destination.clone(), crypto_state)
             .await
@@ -195,6 +320,14 @@ const HANDSHAKE_TIMEOUT_SECS: u64 = 2;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NoiseCryptoProviderState {
     state: PersistentTransportState,
+}
+
+#[cfg(test)]
+impl NoiseCryptoProviderState {
+    /// Moves the handshake time to the Unix epoch, so the next send re-handshakes.
+    pub(super) fn expire(&mut self) {
+        self.state.set_last_handshake_epoch_secs_for_test(0);
+    }
 }
 
 impl<Com, Ses> CryptoProvider<Com, Ses> for NoiseCryptoProvider
@@ -260,7 +393,8 @@ where
             // unreachable case surfaces as `NoiseCryptoProviderError::TransportUnreachable`
             // (non-fatal), which the logging layers intentionally do not log — so it no longer
             // needs to be swallowed here to avoid spam.
-            Self::perform_handshake(communication, sessions, destination.clone()).await?;
+            self.perform_handshake(communication, sessions, destination.clone())
+                .await?;
         }
 
         let mut crypto_state = sessions
@@ -353,6 +487,13 @@ where
 
             match transport_frame {
                 Frame::HandshakeStart(handshake_start) => {
+                    // Both peers may start a handshake at once. See `PendingHandshake`.
+                    let superseded = match self.collide(&source_endpoint, &handshake_start) {
+                        Collision::None => None,
+                        Collision::OursWins => continue,
+                        Collision::TheirsWins(superseded) => Some(superseded),
+                    };
+
                     let _span =
                         timeline::span(Track::Handshakes, timeline::Duration::Actual, || {
                             handshake_entry("Responder", &source_endpoint)
@@ -377,6 +518,11 @@ where
                     let crypto_state = NoiseCryptoProviderState {
                         state: (&mut responder).into(),
                     };
+                    if let Some(superseded) = superseded {
+                        // Our pending handshake saves the session.
+                        let _ = superseded.send(crypto_state);
+                        continue;
+                    }
                     sessions
                         .save(source_endpoint, crypto_state)
                         .await

@@ -51,6 +51,10 @@ web-time = "1.1.0"
 zeroize = { workspace = true, features = ["zeroize_derive"] }
 
 [dev-dependencies]
+bitwarden-random = { workspace = true, features = [
+    "dangerous-seeded-rng-for-testing",
+    "snow",
+] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
 
 [lints]
