@@ -456,3 +456,33 @@ async fn joiner_retries_cancelled() {
     assert_eq!(b.delivered(), vec![2]);
     assert_idle(&net).await;
 }
+
+/// A collision's CryptoInvalidated precedes the HandshakeStart of a send that waited on the
+/// collided handshake, so the peer keeps the session that send establishes.
+#[tokio::test(start_paused = true)]
+async fn collision_reply_precedes_retry() {
+    let (net, a, mut b) = setup().await;
+
+    let first = a.send(1);
+    let second = a.send(2);
+    let send_b = b.send(3);
+    assert_eq!(net.queued(B).await, 1, "trigger: one A handshake pending");
+    assert_eq!(net.queued(A).await, 1, "trigger: one B handshake pending");
+
+    // A's collision reply waits in the transport.
+    let hold = net.hold_next_send(A);
+    pump(&net, &[(A, "HandshakeStart")]).await;
+    drop(hold);
+    assert!(first.await.unwrap().is_err(), "trigger: collision");
+
+    // Deliver every frame in send order, B first, until both sides idle.
+    while net.queued(A).await + net.queued(B).await > 0 {
+        let to = if net.queued(B).await > 0 { B } else { A };
+        net.pump(to).await;
+    }
+    let _ = send_b.await;
+    let second = second.await.unwrap();
+
+    assert!(second.is_ok(), "second send: {second:?}");
+    assert_eq!(b.delivered(), vec![2], "second payload must arrive");
+}
