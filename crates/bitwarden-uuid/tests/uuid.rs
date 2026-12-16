@@ -1,14 +1,12 @@
-#![allow(unexpected_cfgs, missing_docs)]
+#![allow(missing_docs)]
 
-use bitwarden_uuid::uuid_newtype;
-
-uuid_newtype!(TestId);
+use bitwarden_uuid::OrganizationId;
 
 #[test]
 fn test_parse_string() {
     use uuid::Uuid;
 
-    let id: TestId = "12345678-1234-5678-1234-567812345678".parse().unwrap();
+    let id: OrganizationId = "12345678-1234-5678-1234-567812345678".parse().unwrap();
     let uuid: Uuid = id.into();
 
     assert_eq!(uuid.to_string(), "12345678-1234-5678-1234-567812345678");
@@ -19,14 +17,14 @@ fn test_new() {
     use uuid::Uuid;
 
     let uuid = Uuid::new_v4();
-    let id = TestId::new(uuid);
+    let id = OrganizationId::new(uuid);
 
     assert_eq!(uuid, Into::<Uuid>::into(id));
 }
 
 #[test]
 fn test_serialize() {
-    let id: TestId = "d4a722ff-ce51-47f1-ba42-c2216f547851".parse().unwrap();
+    let id: OrganizationId = "d4a722ff-ce51-47f1-ba42-c2216f547851".parse().unwrap();
 
     let serialized = serde_json::to_string(&id).unwrap();
 
@@ -35,9 +33,9 @@ fn test_serialize() {
 
 #[test]
 fn test_deserialize() {
-    let id: TestId = "d4a722ff-ce51-47f1-ba42-c2216f547851".parse().unwrap();
+    let id: OrganizationId = "d4a722ff-ce51-47f1-ba42-c2216f547851".parse().unwrap();
 
-    let deserialized: TestId =
+    let deserialized: OrganizationId =
         serde_json::from_str("\"d4a722ff-ce51-47f1-ba42-c2216f547851\"").unwrap();
 
     assert_eq!(id, deserialized);
@@ -46,7 +44,7 @@ fn test_deserialize() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 #[allow(dead_code)]
 fn test_wasm_serialize() {
-    let id: TestId = "d4a722ff-ce51-47f1-ba42-c2216f547851"
+    let id: OrganizationId = "d4a722ff-ce51-47f1-ba42-c2216f547851"
         .parse()
         .expect("Test");
 

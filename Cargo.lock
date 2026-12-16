@@ -844,6 +844,7 @@ dependencies = [
  "bitwarden-random",
  "bitwarden-sensitive-value",
  "bitwarden-uniffi-error",
+ "bitwarden-uuid",
  "ciborium",
  "coset",
  "criterion",
@@ -1040,6 +1041,7 @@ dependencies = [
  "bitwarden-collections",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-crypto-primitives",
  "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
@@ -1916,11 +1918,15 @@ name = "bitwarden-uuid"
 version = "4.0.0"
 dependencies = [
  "bitwarden-ffi",
+ "bitwarden-uniffi-error",
  "bitwarden-uuid-macro",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
+ "tsify",
+ "uniffi",
  "uuid",
+ "wasm-bindgen",
  "wasm-bindgen-test",
 ]
 
