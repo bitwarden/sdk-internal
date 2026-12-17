@@ -14,10 +14,20 @@ use super::{IntegrationError, RotateContext, TargetEffect};
 /// Accounts whose last write got no answer, keyed by target and account and mapped to the start of
 /// the attempt that sent it, so a later attempt doesn't inherit the entry. One target can hold
 /// several accounts, and a rotation of one says nothing about a write to another.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct UnsettledWrites(Mutex<HashMap<WriteKey, DateTime<Utc>>>);
 
 type WriteKey = (Uuid, String);
+
+/// Shows how many writes are remembered and nothing else, since the keys hold account identities,
+/// which [`RotateContext`] keeps out of its own `Debug` output too.
+impl std::fmt::Debug for UnsettledWrites {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnsettledWrites")
+            .field("entries", &self.lock().len())
+            .finish_non_exhaustive()
+    }
+}
 
 fn key(ctx: &RotateContext) -> WriteKey {
     (ctx.target_system_id, ctx.account_identity.clone())
@@ -101,6 +111,18 @@ mod tests {
             "a later attempt sends a fresh password, which the earlier write can't have set"
         );
         assert!(!writes.contains(&attempt(Uuid::new_v4(), first.rotation_started_at)));
+    }
+
+    #[test]
+    fn debug_output_leaves_out_account_identities() {
+        let writes = UnsettledWrites::default();
+        let ctx = attempt_for(Uuid::new_v4(), "jane@example.com", Utc::now());
+        writes.record(&ctx, &failure(TargetEffect::Unknown));
+
+        let shown = format!("{writes:?}");
+
+        assert!(!shown.contains("jane"), "{shown}");
+        assert!(shown.contains("entries: 1"), "{shown}");
     }
 
     #[test]
