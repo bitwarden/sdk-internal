@@ -18,6 +18,7 @@ pub(crate) const DB_TLS_SUFFIX: &str = "DB_TLS";
 pub(crate) const SSH_HOST_SUFFIX: &str = "SSH_HOST";
 pub(crate) const SSH_USER_SUFFIX: &str = "SSH_USER";
 pub(crate) const SSH_HOST_KEY_SUFFIX: &str = "SSH_HOST_KEY";
+pub(crate) const SSH_PASSWORD_SUFFIX: &str = "SSH_PASSWORD";
 pub(crate) const SSH_PRIVATE_KEY_FILE_SUFFIX: &str = "SSH_PRIVATE_KEY_FILE";
 pub(crate) const SSH_PASSWORD_COMMAND_SUFFIX: &str = "SSH_PASSWORD_COMMAND";
 pub(crate) const HOST_OS_SUFFIX: &str = "HOST_OS";

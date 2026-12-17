@@ -38,6 +38,7 @@
 pub(crate) mod active_directory;
 pub(crate) mod database;
 pub(crate) mod entra;
+pub(crate) mod host;
 pub(crate) mod scripting;
 mod unsettled;
 
