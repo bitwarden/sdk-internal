@@ -171,8 +171,6 @@ pub(super) fn classify_output(op: Operation, out: &SshOutput) -> Result<(), Inte
     let lines = Lines::new(&out.stderr);
     match out.exit {
         SshExit::Code(0) => Ok(()),
-        // Any remote status means the login succeeded, whatever the shell then did.
-        SshExit::Code(status) if op == Operation::Verify && status != 255 => Ok(()),
         SshExit::Code(255) => Err(classify_client_failure(op, &lines)),
         SshExit::Signal => Err(interrupted(op)),
         SshExit::Code(status) => classify_remote_failure(op, status, &lines),
@@ -344,6 +342,10 @@ fn classify_remote_failure(
     status: i32,
     lines: &Lines,
 ) -> Result<(), IntegrationError> {
+    if op == Operation::Verify {
+        // Any remote status means the login succeeded, whatever the shell then did.
+        return Ok(());
+    }
     if status == 127 {
         return Err(failure(
             Retry::Permanent,
@@ -352,10 +354,10 @@ fn classify_remote_failure(
             "RemoteCommandNotFound",
         ));
     }
-    match op {
-        Operation::Rotate => Err(classify_reset_failure(status, lines)),
-        Operation::Terminate => classify_terminate_failure(status, lines),
-        Operation::Verify => Ok(()),
+    if op == Operation::Rotate {
+        Err(classify_reset_failure(status, lines))
+    } else {
+        classify_terminate_failure(status, lines)
     }
 }
 
