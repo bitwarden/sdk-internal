@@ -1653,6 +1653,7 @@ dependencies = [
  "bitwarden-threading",
  "js-sys",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",

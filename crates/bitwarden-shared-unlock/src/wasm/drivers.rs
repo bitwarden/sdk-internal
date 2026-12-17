@@ -19,6 +19,8 @@ export interface SharedUnlockDriver {
     on_peer_state(user_id: UserId, lock_state: PeerLockState): Promise<void>;
     set_last_manual_lock(user_id: UserId, locked_at: number): Promise<void>;
     get_last_manual_lock(user_id: UserId): Promise<number | undefined>;
+    get_last_activity(user_id: UserId): Promise<number | undefined>;
+    set_last_activity(user_id: UserId, active_at: number): Promise<void>;
 }
 "#;
 
@@ -81,6 +83,21 @@ extern "C" {
         this: &RawJsSharedUnlockDriver,
         user_id: UserId,
     ) -> Result<JsValue, JsValue>;
+
+    /// Get the date (milliseconds since the Unix epoch) of the user's latest activity, if any.
+    #[wasm_bindgen(method, catch)]
+    async fn get_last_activity(
+        this: &RawJsSharedUnlockDriver,
+        user_id: UserId,
+    ) -> Result<JsValue, JsValue>;
+
+    /// Record a later activity date reported by a peer.
+    #[wasm_bindgen(method, catch)]
+    async fn set_last_activity(
+        this: &RawJsSharedUnlockDriver,
+        user_id: UserId,
+        active_at: f64,
+    ) -> Result<(), JsValue>;
 }
 
 pub(super) struct JsSharedUnlockDriver {
@@ -233,6 +250,42 @@ impl SharedUnlockDriver for JsSharedUnlockDriver {
             .await
             .ok()
             .flatten()
+    }
+
+    async fn get_last_activity(&self, user_id: UserId) -> Option<u64> {
+        self.runner
+            .run_in_thread(move |driver| async move {
+                driver
+                    .get_last_activity(user_id)
+                    .await
+                    .ok()
+                    .and_then(|js_value| js_value.as_f64())
+                    // NaN and negative numbers are no activity date.
+                    .filter(|active_at| active_at.is_finite() && *active_at >= 0.0)
+                    .map(|active_at| active_at as u64)
+            })
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn set_last_activity(&self, user_id: UserId, active_at: u64) {
+        let result = self
+            .runner
+            .run_in_thread(move |driver| async move {
+                driver.set_last_activity(user_id, active_at as f64).await
+            })
+            .await;
+
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::error!(?error, %user_id, "Failed to record the last activity")
+            }
+            Err(error) => {
+                tracing::error!(?error, %user_id, "Failed to record the last activity")
+            }
+        }
     }
 
     async fn discover_leader(&self) -> Option<Endpoint> {
