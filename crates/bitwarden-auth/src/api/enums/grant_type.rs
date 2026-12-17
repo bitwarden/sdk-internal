@@ -13,4 +13,6 @@ pub(crate) enum GrantType {
     SendAccess,
     // TODO: Add other grant types as needed.
     Password,
+    /// The OAuth 2.0 client credentials grant, used to log in with a personal API key.
+    ClientCredentials,
 }
