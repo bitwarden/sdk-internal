@@ -26,6 +26,8 @@ async fn main() {
         )
         .init();
 
+    bitwarden_access_connector::install_default_crypto_provider();
+
     // Clap exits 2 on a usage error, which would read as credential refused.
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,

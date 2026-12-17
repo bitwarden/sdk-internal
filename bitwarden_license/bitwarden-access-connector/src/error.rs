@@ -74,6 +74,11 @@ impl SafeDetail {
         }
     }
 
+    /// Only the numeric server error code, never the message.
+    pub(crate) fn from_mysql_error_code(code: u16) -> Self {
+        Self(format!("MySQL error {code}"))
+    }
+
     pub(crate) fn timed_out(secs: u64) -> Self {
         Self(Self::truncate(format!("timed out after {secs}s")))
     }
@@ -181,6 +186,26 @@ mod tests {
     }
 
     #[test]
+    fn safe_detail_from_sql_state() {
+        assert_eq!(
+            SafeDetail::from_sql_state("42501").as_str(),
+            "SQLSTATE 42501"
+        );
+        assert_eq!(
+            SafeDetail::from_sql_state("role \"bob\" x").as_str(),
+            "SQLSTATE unrecognized"
+        );
+    }
+
+    #[test]
+    fn safe_detail_from_mysql_error_code() {
+        assert_eq!(
+            SafeDetail::from_mysql_error_code(1819).as_str(),
+            "MySQL error 1819"
+        );
+    }
+
+    #[test]
     fn safe_detail_timed_out() {
         let d = SafeDetail::timed_out(60);
         assert_eq!(d.as_str(), "timed out after 60s");
@@ -217,17 +242,5 @@ mod tests {
             "truncated string must not exceed MAX_LEN bytes"
         );
         assert!(std::str::from_utf8(d.as_str().as_bytes()).is_ok());
-    }
-
-    #[test]
-    fn safe_detail_from_sql_state() {
-        assert_eq!(
-            SafeDetail::from_sql_state("42501").as_str(),
-            "SQLSTATE 42501"
-        );
-        assert_eq!(
-            SafeDetail::from_sql_state("role \"bob\" x").as_str(),
-            "SQLSTATE unrecognized"
-        );
     }
 }

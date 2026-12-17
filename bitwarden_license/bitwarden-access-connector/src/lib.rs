@@ -33,6 +33,25 @@ pub async fn run(
     executor::run(cfg, cancel).await
 }
 
+/// Makes `ring` the process-wide rustls provider, which the MySQL client picks up through
+/// `ClientConfig::builder()`. Without this, that call relies on exactly one provider being
+/// compiled into the build and panics the moment a dependency adds a second. Safe to call more
+/// than once.
+pub fn install_default_crypto_provider() {
+    // An error means a provider is already installed, which is all that is needed.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// Serialises tests that mutate environment variables. Hold it for the whole mutation.
 #[cfg(test)]
 pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+mod provider_tests {
+    #[test]
+    fn the_default_provider_is_installed_explicitly_and_idempotently() {
+        super::install_default_crypto_provider();
+        super::install_default_crypto_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    }
+}

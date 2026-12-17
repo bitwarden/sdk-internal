@@ -269,7 +269,7 @@ mod tests {
             Failure::AccountMissingOrRejected,
             Failure::PasswordPolicy,
             Failure::ReadOnly,
-            Failure::Other(SafeDetail::from_kind("StatementRejected")),
+            Failure::Other(SafeDetail::from_sql_state("42601")),
         ] {
             let e = err(failure.clone(), Phase::Write, Role::Admin);
             assert_eq!(e.effect, TargetEffect::NotApplied, "{failure:?}");

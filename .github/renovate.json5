@@ -99,7 +99,14 @@
     },
     {
       matchManagers: ["cargo"],
-      matchPackageNames: ["ldap3", "libc", "stringprep", "tokio-postgres", "tokio-postgres-rustls"],
+      matchPackageNames: [
+        "ldap3",
+        "libc",
+        "mysql_async",
+        "stringprep",
+        "tokio-postgres",
+        "tokio-postgres-rustls",
+      ],
       commitMessagePrefix: "[deps] PAM:",
       reviewers: ["team:team-pam-dev"],
     },
