@@ -26,14 +26,14 @@
 //! time limit below [`TIMEOUTS`], so a blocked write is cancelled on the server instead of landing
 //! after the connector gave up on it. Operator-facing behaviour is in the crate README.
 
-// The engine drivers that use the connection settings, failure mapping, TLS setup and timeouts
-// arrive in the following changes, so until then only the tests read them.
 #![allow(
     dead_code,
     reason = "used by the engine drivers added in the next changes"
 )]
 
 mod failure;
+mod postgres;
+mod scram;
 mod settings;
 mod tls;
 
@@ -45,7 +45,10 @@ use std::{
 use async_trait::async_trait;
 use bitwarden_pam::RotationFailureCode;
 
-use self::settings::{Engine, Target, Tls};
+use self::{
+    postgres::PostgresDriver,
+    settings::{Engine, Target, Tls},
+};
 use super::{Integration, IntegrationError, RotateContext, TargetEffect};
 use crate::error::{Retry, SafeDetail};
 
@@ -152,7 +155,7 @@ impl std::fmt::Debug for DatabaseIntegration {
 
 impl DatabaseIntegration {
     pub(crate) fn new() -> Self {
-        Self::with_drivers(Arc::new(UnavailableDriver), Arc::new(UnavailableDriver))
+        Self::with_drivers(Arc::new(PostgresDriver), Arc::new(UnavailableDriver))
     }
 
     fn with_drivers(postgres: Arc<dyn Driver>, mysql: Arc<dyn Driver>) -> Self {

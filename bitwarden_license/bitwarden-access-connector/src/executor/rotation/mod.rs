@@ -903,6 +903,29 @@ mod tests {
         ]
     }
 
+    /// A `Database` claim reaches the database driver, and its unreachable-target failure comes
+    /// out of the report as `target_unreachable` with nothing changed and no secret in the body.
+    #[tokio::test]
+    async fn database_claim_dispatches_to_the_driver_and_reports_its_failure() {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let run = run_database_claim(database_creds("postgres", port)).await;
+
+        assert!(matches!(run.result, ExecutionResult::Reported));
+        assert!(run.requests_to("PUT", "/cipher").is_empty());
+        assert!(run.requests_to("POST", "/success").is_empty());
+        let body = run.failure_body();
+        assert_eq!(body["errorCode"], "target_unreachable");
+        assert_eq!(body["syncState"], serde_json::json!(0));
+        assert_eq!(body["detail"], "error kind: ConnectionRefused");
+        let text = body.to_string();
+        for secret in ["AdminPw-secret-1", "rotator", "127.0.0.1"] {
+            assert!(!text.contains(secret), "{secret} leaked into {text}");
+        }
+    }
+
     /// Credentials the database driver can't use are reported as unresolved, which only that
     /// driver's settings parsing can say, so the claim did reach it.
     #[tokio::test]
