@@ -452,6 +452,17 @@ mod tests {
     }
 
     #[test]
+    fn the_readme_config_example_pin_is_a_valid_key() {
+        let readme = include_str!("../../../README.md");
+        let line = readme
+            .lines()
+            .find(|l| l.starts_with("ssh_host_key") && l.contains('='))
+            .expect("the host example in the README");
+        let pin = line.split('"').nth(1).expect("a quoted pin");
+        assert!(parse_host_keys(pin).is_some(), "{pin}");
+    }
+
+    #[test]
     fn the_env_template_lists_the_host_variables() {
         let template = include_str!("../../../bundle/templates/bwac.env.in");
         for suffix in [
