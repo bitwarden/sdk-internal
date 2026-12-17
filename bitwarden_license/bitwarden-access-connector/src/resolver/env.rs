@@ -15,6 +15,13 @@ pub(crate) const DB_NAME_SUFFIX: &str = "DB_NAME";
 pub(crate) const DB_ADMIN_USER_SUFFIX: &str = "DB_ADMIN_USER";
 pub(crate) const DB_ADMIN_PASSWORD_SUFFIX: &str = "DB_ADMIN_PASSWORD";
 pub(crate) const DB_TLS_SUFFIX: &str = "DB_TLS";
+pub(crate) const SSH_HOST_SUFFIX: &str = "SSH_HOST";
+pub(crate) const SSH_USER_SUFFIX: &str = "SSH_USER";
+pub(crate) const SSH_HOST_KEY_SUFFIX: &str = "SSH_HOST_KEY";
+pub(crate) const SSH_PRIVATE_KEY_FILE_SUFFIX: &str = "SSH_PRIVATE_KEY_FILE";
+pub(crate) const SSH_PASSWORD_SUFFIX: &str = "SSH_PASSWORD";
+pub(crate) const SSH_PASSWORD_COMMAND_SUFFIX: &str = "SSH_PASSWORD_COMMAND";
+pub(crate) const HOST_OS_SUFFIX: &str = "HOST_OS";
 
 /// Environment variable suffixes required per target kind.
 pub(crate) fn required_suffixes(kind: SealedTargetSystemKind) -> &'static [&'static str] {
@@ -33,6 +40,10 @@ pub(crate) fn required_suffixes(kind: SealedTargetSystemKind) -> &'static [&'sta
             DB_ADMIN_USER_SUFFIX,
             DB_ADMIN_PASSWORD_SUFFIX,
         ],
+        // The privileged login is a key file or a password, so the driver checks for one of them.
+        SealedTargetSystemKind::HostLocalAdmin => {
+            &[SSH_HOST_SUFFIX, SSH_USER_SUFFIX, SSH_HOST_KEY_SUFFIX]
+        }
     }
 }
 
