@@ -100,7 +100,9 @@ impl<'a> HostCredentials<'a> {
                 return Err(unresolved(SSH_PRIVATE_KEY_FILE_SUFFIX));
             }
             Login::KeyFile(path)
-        } else if let Some(password) = optional(creds, SSH_PASSWORD_SUFFIX) {
+        } else if let Some(password) =
+            optional(creds, SSH_PASSWORD_SUFFIX).filter(|p| !p.is_empty())
+        {
             // `ssh` takes one line from askpass, so a multi-line password would log in as another.
             if password.contains(['\n', '\r', '\0']) {
                 return Err(unresolved(SSH_PASSWORD_SUFFIX));
@@ -435,6 +437,18 @@ mod tests {
             let err = HostCredentials::resolve(&c).err().unwrap();
             assert_eq!(err.detail.as_str(), "error kind: SSH_PASSWORD");
         }
+    }
+
+    #[test]
+    fn an_empty_admin_password_is_an_unset_one() {
+        let c = creds(&[
+            (SSH_HOST_SUFFIX, "h"),
+            (SSH_USER_SUFFIX, "admin"),
+            (SSH_HOST_KEY_SUFFIX, &key_line()),
+            (SSH_PASSWORD_SUFFIX, ""),
+        ]);
+        let err = HostCredentials::resolve(&c).err().unwrap();
+        assert_eq!(err.detail.as_str(), "error kind: SSH_PRIVATE_KEY_FILE");
     }
 
     #[test]
