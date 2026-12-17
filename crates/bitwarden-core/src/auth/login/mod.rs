@@ -31,6 +31,9 @@ mod access_token;
 #[cfg(feature = "secrets")]
 pub use access_token::*;
 
+#[cfg(feature = "secrets")]
+pub mod oidc_token_source;
+
 #[allow(missing_docs)]
 #[derive(Debug, thiserror::Error)]
 pub enum LoginError {
