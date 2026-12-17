@@ -27,6 +27,7 @@
 //! after the connector gave up on it. Operator-facing behaviour is in the crate README.
 
 mod failure;
+mod mysql;
 mod postgres;
 mod scram;
 mod settings;
@@ -41,6 +42,7 @@ use async_trait::async_trait;
 use bitwarden_pam::RotationFailureCode;
 
 use self::{
+    mysql::MySqlDriver,
     postgres::PostgresDriver,
     settings::{Engine, Target, Tls},
 };
@@ -56,10 +58,6 @@ struct Timeouts {
     /// below `operation` so the server cancels a blocked write and answers before the client gives
     /// up; otherwise the write would stay queued and could land after a later try or attempt.
     server_statement: Duration,
-    #[allow(
-        dead_code,
-        reason = "read by the MySQL driver added in the next change"
-    )]
     close: Duration,
 }
 
@@ -107,39 +105,6 @@ fn account_error(kind: &'static str) -> IntegrationError {
     )
 }
 
-/// Stands in for an engine whose driver is not built yet. Every operation is refused before
-/// anything is sent, so the target is unchanged and a retry would fail the same way.
-struct UnavailableDriver;
-
-#[async_trait]
-impl Driver for UnavailableDriver {
-    async fn reset_password(
-        &self,
-        _target: &Target<'_>,
-        _identity: &str,
-        _new_password: &str,
-    ) -> Result<(), IntegrationError> {
-        Err(account_error("EngineDriverUnavailable"))
-    }
-
-    async fn verify_login(
-        &self,
-        _target: &Target<'_>,
-        _identity: &str,
-        _new_password: &str,
-    ) -> Result<(), IntegrationError> {
-        Err(account_error("EngineDriverUnavailable"))
-    }
-
-    async fn terminate_sessions(
-        &self,
-        _target: &Target<'_>,
-        _identity: &str,
-    ) -> Result<(), IntegrationError> {
-        Err(account_error("EngineDriverUnavailable"))
-    }
-}
-
 pub(crate) struct DatabaseIntegration {
     postgres: Arc<dyn Driver>,
     mysql: Arc<dyn Driver>,
@@ -154,7 +119,7 @@ impl std::fmt::Debug for DatabaseIntegration {
 
 impl DatabaseIntegration {
     pub(crate) fn new() -> Self {
-        Self::with_drivers(Arc::new(PostgresDriver), Arc::new(UnavailableDriver))
+        Self::with_drivers(Arc::new(PostgresDriver), Arc::new(MySqlDriver))
     }
 
     fn with_drivers(postgres: Arc<dyn Driver>, mysql: Arc<dyn Driver>) -> Self {
