@@ -2,13 +2,14 @@
 //! member's user key with the device that made the request.
 //!
 //! The client reads the member's account recovery details from the server and sends the result back
-//! to the server. This module does only the cryptography in between: it recovers the member's
-//! current user key and encapsulates it to the device's public key. After a V1 to V2 upgrade, the
-//! account recovery key can still hold the V1 user key. Sharing the V1 user key would leave the
-//! member unable to unlock the vault on the device.
+//! to the server. This module fetches the device's public key, checks it against the fingerprint
+//! the admin confirmed, recovers the member's current user key and encapsulates it to that public
+//! key. After a V1 to V2 upgrade, the account recovery key can still hold the V1 user key. Sharing
+//! the V1 user key would leave the member unable to unlock the vault on the device.
 
 use bitwarden_core::{
-    OrganizationId,
+    ApiError, OrganizationId,
+    auth::AuthRequestFingerprint,
     key_management::{SymmetricKeySlotId, V2UpgradeToken},
 };
 use bitwarden_crypto::{EncString, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey};
@@ -23,8 +24,8 @@ use thiserror::Error;
 
 use crate::OrganizationDeviceApprovalsClient;
 
-/// The member's account recovery details, as the server returns them, and the public key of the
-/// device that made the request.
+/// The member's account recovery details, as the server returns them, and the fingerprint the
+/// admin confirmed for the device that made the request.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 #[bitwarden_ffi::wasm_record(input)]
@@ -37,8 +38,9 @@ pub struct DeviceApprovalRequest {
     /// key holds the member's V1 user key.
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub v2_upgrade_token: Option<V2UpgradeToken>,
-    /// The public key of the device that made the request.
-    pub device_public_key: B64,
+    /// The fingerprint the admin confirmed, from
+    /// [`PendingAdminDeviceRequestView::fingerprint`](crate::PendingAdminDeviceRequestView::fingerprint).
+    pub fingerprint: AuthRequestFingerprint,
 }
 
 /// The approval of the member's pending admin device request, to send to the server.
@@ -54,6 +56,16 @@ pub struct DeviceApprovalResponse {
 #[bitwarden_error(flat)]
 #[derive(Debug, Error)]
 pub enum DeviceApprovalError {
+    /// Fetching the organization's pending requests failed.
+    #[error(transparent)]
+    Api(#[from] ApiError),
+    /// The organization has no pending request with the fingerprint's id: it was answered, expired,
+    /// or belongs to another organization.
+    #[error("The pending device request was not found")]
+    PendingRequestNotFound,
+    /// The pending request's public key does not match the confirmed fingerprint, or is malformed.
+    #[error("The device public key does not match the fingerprint")]
+    UntrustedPublicKey,
     /// The organization key is not in the key store.
     #[error("The organization key is not available")]
     OrganizationKeyMissing,
@@ -78,9 +90,6 @@ pub enum DeviceApprovalError {
     /// key, holds a wrapped user key in no known format, or was tampered with.
     #[error("The upgrade token could not be unwrapped with the member's V1 user key")]
     UpgradeTokenUnwrapFailed,
-    /// The device public key is not a DER-encoded public key of a known algorithm.
-    #[error("The device public key is malformed")]
-    MalformedDevicePublicKey,
     /// The member's user key could not be encapsulated to the device public key.
     #[error("The member's user key could not be encapsulated to the device public key")]
     UserKeyEncapsulationFailed,
@@ -90,14 +99,19 @@ pub enum DeviceApprovalError {
 impl OrganizationDeviceApprovalsClient {
     /// Makes the approval of a member's pending admin device request.
     ///
-    /// Recovers the member's current user key from the account recovery details and encapsulates
-    /// it to the public key of the device that made the request. The organization key must be in
-    /// the key store.
-    pub fn make_device_approval(
+    /// Fetches the pending request named by the fingerprint, checks its public key against the
+    /// fingerprint, recovers the member's current user key from the account recovery details and
+    /// encapsulates it to that public key. The organization key must be in the key store.
+    pub async fn make_device_approval(
         &self,
         organization_id: OrganizationId,
         request: DeviceApprovalRequest,
     ) -> Result<DeviceApprovalResponse, DeviceApprovalError> {
+        // Checked before any key is touched: a mismatch never unseals the member's user key.
+        let device_public_key = self
+            .fetch_device_key(organization_id, &request.fingerprint)
+            .await?;
+
         let organization_key = SymmetricKeySlotId::Organization(organization_id);
         let mut ctx = self.key_store.context();
         if !ctx.has_symmetric_key(organization_key) {
@@ -133,10 +147,6 @@ impl OrganizationDeviceApprovalsClient {
             }
         })?;
 
-        let device_public_key =
-            PublicKey::from_der(&SpkiPublicKeyBytes::from(&request.device_public_key))
-                .map_err(|_| DeviceApprovalError::MalformedDevicePublicKey)?;
-
         let encrypted_user_key = UnsignedSharedKey::encapsulate(user_key, &device_public_key, &ctx)
             .map_err(|_| DeviceApprovalError::UserKeyEncapsulationFailed)?;
 
@@ -144,12 +154,62 @@ impl OrganizationDeviceApprovalsClient {
     }
 }
 
+impl OrganizationDeviceApprovalsClient {
+    /// Fetches the organization's pending request `fingerprint.auth_request_id` and returns its
+    /// public key if it derives `fingerprint`.
+    async fn fetch_device_key(
+        &self,
+        organization_id: OrganizationId,
+        fingerprint: &AuthRequestFingerprint,
+    ) -> Result<PublicKey, DeviceApprovalError> {
+        let response = self
+            .api_configurations
+            .api_client
+            .organization_auth_requests_api()
+            .get_pending_requests(organization_id.into())
+            .await?;
+
+        let auth_request_id = fingerprint.auth_request_id.into();
+        let pending = response
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .find(|pending| pending.id == Some(auth_request_id))
+            .ok_or(DeviceApprovalError::PendingRequestNotFound)?;
+
+        let (Some(email), Some(public_key)) = (pending.email, pending.public_key) else {
+            return Err(DeviceApprovalError::UntrustedPublicKey);
+        };
+        let public_key = public_key
+            .parse::<B64>()
+            .ok()
+            .and_then(|der| PublicKey::from_der(&SpkiPublicKeyBytes::from(&der)).ok())
+            .ok_or(DeviceApprovalError::UntrustedPublicKey)?;
+
+        let derived =
+            AuthRequestFingerprint::derive(fingerprint.auth_request_id, &email, &public_key)
+                .map_err(|_| DeviceApprovalError::UntrustedPublicKey)?;
+        if derived != *fingerprint {
+            return Err(DeviceApprovalError::UntrustedPublicKey);
+        }
+
+        Ok(public_key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use bitwarden_api_api::apis::ApiClient;
+    use bitwarden_api_api::{
+        apis::ApiClient,
+        models::{
+            PendingOrganizationAuthRequestResponseModel,
+            PendingOrganizationAuthRequestResponseModelListResponseModel,
+        },
+    };
     use bitwarden_core::{
+        AuthRequestId,
         client::ApiConfigurations,
         key_management::{KeySlotIds, create_test_crypto_with_user_and_org_key},
     };
@@ -174,20 +234,44 @@ mod tests {
         current_user_key: SymmetricCryptoKey,
     }
 
+    const EMAIL: &str = "member@bitwarden.com";
+
     /// The device that made the request.
     struct TestDevice {
+        auth_request_id: AuthRequestId,
         private_key: PrivateKey,
     }
 
     impl TestDevice {
         fn new() -> Self {
             Self {
+                auth_request_id: AuthRequestId::new_v4(),
                 private_key: PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1),
             }
         }
 
         fn public_key(&self) -> B64 {
             B64::from(self.private_key.to_public_key().to_der().unwrap().as_ref())
+        }
+
+        /// The fingerprint the admin confirms for this device's request.
+        fn fingerprint(&self) -> AuthRequestFingerprint {
+            AuthRequestFingerprint::derive(
+                self.auth_request_id,
+                EMAIL,
+                &self.private_key.to_public_key(),
+            )
+            .unwrap()
+        }
+
+        /// This device's request, as the server lists it among the organization's pending ones.
+        fn pending(&self) -> PendingOrganizationAuthRequestResponseModel {
+            PendingOrganizationAuthRequestResponseModel {
+                id: Some(self.auth_request_id.into()),
+                email: Some(EMAIL.to_owned()),
+                public_key: Some(self.public_key().to_string()),
+                ..Default::default()
+            }
         }
 
         /// Decapsulates the user key that the device receives on approval.
@@ -285,16 +369,44 @@ mod tests {
                 wrapped_organization_private_key: self.wrapped_private_key.clone(),
                 account_recovery_key: member.account_recovery_key.clone(),
                 v2_upgrade_token: member.v2_upgrade_token.clone(),
-                device_public_key: device.public_key(),
+                fingerprint: device.fingerprint(),
             }
         }
 
-        fn make(
+        /// A client whose server lists `pending` as the organization's pending requests.
+        fn client_listing(
+            &self,
+            pending: Vec<PendingOrganizationAuthRequestResponseModel>,
+        ) -> OrganizationDeviceApprovalsClient {
+            let api_client = ApiClient::new_mocked(move |mock| {
+                mock.organization_auth_requests_api
+                    .expect_get_pending_requests()
+                    .returning(move |_| {
+                        Ok(
+                            PendingOrganizationAuthRequestResponseModelListResponseModel {
+                                object: None,
+                                data: Some(pending.clone()),
+                                continuation_token: None,
+                            },
+                        )
+                    });
+            });
+
+            OrganizationDeviceApprovalsClient {
+                key_store: self.client.key_store.clone(),
+                api_configurations: Arc::new(ApiConfigurations::from_api_client(api_client)),
+            }
+        }
+
+        /// Makes the approval with `device`'s request pending on the server.
+        async fn make(
             &self,
             request: DeviceApprovalRequest,
+            device: &TestDevice,
         ) -> Result<DeviceApprovalResponse, DeviceApprovalError> {
-            self.client
+            self.client_listing(vec![device.pending()])
                 .make_device_approval(self.organization_id, request)
+                .await
         }
     }
 
@@ -306,14 +418,15 @@ mod tests {
         ctx.dangerous_get_symmetric_key(key).unwrap().clone()
     }
 
-    #[test]
-    fn test_v1_member_device_receives_the_v1_user_key() {
+    #[tokio::test]
+    async fn test_v1_member_device_receives_the_v1_user_key() {
         let organization = TestOrganization::new();
         let member = organization.member_without_upgrade(SymmetricKeyAlgorithm::Aes256CbcHmac);
         let device = TestDevice::new();
 
         let response = organization
-            .make(organization.request(&member, &device))
+            .make(organization.request(&member, &device), &device)
+            .await
             .unwrap();
 
         assert_eq!(
@@ -322,14 +435,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_v2_member_without_upgrade_token_device_receives_the_v2_user_key() {
+    #[tokio::test]
+    async fn test_v2_member_without_upgrade_token_device_receives_the_v2_user_key() {
         let organization = TestOrganization::new();
         let member = organization.member_without_upgrade(SymmetricKeyAlgorithm::XAes256Gcm);
         let device = TestDevice::new();
 
         let response = organization
-            .make(organization.request(&member, &device))
+            .make(organization.request(&member, &device), &device)
+            .await
             .unwrap();
 
         assert_eq!(
@@ -338,14 +452,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_upgraded_member_device_receives_the_v2_user_key_from_the_upgrade_token() {
+    #[tokio::test]
+    async fn test_upgraded_member_device_receives_the_v2_user_key_from_the_upgrade_token() {
         let organization = TestOrganization::new();
         let member = organization.upgraded_member();
         let device = TestDevice::new();
 
         let response = organization
-            .make(organization.request(&member, &device))
+            .make(organization.request(&member, &device), &device)
+            .await
             .unwrap();
 
         assert_eq!(
@@ -354,15 +469,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_missing_organization_key_fails() {
+    #[tokio::test]
+    async fn test_missing_organization_key_fails() {
         let organization = TestOrganization::new();
         let member = organization.upgraded_member();
 
-        let result = organization.client.make_device_approval(
-            OrganizationId::new_v4(),
-            organization.request(&member, &TestDevice::new()),
-        );
+        let device = TestDevice::new();
+
+        let result = organization
+            .client_listing(vec![device.pending()])
+            .make_device_approval(
+                OrganizationId::new_v4(),
+                organization.request(&member, &device),
+            )
+            .await;
 
         assert!(matches!(
             result,
@@ -370,14 +490,15 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_private_key_of_another_organization_fails_to_unwrap() {
+    #[tokio::test]
+    async fn test_private_key_of_another_organization_fails_to_unwrap() {
         let organization = TestOrganization::new();
         let member = organization.upgraded_member();
-        let mut request = organization.request(&member, &TestDevice::new());
+        let device = TestDevice::new();
+        let mut request = organization.request(&member, &device);
         request.wrapped_organization_private_key = TestOrganization::new().wrapped_private_key;
 
-        let result = organization.make(request);
+        let result = organization.make(request, &device).await;
 
         assert!(matches!(
             result,
@@ -385,14 +506,15 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_malformed_account_recovery_key_fails() {
+    #[tokio::test]
+    async fn test_malformed_account_recovery_key_fails() {
         let organization = TestOrganization::new();
         let member = organization.upgraded_member();
-        let mut request = organization.request(&member, &TestDevice::new());
+        let device = TestDevice::new();
+        let mut request = organization.request(&member, &device);
         request.account_recovery_key = "not an account recovery key".to_owned();
 
-        let result = organization.make(request);
+        let result = organization.make(request, &device).await;
 
         assert!(matches!(
             result,
@@ -400,12 +522,16 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_account_recovery_key_of_another_organization_fails_to_decapsulate() {
+    #[tokio::test]
+    async fn test_account_recovery_key_of_another_organization_fails_to_decapsulate() {
         let organization = TestOrganization::new();
         let member = TestOrganization::new().upgraded_member();
 
-        let result = organization.make(organization.request(&member, &TestDevice::new()));
+        let device = TestDevice::new();
+
+        let result = organization
+            .make(organization.request(&member, &device), &device)
+            .await;
 
         assert!(matches!(
             result,
@@ -413,14 +539,15 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_upgrade_token_of_another_v1_user_key_fails_to_unwrap() {
+    #[tokio::test]
+    async fn test_upgrade_token_of_another_v1_user_key_fails_to_unwrap() {
         let organization = TestOrganization::new();
         let member = organization.upgraded_member();
-        let mut request = organization.request(&member, &TestDevice::new());
+        let device = TestDevice::new();
+        let mut request = organization.request(&member, &device);
         request.v2_upgrade_token = organization.upgraded_member().v2_upgrade_token;
 
-        let result = organization.make(request);
+        let result = organization.make(request, &device).await;
 
         assert!(matches!(
             result,
@@ -428,18 +555,67 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_malformed_device_public_key_fails() {
+    #[tokio::test]
+    async fn test_device_key_not_matching_the_fingerprint_is_untrusted() {
         let organization = TestOrganization::new();
         let member = organization.upgraded_member();
-        let mut request = organization.request(&member, &TestDevice::new());
-        request.device_public_key = B64::from(b"not a public key".as_slice());
+        let device = TestDevice::new();
+        let mut substituted = device.pending();
+        substituted.public_key = Some(TestDevice::new().public_key().to_string());
 
-        let result = organization.make(request);
+        let result = organization
+            .client_listing(vec![substituted])
+            .make_device_approval(
+                organization.organization_id,
+                organization.request(&member, &device),
+            )
+            .await;
 
         assert!(matches!(
             result,
-            Err(DeviceApprovalError::MalformedDevicePublicKey)
+            Err(DeviceApprovalError::UntrustedPublicKey)
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_malformed_device_public_key_is_untrusted() {
+        let organization = TestOrganization::new();
+        let member = organization.upgraded_member();
+        let device = TestDevice::new();
+        let mut malformed = device.pending();
+        malformed.public_key = Some(B64::from(b"not a public key".as_slice()).to_string());
+
+        let result = organization
+            .client_listing(vec![malformed])
+            .make_device_approval(
+                organization.organization_id,
+                organization.request(&member, &device),
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(DeviceApprovalError::UntrustedPublicKey)
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_request_not_pending_is_not_found() {
+        let organization = TestOrganization::new();
+        let member = organization.upgraded_member();
+        let device = TestDevice::new();
+
+        let result = organization
+            .client_listing(vec![TestDevice::new().pending()])
+            .make_device_approval(
+                organization.organization_id,
+                organization.request(&member, &device),
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(DeviceApprovalError::PendingRequestNotFound)
         ));
     }
 }

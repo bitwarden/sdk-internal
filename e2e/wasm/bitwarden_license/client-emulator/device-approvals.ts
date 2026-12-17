@@ -4,21 +4,15 @@
 import type { OrganizationId } from "@bitwarden/sdk-internal";
 
 import type { ClientEmulator } from "../../client-emulator/client-emulator";
-import type { ListResponse } from "../../server-emulator/dto/common";
 import type { OrganizationUserResetPasswordDetailsResponse } from "../../server-emulator/dto/organization-keys";
-import { asB64, asEncString } from "../../tests/type-assertion-helpers";
-import type {
-  AdminAuthRequestUpdateRequest,
-  PendingOrganizationAuthRequestResponse,
-} from "../server-emulator/dto/admin-auth-requests";
+import { asEncString } from "../../tests/type-assertion-helpers";
+import type { AdminAuthRequestUpdateRequest } from "../server-emulator/dto/admin-auth-requests";
 
 /**
  * Approves an organization member's pending admin device request, as an account recovery
- * administrator does in the web client: reads the request and the member's account recovery
- * details, makes the approval with the SDK, and sends it to the server.
- *
- * The request is read from the server and not with `list_pending_requests`, because
- * `PendingAdminDeviceRequestView` does not include the device public key.
+ * administrator does in the web client: lists the pending requests with the SDK, reads the
+ * member's account recovery details, makes the approval with the SDK from the request's
+ * fingerprint, and sends it to the server.
  */
 export async function approveOrganizationMemberDevice(
   administrator: ClientEmulator,
@@ -27,18 +21,10 @@ export async function approveOrganizationMemberDevice(
 ): Promise<void> {
   const organizationUrl = `${administrator.settings.apiUrl}/organizations/${organizationId}`;
   const authorization = { Authorization: `Bearer ${administrator.local.token}` };
+  const deviceApprovals = administrator.getPasswordManagerClient().commercial().device_approvals();
 
-  const pendingResponse = await fetch(`${organizationUrl}/auth-requests`, {
-    headers: authorization,
-  });
-  if (!pendingResponse.ok) {
-    throw new Error(
-      `auth-requests answered ${pendingResponse.status}: ${await pendingResponse.text()}`,
-    );
-  }
-  const pending: ListResponse<PendingOrganizationAuthRequestResponse> =
-    await pendingResponse.json();
-  const authRequest = pending.data.find((candidate) => candidate.id === authRequestId);
+  const pending = await deviceApprovals.list_pending_requests(organizationId);
+  const authRequest = pending.find((candidate) => String(candidate.id) === authRequestId);
   if (authRequest === undefined) {
     throw new Error(`auth request ${authRequestId} is not pending`);
   }
@@ -57,22 +43,18 @@ export async function approveOrganizationMemberDevice(
     throw new Error("the organization member is not enrolled in account recovery");
   }
 
-  const { encryptedUserKey } = administrator
-    .getPasswordManagerClient()
-    .commercial()
-    .device_approvals()
-    .make_device_approval(organizationId, {
-      wrappedOrganizationPrivateKey: asEncString(details.encryptedPrivateKey),
-      accountRecoveryKey: details.resetPasswordKey,
-      v2UpgradeToken:
-        details.v2UpgradeToken === null
-          ? undefined
-          : {
-              wrapped_user_key_1: asEncString(details.v2UpgradeToken.wrappedUserKey1),
-              wrapped_user_key_2: asEncString(details.v2UpgradeToken.wrappedUserKey2),
-            },
-      devicePublicKey: asB64(authRequest.publicKey),
-    });
+  const { encryptedUserKey } = await deviceApprovals.make_device_approval(organizationId, {
+    wrappedOrganizationPrivateKey: asEncString(details.encryptedPrivateKey),
+    accountRecoveryKey: details.resetPasswordKey,
+    v2UpgradeToken:
+      details.v2UpgradeToken === null
+        ? undefined
+        : {
+            wrapped_user_key_1: asEncString(details.v2UpgradeToken.wrappedUserKey1),
+            wrapped_user_key_2: asEncString(details.v2UpgradeToken.wrappedUserKey2),
+          },
+    fingerprint: authRequest.fingerprint,
+  });
 
   const approval: AdminAuthRequestUpdateRequest = {
     encryptedUserKey,
