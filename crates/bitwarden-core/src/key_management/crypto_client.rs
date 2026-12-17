@@ -31,12 +31,13 @@ use crate::{
     client::encryption_settings::EncryptionSettingsError,
     error::NotAuthenticatedError,
     key_management::{
-        V2UpgradeToken,
+        KeysInfoError, UserKeysInfoResponse, V2UpgradeToken,
         crypto::{
             CryptoClientError, EnrollPinResponse, MakeKeysError, MakeTdeRegistrationResponse,
             UpdateKdfResponse, enroll_pin, make_update_kdf, make_update_password,
             make_user_tde_registration,
         },
+        keys_info,
     },
 };
 
@@ -140,6 +141,12 @@ impl CryptoClient {
     /// and never-lock are set from within the client code.
     pub async fn get_user_encryption_key(&self) -> Result<B64, CryptoClientError> {
         get_user_encryption_key(&self.client).await
+    }
+
+    /// Returns the algorithm and key ID of each of the active user's keys.
+    pub fn user_keys_info(&self) -> Result<UserKeysInfoResponse, KeysInfoError> {
+        let key_store = self.client.internal.get_key_store();
+        keys_info::user_keys_info(&key_store.context())
     }
 
     /// Takes a raw key and returns the corresponding key id. This is used for the biometrics

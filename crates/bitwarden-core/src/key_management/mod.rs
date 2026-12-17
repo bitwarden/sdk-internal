@@ -16,6 +16,11 @@ mod crypto_client;
 pub use crypto_client::CryptoClient;
 
 #[cfg(feature = "internal")]
+mod keys_info;
+#[cfg(feature = "internal")]
+pub use keys_info::{KeyInfoAlgorithm, KeyInfoResponse, KeysInfoError, UserKeysInfoResponse};
+
+#[cfg(feature = "internal")]
 mod master_password;
 #[cfg(feature = "internal")]
 pub use master_password::{
