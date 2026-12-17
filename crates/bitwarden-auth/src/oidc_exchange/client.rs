@@ -26,25 +26,42 @@ fn check_https(url: &str, allow_insecure_http: bool) -> Result<(), OidcExchangeE
 }
 
 /// Reads the response body, failing once it exceeds [`MAX_RESPONSE_BYTES`].
-async fn read_capped(mut response: reqwest::Response) -> Result<Vec<u8>, OidcExchangeError> {
+async fn read_capped(
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut response: reqwest::Response,
+) -> Result<Vec<u8>, OidcExchangeError> {
     if response
         .content_length()
         .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
     {
         return Err(OidcExchangeError::ResponseTooLarge);
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| OidcExchangeError::Transport)?
+    // `reqwest::Response::chunk` is not available on wasm, where the body is buffered instead.
+    #[cfg(target_arch = "wasm32")]
     {
-        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| OidcExchangeError::Transport)?;
+        if body.len() > MAX_RESPONSE_BYTES {
             return Err(OidcExchangeError::ResponseTooLarge);
         }
-        body.extend_from_slice(&chunk);
+        Ok(body.to_vec())
     }
-    Ok(body)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| OidcExchangeError::Transport)?
+        {
+            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                return Err(OidcExchangeError::ResponseTooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    }
 }
 
 /// Parameters of a token exchange.
