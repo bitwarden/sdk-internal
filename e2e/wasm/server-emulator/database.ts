@@ -130,4 +130,6 @@ export class Database {
     new SequentialUuidGenerator("auth-requests"),
   );
   readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
+  /** Encrypted attachment files, keyed by `attachmentFileKey`. */
+  readonly attachmentFiles = new Map<string, Uint8Array<ArrayBuffer>>();
 }
