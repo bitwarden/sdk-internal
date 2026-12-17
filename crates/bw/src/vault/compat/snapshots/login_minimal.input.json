@@ -1,0 +1,25 @@
+{
+  "id": "0b7a1f7e-3c2d-4e5f-8a9b-b33900187100",
+  "collectionIds": [],
+  "favorite": false,
+  "reprompt": 0,
+  "organizationUseTotp": false,
+  "edit": true,
+  "viewPassword": true,
+  "creationDate": "2025-04-01T00:00:00Z",
+  "revisionDate": "2025-04-02T00:00:00Z",
+  "name": "Minimal login",
+  "type": 1,
+  "login": {
+    "username": "only-user"
+  },
+  "fields": [
+    {
+      "name": "Linked user",
+      "type": 3,
+      "linkedId": 100
+    }
+  ],
+  "deletedDate": "2025-05-01T00:00:00Z",
+  "archivedDate": "2025-04-15T00:00:00Z"
+}

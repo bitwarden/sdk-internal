@@ -1,0 +1,22 @@
+{
+  "type": 3,
+  "favorite": false,
+  "reprompt": 0,
+  "id": "7d0c6b5e-1b8f-4a39-9a7e-b33900187099",
+  "collectionIds": [],
+  "object": "item",
+  "name": "Visa",
+  "fields": [],
+  "card": {
+    "cardholderName": "Jane Doe",
+    "brand": "Visa",
+    "number": "4111111111111111",
+    "expMonth": "7",
+    "expYear": "2030",
+    "code": "123"
+  },
+  "passwordHistory": [],
+  "creationDate": "2025-03-01T00:00:00.000Z",
+  "revisionDate": "2025-03-02T00:00:00.000Z",
+  "attachments": []
+}
