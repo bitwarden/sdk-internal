@@ -93,14 +93,22 @@ impl KdfDerivedKeyMaterial {
 
     /// Derives a users master key from their password, email and KDF.
     ///
-    /// Note: the email is trimmed and converted to lowercase before being used.
+    /// Note: the salt is derived from the email with [derive_salt_from_email] before being used.
     pub(super) fn derive(password: &str, email: &str, kdf: &Kdf) -> Result<Self, CryptoError> {
         Self::derive_kdf_key(
             password.as_bytes(),
-            email.trim().to_lowercase().as_bytes(),
+            derive_salt_from_email(email).as_bytes(),
             kdf,
         )
     }
+}
+
+/// Derives the master password salt from an email by trimming it and converting it to lowercase.
+///
+/// Master key derivation always derives the salt this way, so store or send this value as the
+/// salt of a new account.
+pub fn derive_salt_from_email(email: &str) -> String {
+    email.trim().to_lowercase()
 }
 
 #[deprecated(
@@ -187,7 +195,15 @@ fn default_argon2_parallelism() -> NonZeroU32 {
 mod tests {
     use std::num::{NonZero, NonZeroU32};
 
-    use crate::keys::kdf::{Kdf, KdfDerivedKeyMaterial};
+    use crate::keys::kdf::{Kdf, KdfDerivedKeyMaterial, derive_salt_from_email};
+
+    #[test]
+    fn test_derive_salt_from_email_trims_and_lowercases() {
+        assert_eq!(
+            derive_salt_from_email(" Test@Example.com\n"),
+            "test@example.com"
+        );
+    }
 
     #[test]
     fn test_derive_kdf_minimums() {

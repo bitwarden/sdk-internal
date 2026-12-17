@@ -53,7 +53,7 @@ pub struct MasterPasswordUnlockData {
     pub kdf: Kdf,
     /// The master key wrapped user key
     pub master_key_wrapped_user_key: EncString,
-    /// The salt used in the KDF, typically the user's email
+    /// The salt used in the KDF, typically derived from the user's email
     pub salt: String,
     /// When present, this asserts what key is contained in the
     /// `master_key_wrapped_user_key`.

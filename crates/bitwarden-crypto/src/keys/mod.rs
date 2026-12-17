@@ -28,7 +28,7 @@ mod kdf;
 #[allow(deprecated)]
 pub use kdf::dangerous_derive_kdf_material;
 mod key_id;
-pub use kdf::Kdf;
+pub use kdf::{Kdf, derive_salt_from_email};
 pub(crate) use key_id::KEY_ID_SIZE;
 pub use key_id::KeyId;
 mod prf;

@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use bitwarden_api_identity::models::{KdfType, PasswordPreloginResponseModel};
 use bitwarden_core::{MissingFieldError, require};
-use bitwarden_crypto::Kdf;
+use bitwarden_crypto::{Kdf, derive_salt_from_email};
 use serde::{Deserialize, Serialize};
 
 /// Response containing the data required before password-based authentication
@@ -46,7 +46,9 @@ impl TryFrom<(PasswordPreloginResponseModel, &str)> for PasswordPreloginResponse
             }
         };
 
-        let salt: String = response.salt.unwrap_or_else(|| email.trim().to_lowercase());
+        let salt: String = response
+            .salt
+            .unwrap_or_else(|| derive_salt_from_email(email));
 
         Ok(PasswordPreloginResponse { kdf, salt })
     }
@@ -158,12 +160,12 @@ mod tests {
 
         let result = PasswordPreloginResponse::try_from((response, TEST_EMAIL)).unwrap();
 
-        // When the salt is null, we fall back to the normalized email.
+        // When the salt is null, the salt is derived from the email.
         assert_eq!(result.salt, TEST_EMAIL);
     }
 
     #[test]
-    fn test_try_from_missing_salt_normalizes_email() {
+    fn test_try_from_missing_salt_derives_salt_from_email() {
         let kdf_settings = KdfSettings {
             kdf_type: KdfType::PBKDF2_SHA256,
             iterations: 100000,
@@ -180,7 +182,7 @@ mod tests {
             salt: None, // Missing salt
         };
 
-        // The email fallback is trimmed and lowercased before being used as the salt.
+        // The salt derived from the email is trimmed and lowercased.
         let result = PasswordPreloginResponse::try_from((response, "  USER@Test.Dev  ")).unwrap();
 
         assert_eq!(result.salt, TEST_EMAIL);
