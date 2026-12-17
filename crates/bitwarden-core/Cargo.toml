@@ -63,7 +63,6 @@ test-fixtures = ["bitwarden-test"]
 
 [dependencies]
 async-trait = { workspace = true }
-bitwarden-access-token = { workspace = true }
 bitwarden-api-api = { workspace = true }
 bitwarden-api-base = { workspace = true }
 bitwarden-api-identity = { workspace = true }
