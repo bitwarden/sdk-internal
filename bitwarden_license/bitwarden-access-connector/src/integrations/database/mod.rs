@@ -26,11 +26,6 @@
 //! time limit below [`TIMEOUTS`], so a blocked write is cancelled on the server instead of landing
 //! after the connector gave up on it. Operator-facing behaviour is in the crate README.
 
-#![allow(
-    dead_code,
-    reason = "used by the engine drivers added in the next changes"
-)]
-
 mod failure;
 mod postgres;
 mod scram;
@@ -61,6 +56,10 @@ struct Timeouts {
     /// below `operation` so the server cancels a blocked write and answers before the client gives
     /// up; otherwise the write would stay queued and could land after a later try or attempt.
     server_statement: Duration,
+    #[allow(
+        dead_code,
+        reason = "read by the MySQL driver added in the next change"
+    )]
     close: Duration,
 }
 
