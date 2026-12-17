@@ -34,7 +34,10 @@ mod auth_request;
 #[cfg(feature = "internal")]
 pub(crate) use auth_request::auth_request_decrypt_user_key;
 #[cfg(feature = "internal")]
-pub use auth_request::{ApproveAuthRequestError, AuthRequestResponse};
+pub use auth_request::{
+    ApproveAuthRequestError, AuthRequestError, AuthRequestFingerprint, AuthRequestResponse,
+    AuthRequestType,
+};
 
 #[cfg(feature = "internal")]
 mod register;

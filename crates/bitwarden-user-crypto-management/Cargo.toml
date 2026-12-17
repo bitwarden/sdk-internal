@@ -18,6 +18,7 @@ keywords.workspace = true
 wasm = [
     "bitwarden-core/wasm",
     "bitwarden-crypto/wasm",
+    "bitwarden-crypto-identity/wasm",
     "bitwarden-ffi/wasm",
     "bitwarden-organization-crypto/wasm",
     "dep:tsify",
@@ -36,6 +37,7 @@ bitwarden-api-api = { workspace = true }
 bitwarden-api-key-connector = { workspace = true }
 bitwarden-core = { workspace = true, features = ["internal"] }
 bitwarden-crypto = { workspace = true } 
+bitwarden-crypto-identity = { workspace = true }
 bitwarden-encoding = { workspace = true }
 bitwarden-error = { workspace = true }
 bitwarden-ffi = { workspace = true }

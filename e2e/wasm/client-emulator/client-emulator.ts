@@ -2,6 +2,7 @@
 // account into it — a sync from the server, and an unlock.
 
 import type {
+  AuthRequestFingerprint,
   ClientSettings,
   InitUserCryptoMethod,
   Kdf,
@@ -13,10 +14,7 @@ import type {
 } from "@bitwarden/sdk-internal";
 
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
-import {
-  AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
-  type AuthRequestResponse,
-} from "../server-emulator/dto/auth-requests";
+import type { AuthRequestResponse } from "../server-emulator/dto/auth-requests";
 import { KdfModel, toKdf } from "../server-emulator/dto/kdf";
 import type {
   OrganizationUserResetPasswordDetailsResponse,
@@ -52,14 +50,11 @@ export const LOGIN_REQUEST: LoginRequest = {
   },
 };
 
-/** The number the server knows the `SDK` device type by, which a client sends as `Device-Type`. */
-const SDK_DEVICE_TYPE = 21;
-
 /** What a client keeps after asking an admin to approve its device. */
 export interface AdminApprovalRequest {
   id: string;
-  /** The phrase the device shows the member. */
-  fingerprint: string;
+  /** The fingerprint the device shows the member. */
+  fingerprint: AuthRequestFingerprint;
   /** Opens the user key an admin shares back. */
   privateKey: string;
   accessCode: string;
@@ -222,46 +217,23 @@ export class ClientEmulator {
   /**
    * Asks the member's organization admins to approve this device. Needs a login, not an unlock.
    *
-   * The SDK generates the key pair, fingerprint phrase and access code; sending the request is the
-   * client's job, as it is in the real clients.
+   * The SDK generates the key pair, fingerprint and access code, and posts the request.
    */
   async requestAdminApproval(): Promise<AdminApprovalRequest> {
     const { device } = this.loginRequest;
-    if (device.deviceType !== "SDK") {
-      throw new Error(`no Device-Type number known for device type ${device.deviceType}`);
-    }
-
     const { email } = this.local.account;
-    // The device is locked, so it has no client of its own yet. Generating the keys needs no
-    // account, so a fresh client on a bridge of its own does it.
-    const authRequest = makePasswordManagerClient(makeStateBridge(), this.settings)
+    // The device is locked, so it has no client of its own yet. Posting the request needs only the
+    // access token, so a fresh client on a bridge of its own does it.
+    const authRequest = await makePasswordManagerClient(
+      makeStateBridge(),
+      this.settings,
+      this.local.token,
+    )
       .auth()
-      .new_auth_request(email);
-
-    const response = await fetch(`${this.settings.apiUrl}/auth-requests/admin-request`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.local.token}`,
-        "Content-Type": "application/json",
-        "Device-Type": String(SDK_DEVICE_TYPE),
-        "Device-Identifier": device.deviceIdentifier,
-      },
-      body: JSON.stringify({
-        email,
-        publicKey: authRequest.publicKey,
-        deviceIdentifier: device.deviceIdentifier,
-        accessCode: authRequest.accessCode,
-        type: AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
-      }),
-    });
-    if (!response.ok) {
-      throw new Error(`admin-request answered ${response.status}: ${await response.text()}`);
-    }
-
-    const created: { id: string } = await response.json();
+      .new_auth_request(email, device.deviceIdentifier, "adminApproval");
 
     return {
-      id: created.id,
+      id: String(authRequest.fingerprint.authRequestId),
       fingerprint: authRequest.fingerprint,
       privateKey: authRequest.privateKey,
       accessCode: authRequest.accessCode,

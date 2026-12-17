@@ -1,5 +1,11 @@
-use bitwarden_core::{Client, auth::AuthRequestResponse};
-use bitwarden_crypto::CryptoError;
+use bitwarden_core::{
+    AuthRequestId, Client,
+    auth::{
+        ApproveAuthRequestError, AuthRequestError, AuthRequestFingerprint, AuthRequestResponse,
+        AuthRequestType,
+    },
+};
+use bitwarden_crypto::UnsignedSharedKey;
 
 use crate::{login::LoginClient, registration::RegistrationClient, send_access::SendAccessClient};
 
@@ -37,12 +43,46 @@ impl AuthClient {
         RegistrationClient::new(self.client.clone())
     }
 
-    /// Generates the key pair, fingerprint phrase and access code for a new auth request.
+    /// Generates an auth request key pair and access code, posts the request, and returns it with
+    /// its fingerprint.
     ///
-    /// The caller posts the public key to the server and keeps the private key to open the user
-    /// key an approver shares back.
-    pub fn new_auth_request(&self, email: String) -> Result<AuthRequestResponse, CryptoError> {
-        self.client.auth().new_auth_request(&email)
+    /// The caller keeps the private key to open the user key an approver shares back.
+    pub async fn new_auth_request(
+        &self,
+        email: String,
+        device_identifier: String,
+        request_type: AuthRequestType,
+    ) -> Result<AuthRequestResponse, AuthRequestError> {
+        self.client
+            .auth()
+            .new_auth_request(&email, device_identifier, request_type)
+            .await
+    }
+
+    /// Fetches the auth request and returns the fingerprint of its public key for `email`, the
+    /// signed-in user's email.
+    pub async fn auth_request_fingerprint(
+        &self,
+        auth_request_id: AuthRequestId,
+        email: String,
+    ) -> Result<AuthRequestFingerprint, AuthRequestError> {
+        self.client
+            .auth()
+            .auth_request_fingerprint(auth_request_id, &email)
+            .await
+    }
+
+    /// Fetches the auth request, checks its public key against the confirmed `fingerprint` for
+    /// `email`, and encapsulates the user key to it.
+    pub async fn approve_auth_request(
+        &self,
+        fingerprint: AuthRequestFingerprint,
+        email: String,
+    ) -> Result<UnsignedSharedKey, ApproveAuthRequestError> {
+        self.client
+            .auth()
+            .approve_auth_request(fingerprint, &email)
+            .await
     }
 }
 

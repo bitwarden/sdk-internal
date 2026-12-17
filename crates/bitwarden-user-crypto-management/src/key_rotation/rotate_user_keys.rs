@@ -403,13 +403,12 @@ mod tests {
             let mut ctx = store.context_mut();
             let organization_private_key =
                 ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-            sync.organization_memberships = vec![V1OrganizationMembership {
-                organization_id: uuid::Uuid::new_v4(),
-                name: "Test Org".to_string(),
-                public_key: ctx
-                    .get_public_key(organization_private_key)
+            sync.organization_memberships = vec![V1OrganizationMembership::for_test(
+                uuid::Uuid::new_v4(),
+                "Test Org",
+                ctx.get_public_key(organization_private_key)
                     .expect("public key should exist"),
-            }];
+            )];
         }
 
         (store, sync)

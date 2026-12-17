@@ -1,4 +1,3 @@
-use bitwarden_api_api::models::{AuthRequestCreateRequestModel, AuthRequestType};
 use bitwarden_crypto::Kdf;
 use bitwarden_encoding::B64;
 use uuid::Uuid;
@@ -7,8 +6,9 @@ use super::LoginError;
 use crate::{
     Client,
     auth::{
+        AuthRequestFingerprint, AuthRequestType,
         api::{request::AuthRequestTokenRequest, response::IdentityTokenResponse},
-        auth_request::new_auth_request,
+        auth_request::{make_auth_request_keys, post_auth_request},
     },
     key_management::{
         UserDecryptionData,
@@ -20,7 +20,7 @@ use crate::{
 
 #[allow(missing_docs)]
 pub struct NewAuthRequestResponse {
-    pub fingerprint: String,
+    pub fingerprint: AuthRequestFingerprint,
     email: String,
     device_identifier: String,
     auth_request_id: Uuid,
@@ -33,31 +33,28 @@ pub(crate) async fn send_new_auth_request(
     email: String,
     device_identifier: String,
 ) -> Result<NewAuthRequestResponse, LoginError> {
-    let config = client.internal.get_api_configurations();
-
-    let auth = new_auth_request(&email)?;
-
-    let req = AuthRequestCreateRequestModel {
-        email: email.clone(),
-        public_key: auth.public_key.to_string(),
-        device_identifier: device_identifier.clone(),
-        access_code: auth.access_code.clone(),
-        r#type: AuthRequestType::AuthenticateAndUnlock,
-    };
-
-    let res = config
-        .api_client
-        .auth_requests_api()
-        .post(Some(req))
-        .await?;
+    let keys = make_auth_request_keys();
+    let res = post_auth_request(
+        client,
+        &email,
+        device_identifier.clone(),
+        AuthRequestType::AuthenticateAndUnlock,
+        &keys,
+    )
+    .await?;
+    let auth_request_id = require!(res.id);
 
     Ok(NewAuthRequestResponse {
-        fingerprint: auth.fingerprint,
+        fingerprint: AuthRequestFingerprint::derive(
+            crate::AuthRequestId::new(auth_request_id),
+            &email,
+            &keys.public_key,
+        )?,
         email,
         device_identifier,
-        auth_request_id: require!(res.id),
-        access_code: auth.access_code,
-        private_key: auth.private_key,
+        auth_request_id,
+        access_code: keys.access_code,
+        private_key: keys.private_key.to_der()?.as_ref().into(),
     })
 }
 

@@ -43,6 +43,9 @@ pub enum LoginError {
 
     #[error(transparent)]
     MissingField(#[from] crate::MissingFieldError),
+    #[cfg(feature = "internal")]
+    #[error(transparent)]
+    AuthRequest(#[from] crate::auth::AuthRequestError),
 
     #[error(transparent)]
     JwtTokenParse(#[from] super::JwtTokenParseError),

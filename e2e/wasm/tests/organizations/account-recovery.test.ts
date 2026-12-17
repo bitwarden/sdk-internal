@@ -1,5 +1,6 @@
 // No Kotlin or Swift counterpart: account recovery enrollment is only exported to WASM, and these
 // tests need the server and client emulators, which only `e2e/wasm` has.
+import type { Fingerprint, Uuid } from "@bitwarden/sdk-internal";
 import { isAccountRecoveryMemberError, PolicyType } from "@bitwarden/sdk-internal";
 
 import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-emulator";
@@ -155,13 +156,16 @@ describe("account recovery", () => {
         const sdk = client.getPasswordManagerClient().account_recovery_member();
 
         // 1. Read the fingerprint the member would be shown and asked to confirm.
-        const phrase = await sdk.get_organization_public_key_fingerprint(seeded.organizationId);
+        const fingerprint = await client
+          .getPasswordManagerClient()
+          .crypto_identity()
+          .organization_fingerprint(seeded.organizationId);
 
-        // 2. Enroll, passing that phrase back as the trust proof.
+        // 2. Enroll, passing that fingerprint back as the trust proof.
         await sdk.enroll_in_account_recovery(
           seeded.organizationId,
           { masterPassword: V2_MEMBER_PASSWORD },
-          { manuallyTrustedFingerprint: { fingerprintPhrase: phrase } },
+          { manuallyTrusted: { fingerprint } },
         );
 
         // 3. Verify server state: the organization now holds a new encapsulation of the user key,
@@ -182,19 +186,22 @@ describe("account recovery", () => {
         const organizationId = seeded.organizationId;
         const sdk = client.getPasswordManagerClient().account_recovery_member();
 
-        // 1. Enroll against a phrase the organization's key does not derive. The phrase is
-        //    well-formed, so this fails the trust check rather than failing to parse — which is
-        //    what proves the trust proof is doing the work.
+        // 1. Enroll against a fingerprint the organization's key does not derive.
+        const fingerprint: Fingerprint = {
+          entityId: organizationId as unknown as Uuid,
+          entityType: "organization",
+          fingerprintText: "not-this-organizations-phrase",
+        };
         const error = await rejection(
           sdk.enroll_in_account_recovery(
             organizationId,
             { masterPassword: V1_MEMBER_PASSWORD },
-            { manuallyTrustedFingerprint: { fingerprintPhrase: "not-this-organizations-phrase" } },
+            { manuallyTrusted: { fingerprint } },
           ),
           isAccountRecoveryMemberError,
         );
 
-        expect(error.variant).toBe("AccountRecoveryMake");
+        expect(error.variant).toBe("CryptoIdentity");
 
         // 2. Verify server state: the user key never reached a key the member did not confirm.
         expect(storedKey(organizationId as unknown as string, userId)).toBeUndefined();

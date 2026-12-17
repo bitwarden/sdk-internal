@@ -126,7 +126,7 @@ pub(crate) async fn login_device(
 
     let auth = client.auth().login_device(email, device_identifier).await?;
 
-    println!("Fingerprint: {}", auth.fingerprint);
+    println!("Fingerprint: {}", auth.fingerprint.fingerprint_text);
 
     Text::new("Press enter once approved").prompt()?;
 

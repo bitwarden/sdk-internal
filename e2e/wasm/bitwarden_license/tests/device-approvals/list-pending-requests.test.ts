@@ -87,7 +87,7 @@ describe("device approvals client", () => {
           requestDeviceType: "SDK",
           requestIpAddress: REQUEST_IP_ADDRESS,
           creationDate: stored?.creationDate,
-          deviceFingerprint: request.fingerprint,
+          fingerprint: request.fingerprint,
         },
       ]);
     },

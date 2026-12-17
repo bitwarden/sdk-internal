@@ -35,6 +35,8 @@ pub enum BitwardenError {
     #[error(transparent)]
     ApproveAuthRequest(#[from] bitwarden_core::auth::ApproveAuthRequestError),
     #[error(transparent)]
+    AuthRequest(#[from] bitwarden_core::auth::AuthRequestError),
+    #[error(transparent)]
     TrustDevice(#[from] bitwarden_core::auth::auth_client::TrustDeviceError),
     #[error(transparent)]
     Registration(#[from] bitwarden_auth::registration::RegistrationError),
@@ -42,11 +44,6 @@ pub enum BitwardenError {
     PasswordPrelogin(#[from] bitwarden_auth::login::login_via_password::PasswordPreloginError),
     #[error(transparent)]
     PasswordLogin(#[from] bitwarden_auth::login::login_via_password::PasswordLoginError),
-
-    #[error(transparent)]
-    Fingerprint(#[from] bitwarden_core::platform::FingerprintError),
-    #[error(transparent)]
-    UserFingerprint(#[from] bitwarden_core::platform::UserFingerprintError),
 
     #[error(transparent)]
     Crypto(#[from] bitwarden_crypto::CryptoError),

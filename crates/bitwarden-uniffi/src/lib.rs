@@ -96,6 +96,11 @@ impl Client {
         self.0.0.km_state_bridge()
     }
 
+    /// Fingerprints of user and organization public keys.
+    pub fn crypto_identity(&self) -> bitwarden_crypto_identity::CryptoIdentityClient {
+        self.0.crypto_identity()
+    }
+
     /// Returns the user-crypto-management sub-client (PIN settings, key rotation, etc).
     pub fn user_crypto_management(
         &self,

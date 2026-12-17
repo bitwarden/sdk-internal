@@ -6,12 +6,12 @@
 //! supplies that public key and can swap it, so a swapped key would hand the member's user key to
 //! whoever holds the matching private key. The member therefore trusts the key before it is used:
 //!
-//! - [`AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint`] carries the fingerprint phrase
-//!   the member was shown and confirmed. [`AccountRecovery::make`] re-derives the phrase from the
-//!   key the server returned and refuses to encapsulate if it differs.
-//! - [`AccountRecoveryEnrollmentTrust::Untrusted`] skips the check. It exists only for V1 flows
-//!   that show the member no prompt, such as auto-enrollment, and must not be used where a
-//!   fingerprint can be shown.
+//! - [`FingerprintTrust::ManuallyTrusted`] carries the organization fingerprint the member was
+//!   shown and confirmed. [`CryptoIdentityClient::trusted_public_key`] re-derives it from the key
+//!   the server returned and refuses the key if it differs.
+//! - [`FingerprintTrust::Untrusted`] skips the check. It exists only for V1 flows that show the
+//!   member no prompt, such as auto-enrollment, and must not be used where a fingerprint can be
+//!   shown.
 //!
 //! The server also verifies who is enrolling, through the single `masterPasswordHash` field of the
 //! request. It accepts either a master password hash or a one-time code emailed to a member who
@@ -40,32 +40,14 @@ use bitwarden_api_api::models::OrganizationUserResetPasswordEnrollmentRequestMod
 use bitwarden_core::{
     NotAuthenticatedError, OrganizationId,
     key_management::{MasterPasswordAuthenticationData, SymmetricKeySlotId},
-    require,
 };
-use bitwarden_crypto::{PublicKey, SpkiPublicKeyBytes};
-use bitwarden_encoding::B64;
+use bitwarden_crypto_identity::{CryptoIdentityClient, FingerprintEntityType, FingerprintTrust};
 use bitwarden_organization_crypto::{
     account_recovery::AccountRecovery,
     trust_proof::{FingerprintPhrase, TrustProof},
 };
 
 use crate::{AccountRecoveryMemberClient, AccountRecoveryMemberError};
-
-/// How the member trusts the organization's public key when enrolling.
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-#[bitwarden_ffi::wasm_record]
-pub enum AccountRecoveryEnrollmentTrust {
-    /// The member was shown and confirmed this fingerprint phrase.
-    #[serde(rename_all = "camelCase")]
-    ManuallyTrustedFingerprint {
-        /// The words of the phrase, joined with `-`, exactly as the member saw them.
-        fingerprint_phrase: String,
-    },
-    /// The organization's public key is not verified. Only for V1 flows that have no way to verify
-    /// it, such as auto-enrollment.
-    Untrusted,
-}
 
 /// How the member proves who they are when enrolling.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
@@ -80,25 +62,6 @@ pub enum AccountRecoveryEnrollmentVerification {
 
 #[bitwarden_ffi::wasm_export]
 impl AccountRecoveryMemberClient {
-    /// Returns the fingerprint phrase of the organization's public key, to show to the member
-    /// before they enroll into account recovery.
-    ///
-    /// The phrase is derived from the public key the server returned and the organization id, so
-    /// a member who compares it against the phrase the organization publishes detects a swapped
-    /// key. Pass the confirmed phrase back to [`Self::enroll_in_account_recovery`] through
-    /// [`AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint`].
-    pub async fn get_organization_public_key_fingerprint(
-        &self,
-        organization_id: OrganizationId,
-    ) -> Result<String, AccountRecoveryMemberError> {
-        let public_key = self.fetch_organization_public_key(organization_id).await?;
-
-        Ok(bitwarden_crypto::fingerprint(
-            &organization_id.to_string(),
-            &public_key.to_der()?,
-        )?)
-    }
-
     /// Enrolls the signed-in member into the organization's account recovery.
     ///
     /// Encapsulates the member's user key to the organization's public key and posts it, together
@@ -108,7 +71,7 @@ impl AccountRecoveryMemberClient {
         &self,
         organization_id: OrganizationId,
         verification: AccountRecoveryEnrollmentVerification,
-        trust: AccountRecoveryEnrollmentTrust,
+        trust: FingerprintTrust,
     ) -> Result<(), AccountRecoveryMemberError> {
         let user_id = self
             .client
@@ -116,7 +79,14 @@ impl AccountRecoveryMemberClient {
             .get_user_id()
             .ok_or(NotAuthenticatedError)?;
 
-        let organization_public_key = self.fetch_organization_public_key(organization_id).await?;
+        let organization_public_key = self
+            .crypto_identity()
+            .trusted_public_key(
+                FingerprintEntityType::Organization,
+                organization_id.into(),
+                &trust,
+            )
+            .await?;
 
         // The server verifies a one-time code as it is, so only a master password needs the KDF
         // settings and salt that the member unlocked with.
@@ -146,18 +116,16 @@ impl AccountRecoveryMemberClient {
             let ctx = self.key_store.context();
 
             let account_recovery = match trust {
-                AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint {
-                    fingerprint_phrase,
-                } => AccountRecovery::make(
+                FingerprintTrust::ManuallyTrusted { fingerprint } => AccountRecovery::make(
                     SymmetricKeySlotId::User,
                     &organization_public_key,
                     &TrustProof::ManuallyTrustedFingerprint(FingerprintPhrase {
                         fingerprint_material: organization_id.into(),
-                        phrase: fingerprint_phrase,
+                        phrase: fingerprint.fingerprint_text,
                     }),
                     &ctx,
                 )?,
-                AccountRecoveryEnrollmentTrust::Untrusted => AccountRecovery::make_untrusted(
+                FingerprintTrust::Untrusted => AccountRecovery::make_untrusted(
                     SymmetricKeySlotId::User,
                     &organization_public_key,
                     &ctx,
@@ -224,29 +192,13 @@ impl AccountRecoveryMemberClient {
 }
 
 impl AccountRecoveryMemberClient {
-    /// Fetches the organization's public key from the server and parses it.
-    ///
-    /// The returned key is whatever the server supplied, and is not verified here. Before it
-    /// encapsulates the member's user key, [`Self::enroll_in_account_recovery`] passes it through a
-    /// [`TrustProof`]. [`Self::get_organization_public_key_fingerprint`] instead derives the
-    /// fingerprint phrase from it, which is how the member comes to trust it in the first place.
-    async fn fetch_organization_public_key(
-        &self,
-        organization_id: OrganizationId,
-    ) -> Result<PublicKey, AccountRecoveryMemberError> {
-        let response = self
-            .api_configurations
-            .api_client
-            .organizations_api()
-            .get_public_key(&organization_id.to_string())
-            .await?;
-
-        let public_key = require!(response.public_key)
-            .parse::<B64>()
-            .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)?;
-
-        PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))
-            .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)
+    /// Fetches and checks the organization's public key.
+    fn crypto_identity(&self) -> CryptoIdentityClient {
+        CryptoIdentityClient::new(
+            self.client.clone(),
+            self.key_store.clone(),
+            self.api_configurations.clone(),
+        )
     }
 }
 
@@ -267,10 +219,11 @@ mod tests {
         },
     };
     use bitwarden_crypto::{
-        Kdf, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        Kdf, PublicKey, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
         UnsignedSharedKey,
     };
-    use bitwarden_organization_crypto::account_recovery::AccountRecoveryMakeError;
+    use bitwarden_crypto_identity::{CryptoIdentityError, Fingerprint};
+    use bitwarden_encoding::B64;
 
     use super::*;
 
@@ -347,40 +300,72 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_fingerprint_matches_the_phrase_derived_from_the_key_and_organization_id() {
-        let organization_id = OrganizationId::new_v4();
-        let (public_key_b64, public_key) = organization_key_pair();
-        let client = test_client(Some(public_key_b64), |_| {}).await;
-
-        let phrase = client
-            .get_organization_public_key_fingerprint(organization_id)
-            .await
-            .unwrap();
-
-        // The phrase must be the one a member comparing against the organization's published
-        // fingerprint would see, so it is derived independently here.
-        assert_eq!(
-            phrase,
-            bitwarden_crypto::fingerprint(
-                &organization_id.to_string(),
-                &public_key.to_der().unwrap()
-            )
-            .unwrap()
-        );
+    /// The fingerprint the member confirmed for the organization's key.
+    fn confirmed(organization_id: OrganizationId, public_key: &PublicKey) -> FingerprintTrust {
+        FingerprintTrust::ManuallyTrusted {
+            fingerprint: Fingerprint {
+                entity_id: organization_id.into(),
+                entity_type: FingerprintEntityType::Organization,
+                fingerprint_text: bitwarden_crypto::fingerprint(
+                    &organization_id.to_string(),
+                    &public_key.to_der().unwrap(),
+                )
+                .unwrap(),
+            },
+        }
     }
 
     #[tokio::test]
     async fn test_malformed_public_key_fails() {
-        let client = test_client(Some("not base64!".to_string()), |_| {}).await;
+        let client = test_client(Some("not base64!".to_string()), |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .never();
+        })
+        .await;
 
         let result = client
-            .get_organization_public_key_fingerprint(OrganizationId::new_v4())
+            .enroll_in_account_recovery(
+                OrganizationId::new_v4(),
+                AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
+                FingerprintTrust::Untrusted,
+            )
             .await;
 
         assert!(matches!(
             result,
-            Err(AccountRecoveryMemberError::InvalidOrganizationPublicKey)
+            Err(AccountRecoveryMemberError::CryptoIdentity(
+                CryptoIdentityError::InvalidPublicKey
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_enroll_with_a_fingerprint_of_another_organization_fails() {
+        let organization_id = OrganizationId::new_v4();
+        let (public_key_b64, public_key) = organization_key_pair();
+        let other_organization = confirmed(OrganizationId::new_v4(), &public_key);
+
+        let client = test_client(Some(public_key_b64), |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .never();
+        })
+        .await;
+
+        let result = client
+            .enroll_in_account_recovery(
+                organization_id,
+                AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
+                other_organization,
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(AccountRecoveryMemberError::CryptoIdentity(
+                CryptoIdentityError::UntrustedPublicKey
+            ))
         ));
     }
 
@@ -388,11 +373,6 @@ mod tests {
     async fn test_enroll_with_the_confirmed_fingerprint_posts_the_account_recovery_key() {
         let organization_id = OrganizationId::new_v4();
         let (public_key_b64, public_key) = organization_key_pair();
-        let phrase = bitwarden_crypto::fingerprint(
-            &organization_id.to_string(),
-            &public_key.to_der().unwrap(),
-        )
-        .unwrap();
 
         let client = test_client(Some(public_key_b64), move |mock| {
             mock.organization_users_api
@@ -417,9 +397,7 @@ mod tests {
             .enroll_in_account_recovery(
                 organization_id,
                 AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
-                AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint {
-                    fingerprint_phrase: phrase,
-                },
+                confirmed(organization_id, &public_key),
             )
             .await
             .unwrap();
@@ -452,7 +430,7 @@ mod tests {
             .enroll_in_account_recovery(
                 organization_id,
                 AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
-                AccountRecoveryEnrollmentTrust::Untrusted,
+                FingerprintTrust::Untrusted,
             )
             .await
             .unwrap();
@@ -494,7 +472,7 @@ mod tests {
             .enroll_in_account_recovery(
                 organization_id,
                 AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
-                AccountRecoveryEnrollmentTrust::Untrusted,
+                FingerprintTrust::Untrusted,
             )
             .await
             .unwrap();
@@ -544,7 +522,7 @@ mod tests {
             .enroll_in_account_recovery(
                 organization_id,
                 AccountRecoveryEnrollmentVerification::MasterPassword("password".to_string()),
-                AccountRecoveryEnrollmentTrust::Untrusted,
+                FingerprintTrust::Untrusted,
             )
             .await
             .unwrap();
@@ -556,11 +534,6 @@ mod tests {
         // The member confirmed the phrase of one key, but the server returns a different one.
         let (_, trusted_public_key) = organization_key_pair();
         let (swapped_public_key_b64, _) = organization_key_pair();
-        let phrase = bitwarden_crypto::fingerprint(
-            &organization_id.to_string(),
-            &trusted_public_key.to_der().unwrap(),
-        )
-        .unwrap();
 
         let client = test_client(Some(swapped_public_key_b64), |mock| {
             // Nothing may be posted: the user key must not reach a key the member did not confirm.
@@ -574,16 +547,14 @@ mod tests {
             .enroll_in_account_recovery(
                 organization_id,
                 AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
-                AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint {
-                    fingerprint_phrase: phrase,
-                },
+                confirmed(organization_id, &trusted_public_key),
             )
             .await;
 
         assert!(matches!(
             result,
-            Err(AccountRecoveryMemberError::AccountRecoveryMake(
-                AccountRecoveryMakeError::UntrustedPublicKey
+            Err(AccountRecoveryMemberError::CryptoIdentity(
+                CryptoIdentityError::UntrustedPublicKey
             ))
         ));
     }
@@ -602,7 +573,7 @@ mod tests {
             .enroll_in_account_recovery(
                 OrganizationId::new_v4(),
                 AccountRecoveryEnrollmentVerification::MasterPassword("password".to_string()),
-                AccountRecoveryEnrollmentTrust::Untrusted,
+                FingerprintTrust::Untrusted,
             )
             .await;
 
@@ -694,7 +665,7 @@ mod tests {
             .enroll_in_account_recovery(
                 organization_id,
                 AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
-                AccountRecoveryEnrollmentTrust::Untrusted,
+                FingerprintTrust::Untrusted,
             )
             .await
             .unwrap();

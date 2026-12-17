@@ -888,6 +888,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitwarden-crypto-identity"
+version = "4.0.0"
+dependencies = [
+ "bitwarden-api-api",
+ "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-encoding",
+ "bitwarden-error",
+ "bitwarden-ffi",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tsify",
+ "uniffi",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "bitwarden-crypto-primitives"
 version = "4.0.0"
 dependencies = [
@@ -952,6 +972,7 @@ dependencies = [
  "bitwarden-api-api",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-crypto-identity",
  "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
@@ -1277,11 +1298,15 @@ version = "4.0.0"
 dependencies = [
  "bitwarden-api-api",
  "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-crypto-identity",
+ "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
  "bitwarden-organizations",
  "serde",
  "thiserror",
+ "tokio",
  "tsify",
  "uuid",
  "wasm-bindgen",
@@ -1295,6 +1320,7 @@ dependencies = [
  "bitwarden-api-api",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-crypto-identity",
  "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
@@ -1488,6 +1514,7 @@ dependencies = [
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-crypto-cipher-suite",
+ "bitwarden-crypto-identity",
  "bitwarden-crypto-sync-handler",
  "bitwarden-emergency-access",
  "bitwarden-encrypted-migrator",
@@ -1823,6 +1850,7 @@ dependencies = [
  "bitwarden-collections",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-crypto-identity",
  "bitwarden-crypto-sync-handler",
  "bitwarden-encoding",
  "bitwarden-exporters",
@@ -1890,6 +1918,7 @@ dependencies = [
  "bitwarden-api-key-connector",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-crypto-identity",
  "bitwarden-encoding",
  "bitwarden-error",
  "bitwarden-ffi",
@@ -1992,6 +2021,7 @@ dependencies = [
  "bitwarden-commercial-vault",
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-crypto-identity",
  "bitwarden-crypto-primitives",
  "bitwarden-crypto-sync-handler",
  "bitwarden-emergency-access",
