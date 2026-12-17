@@ -99,7 +99,7 @@
     },
     {
       matchManagers: ["cargo"],
-      matchPackageNames: ["ldap3"],
+      matchPackageNames: ["ldap3", "libc"],
       commitMessagePrefix: "[deps] PAM:",
       reviewers: ["team:team-pam-dev"],
     },

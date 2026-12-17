@@ -10,8 +10,11 @@ pub(crate) const BIND_PASSWORD_SUFFIX: &str = "BIND_PASSWORD";
 pub(crate) const CA_CERTIFICATE_SUFFIX: &str = "CA_CERTIFICATE";
 pub(crate) const DB_ENGINE_SUFFIX: &str = "DB_ENGINE";
 pub(crate) const DB_HOST_SUFFIX: &str = "DB_HOST";
+pub(crate) const DB_PORT_SUFFIX: &str = "DB_PORT";
+pub(crate) const DB_NAME_SUFFIX: &str = "DB_NAME";
 pub(crate) const DB_ADMIN_USER_SUFFIX: &str = "DB_ADMIN_USER";
 pub(crate) const DB_ADMIN_PASSWORD_SUFFIX: &str = "DB_ADMIN_PASSWORD";
+pub(crate) const DB_TLS_SUFFIX: &str = "DB_TLS";
 
 /// Environment variable suffixes required per target kind.
 pub(crate) fn required_suffixes(kind: SealedTargetSystemKind) -> &'static [&'static str] {
