@@ -1,0 +1,25 @@
+name: bwac-samba-ad-dc
+
+services:
+  dc:
+    build: .
+    image: bwac-samba-ad-dc:local
+    hostname: dc01
+    domainname: corp.example
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+      SVC_PASSWORD: ${SVC_PASSWORD:?}
+      MANAGED_PASSWORD: ${MANAGED_PASSWORD:?}
+    ports:
+      - "127.0.0.1:6360:636"
+    volumes:
+      - samba-state:/var/lib/samba
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - LDAPTLS_CACERT=/var/lib/samba/private/tls-custom/ca.pem ldapsearch -H ldaps://localhost -x -s base -b '' >/dev/null
+      interval: 2s
+      retries: 90
+
+volumes:
+  samba-state:
