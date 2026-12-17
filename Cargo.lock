@@ -1678,6 +1678,7 @@ dependencies = [
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-generators",
+ "bitwarden-sensitive-value",
  "chrono",
  "schemars 1.2.3",
  "serde",
