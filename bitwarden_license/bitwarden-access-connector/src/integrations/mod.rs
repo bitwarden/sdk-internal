@@ -39,6 +39,7 @@ pub(crate) mod active_directory;
 pub(crate) mod database;
 pub(crate) mod entra;
 pub(crate) mod scripting;
+mod unsettled;
 
 use std::{
     collections::HashMap,
