@@ -13,15 +13,35 @@ pub(super) enum Failure {
     /// The server refused the login: wrong password, or a role that may not connect.
     AuthRejected,
     /// The server refused the login because no account fits the client's host.
+    #[allow(
+        dead_code,
+        reason = "constructed by the MySQL driver added in the next change"
+    )]
     HostNotAllowed,
     /// The server blocked the client's host after too many aborted connections.
+    #[allow(
+        dead_code,
+        reason = "constructed by the MySQL driver added in the next change"
+    )]
     HostBlocked,
     /// The account is locked or its password expired, so it can't log in.
+    #[allow(
+        dead_code,
+        reason = "constructed by the MySQL driver added in the next change"
+    )]
     AccountUnusable,
     /// No login from this host reaches the rotated account: another account of the same user name,
     /// or none, fits the client's host.
+    #[allow(
+        dead_code,
+        reason = "constructed by the MySQL driver added in the next change"
+    )]
     AccountNotReachable,
     /// The server stopped the statement, for example for a restart; it may have committed first.
+    #[allow(
+        dead_code,
+        reason = "constructed by the MySQL driver added in the next change"
+    )]
     Interrupted,
     /// The server refused the statement for lack of privilege.
     PermissionDenied,
@@ -29,6 +49,10 @@ pub(super) enum Failure {
     AccountNotFound,
     /// The server refused `ALTER USER` without saying why: MySQL and MariaDB answer the same code
     /// for a missing account and, on MariaDB, for a password the policy plugin refused.
+    #[allow(
+        dead_code,
+        reason = "constructed by the MySQL driver added in the next change"
+    )]
     AccountMissingOrRejected,
     /// A password policy or complexity check rejected the new password.
     PasswordPolicy,

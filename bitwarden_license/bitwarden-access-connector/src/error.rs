@@ -64,6 +64,16 @@ impl SafeDetail {
         Self(Self::truncate(format!("LDAP result code {rc}")))
     }
 
+    /// Only the five-character SQLSTATE: the server's message can echo role names and statement
+    /// text. A value of any other shape is reported as unrecognized.
+    pub(crate) fn from_sql_state(state: &str) -> Self {
+        if state.len() == 5 && state.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            Self(format!("SQLSTATE {state}"))
+        } else {
+            Self("SQLSTATE unrecognized".to_string())
+        }
+    }
+
     pub(crate) fn timed_out(secs: u64) -> Self {
         Self(Self::truncate(format!("timed out after {secs}s")))
     }
@@ -207,5 +217,17 @@ mod tests {
             "truncated string must not exceed MAX_LEN bytes"
         );
         assert!(std::str::from_utf8(d.as_str().as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn safe_detail_from_sql_state() {
+        assert_eq!(
+            SafeDetail::from_sql_state("42501").as_str(),
+            "SQLSTATE 42501"
+        );
+        assert_eq!(
+            SafeDetail::from_sql_state("role \"bob\" x").as_str(),
+            "SQLSTATE unrecognized"
+        );
     }
 }
