@@ -375,6 +375,17 @@ async fn has_process_privilege(conn: &mut Conn, flavor: &Flavor) -> Result<bool,
     if process || roles.is_empty() {
         return Ok(process);
     }
+    // A role the account may take but hasn't activated grants nothing in this session, so only
+    // the active ones count.
+    let current: Option<String> = conn
+        .query_first("SELECT CURRENT_ROLE()")
+        .await
+        .map_err(|e| mysql_failure(&e))?;
+    let active = active_roles(roles, current.as_deref().unwrap_or_default());
+    if active.is_empty() {
+        return Ok(false);
+    }
+    let roles = active;
     // The server prints role names already quoted.
     let grants: Vec<String> = match flavor {
         Flavor::MariaDb => {
@@ -397,6 +408,18 @@ async fn has_process_privilege(conn: &mut Conn, flavor: &Flavor) -> Result<bool,
             .map_err(|e| mysql_failure(&e))?,
     };
     Ok(scan_grants(&grants).0)
+}
+
+/// The roles, as the server printed them, that `CURRENT_ROLE()` lists as active in the session.
+/// MySQL lists quoted `` `role`@`host` `` names, MariaDB the bare name of its one active role, so
+/// both sides are compared without quoting.
+fn active_roles(granted: Vec<String>, current: &str) -> Vec<String> {
+    let bare = |s: &str| s.replace('`', "");
+    let current: Vec<String> = current.split(',').map(|r| bare(r.trim())).collect();
+    granted
+        .into_iter()
+        .filter(|role| current.contains(&bare(role)))
+        .collect()
 }
 
 /// Whether the grants hold `PROCESS` on all databases, and the roles they grant, as the server
@@ -1346,6 +1369,23 @@ mod tests {
                 "GRANT `r`@`%` TO `a`@`%`"
             ])),
             (false, vec!["`r`@`%`".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_granted_role_counts_only_while_it_is_active() {
+        let granted = || vec!["`r`@`%`".to_owned(), "`s`@`%`".to_owned()];
+        assert_eq!(
+            active_roles(granted(), "`s`@`%`"),
+            vec!["`s`@`%`".to_owned()]
+        );
+        assert_eq!(active_roles(granted(), "`r`@`%`,`s`@`%`"), granted());
+        assert!(active_roles(granted(), "NONE").is_empty());
+        assert!(active_roles(granted(), "").is_empty());
+        // MariaDB prints the role quoted in grants and bare in CURRENT_ROLE()
+        assert_eq!(
+            active_roles(vec!["`admin`".to_owned()], "admin"),
+            vec!["`admin`".to_owned()]
         );
     }
 

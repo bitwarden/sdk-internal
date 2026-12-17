@@ -58,10 +58,6 @@ struct Timeouts {
     /// below `operation` so the server cancels a blocked write and answers before the client gives
     /// up; otherwise the write would stay queued and could land after a later try or attempt.
     server_statement: Duration,
-    #[allow(
-        dead_code,
-        reason = "read by the MySQL driver added in the next change"
-    )]
     close: Duration,
 }
 
