@@ -226,6 +226,15 @@ impl SshRunner for ProcessSshRunner {
             std::os::unix::fs::symlink(path, workdir.path().join(IDENTITY_FILE))
                 .map_err(SshInvokeError::Unavailable)?;
         }
+        // Without the link the key's own path would reach the client's option parsing, which
+        // splits it at spaces and expands `%` and `${`. Refuse rather than pin the wrong key.
+        #[cfg(not(unix))]
+        if matches!(request.login, Login::KeyFile(_)) {
+            return Err(SshInvokeError::Unavailable(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "key file logins need a Unix host",
+            )));
+        }
 
         let mut command = Command::new(&self.program);
         command
@@ -549,6 +558,9 @@ mod tests {
         assert_eq!(args[at + 1], identity_arg(Path::new("/keys/id")));
     }
 
+    // A key file is only supported where it can be linked into the work directory, so its path
+    // never reaches an option. Other platforms refuse a key file login instead.
+    #[cfg(unix)]
     #[test]
     fn no_path_reaches_an_option_and_gssapi_is_not_named() {
         let endpoint = endpoint();
