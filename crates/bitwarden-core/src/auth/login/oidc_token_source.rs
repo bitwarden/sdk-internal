@@ -209,6 +209,8 @@ mod tests {
         assert_eq!(source.get_token().await.unwrap().expose(), "static-token");
     }
 
+    // `Sensitive` Debug output is only redacted when `dangerous-crypto-debug` is off.
+    #[cfg(not(feature = "dangerous-crypto-debug"))]
     #[test]
     fn debug_redacts_token() {
         let source = StaticOidcTokenSource::new(SensitiveString::from("super-secret"));
