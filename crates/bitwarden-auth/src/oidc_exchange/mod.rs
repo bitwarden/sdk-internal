@@ -1,7 +1,7 @@
 //! Client for the OIDC token-exchange grant.
 //!
-//! A decrypt-only key authenticates as a confidential client (client id is the bare `<apiKeyId>`) and
-//! exchanges a workload identity token (the subject token) for a short-lived access token plus
+//! A decrypt-only key authenticates as a confidential client (client id is the bare `<apiKeyId>`)
+//! and exchanges a workload identity token (the subject token) for a short-lived access token plus
 //! the encrypted payload that holds the organization key material.
 //!
 //! The exchange is also used by the OIDC login (`LoginClient::login_oidc`, with the `secrets`
