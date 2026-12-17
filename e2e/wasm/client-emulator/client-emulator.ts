@@ -13,7 +13,10 @@ import type {
 } from "@bitwarden/sdk-internal";
 
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
-import { AUTH_REQUEST_TYPE_ADMIN_APPROVAL } from "../server-emulator/dto/auth-requests";
+import {
+  AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
+  type AuthRequestResponse,
+} from "../server-emulator/dto/auth-requests";
 import { KdfModel, toKdf } from "../server-emulator/dto/kdf";
 import type {
   OrganizationUserResetPasswordDetailsResponse,
@@ -23,7 +26,7 @@ import { PolicyResponse } from "../server-emulator/dto/policies";
 import { ProfileOrganizationResponse, type SyncResponse } from "../server-emulator/dto/sync";
 import { CipherResponse, FolderResponse } from "../server-emulator/dto/vault";
 import type { ServerEmulator } from "../server-emulator/server-emulator";
-import { asEncString, asKeyId } from "../tests/type-assertion-helpers";
+import { asB64, asEncString, asKeyId, asUnsignedSharedKey } from "../tests/type-assertion-helpers";
 
 import { LocalState } from "./local-state";
 
@@ -74,7 +77,7 @@ export class ClientEmulator {
    * @param server the emulator, when there is one. Only {@link LoginMethod.Unimplemented} needs it.
    */
   constructor(
-    private readonly settings: ClientSettings,
+    readonly settings: ClientSettings,
     private readonly server?: ServerEmulator,
     private readonly loginRequest: LoginRequest = LOGIN_REQUEST,
   ) {
@@ -263,6 +266,30 @@ export class ClientEmulator {
       privateKey: authRequest.privateKey,
       accessCode: authRequest.accessCode,
     };
+  }
+
+  /**
+   * Unlocks with the user key that an admin shared when approving `request`, as the device that
+   * made the request does after the approval.
+   */
+  async unlockWithAdminApproval(request: AdminApprovalRequest): Promise<void> {
+    const response = await fetch(`${this.settings.apiUrl}/auth-requests/${request.id}`, {
+      headers: { Authorization: `Bearer ${this.local.token}` },
+    });
+    if (!response.ok) {
+      throw new Error(`auth-requests answered ${response.status}: ${await response.text()}`);
+    }
+    const answered: AuthRequestResponse = await response.json();
+    if (!answered.requestApproved || answered.key === null) {
+      throw new Error(`auth request ${request.id} is not approved`);
+    }
+
+    await this.unlockWith({
+      authRequest: {
+        request_private_key: asB64(request.privateKey),
+        protected_user_key: asUnsignedSharedKey(answered.key),
+      },
+    });
   }
 
   /**
