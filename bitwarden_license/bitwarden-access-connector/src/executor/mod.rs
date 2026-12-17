@@ -34,6 +34,7 @@ use crate::{
     integrations::{
         IntegrationRegistry,
         active_directory::ActiveDirectoryIntegration,
+        database::DatabaseIntegration,
         entra::EntraIntegration,
         scripting::{CustomScriptIntegration, PowershellConfig, ProcessScriptRunner},
     },
@@ -441,6 +442,9 @@ fn build_integrations(cfg: &AccessConnectorConfig) -> Arc<IntegrationRegistry> {
     let active_directory = Arc::new(ActiveDirectoryIntegration::new());
     registry.register(SealedTargetSystemKind::ActiveDirectory, active_directory);
 
+    let database = Arc::new(DatabaseIntegration::new());
+    registry.register(SealedTargetSystemKind::Database, database);
+
     Arc::new(registry)
 }
 
@@ -832,6 +836,121 @@ mod tests {
             body["syncState"],
             serde_json::json!(0),
             "syncState must be 0 (TargetUnchanged): {body}"
+        );
+    }
+
+    use bitwarden_crypto::safe::{DataEnvelopeNamespace, SealableData, SealableVersionedData};
+    use serde::{Deserialize, Serialize};
+
+    /// Same shape as the real sealed target, but `kind` is a free string, so it can carry a kind
+    /// no reader knows (what a reader from before `database` existed sees for `database`).
+    #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+    struct FutureTargetV1 {
+        target_system_id: Uuid,
+        method: String,
+        kind: Option<String>,
+        password_policy: bitwarden_pam_sealed::SealedPasswordPolicy,
+        supports_session_termination: Option<bool>,
+    }
+    impl SealableData for FutureTargetV1 {}
+    bitwarden_crypto::generate_versioned_sealable!(
+        FutureTarget,
+        DataEnvelopeNamespace::PamTargetSystem,
+        [FutureTargetV1 => "1"]
+    );
+
+    /// A reader that does not know a target's `kind` rejects the blob as `target_blob_invalid`,
+    /// reports the claim failed with `syncState` 0, and touches no cipher. The rejection is the
+    /// same as for a tampered blob.
+    #[tokio::test]
+    async fn claim_with_an_unknown_target_kind_reports_sealed_data_rejected_and_never_executes() {
+        let identity_server = MockServer::start().await;
+        let api_server = MockServer::start().await;
+        mount_identity_ok(&identity_server, None).await;
+
+        let store = crate::test_support::org_store();
+        let target_system_id = Uuid::new_v4();
+        let cipher_id = crate::test_support::KEYED_LOGIN_ID;
+        let (config_blob, target_blob) = {
+            let mut ctx = store.context_mut();
+            let target: FutureTarget = FutureTargetV1 {
+                target_system_id,
+                method: "automatic".into(),
+                kind: Some("a_kind_from_the_future".into()),
+                password_policy: crate::test_support::strong_policy(),
+                supports_session_termination: Some(true),
+            }
+            .into();
+            let (envelope, wrapped_key) =
+                bitwarden_crypto::safe::DataEnvelope::seal_with_wrapping_key(
+                    target,
+                    &crate::test_support::test_org_slot(),
+                    &mut ctx,
+                )
+                .unwrap();
+            let config = bitwarden_pam_sealed::seal_rotation_config::<
+                bitwarden_core::key_management::KeySlotIds,
+            >(
+                crate::test_support::sample_config(target_system_id, cipher_id),
+                &crate::test_support::test_org_slot(),
+                &mut ctx,
+            )
+            .unwrap();
+            (
+                crate::test_support::strings(config),
+                (envelope.to_string(), wrapped_key.to_string()),
+            )
+        };
+
+        let job_id = Uuid::new_v4();
+        let attempt_id = Uuid::new_v4();
+        mount_jobs(&api_server, jobs(&[(job_id, target_system_id)]), None).await;
+        let execute_by = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
+        mount_claim(
+            &api_server,
+            job_id,
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({
+                    "attemptId": attempt_id,
+                    "jobId": job_id,
+                    "targetSystemId": target_system_id,
+                    "targetSystemName": "t",
+                    "cipherId": cipher_id,
+                    "targetSystemSealedData": target_blob.0,
+                    "targetSystemWrappedKey": target_blob.1,
+                    "rotationConfigSealedData": config_blob.0,
+                    "rotationConfigWrappedKey": config_blob.1,
+                    "executeBy": execute_by
+                }))
+                .insert_header("content-type", "application/json"),
+        )
+        .await;
+        mount_failure(&api_server, attempt_id).await;
+
+        let (cancel, handle) = spawn_run(test_cfg(&api_server, &identity_server));
+        wait_for_requests(&api_server, "POST", "/failure", 1).await;
+        cancel.cancel();
+        let _ = handle.await;
+
+        let requests = api_server.received_requests().await.unwrap();
+        let failure = requests
+            .iter()
+            .find(|r| r.url.path().ends_with("/failure"))
+            .expect("a failure report was sent");
+        let body: serde_json::Value = serde_json::from_slice(&failure.body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "syncState": 0,
+                "errorCode": "sealed_data_rejected",
+                "detail": "sealed data rejected: target_blob_invalid"
+            })
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|r| r.url.path().contains("/cipher") || r.url.path().ends_with("/success")),
+            "no cipher call and no success report"
         );
     }
 }
