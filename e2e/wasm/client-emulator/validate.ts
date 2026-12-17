@@ -131,7 +131,7 @@ export async function validateEmergencyAccessAttachments(
 
 /** The file `seed` records for an attachment. Throws when it records none. */
 function recordedFile(
-  seed: SeedAccount,
+  seed: { vault?: SeedVault },
   cipherId: string,
   attachmentId: string,
 ): SeedAttachmentFile {
