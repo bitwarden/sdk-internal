@@ -1366,6 +1366,27 @@ BWAC_TOKEN="…" cargo run -p bitwarden-access-connector -- run \
   --config bitwarden_license/bitwarden-access-connector/dev-config.toml
 ```
 
+### Database tests
+
+The unit tests need no database. The database driver also has tests that rotate real accounts on a
+running PostgreSQL, MySQL or MariaDB server, which `cargo test` skips. Point them at a disposable
+server whose admin can create and drop roles. They create and drop accounts named `bwac_live_*`:
+
+```sh
+BWAC_DB_LIVE_ENGINE=postgres BWAC_DB_LIVE_HOST=127.0.0.1 BWAC_DB_LIVE_PORT=5432 \
+BWAC_DB_LIVE_ADMIN_USER=postgres BWAC_DB_LIVE_ADMIN_PASSWORD=… \
+BWAC_DB_LIVE_CA=/path/to/ca.pem \
+  cargo test -p bitwarden-access-connector --lib database::live_tests -- --ignored --test-threads=1
+```
+
+`BWAC_DB_LIVE_ENGINE` is `postgres`, `mysql` or `mariadb`. `BWAC_DB_LIVE_TLS=disabled` and
+`BWAC_DB_LIVE_DATABASE` are optional. Some tests need a server with TLS, a server without it, a
+certificate without subject alternative names, or a password policy (PostgreSQL's `passwordcheck`
+module or a MySQL or MariaDB plugin), and say so in their `#[ignore]` reason. The PostgreSQL tests
+that look for the password on the server need a superuser admin, `logging_collector=on`,
+`log_statement=all` and `pg_stat_statements` in `shared_preload_libraries`. Run them against a
+server with `scram-sha-256` and against one with `md5` in `pg_hba.conf`.
+
 ### End-to-end tests
 
 The `e2e` tests run the connector against a live server, seeding state through the Seeder API.

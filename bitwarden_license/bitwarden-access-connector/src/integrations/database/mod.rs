@@ -639,3 +639,8 @@ mod tests {
         }
     }
 }
+
+/// Rotations against a running server. Every test is `#[ignore]`d; see the crate README for the
+/// variables and the command.
+#[cfg(test)]
+mod live_tests;
