@@ -305,7 +305,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             return;
         };
 
-        // Capped at this device's clock, so a peer cannot postpone the vault timeout past now.
+        // Capped at this device's clock
         let remote = remote.min(now_millis());
 
         let local = self.0.driver.get_last_activity(user_id).await;
