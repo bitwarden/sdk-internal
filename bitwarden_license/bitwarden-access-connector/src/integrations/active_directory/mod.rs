@@ -35,10 +35,12 @@ use ldap3::LdapError;
 
 use self::{
     classify::{Phase, classify_ldap_error},
-    password_write::{UnsettledWrites, apply_password_write},
+    password_write::apply_password_write,
     session::{LdapSession, Timeouts, ldaps_url},
 };
-use super::{Integration, IntegrationError, RotateContext, TargetEffect};
+use super::{
+    Integration, IntegrationError, RotateContext, TargetEffect, unsettled::UnsettledWrites,
+};
 use crate::{
     error::{Retry, SafeDetail},
     resolver::{

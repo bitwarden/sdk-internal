@@ -48,6 +48,7 @@ rustls-platform-verifier = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 stringprep = ">=0.1.5, <0.2"
+tempfile = ">=3.27.0, <4"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
 tokio-postgres = { workspace = true }

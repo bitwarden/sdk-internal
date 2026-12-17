@@ -72,3 +72,17 @@ script = "/tmp/bwac-dev-rotate.sh"
 # db_port        = 5432                  # optional; a number or a string
 # db_admin_user  = "bwac_rotator"
 # ca_certificate = "/etc/bwac/db-ca.pem"
+
+# Host local-admin target (a Linux or Unix account reset over SSH). ssh_host is a
+# host name or address with an optional :port. ssh_host_key pins the host's public
+# key (one `<type> <base64>` entry per line, or separated by `;`); a different key
+# fails the connection, and there is no trust-on-first-use. Get it with:
+#   ssh-keyscan -t ed25519 web01.corp.example
+# Log in with ssh_private_key_file, or with the env-only password:
+#   BWAC_00000000_0000_0000_0000_000000000005_SSH_PASSWORD=<secret>
+#
+# [targets.00000000-0000-0000-0000-000000000005]
+# ssh_host             = "web01.corp.example"
+# ssh_user             = "svc-rotate"
+# ssh_host_key         = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI..."
+# ssh_private_key_file = "/etc/bwac/rotate_ed25519"

@@ -30,6 +30,7 @@
 //! - [`active_directory`]: on-premises Active Directory, over LDAPS.
 //! - [`database`]: PostgreSQL, MySQL and MariaDB, over a privileged connection.
 //! - [`entra`]: Microsoft Entra ID, through Microsoft Graph.
+//! - [`host`]: local accounts on Linux and Unix hosts, over SSH.
 //! - [`scripting`]: an operator-supplied script, run directly or through a PowerShell host.
 //!
 //! Operator-facing behaviour (required credentials, permissions, the script contract) is
@@ -38,7 +39,9 @@
 pub(crate) mod active_directory;
 pub(crate) mod database;
 pub(crate) mod entra;
+pub(crate) mod host;
 pub(crate) mod scripting;
+mod unsettled;
 
 use std::{
     collections::HashMap,
