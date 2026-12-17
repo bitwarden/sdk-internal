@@ -18,7 +18,7 @@ pub(crate) const MAX_PASSWORD_HISTORY_ENTRIES: usize = 5;
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[bitwarden_ffi::wasm_record]
 pub struct PasswordHistory {
-    password: EncString,
+    pub(crate) password: EncString,
     last_used_date: DateTime<Utc>,
 }
 
