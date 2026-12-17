@@ -191,7 +191,7 @@ fn missing_url(name: &str) -> AccessConnectorError {
 /// The SDK's HTTP client panics when the platform verifier finds no trust anchors, so check first.
 /// On Linux that means no CA bundle, or `SSL_CERT_FILE` or `SSL_CERT_DIR` naming nothing usable.
 fn check_trust_store() -> Result<(), AccessConnectorError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     rustls_platform_verifier::Verifier::new(provider).map_err(|e| {
         AccessConnectorError::InvalidConfig(format!(
             "no trusted CA certificates could be loaded ({e}). Check SSL_CERT_FILE and \
