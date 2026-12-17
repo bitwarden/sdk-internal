@@ -13,6 +13,9 @@ repository.workspace = true
 license-file = "../../LICENSE_SDK.txt"
 keywords.workspace = true
 
+[features]
+member = []
+
 [dependencies]
 bitwarden-api-api = { workspace = true }
 bitwarden-auth = { workspace = true, features = ["secrets"] }
@@ -30,6 +33,7 @@ uuid = { workspace = true }
 validator = { workspace = true }
 
 [dev-dependencies]
+serde_urlencoded = ">=0.7.1, <0.8"
 tokio = { workspace = true, features = ["rt"] }
 wiremock = { workspace = true }
 

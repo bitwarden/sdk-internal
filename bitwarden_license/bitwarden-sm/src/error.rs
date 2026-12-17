@@ -3,6 +3,7 @@ use tracing::debug;
 use validator::ValidationErrors;
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum SecretsManagerError {
     #[error(transparent)]
     Validation(ValidationError),
@@ -15,6 +16,12 @@ pub enum SecretsManagerError {
     Api(#[from] bitwarden_core::ApiError),
     #[error(transparent)]
     MissingField(#[from] bitwarden_core::MissingFieldError),
+
+    #[error("The key for organization {0} is not loaded")]
+    MissingOrganizationKey(bitwarden_core::OrganizationId),
+    #[cfg(feature = "member")]
+    #[error(transparent)]
+    MemberLogin(#[from] crate::client::MemberLoginError),
 }
 
 // Validation
