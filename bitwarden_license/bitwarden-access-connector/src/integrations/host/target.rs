@@ -92,7 +92,9 @@ impl<'a> HostCredentials<'a> {
         let key_file =
             optional(creds, SSH_PRIVATE_KEY_FILE_SUFFIX).filter(|p| !p.trim().is_empty());
         let admin_login = if let Some(path) = key_file {
-            let path = PathBuf::from(path);
+            // The client runs in its own work directory, where a relative path would not resolve.
+            let path =
+                std::path::absolute(path).map_err(|_| unresolved(SSH_PRIVATE_KEY_FILE_SUFFIX))?;
             // `ssh` reports a key it can't read as a refused login, which would blame the host.
             if !path.is_file() || std::fs::File::open(&path).is_err() {
                 return Err(unresolved(SSH_PRIVATE_KEY_FILE_SUFFIX));
@@ -591,6 +593,25 @@ mod tests {
         ]);
         let resolved = HostCredentials::resolve(&resolved_creds).unwrap();
         assert!(matches!(resolved.admin_login, Login::KeyFile(_)));
+    }
+
+    #[test]
+    fn a_relative_key_file_is_made_absolute() {
+        // Tests run in the crate directory, so its manifest is a readable relative path.
+        let resolved_creds = creds(&[
+            (SSH_HOST_SUFFIX, "h"),
+            (SSH_USER_SUFFIX, "admin"),
+            (SSH_HOST_KEY_SUFFIX, &key_line()),
+            (SSH_PRIVATE_KEY_FILE_SUFFIX, "Cargo.toml"),
+        ]);
+
+        let resolved = HostCredentials::resolve(&resolved_creds).unwrap();
+
+        let Login::KeyFile(path) = resolved.admin_login else {
+            panic!("expected a key file login");
+        };
+        assert!(path.is_absolute(), "{path:?}");
+        assert!(path.is_file(), "{path:?}");
     }
 
     #[test]

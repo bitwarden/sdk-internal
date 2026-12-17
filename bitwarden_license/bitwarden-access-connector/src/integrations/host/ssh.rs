@@ -467,7 +467,7 @@ mod tests {
             login,
             command: "sudo -n chpasswd",
             stdin: b"jane:never-in-argv\n",
-            timeout: Duration::from_secs(5),
+            timeout: Duration::from_secs(60),
         }
     }
 
