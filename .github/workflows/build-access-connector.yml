@@ -41,6 +41,8 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/_fetch-crates.yml
+    with:
+      tools: cargo-zigbuild
     secrets:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -67,6 +69,8 @@ jobs:
             installer: install.sh
             archive: bwac-linux-x64.tar.gz
             glibc: "2.34"
+            # The runner's glibc is newer than the floor, so zig links against glibc 2.34 instead.
+            zigbuild: true
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             binary: bwac
@@ -122,8 +126,29 @@ jobs:
           # Without the runner in the key, a binary linked on another runner image would be reused as is.
           key: access-connector-${{ matrix.os }}-${{ matrix.target }}
 
+      - name: Set up Zig
+        if: matrix.zigbuild
+        uses: mlugg/setup-zig@fa65c4058643678a4e4a9a60513944a7d8d35440 # v2.1.0
+        with:
+          version: 0.17.1
+
+      - name: Install cargo-run-bin
+        if: matrix.zigbuild
+        run: cargo install cargo-run-bin --locked --version 1.7.4
+
+      - name: Check cargo-binstall is not configured
+        if: matrix.zigbuild
+        run: ./scripts/check-no-binstall.sh
+
       - name: Build
+        if: ${{ !matrix.zigbuild }}
         run: cargo build -p bitwarden-access-connector --release --locked --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: "-D warnings ${{ matrix.rustflags }}"
+
+      - name: Build with zig
+        if: matrix.zigbuild
+        run: cargo bin cargo-zigbuild -p bitwarden-access-connector --release --locked --target ${{ matrix.target }}.${{ matrix.glibc }}
         env:
           RUSTFLAGS: "-D warnings ${{ matrix.rustflags }}"
 
