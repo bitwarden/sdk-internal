@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -76,22 +75,12 @@ impl SsoJitProvisionFinishApi for SsoJitProvisionFinishApiClient {
             models::SsoJitProvisionFinishSetKeyConnectorKeyRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/sso-jit-provision-finish/key-connector",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder
-            .json(&sso_jit_provision_finish_set_key_connector_key_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/sso-jit-provision-finish/key-connector")
+            .with_extension(AuthRequired::Bearer)
+            .json(&sso_jit_provision_finish_set_key_connector_key_request_model)
+            .send_empty()
+            .await
     }
 
     /// Accepts MPAD + MPUD with exactly one keypair: V2 encryption (AccountKeys) or V1 encryption
@@ -102,22 +91,12 @@ impl SsoJitProvisionFinishApi for SsoJitProvisionFinishApiClient {
             models::SsoJitProvisionFinishPasswordRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/sso-jit-provision-finish/password",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&sso_jit_provision_finish_password_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/sso-jit-provision-finish/password")
+            .with_extension(AuthRequired::Bearer)
+            .json(&sso_jit_provision_finish_password_request_model)
+            .send_empty()
+            .await
     }
 
     /// Replaces the `accounts/keys`, `reset-password-enrollment` and `devices/{identifier}/keys`
@@ -128,21 +107,11 @@ impl SsoJitProvisionFinishApi for SsoJitProvisionFinishApiClient {
             models::SsoJitProvisionFinishTrustedDeviceRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/sso-jit-provision-finish/trusted-device",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&sso_jit_provision_finish_trusted_device_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/sso-jit-provision-finish/trusted-device")
+            .with_extension(AuthRequired::Bearer)
+            .json(&sso_jit_provision_finish_trusted_device_request_model)
+            .send_empty()
+            .await
     }
 }

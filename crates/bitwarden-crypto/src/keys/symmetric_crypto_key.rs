@@ -434,7 +434,9 @@ impl SymmetricCryptoKey {
     pub fn make(algorithm: SymmetricKeyAlgorithm) -> Self {
         match algorithm {
             SymmetricKeyAlgorithm::Aes256CbcHmac => Self::make_aes256_cbc_hmac_key(),
-            SymmetricKeyAlgorithm::XChaCha20Poly1305 => Self::make_xchacha20_poly1305_key(),
+            SymmetricKeyAlgorithm::XChaCha20Poly1305 => {
+                panic!("{algorithm:?} must not be used for new keys")
+            }
             SymmetricKeyAlgorithm::Aes256Gcm => Self::Aes256GcmKey(Aes256GcmKey::make()),
             SymmetricKeyAlgorithm::XAes256Gcm => Self::XAes256GcmKey(XAes256GcmKey::make()),
         }
@@ -444,23 +446,6 @@ impl SymmetricCryptoKey {
     pub(crate) fn make_aes256_cbc_hmac_key() -> Self {
         let rng = bitwarden_random::rng();
         Self::make_aes256_cbc_hmac_key_internal(rng)
-    }
-
-    /// Generate a new random XChaCha20Poly1305 [SymmetricCryptoKey]
-    pub(crate) fn make_xchacha20_poly1305_key() -> Self {
-        let mut rng = bitwarden_random::rng();
-        let mut enc_key = Box::pin(Array::<u8, U32>::default());
-        rng.fill(enc_key.as_mut_slice());
-        Self::XChaCha20Poly1305Key(XChaCha20Poly1305Key {
-            enc_key,
-            key_id: KeyId::make(),
-            supported_operations: vec![
-                KeyOperation::Decrypt,
-                KeyOperation::Encrypt,
-                KeyOperation::WrapKey,
-                KeyOperation::UnwrapKey,
-            ],
-        })
     }
 
     /// Encodes the key to a byte array representation, that is separated by size.
@@ -939,8 +924,8 @@ mod tests {
     fn test_key_debug() {
         let aes_key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
         println!("{:?}", aes_key);
-        let xchacha_key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
-        println!("{:?}", xchacha_key);
+        let xaes_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+        println!("{:?}", xaes_key);
     }
 
     #[test]
@@ -985,7 +970,7 @@ mod tests {
 
     #[test]
     fn test_encode_xchacha20_poly1305_key() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
         let encoded = key.to_encoded();
         let decoded = SymmetricCryptoKey::try_from(&encoded).unwrap();
         assert_eq!(key, decoded);
@@ -1050,8 +1035,8 @@ mod tests {
 
     #[test]
     fn test_eq_xchacha20_poly1305() {
-        let key1 = SymmetricCryptoKey::make_xchacha20_poly1305_key();
-        let key2 = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key1 = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
+        let key2 = SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make());
         assert_ne!(key1, key2);
         let key3 = SymmetricCryptoKey::try_from(key1.to_base64()).unwrap();
         assert_eq!(key1, key3);
@@ -1300,7 +1285,7 @@ mod tests {
 
     #[test]
     fn test_thumbprint_is_deterministic() {
-        let key = SymmetricCryptoKey::make_xchacha20_poly1305_key();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         assert_eq!(key.thumbprint().unwrap(), key.thumbprint().unwrap());
     }
 

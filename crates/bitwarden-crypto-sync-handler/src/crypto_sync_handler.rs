@@ -17,6 +17,7 @@ use bitwarden_core::{
 use bitwarden_crypto::KeyId;
 #[cfg(feature = "wasm")]
 use bitwarden_encrypted_migrator::EncryptedMigratorClientExt as _;
+use bitwarden_error::bitwarden_error;
 use serde::{Deserialize, Serialize};
 #[cfg(any(feature = "uniffi", feature = "wasm"))]
 use tracing::debug;
@@ -151,13 +152,23 @@ impl TryFrom<&bitwarden_api_api::models::UserDecryptionResponseModel> for Crypto
     }
 }
 
+/// Errors returned by [`CryptoSyncHandlerClient::on_sync`].
+#[bitwarden_error(flat)]
+#[derive(Debug, thiserror::Error)]
+pub enum CryptoSyncError {
+    /// The sync carried an account cryptographic state that downgrades the local one, such as V1
+    /// for a V2 account. Nothing was written to state.
+    #[error("Refused a sync that downgrades the account cryptographic state")]
+    RefusedReplay,
+}
+
 /// Runs the key management sync work for the given sync data.
-async fn handle_crypto_sync(client: &Client, data: &CryptoSyncData) {
+async fn handle_crypto_sync(client: &Client, data: &CryptoSyncData) -> Result<(), CryptoSyncError> {
     // A replayed payload is refused whole: taking its user decryption options would let the
     // server swap out the key id and unlock data that belong to the state it just tried to undo.
     if is_replayed_state(client, data).await {
         warn!("WARNING: Refusing a V2 to V1 account cryptographic state downgrade.");
-        return;
+        return Err(CryptoSyncError::RefusedReplay);
     }
 
     // Handlers MUST NOT fail, to avoid partial state writes
@@ -166,6 +177,8 @@ async fn handle_crypto_sync(client: &Client, data: &CryptoSyncData) {
     handle_v2_upgrade(client, data).await;
 
     // Further key management sync handlers go here.
+
+    Ok(())
 }
 
 /// Persists the user decryption options the server reported.
@@ -325,12 +338,13 @@ impl CryptoSyncHandlerClient {
 impl CryptoSyncHandlerClient {
     /// Runs the key management sync work. Call this after each sync, once the user's cryptographic
     /// state has been applied.
-    pub async fn on_sync(&self, data: CryptoSyncData) {
-        handle_crypto_sync(&self.client, &data).await;
+    pub async fn on_sync(&self, data: CryptoSyncData) -> Result<(), CryptoSyncError> {
+        handle_crypto_sync(&self.client, &data).await?;
         #[cfg(feature = "wasm")]
         self.client
             .encrypted_migrator()
             .trigger_background_migrations();
+        Ok(())
     }
 }
 
@@ -380,7 +394,7 @@ impl bitwarden_sync::SyncHandler for CryptoSyncHandler {
         // written any state.
         let data = CryptoSyncData::try_from(response)?;
 
-        handle_crypto_sync(&self.client, &data).await;
+        handle_crypto_sync(&self.client, &data).await?;
         Ok(())
     }
 }
@@ -544,7 +558,7 @@ mod tests {
             ..Default::default()
         }))
         .unwrap();
-        handle_crypto_sync(&client, &with_key_id).await;
+        handle_crypto_sync(&client, &with_key_id).await.unwrap();
 
         let stored = client.km_state_bridge().get_user_key_id().await.unwrap();
         assert_eq!(stored.to_string(), TEST_USER_KEY_ID);
@@ -552,7 +566,7 @@ mod tests {
         let without_key_id =
             CryptoSyncData::try_from(&sync_response(UserDecryptionResponseModel::default()))
                 .unwrap();
-        handle_crypto_sync(&client, &without_key_id).await;
+        handle_crypto_sync(&client, &without_key_id).await.unwrap();
 
         assert!(client.km_state_bridge().get_user_key_id().await.is_none());
     }
@@ -587,20 +601,25 @@ mod tests {
         }
     }
 
-    /// Runs the handler for the given incoming state and returns what the bridge holds afterwards.
+    /// Runs the handler for the given incoming state and returns its result and what the bridge
+    /// holds afterwards.
     async fn sync_account_cryptographic_state(
         client: &Client,
         incoming: &WrappedAccountCryptographicState,
-    ) -> Option<WrappedAccountCryptographicState> {
+    ) -> (
+        Result<(), CryptoSyncError>,
+        Option<WrappedAccountCryptographicState>,
+    ) {
         let data = CryptoSyncData {
             account_cryptographic_state: Some(incoming.clone()),
             ..Default::default()
         };
-        handle_crypto_sync(client, &data).await;
-        client
+        let result = handle_crypto_sync(client, &data).await;
+        let stored = client
             .km_state_bridge()
             .get_account_cryptographic_state()
-            .await
+            .await;
+        (result, stored)
     }
 
     #[tokio::test]
@@ -608,8 +627,9 @@ mod tests {
         let client = client_with_bridge();
         let incoming = make_v2_state();
 
-        let stored = sync_account_cryptographic_state(&client, &incoming).await;
+        let (result, stored) = sync_account_cryptographic_state(&client, &incoming).await;
 
+        assert!(result.is_ok());
         assert_eq!(stored.as_ref(), Some(&incoming));
     }
 
@@ -622,8 +642,9 @@ mod tests {
             .await;
         let incoming = make_v2_state();
 
-        let stored = sync_account_cryptographic_state(&client, &incoming).await;
+        let (result, stored) = sync_account_cryptographic_state(&client, &incoming).await;
 
+        assert!(result.is_ok());
         assert_eq!(stored.as_ref(), Some(&incoming));
     }
 
@@ -636,8 +657,9 @@ mod tests {
             .set_account_cryptographic_state(&local)
             .await;
 
-        let stored = sync_account_cryptographic_state(&client, &make_v1_state()).await;
+        let (result, stored) = sync_account_cryptographic_state(&client, &make_v1_state()).await;
 
+        assert!(matches!(result, Err(CryptoSyncError::RefusedReplay)));
         assert_eq!(stored.as_ref(), Some(&local));
     }
 }

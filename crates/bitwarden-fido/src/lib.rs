@@ -31,6 +31,7 @@ pub use authenticator::{
 };
 pub use client::{Fido2Client, Fido2ClientError};
 pub use client_fido::{ClientFido2, ClientFido2Ext, GetFido2AutofillCredentialsError};
+pub use crypto::{Curve, PasskeyAlgorithm};
 pub use device_auth_key::{
     DeviceAuthKeyAuthenticator, DeviceAuthKeyError, DeviceAuthKeyGetAssertionResult,
     DeviceAuthKeyMetadata, DeviceAuthKeyRecord, DeviceAuthKeyStore,
@@ -53,7 +54,7 @@ pub use types::{
     PublicKeyCredentialUserEntity, UnverifiedAssetLink,
 };
 
-use self::crypto::{cose_key_to_pkcs8, key_curve_for_cose_key, pkcs8_to_cose_key};
+use self::crypto::{algorithm_for_cose_key, cose_key_to_pkcs8, pkcs8_to_cose_key};
 
 // This is the AAGUID for the Bitwarden Passkey provider (d548826e-79b4-db40-a3d8-11116f7e8349)
 // It is used for the Relaying Parties to identify the authenticator during registration
@@ -214,7 +215,7 @@ pub enum FillCredentialError {
 pub(crate) fn try_from_credential_new_view(
     user: &passkey::types::ctap2::make_credential::PublicKeyCredentialUserEntity,
     rp: &passkey::types::ctap2::make_credential::PublicKeyCredentialRpEntity,
-    key_curve: &str,
+    algorithm: PasskeyAlgorithm,
 ) -> Result<Fido2CredentialNewView, InvalidInputLengthError> {
     let cred_id: Vec<u8> = vec![0; 16];
     let user_handle = B64Url::from(user.id.to_vec()).to_string();
@@ -223,8 +224,8 @@ pub(crate) fn try_from_credential_new_view(
         // TODO: Why do we have a credential id here?
         credential_id: guid_bytes_to_string(&cred_id)?,
         key_type: "public-key".to_owned(),
-        key_algorithm: "ECDSA".to_owned(),
-        key_curve: key_curve.to_owned(),
+        key_algorithm: algorithm.key_algorithm().to_owned(),
+        key_curve: algorithm.key_curve().to_owned(),
         rp_id: rp.id.clone(),
         rp_name: rp.name.clone(),
         user_handle: Some(user_handle),
@@ -243,16 +244,15 @@ pub(crate) fn try_from_credential_full(
     options: passkey::types::ctap2::make_credential::Options,
 ) -> Result<Fido2CredentialFullView, FillCredentialError> {
     let cred_id: Vec<u8> = value.credential_id.into();
-    let key_curve =
-        key_curve_for_cose_key(&value.key).ok_or(FillCredentialError::UnsupportedKey)?;
+    let alg = algorithm_for_cose_key(&value.key).ok_or(FillCredentialError::UnsupportedKey)?;
     let key_value = B64Url::from(cose_key_to_pkcs8(&value.key)?).to_string();
     let user_handle = B64Url::from(user.id.to_vec()).to_string();
 
     Ok(Fido2CredentialFullView {
         credential_id: guid_bytes_to_string(&cred_id)?,
         key_type: "public-key".to_owned(),
-        key_algorithm: "ECDSA".to_owned(),
-        key_curve: key_curve.to_owned(),
+        key_algorithm: alg.key_algorithm().to_owned(),
+        key_curve: alg.key_curve().to_owned(),
         key_value,
         rp_id: value.rp_id,
         rp_name: rp.name,

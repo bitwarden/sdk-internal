@@ -78,6 +78,12 @@ impl std::fmt::Display for AuthType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for AuthType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for AuthType {
     fn default() -> AuthType {
         Self::Email

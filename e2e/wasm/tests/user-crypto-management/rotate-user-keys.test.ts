@@ -1,4 +1,9 @@
-import { isEncryptionSettingsError, type SymmetricKey, type B64 } from "@bitwarden/sdk-internal";
+import {
+  isCryptoSyncError,
+  isEncryptionSettingsError,
+  type SymmetricKey,
+  type B64,
+} from "@bitwarden/sdk-internal";
 
 import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-emulator";
 import { IGNORED_FIELDS, validateVault } from "../../client-emulator/validate";
@@ -453,10 +458,12 @@ describe("rotate user keys", () => {
       stored.accountCryptographicState = v1State;
       stored.userKeyId = REPLAYED_KEY_ID;
 
-      await rotatingDevice.sync();
-      await otherDevice.sync();
+      // 4. Verify both devices refuse the sync and keep the upgraded state
+      for (const device of [rotatingDevice, otherDevice]) {
+        const error = await rejection(device.sync(), isCryptoSyncError);
+        expect(error.variant).toBe("RefusedReplay");
+      }
 
-      // 4. Verify neither device took the downgrade
       expect(await rotatingDevice.bridge.get_account_cryptographic_state()).toEqual(upgradedState);
       expect(await otherDevice.bridge.get_account_cryptographic_state()).toEqual(upgradedState);
       expect(await rotatingDevice.bridge.get_user_key_id()).toEqual(upgradedKeyId);

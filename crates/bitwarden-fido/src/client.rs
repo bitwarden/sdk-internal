@@ -71,7 +71,7 @@ impl Fido2Client<'_> {
             request.public_key.pub_key_cred_params.clone()
         };
         self.authenticator
-            .set_new_credential_key_curve(&authenticator, &pub_key_cred_params);
+            .set_new_credential_algorithm(&authenticator, &pub_key_cred_params);
         let mut client = passkey::client::Client::new(authenticator);
         let result = client.register(origin, request, client_data).await?;
         let selected_credential = self.authenticator.get_selected_credential(&result.raw_id)?;

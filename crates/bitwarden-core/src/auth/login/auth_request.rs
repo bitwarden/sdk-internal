@@ -13,7 +13,7 @@ use crate::{
     key_management::{
         UserDecryptionData,
         account_cryptographic_state::WrappedAccountCryptographicState,
-        crypto::{AuthRequestMethod, InitUserCryptoMethod, InitUserCryptoRequest},
+        crypto::{InitUserCryptoMethod, InitUserCryptoRequest},
     },
     require,
 };
@@ -95,15 +95,7 @@ pub(crate) async fn complete_auth_request(
             )
             .await;
 
-        let method = match res.master_password_hash {
-            Some(_) => AuthRequestMethod::MasterKey {
-                protected_master_key: require!(res.key).parse()?,
-                auth_request_key: require!(r.key).parse()?,
-            },
-            None => AuthRequestMethod::UserKey {
-                protected_user_key: require!(res.key).parse()?,
-            },
-        };
+        let protected_user_key = require!(res.key).parse()?;
 
         let master_password_unlock = r
             .user_decryption_options
@@ -131,7 +123,7 @@ pub(crate) async fn complete_auth_request(
                 },
                 method: InitUserCryptoMethod::AuthRequest {
                     request_private_key: auth_req.private_key,
-                    method,
+                    protected_user_key,
                 },
                 upgrade_token: None,
             })

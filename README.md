@@ -568,7 +568,7 @@ cache.
 2. Install the pinned version from crates.io source. Don't use prebuilt binaries.
 
    ```
-   cargo install kache --version =2.1.1 --locked
+   cargo install kache --version "=2.1.1" --locked
    ```
 
 3. Create `.cargo/config.local.toml` in your sdk checkout. The file is git-ignored and only applies
@@ -579,11 +579,14 @@ cache.
    rustc-wrapper = "kache"
    ```
 
-4. Create `~/.config/kache/config.toml`:
+4. Create `~/.config/kache/config.toml`. `local_max_size` caps the cache size; kache's default of 5%
+   of the disk is generally too little for sdk-internal. 50GiB should be enough for most; if you
+   build all targets regularly, use 100GiB.
 
    ```toml
    [cache]
    local_only = true
+   local_max_size = "50GiB"
    ```
 
 5. Add to your shell profile:

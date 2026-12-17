@@ -8,34 +8,30 @@ import type { HttpMock, MockRequest } from "./server-emulator/http-mock";
 
 /**
  * The backend a test runs against: either the emulator, or a real server over the network.
+ *
+ * `S` is the emulator's type. It is `ServerEmulator` unless a harness is built over a subclass, as
+ * the commercial one is, and then `server` has that subclass's services too.
  */
-export class TestHarness {
-  private readonly emulator: ServerEmulator | undefined;
-
+export class TestHarness<S extends ServerEmulator = ServerEmulator> {
   // Patches `fetch` to route requests to the server emulator globally. Absent in live mode.
   private readonly hook: HttpMock | undefined;
 
   private constructor(
     private readonly settings: ClientSettings,
     private readonly loginRequest: LoginRequest,
-    emulated: boolean,
+    private readonly emulator: S | undefined,
   ) {
-    if (!emulated) {
-      return;
-    }
-
-    this.emulator = new ServerEmulator();
-    this.hook = this.emulator.installFetchHook();
+    this.hook = emulator?.installFetchHook();
   }
 
-  /** A harness over the server emulator. */
-  static emulated(): TestHarness {
-    return new TestHarness(SETTINGS, LOGIN_REQUEST, true);
+  /** A harness over `emulator`, whose routes it installs. */
+  static emulated<S extends ServerEmulator>(emulator: S): TestHarness<S> {
+    return new TestHarness(SETTINGS, LOGIN_REQUEST, emulator);
   }
 
   /** A harness over a real server, reached over the network. */
   static live(settings: ClientSettings, loginRequest: LoginRequest): TestHarness {
-    return new TestHarness(settings, loginRequest, false);
+    return new TestHarness<ServerEmulator>(settings, loginRequest, undefined);
   }
 
   /**
@@ -44,7 +40,7 @@ export class TestHarness {
    * Throws in live mode: a real server has neither, and a test that quietly fell through to an
    * empty emulator would pass while proving nothing.
    */
-  get server(): ServerEmulator {
+  get server(): S {
     if (this.emulator === undefined) {
       throw new Error("no server emulator in live mode: seed and inspect through the client");
     }
@@ -78,7 +74,7 @@ export class TestHarness {
 
 /** A fresh harness over the server emulator. Call in `beforeEach`. */
 export function testHarness(): TestHarness {
-  return TestHarness.emulated();
+  return TestHarness.emulated(new ServerEmulator());
 }
 
 /** A fresh harness over a real server. Call in `beforeEach`. */

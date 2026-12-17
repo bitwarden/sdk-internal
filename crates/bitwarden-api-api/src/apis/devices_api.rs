@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -111,76 +110,52 @@ impl DevicesApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl DevicesApi for DevicesApiClient {
     async fn deactivate<'a>(&self, id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/{id}",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!("/devices/{id}", id = crate::apis::urlencode(id)),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(&self, id: &'a str) -> Result<models::DeviceResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/{id}",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/devices/{id}", id = crate::apis::urlencode(id)),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all(
         &self,
     ) -> Result<models::DeviceAuthRequestResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/devices", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/devices")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_by_identifier<'a>(
         &self,
         identifier: &'a str,
     ) -> Result<models::DeviceResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/identifier/{identifier}",
-            local_var_configuration.base_path,
-            identifier = crate::apis::urlencode(identifier)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/devices/identifier/{identifier}",
+                    identifier = crate::apis::urlencode(identifier)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_by_identifier_query<'a>(
@@ -188,72 +163,45 @@ impl DevicesApi for DevicesApiClient {
         x_request_email: &'a str,
         x_device_identifier: &'a str,
     ) -> Result<bool, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str =
-            format!("{}/devices/knowndevice", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder =
-            local_var_req_builder.header("x-Request-Email", x_request_email.to_string());
-        local_var_req_builder =
-            local_var_req_builder.header("x-Device-Identifier", x_device_identifier.to_string());
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/devices/knowndevice")
+            .with_header("x-Request-Email", &x_request_email)
+            .with_header("x-Device-Identifier", &x_device_identifier)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn post<'a>(
         &self,
         device_request_model: Option<models::DeviceRequestModel>,
     ) -> Result<models::DeviceResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/devices", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&device_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/devices")
+            .with_extension(AuthRequired::Bearer)
+            .json(&device_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_lost_trust(&self) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/devices/lost-trust", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/devices/lost-trust")
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn post_untrust<'a>(
         &self,
         untrust_devices_request_model: Option<models::UntrustDevicesRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/devices/untrust", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&untrust_devices_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/devices/untrust")
+            .with_extension(AuthRequired::Bearer)
+            .json(&untrust_devices_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put<'a>(
@@ -261,40 +209,29 @@ impl DevicesApi for DevicesApiClient {
         id: &'a str,
         device_request_model: Option<models::DeviceRequestModel>,
     ) -> Result<models::DeviceResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/{id}",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&device_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/devices/{id}", id = crate::apis::urlencode(id)),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&device_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_clear_token<'a>(&self, identifier: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/identifier/{identifier}/clear-token",
-            local_var_configuration.base_path,
-            identifier = crate::apis::urlencode(identifier)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/devices/identifier/{identifier}/clear-token",
+                    identifier = crate::apis::urlencode(identifier)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn put_keys<'a>(
@@ -302,22 +239,18 @@ impl DevicesApi for DevicesApiClient {
         identifier: &'a str,
         device_keys_request_model: Option<models::DeviceKeysRequestModel>,
     ) -> Result<models::DeviceResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/{identifier}/keys",
-            local_var_configuration.base_path,
-            identifier = crate::apis::urlencode(identifier)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&device_keys_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/devices/{identifier}/keys",
+                    identifier = crate::apis::urlencode(identifier)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&device_keys_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_token<'a>(
@@ -325,22 +258,18 @@ impl DevicesApi for DevicesApiClient {
         identifier: &'a str,
         device_token_request_model: Option<models::DeviceTokenRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/identifier/{identifier}/token",
-            local_var_configuration.base_path,
-            identifier = crate::apis::urlencode(identifier)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&device_token_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/devices/identifier/{identifier}/token",
+                    identifier = crate::apis::urlencode(identifier)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&device_token_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put_web_push_auth<'a>(
@@ -348,21 +277,17 @@ impl DevicesApi for DevicesApiClient {
         identifier: &'a str,
         web_push_auth_request_model: Option<models::WebPushAuthRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/devices/identifier/{identifier}/web-push-auth",
-            local_var_configuration.base_path,
-            identifier = crate::apis::urlencode(identifier)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&web_push_auth_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/devices/identifier/{identifier}/web-push-auth",
+                    identifier = crate::apis::urlencode(identifier)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&web_push_auth_request_model)
+            .send_empty()
+            .await
     }
 }

@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -308,23 +307,19 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         organization_user_id: uuid::Uuid,
         organization_user_accept_request_model: Option<models::OrganizationUserAcceptRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{organizationUserId}/accept",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            organizationUserId = organization_user_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_accept_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/users/{organizationUserId}/accept",
+                    orgId = org_id,
+                    organizationUserId = organization_user_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_accept_request_model)
+            .send_empty()
+            .await
     }
 
     async fn accept_init<'a>(
@@ -335,24 +330,19 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::OrganizationUserAcceptInitRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{organizationUserId}/accept-init",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            organizationUserId = organization_user_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_user_accept_init_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/users/{organizationUserId}/accept-init",
+                    orgId = org_id,
+                    organizationUserId = organization_user_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_accept_init_request_model)
+            .send_empty()
+            .await
     }
 
     async fn accept_invite_link<'a>(
@@ -361,22 +351,12 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::AcceptOrganizationInviteLinkRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/users/invite-link/accept",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&accept_organization_invite_link_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/users/invite-link/accept")
+            .with_extension(AuthRequired::Bearer)
+            .json(&accept_organization_invite_link_request_model)
+            .send_empty()
+            .await
     }
 
     async fn automatically_confirm_organization_user<'a>(
@@ -387,24 +367,19 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::OrganizationUserConfirmRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/auto-confirm",
-            local_var_configuration.base_path,
-            id = id,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_user_confirm_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/auto-confirm",
+                    id = id,
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_confirm_request_model)
+            .send_empty()
+            .await
     }
 
     async fn bulk_automatically_confirm_organization_users<'a>(
@@ -414,23 +389,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::OrganizationUserBulkConfirmRequestModel,
         >,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/bulk-auto-confirm",
-            local_var_configuration.base_path,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_user_bulk_confirm_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/users/bulk-auto-confirm",
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_confirm_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_confirm<'a>(
@@ -440,23 +410,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::OrganizationUserBulkConfirmRequestModel,
         >,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/confirm",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_user_bulk_confirm_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/users/confirm", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_confirm_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_delete_account<'a>(
@@ -464,22 +426,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/delete-account",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organizations/{orgId}/users/delete-account",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_enable_pam<'a>(
@@ -487,22 +445,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: &'a str,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/enable-pam",
-            local_var_configuration.base_path,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/enable-pam",
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_empty()
+            .await
     }
 
     async fn bulk_enable_pam_v_next<'a>(
@@ -510,22 +464,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: &'a str,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/enable-pam/vnext",
-            local_var_configuration.base_path,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/enable-pam/vnext",
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_enable_secrets_manager<'a>(
@@ -533,22 +483,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/enable-secrets-manager",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/enable-secrets-manager",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_empty()
+            .await
     }
 
     async fn bulk_enable_secrets_manager_v_next<'a>(
@@ -556,22 +502,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: &'a str,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/enable-secrets-manager/vnext",
-            local_var_configuration.base_path,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/enable-secrets-manager/vnext",
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_reinvite<'a>(
@@ -579,22 +521,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/reinvite",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/users/reinvite", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_remove<'a>(
@@ -602,22 +537,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!("/organizations/{orgId}/users", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_restore<'a>(
@@ -625,22 +553,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/restore",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/organizations/{orgId}/users/restore", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn bulk_revoke<'a>(
@@ -648,22 +569,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/revoke",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/organizations/{orgId}/users/revoke", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn confirm<'a>(
@@ -674,24 +588,19 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::OrganizationUserConfirmRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/confirm",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_user_confirm_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/confirm",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_confirm_request_model)
+            .send_empty()
+            .await
     }
 
     async fn confirm_invite_link<'a>(
@@ -700,41 +609,27 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::ConfirmOrganizationInviteLinkRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/users/invite-link/confirm",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&confirm_organization_invite_link_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/users/invite-link/confirm")
+            .with_extension(AuthRequired::Bearer)
+            .json(&confirm_organization_invite_link_request_model)
+            .send_empty()
+            .await
     }
 
     async fn delete_account<'a>(&self, org_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/delete-account",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/delete-account",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(
@@ -743,26 +638,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         id: uuid::Uuid,
         include_groups: Option<bool>,
     ) -> Result<models::OrganizationUserDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = include_groups {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("includeGroups", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/users/{id}", orgId = org_id, id = id),
+            )
+            .with_query("includeGroups", &include_groups)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_account_recovery_details<'a>(
@@ -771,22 +655,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserResetPasswordDetailsResponseModelListResponseModel, Error>
     {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/account-recovery-details",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/users/account-recovery-details",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn get_all<'a>(
@@ -795,71 +675,42 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         include_groups: Option<bool>,
         include_collections: Option<bool>,
     ) -> Result<models::OrganizationUserUserDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = include_groups {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("includeGroups", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = include_collections {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("includeCollections", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/users", orgId = org_id),
+            )
+            .with_query("includeGroups", &include_groups)
+            .with_query("includeCollections", &include_collections)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_invite<'a>(
         &self,
         get_organization_invite_request_model: Option<models::GetOrganizationInviteRequestModel>,
     ) -> Result<models::OrganizationInviteResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/users/invite-link/invite",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&get_organization_invite_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/users/invite-link/invite")
+            .with_extension(AuthRequired::Bearer)
+            .json(&get_organization_invite_request_model)
+            .send_json()
+            .await
     }
 
     async fn get_mini_details<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::OrganizationUserUserMiniDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/mini-details",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/users/mini-details", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_pending_auto_confirm_users<'a>(
@@ -867,42 +718,34 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
     ) -> Result<models::OrganizationUserPendingAutoConfirmResponseModelListResponseModel, Error>
     {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/pending-auto-confirm",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/users/pending-auto-confirm",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_report_details<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::OrganizationUserReportDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/report-details",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/users/report-details",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_reset_password_details<'a>(
@@ -910,22 +753,18 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         id: uuid::Uuid,
         org_id: &'a str,
     ) -> Result<models::OrganizationUserResetPasswordDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/reset-password-details",
-            local_var_configuration.base_path,
-            id = id,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/reset-password-details",
+                    id = id,
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn invite<'a>(
@@ -933,22 +772,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_invite_request_model: Option<models::OrganizationUserInviteRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/invite",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_invite_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/users/invite", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_invite_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put<'a>(
@@ -957,23 +789,19 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: &'a str,
         organization_user_update_request_model: Option<models::OrganizationUserUpdateRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}",
-            local_var_configuration.base_path,
-            id = id,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_update_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/{id}",
+                    id = id,
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_update_request_model)
+            .send_empty()
+            .await
     }
 
     async fn put_reset_password_enrollment<'a>(
@@ -984,24 +812,19 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::OrganizationUserResetPasswordEnrollmentRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{userId}/reset-password-enrollment",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            userId = user_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_user_reset_password_enrollment_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/{userId}/reset-password-enrollment",
+                    orgId = org_id,
+                    userId = user_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_reset_password_enrollment_request_model)
+            .send_empty()
+            .await
     }
 
     async fn recover_account<'a>(
@@ -1012,62 +835,45 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
             models::OrganizationUserResetPasswordRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/recover-account",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_user_reset_password_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/recover-account",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_reset_password_request_model)
+            .send_empty()
+            .await
     }
 
     async fn reinvite<'a>(&self, org_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/reinvite",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/reinvite",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn remove<'a>(&self, org_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!("/organizations/{orgId}/users/{id}", orgId = org_id, id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn restore_async_v_next<'a>(
@@ -1076,60 +882,45 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         id: uuid::Uuid,
         organization_user_restore_request: Option<models::OrganizationUserRestoreRequest>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/restore/vnext",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_restore_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/restore/vnext",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_restore_request)
+            .send_empty()
+            .await
     }
 
     async fn revoke<'a>(&self, org_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/revoke",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/revoke",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn revoke_self<'a>(&self, org_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/revoke-self",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/organizations/{orgId}/users/revoke-self", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     /// Backs the members-grid \"Send invite\" row action. Configuring role, collections, or groups while inviting goes through M:Bit.Api.AdminConsole.Controllers.OrganizationUsersController.Invite(System.Guid,Bit.Api.AdminConsole.Models.Request.Organizations.OrganizationUserInviteRequestModel) instead, which is email-keyed because a staged member cannot be told apart from a new one by email alone.
@@ -1138,22 +929,15 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserBulkResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/send-invite",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/users/send-invite", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 
     async fn user_public_keys<'a>(
@@ -1161,21 +945,14 @@ impl OrganizationUsersApi for OrganizationUsersApiClient {
         org_id: uuid::Uuid,
         organization_user_bulk_request_model: Option<models::OrganizationUserBulkRequestModel>,
     ) -> Result<models::OrganizationUserPublicKeyResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/public-keys",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_user_bulk_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/users/public-keys", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_user_bulk_request_model)
+            .send_json()
+            .await
     }
 }

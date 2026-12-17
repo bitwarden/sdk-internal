@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import type { Send } from "@bitwarden/sdk-internal";
 
 import type {
+  AuthRequestEntity,
   CipherEntity,
   EmergencyAccessEntity,
   FolderEntity,
   OrganizationEntity,
   OrganizationInviteLinkEntity,
+  PolicyEntity,
   UserEntity,
 } from "./entities";
 
@@ -113,6 +115,7 @@ export class Database {
   readonly ciphers = new Table<CipherEntity>(new SequentialUuidGenerator("ciphers"));
   readonly folders = new Table<FolderEntity>(new SequentialUuidGenerator("folders"));
   readonly sends = new Table<Send>(new SequentialUuidGenerator("sends"));
+  readonly policies = new Table<PolicyEntity>(new SequentialUuidGenerator("policies"));
   readonly inviteLinks = new Table<OrganizationInviteLinkEntity>(
     new SequentialUuidGenerator("invite-links"),
   );
@@ -123,5 +126,10 @@ export class Database {
   readonly emergencyAccess = new Table<EmergencyAccessEntity>(
     new SequentialUuidGenerator("emergency-access"),
   );
+  readonly authRequests = new Table<AuthRequestEntity>(
+    new SequentialUuidGenerator("auth-requests"),
+  );
   readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
+  /** Encrypted attachment files, keyed by `attachmentFileKey`. */
+  readonly attachmentFiles = new Map<string, Uint8Array<ArrayBuffer>>();
 }

@@ -2,6 +2,8 @@
 // hook that connects the emulator to the SDK's HTTP client.
 
 import { ApiServer } from "./api-server";
+import { AttachmentStorage, attachmentFileKey } from "./attachment-storage";
+import { AuthRequestServer } from "./auth-request-server";
 import { Database } from "./database";
 import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
@@ -9,6 +11,7 @@ import type {
   AccountId,
   OrganizationEntity,
   OrganizationMember,
+  PolicyEntity,
   StoredMasterPasswordUnlock,
   UserEntity,
 } from "./entities";
@@ -16,13 +19,15 @@ import { installHttpMock, type HttpMock, type Routes } from "./http-mock";
 import { IdentityServer } from "./identity-server";
 import { KeyConnectorServer } from "./key-connector-server";
 import { OrganizationInviteLinkServer } from "./organization-invite-link-server";
-import { API_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
+import { policyOf } from "./policies";
+import { API_URL, ATTACHMENTS_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
 
 import { asAccountId, asEncString, fromUuid } from "../tests/type-assertion-helpers";
 import {
   toSeedAccount,
   toSeedOrganization,
   type AccountRecoveryVector,
+  type AttachmentVersion,
   type OrganizationVector,
   type EmergencyAccessVector,
   type PrivateKey,
@@ -40,6 +45,7 @@ import type {
   Kdf,
   KeyId,
   OrganizationId,
+  PolicyType,
   PublicKey,
   SymmetricKey,
   UserId,
@@ -49,7 +55,7 @@ import type {
 import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
 /** Binds every route key in `routes` to `origin`. */
-function bindToOrigin(routes: Routes, origin: string): Routes {
+export function bindToOrigin(routes: Routes, origin: string): Routes {
   return Object.fromEntries(
     Object.entries(routes).map(([key, handler]) => {
       const separator = key.indexOf(" ");
@@ -110,8 +116,22 @@ export function toMasterPasswordUnlock(vector: SeedAccount): StoredMasterPasswor
   return null;
 }
 
+/** An attachment's file: the bytes storage serves, and the plaintext they decrypt to. Base64. */
+export interface SeedAttachmentFile {
+  /** Which generation of attachment key the file was sealed with. */
+  version: AttachmentVersion;
+  encrypted: string;
+  decrypted: string;
+}
+
 export interface SeedVault {
-  ciphers?: { id: string; encrypted: Cipher; decrypted?: CipherView }[];
+  ciphers?: {
+    id: string;
+    encrypted: Cipher;
+    decrypted?: CipherView;
+    /** Files of the cipher's attachments, keyed by attachment id. */
+    attachmentFiles?: Record<string, SeedAttachmentFile>;
+  }[];
   folders?: { id: string; encrypted: Folder; decrypted?: FolderView }[];
 }
 
@@ -134,11 +154,13 @@ export interface SeedOrganization {
 
 /**
  * What a test sets on a seeded organization that the vectors do not record: the plan's limits.
- * Members join an unlimited plan that includes invite links.
+ * Members join an unlimited plan that includes invite links, policies, and account recovery.
  */
 export interface SeedOrganizationOptions {
   useInviteLinks?: boolean;
   seats?: number | null;
+  usePolicies?: boolean;
+  useResetPassword?: boolean;
 }
 
 /**
@@ -204,6 +226,8 @@ export class ServerEmulator {
   readonly keyConnector = new KeyConnectorServer(this.db);
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
   readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
+  readonly authRequests = new AuthRequestServer(this.db);
+  readonly attachmentStorage = new AttachmentStorage(this.db);
 
   /** The seeded account with this email. Throws if there is none. */
   getUser(email: string): UserEntity {
@@ -249,6 +273,7 @@ export class ServerEmulator {
         organizationId: null,
         cipher: cipher.encrypted,
       });
+      this.seedAttachmentFiles(cipher.id, cipher.attachmentFiles);
     }
     for (const folder of vector.vault?.folders ?? []) {
       this.db.folders.set(folder.id, { userId: user.userId, folder: folder.encrypted });
@@ -315,6 +340,8 @@ export class ServerEmulator {
       enabled: true,
       useInviteLinks: options.useInviteLinks ?? true,
       seats: options.seats ?? null,
+      usePolicies: options.usePolicies ?? true,
+      useResetPassword: options.useResetPassword ?? true,
     });
 
     for (const cipher of vector.vault?.ciphers ?? []) {
@@ -324,6 +351,20 @@ export class ServerEmulator {
         // The row and the model have to agree: the response is built from the model.
         cipher: { ...cipher.encrypted, organizationId: vector.organizationId },
       });
+      this.seedAttachmentFiles(cipher.id, cipher.attachmentFiles);
+    }
+  }
+
+  /** Puts a cipher's attachment files into storage. */
+  private seedAttachmentFiles(
+    cipherId: string,
+    files: Record<string, SeedAttachmentFile> = {},
+  ): void {
+    for (const [attachmentId, file] of Object.entries(files)) {
+      this.db.attachmentFiles.set(
+        attachmentFileKey(cipherId, attachmentId),
+        Buffer.from(file.encrypted, "base64"),
+      );
     }
   }
 
@@ -401,6 +442,36 @@ export class ServerEmulator {
   }
 
   /**
+   * Saves an organization's policy of `type`, as an Owner or Admin does in the Admin Console, and
+   * returns the stored row.
+   *
+   * The server enforces the policy from then on, and members receive it with their next sync.
+   */
+  setPolicy(
+    organizationId: OrganizationId | string,
+    type: PolicyType,
+    policy: { enabled: boolean; data?: Record<string, unknown> | null },
+  ): PolicyEntity {
+    const organization = this.getOrganization(organizationId);
+    if (!organization.usePolicies) {
+      throw new Error(`the plan of organization ${organizationId} does not include policies`);
+    }
+
+    const existing = policyOf(this.db, organization.organizationId, type);
+    const stored: PolicyEntity = {
+      id: existing?.id ?? this.db.policies.newId(),
+      organizationId: organization.organizationId,
+      type,
+      enabled: policy.enabled,
+      data: policy.data ?? null,
+      revisionDate: this.db.revisions.next(),
+    };
+    this.db.policies.set(stored.id, stored);
+
+    return stored;
+  }
+
+  /**
    * Seeds a committed emergency access vector: both accounts, and the grant between them holding
    * the recorded grantor key sealed to the grantee.
    *
@@ -463,12 +534,22 @@ export class ServerEmulator {
    * on the result in `afterEach`, or the patch outlives the test.
    */
   installFetchHook(): HttpMock {
-    return installHttpMock({
+    return installHttpMock(this.routes());
+  }
+
+  /**
+   * Every service's routes, each bound to the origin its service answers on. A subclass that adds
+   * services overrides this to add their routes to these.
+   */
+  protected routes(): Routes {
+    return {
       ...bindToOrigin(this.api.routes(), API_URL),
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
+      ...bindToOrigin(this.authRequests.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),
-    });
+      ...bindToOrigin(this.attachmentStorage.routes(), ATTACHMENTS_URL),
+    };
   }
 }
