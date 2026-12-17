@@ -20,6 +20,6 @@ deny = [
   { crate = "lber:>0.5.1", reason = "VULN-1401 approves 0.5.1. Review the new version's source diff, then raise this." },
 ]
 features = [
-  # VULN-1401: rustls with ring only. No default features, gssapi or ntlm.
-  { crate = "ldap3", allow = ["tls-rustls", "tls-rustls-ring", "rustls-provider"], exact = true },
+  # VULN-1401: rustls only, with the aws-lc-rs provider pending AppSec review. No default features, gssapi or ntlm.
+  { crate = "ldap3", allow = ["tls-rustls", "tls-rustls-aws-lc-rs", "rustls-provider"], exact = true },
 ]
