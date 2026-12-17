@@ -30,6 +30,7 @@ secrets = ["bitwarden-core/secrets"]
 # Note: dependencies must be alphabetized to pass the cargo sort check in the CI pipeline.
 [dependencies]
 async-trait = { workspace = true }
+bitwarden-access-token = { workspace = true }
 bitwarden-api-api = { workspace = true }
 bitwarden-api-identity = { workspace = true }
 bitwarden-api-key-connector = { workspace = true }
@@ -39,6 +40,7 @@ bitwarden-encoding = { workspace = true }
 bitwarden-error = { workspace = true }
 bitwarden-ffi = { workspace = true }
 bitwarden-policies = { workspace = true }
+bitwarden-sensitive-value = { workspace = true }
 bitwarden-state = { workspace = true }
 chrono = { workspace = true }
 ciborium = { workspace = true }
@@ -47,6 +49,7 @@ reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
+serde_json = { workspace = true }
 serde_repr = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
@@ -61,9 +64,9 @@ wasm-bindgen-futures = { workspace = true, optional = true }
 bitwarden-api-api = { workspace = true, features = ["mockall"] }
 bitwarden-api-identity = { workspace = true, features = ["mockall"] }
 bitwarden-test = { workspace = true }
-serde_json = { workspace = true }
 serde_urlencoded = ">=0.7.1, <0.8"
 tokio = { workspace = true, features = ["rt"] }
+tracing-subscriber = { workspace = true }
 wiremock = "0.6.0"
 
 [lints]

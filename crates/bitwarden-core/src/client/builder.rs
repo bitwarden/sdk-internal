@@ -146,8 +146,13 @@ impl ClientBuilder {
             .unwrap_or_else(StateRegistry::new_with_memory_db);
 
         // Create the HTTP client for the Identity service, without authentication middleware.
-        let identity_http_client = bitwarden_builder()
-            .default_headers(headers.clone())
+        // Redirects are not followed: the identity service never redirects, and following one
+        // would forward credentials (client secret, subject token) to another origin.
+        // `reqwest::redirect` is not available on wasm32 targets.
+        let identity_builder = bitwarden_builder().default_headers(headers.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        let identity_builder = identity_builder.redirect(reqwest::redirect::Policy::none());
+        let identity_http_client = identity_builder
             .build()
             .expect("Bw HTTP Client build should not fail");
         let identity = bitwarden_api_identity::Configuration {
