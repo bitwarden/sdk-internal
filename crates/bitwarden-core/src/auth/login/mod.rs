@@ -32,6 +32,10 @@ mod access_token;
 pub use access_token::*;
 
 #[cfg(feature = "secrets")]
+mod oidc;
+#[cfg(feature = "secrets")]
+pub use oidc::complete_oidc_login;
+#[cfg(feature = "secrets")]
 pub mod oidc_token_source;
 
 #[allow(missing_docs)]
@@ -66,6 +70,14 @@ pub enum LoginError {
     StateFile(#[from] crate::secrets_manager::state::StateFileError),
     #[error("Error parsing Identity response: {0}")]
     IdentityFail(crate::auth::api::response::IdentityTokenFailResponse),
+
+    #[cfg(feature = "secrets")]
+    #[error(transparent)]
+    OidcTokenSource(#[from] oidc_token_source::OidcTokenSourceError),
+    #[error("OIDC token exchange failed: {0}")]
+    OidcExchange(String),
+    #[error("The encrypted payload could not be opened")]
+    InvalidEncryptedPayload,
 
     #[error("The state file could not be read")]
     InvalidStateFile,

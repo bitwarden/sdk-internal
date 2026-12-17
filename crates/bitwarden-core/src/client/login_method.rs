@@ -5,7 +5,13 @@ use bitwarden_crypto::Kdf;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "secrets")]
-use crate::{OrganizationId, auth::AccessToken};
+use std::sync::Arc;
+
+#[cfg(feature = "secrets")]
+use crate::{
+    OrganizationId,
+    auth::{AccessToken, login::oidc_token_source::OidcTokenSource},
+};
 
 #[derive(Debug)]
 pub enum LoginMethod {
@@ -41,5 +47,13 @@ pub enum ServiceAccountLoginMethod {
         access_token: AccessToken,
         organization_id: OrganizationId,
         state_file: Option<PathBuf>,
+    },
+    /// Workload identity login. Tokens are only ever kept in memory; there is no state file.
+    Oidc {
+        /// The decrypt-only key. Its client secret authenticates the confidential client.
+        decrypt_key: Arc<bitwarden_access_token::AccessToken>,
+        /// Re-read on every renewal so rotated workload tokens are picked up.
+        token_source: Arc<dyn OidcTokenSource>,
+        organization_id: OrganizationId,
     },
 }
