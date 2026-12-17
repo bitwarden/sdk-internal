@@ -64,6 +64,21 @@ impl SafeDetail {
         Self(Self::truncate(format!("LDAP result code {rc}")))
     }
 
+    /// Only the five-character SQLSTATE: the server's message can echo role names and statement
+    /// text. A value of any other shape is reported as unrecognized.
+    pub(crate) fn from_sql_state(state: &str) -> Self {
+        if state.len() == 5 && state.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            Self(format!("SQLSTATE {state}"))
+        } else {
+            Self("SQLSTATE unrecognized".to_string())
+        }
+    }
+
+    /// Only the numeric server error code, never the message.
+    pub(crate) fn from_mysql_error_code(code: u16) -> Self {
+        Self(format!("MySQL error {code}"))
+    }
+
     pub(crate) fn timed_out(secs: u64) -> Self {
         Self(Self::truncate(format!("timed out after {secs}s")))
     }
@@ -168,6 +183,26 @@ mod tests {
     fn safe_detail_from_ldap_result_code() {
         let d = SafeDetail::from_ldap_result_code(49);
         assert_eq!(d.as_str(), "LDAP result code 49");
+    }
+
+    #[test]
+    fn safe_detail_from_sql_state() {
+        assert_eq!(
+            SafeDetail::from_sql_state("42501").as_str(),
+            "SQLSTATE 42501"
+        );
+        assert_eq!(
+            SafeDetail::from_sql_state("role \"bob\" x").as_str(),
+            "SQLSTATE unrecognized"
+        );
+    }
+
+    #[test]
+    fn safe_detail_from_mysql_error_code() {
+        assert_eq!(
+            SafeDetail::from_mysql_error_code(1819).as_str(),
+            "MySQL error 1819"
+        );
     }
 
     #[test]
