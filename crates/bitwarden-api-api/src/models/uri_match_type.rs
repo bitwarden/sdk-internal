@@ -86,6 +86,12 @@ impl std::fmt::Display for UriMatchType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for UriMatchType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for UriMatchType {
     fn default() -> UriMatchType {
         Self::Domain

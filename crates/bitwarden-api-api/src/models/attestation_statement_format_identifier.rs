@@ -50,6 +50,12 @@ impl std::fmt::Display for AttestationStatementFormatIdentifier {
     }
 }
 
+impl bitwarden_api_base::ParamValue for AttestationStatementFormatIdentifier {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for AttestationStatementFormatIdentifier {
     fn default() -> AttestationStatementFormatIdentifier {
         Self::Packed

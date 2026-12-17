@@ -10,6 +10,7 @@ pub(crate) mod hmac;
 pub(crate) mod ml_dsa;
 pub(crate) mod ml_dsa_44;
 pub(crate) mod ml_dsa_65;
+pub(crate) mod ml_dsa_87;
 #[macro_use]
 pub(crate) mod ml_kem;
 pub(crate) mod ml_kem_1024;

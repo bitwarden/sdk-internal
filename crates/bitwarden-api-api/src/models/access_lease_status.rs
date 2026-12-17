@@ -80,6 +80,12 @@ impl std::fmt::Display for AccessLeaseStatus {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for AccessLeaseStatus {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for AccessLeaseStatus {
     fn default() -> AccessLeaseStatus {
         Self::Active

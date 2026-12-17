@@ -25,7 +25,7 @@ use super::{
 };
 use crate::{
     Fido2CallbackError, Fido2Error, FillCredentialError, InvalidGuidError,
-    crypto::{BitwardenFidoCrypto, key_curve_for_algorithm},
+    crypto::{BitwardenFidoCrypto, PasskeyAlgorithm},
     string_to_guid_bytes, try_from_credential_full,
 };
 
@@ -103,9 +103,9 @@ pub struct Fido2Authenticator<'a> {
 
     pub(crate) selected_cipher: Mutex<Option<CipherView>>,
     pub(crate) requested_uv: Mutex<Option<UV>>,
-    /// The `keyCurve` of the credential being created, shown to the user when picking the item to
+    /// The algorithm of the credential being created, shown to the user when picking the item to
     /// save it to.
-    pub(crate) new_credential_key_curve: Mutex<Option<&'static str>>,
+    pub(crate) new_credential_algorithm: Mutex<Option<PasskeyAlgorithm>>,
 }
 
 impl<'a> Fido2Authenticator<'a> {
@@ -121,7 +121,7 @@ impl<'a> Fido2Authenticator<'a> {
             credential_store,
             selected_cipher: Mutex::new(None),
             requested_uv: Mutex::new(None),
-            new_credential_key_curve: Mutex::new(None),
+            new_credential_algorithm: Mutex::new(None),
         }
     }
 
@@ -143,7 +143,7 @@ impl<'a> Fido2Authenticator<'a> {
             .collect::<Result<_, _>>()?;
 
         let mut authenticator = self.get_authenticator(true).await;
-        self.set_new_credential_key_curve(&authenticator, &pub_key_cred_params);
+        self.set_new_credential_algorithm(&authenticator, &pub_key_cred_params);
 
         let response = authenticator
             .make_credential(ctap2::make_credential::Request {
@@ -325,20 +325,35 @@ impl<'a> Fido2Authenticator<'a> {
             BitwardenFidoCrypto,
         );
 
-        // Creating ES384 passkeys is behind a feature flag. Signing with existing P-384 passkeys
-        // is not.
-        if create_credential && !self.client.flags().get().await.p384_passkeys {
+        // Creating ES384/ES512/ML-DSA passkeys is behind feature flags. Signing
+        // with existing passkeys for those algorithms is not.
+        if create_credential {
+            let flags = self.client.flags().get().await;
+            let mut algorithm_override = vec![iana::Algorithm::ES256];
+            if flags.p384_passkeys {
+                algorithm_override.push(iana::Algorithm::ES384);
+            }
+            if flags.p521_passkeys {
+                algorithm_override.push(iana::Algorithm::ES512);
+            }
+            if flags.ml_dsa_passkeys {
+                algorithm_override.extend([
+                    iana::Algorithm::ML_DSA_44,
+                    iana::Algorithm::ML_DSA_65,
+                    iana::Algorithm::ML_DSA_87,
+                ]);
+            }
             authenticator
-                .set_algorithms(&[iana::Algorithm::ES256])
+                .set_algorithms(&algorithm_override)
                 .expect("the crypto backend supports ES256");
         }
 
         authenticator
     }
 
-    /// Records the curve of the key the authenticator will create for `params`, so the new
+    /// Records the algorithm of the key the authenticator will create for `params`, so the new
     /// credential shown to the user carries it.
-    pub(super) fn set_new_credential_key_curve(
+    pub(super) fn set_new_credential_algorithm(
         &self,
         authenticator: &Authenticator<
             CredentialStoreImpl<'_>,
@@ -347,14 +362,14 @@ impl<'a> Fido2Authenticator<'a> {
         >,
         params: &[webauthn::PublicKeyCredentialParameters],
     ) {
-        let key_curve = authenticator
+        let algorithm = authenticator
             .choose_algorithm(params)
             .ok()
-            .and_then(key_curve_for_algorithm);
+            .and_then(PasskeyAlgorithm::from_cose_algorithm);
         *self
-            .new_credential_key_curve
+            .new_credential_algorithm
             .lock()
-            .expect("Mutex is not poisoned") = key_curve;
+            .expect("Mutex is not poisoned") = algorithm;
     }
 
     fn convert_requested_uv(&self, uv: UV) -> bool {
@@ -659,13 +674,13 @@ impl passkey::authenticator::UserValidationMethod for UserValidationMethodImpl<'
 
         let result = match hint {
             UiHint::RequestNewCredential(user, rp) => {
-                let key_curve = self
+                let algorithm = self
                     .authenticator
-                    .new_credential_key_curve
+                    .new_credential_algorithm
                     .lock()
                     .expect("Mutex is not poisoned")
                     .ok_or(Ctap2Error::UnsupportedAlgorithm)?;
-                let new_credential = try_from_credential_new_view(user, rp, key_curve)
+                let new_credential = try_from_credential_new_view(user, rp, algorithm)
                     .map_err(|_| Ctap2Error::InvalidCredential)?;
 
                 let (cipher_view, user_check) = self

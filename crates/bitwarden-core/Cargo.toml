@@ -35,6 +35,7 @@ uniffi = [
     "bitwarden-api-base/uniffi",
     "bitwarden-crypto/uniffi",
     "bitwarden-encoding/uniffi",
+    "bitwarden-uuid/uniffi",
     "dep:bitwarden-uniffi-error",
     "dep:uniffi",
 ] # Uniffi bindings
@@ -44,6 +45,7 @@ wasm = [
     "bitwarden-error/wasm",
     "bitwarden-ffi/wasm",
     "bitwarden-state/wasm",
+    "bitwarden-uuid/wasm",
     "getrandom2/js",
     "getrandom3/wasm_js",
     "getrandom4/wasm_js",

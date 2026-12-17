@@ -74,6 +74,12 @@ impl std::fmt::Display for PushTechnologyType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for PushTechnologyType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PushTechnologyType {
     fn default() -> PushTechnologyType {
         Self::SignalR

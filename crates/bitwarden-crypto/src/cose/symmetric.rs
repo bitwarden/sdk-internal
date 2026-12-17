@@ -1433,7 +1433,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_octetstream() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };
@@ -1449,7 +1449,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_utf8() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };
@@ -1464,7 +1464,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_pkcs8() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };
@@ -1483,7 +1483,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_cosekey() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };

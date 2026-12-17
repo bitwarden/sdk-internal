@@ -71,6 +71,12 @@ impl std::fmt::Display for SecurityTaskType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for SecurityTaskType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for SecurityTaskType {
     fn default() -> SecurityTaskType {
         Self::UpdateAtRiskCredential
