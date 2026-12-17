@@ -932,6 +932,7 @@ dependencies = [
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-encrypted-migrator",
+ "bitwarden-error",
  "bitwarden-ffi",
  "bitwarden-sync",
  "serde",
