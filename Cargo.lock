@@ -671,6 +671,7 @@ name = "bitwarden-auth"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "bitwarden-access-token",
  "bitwarden-api-api",
  "bitwarden-api-identity",
  "bitwarden-api-key-connector",
@@ -680,6 +681,7 @@ dependencies = [
  "bitwarden-error",
  "bitwarden-ffi",
  "bitwarden-policies",
+ "bitwarden-sensitive-value",
  "bitwarden-state",
  "bitwarden-test",
  "chrono",
@@ -695,6 +697,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "tsify",
  "uniffi",
  "uuid",
