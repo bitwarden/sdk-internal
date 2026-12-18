@@ -232,7 +232,8 @@ and `revoke_key`.
 | `add_key`    | The actor added a key it controls.     | user, organization, provider | `public`   |
 | `revoke_key` | The actor revoked one of its own keys. | user, organization, provider | `public`   |
 
-Applications specify their own message types on top of these.
+Applications specify their own message types on top of these, for instance those in
+[Organization Cryptography V2](./organization-cryptography-v2.md).
 
 The `private` visibility value is currently unused.
 
@@ -307,7 +308,8 @@ To append link `n + 1`, the actor:
 
 Application-specific message types carry their own effects on the rest of the state — memberships,
 policies, and the positions at which this log has witnessed another actor's log. Those are specified
-by the application.
+by the application, for instance in
+[Organization Cryptography V2](./organization-cryptography-v2.md).
 
 ### Verification
 
