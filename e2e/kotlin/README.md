@@ -14,7 +14,7 @@ configure the Android project in `crates/bitwarden-uniffi/kotlin`.
 Requires a JDK (17 or later) and a Rust toolchain. From the repository root:
 
 ```sh
-npm run e2e:kotlin
+pnpm run e2e:kotlin
 ```
 
 This runs two scripts:

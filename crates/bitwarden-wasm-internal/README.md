@@ -11,14 +11,15 @@ contain no logic but rather only handle WASM unique conversions and bindings. Bu
 ### Requirements
 
 - `wasm32-unknown-unknown` rust target.
-- `binaryen` installed for `wasm-opt` and `wasm2js`.
-- npm packages must be installed in the `npm` folder. Run `npm ci` inside:
+- `binaryen` for `wasm-opt` and `wasm2js`. `build.sh` uses the copy installed by `pnpm install` at
+  the repository root.
+- Run `pnpm install --frozen-lockfile` in the repository root.
+- Node packages must be installed in the `npm` folder. Run `pnpm install --frozen-lockfile` inside:
   - **OSS:** `crates/bitwarden-wasm-internal/npm`
   - **Commercial:** `crates/bitwarden-wasm-internal/bitwarden_license/npm`
 
 ```bash
 rustup target add wasm32-unknown-unknown
-brew install binaryen
 ```
 
 ### Building

@@ -6,6 +6,9 @@ cd "$(dirname "$0")"
 # Move to the root of the repository
 cd ../../
 
+# wasm-opt and wasm2js come from the `binaryen` devDependency (run `pnpm install` at the repo root)
+export PATH="$PWD/node_modules/.bin:$PATH"
+
 # Write VERSION file
 git rev-parse HEAD > ./crates/bitwarden-wasm-internal/npm/VERSION
 
@@ -95,7 +98,7 @@ build_wasm2js() {
   fi
   wasm-opt -Os ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm
   wasm2js -Os ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js
-  npx terser ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js
+  pnpm exec terser ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js
 }
 
 WASM2JS_PID=""
@@ -111,7 +114,7 @@ build_wasm "${SIMD_CPU}" ./target
 cargo run -p wasm-bindgen-cli-runner --bin wasm-bindgen-runner -- --target bundler --out-dir crates/bitwarden-wasm-internal/${NPM_FOLDER} ./target/wasm32-unknown-unknown/${BUILD_FOLDER}/bitwarden_wasm_internal.wasm
 cargo run -p wasm-bindgen-cli-runner --bin wasm-bindgen-runner -- --target nodejs --out-dir crates/bitwarden-wasm-internal/${NPM_FOLDER}/node ./target/wasm32-unknown-unknown/${BUILD_FOLDER}/bitwarden_wasm_internal.wasm
 # Format TypeScript definition files only (skip generated .wasm.js files)
-npx prettier --write "./crates/bitwarden-wasm-internal/${NPM_FOLDER}/**/*.ts"
+pnpm exec prettier --write "./crates/bitwarden-wasm-internal/${NPM_FOLDER}/**/*.ts"
 
 # The MVP .wasm shares the SIMD glue, so it shares its type definitions too
 cp ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm.d.ts ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.mvp.wasm.d.ts
@@ -152,5 +155,5 @@ fi
 
 # Typecheck the generated TypeScript definitions
 cd crates/bitwarden-wasm-internal/${NPM_FOLDER}
-npm ci
-npx tsc --noEmit --lib es2020,dom,ESNext.Disposable,ES2025.Float16 bitwarden_wasm_internal.d.ts
+pnpm install --frozen-lockfile
+pnpm exec tsc --noEmit --lib es2020,dom,ESNext.Disposable,ES2025.Float16 bitwarden_wasm_internal.d.ts

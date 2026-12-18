@@ -28,7 +28,7 @@ instead.
 - Single-function logic stays in Rust unit tests.
 
 A new e2e test that goes through a binding gets a counterpart in every other suite under `e2e/`, for
-example `e2e/swift` for the Swift UniFFI bindings (run it with `npm run e2e:swift`; see
+example `e2e/swift` for the Swift UniFFI bindings (run it with `pnpm run e2e:swift`; see
 `e2e/swift/README.md`). `.claude/rules/e2e-tests.md` has the rule: matching names, changed tests,
 when a counterpart can be skipped, and how to document it.
 
@@ -55,11 +55,11 @@ when a counterpart can be skipped, and how to document it.
 | `test-vectors/**.json` (repo root, not this dir) | Committed accounts: keys, unlock methods, encrypted + decrypted vault                                                                                                                                             |
 | `tests/utils.ts`                                 | `makeStateBridge`, `rejection`, IPC transport/biometrics mocks                                                                                                                                                    |
 | `tests/type-assertion-helpers.ts`                | `asUserId`, `asEncString`, `asKeyId`… — branded-type casts                                                                                                                                                        |
-| `bitwarden_license/tests/**`                     | Commercial-only tests; collected only when `E2E_SDK_LICENSE=commercial`, which `npm run test:commercial` sets                                                                                                     |
+| `bitwarden_license/tests/**`                     | Commercial-only tests; collected only when `E2E_SDK_LICENSE=commercial`, which `pnpm run test:commercial` sets                                                                                                    |
 | `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only services and their `dto/`; each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`), its routes added in that class's `routes()` override; `ServerEmulator` can't import them |
 | `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → `CommercialTestHarness`: a harness whose `server` is the `CommercialServerEmulator`, a `ServerEmulator` subclass (see Rules)                                                          |
 | `sdk-license.ts`                                 | `SDK_LICENSE`, `SDK_PACKAGE` from `E2E_SDK_LICENSE` (`gpl` or `commercial`): which SDK build the run loads                                                                                                        |
-| `perf/*.perf.ts`                                 | Benchmarks (`npm run perf`), not tests                                                                                                                                                                            |
+| `perf/*.perf.ts`                                 | Benchmarks (`pnpm run perf`), not tests                                                                                                                                                                           |
 
 Pick vectors by reading each JSON's `description` and `unlockMethods`.
 
@@ -159,24 +159,24 @@ describe("feature", () => {
 ### Run
 
 ```bash
-npm run e2e:wasm  # from the repository root
+pnpm run e2e:wasm  # from the repository root
 ```
 
 `e2e:wasm` builds wasm (`crates/bitwarden-wasm-internal/build.sh`) into
 `crates/bitwarden-wasm-internal/npm/`, then typechecks and runs vitest. After the first build, if
-only TS changed: `cd e2e/wasm && npm test`, or `cd e2e/wasm && npx vitest run tests/<path>.test.ts`.
-Rebuild after any Rust change.
+only TS changed: `cd e2e/wasm && pnpm test`, or
+`cd e2e/wasm && pnpm exec vitest run tests/<path>.test.ts`. Rebuild after any Rust change.
 
-`npm run e2e:wasm:commercial` does the same against the commercial build (`build.sh -b`, into
+`pnpm run e2e:wasm:commercial` does the same against the commercial build (`build.sh -b`, into
 `crates/bitwarden-wasm-internal/bitwarden_license/npm/`); rerun with
-`cd e2e/wasm && npm run test:commercial`, or one file with
-`cd e2e/wasm && E2E_SDK_LICENSE=commercial npx vitest run bitwarden_license/tests/<path>.test.ts`
+`cd e2e/wasm && pnpm run test:commercial`, or one file with
+`cd e2e/wasm && E2E_SDK_LICENSE=commercial pnpm exec vitest run bitwarden_license/tests/<path>.test.ts`
 (without the variable, vitest finds no test files there). `test:commercial` runs the whole suite
 plus `e2e/wasm/bitwarden_license/tests/`. A test that needs a commercial-only API (anything under
 `client.commercial()`) goes in `e2e/wasm/bitwarden_license/tests/<area>/`, and nothing outside
-`e2e/wasm/bitwarden_license/` may import from it. CI runs `npm run test:commercial` in `e2e/wasm` on
-a fresh build, plus `npm run typecheck` against the GPL build. See "Running against the commercial
-build" in `e2e/wasm/README.md`.
+`e2e/wasm/bitwarden_license/` may import from it. CI runs `pnpm run test:commercial` in `e2e/wasm`
+on a fresh build, plus `pnpm run typecheck` against the GPL build. See "Running against the
+commercial build" in `e2e/wasm/README.md`.
 
 Rust harness tests: `cargo test -p <crate> --test <name>`; add `RUST_LOG=debug … -- --nocapture` for
 one test's logs.

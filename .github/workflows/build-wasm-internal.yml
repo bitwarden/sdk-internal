@@ -78,8 +78,8 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
-          # A restored npm cache would let npm ci skip the Aikido proxy.
+          node-version-file: .nvmrc
+          # A restored package-manager cache would let pnpm install skip the Aikido proxy.
           package-manager-cache: false
 
       - name: Set up Aikido Endpoint Protection
@@ -89,8 +89,14 @@ jobs:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
 
-      - name: Install dependencies
-        run: npm i -g binaryen
+      # Runs after Aikido so Corepack's pnpm download goes through the proxy too.
+      - name: Enable corepack
+        run: corepack enable && corepack prepare --activate
+
+      # Provides wasm-opt and wasm2js (binaryen) and terser, which build.sh puts on PATH.
+      - name: Install root dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ${{ github.workspace }}
 
       - name: Set Rust Toolchain
         id: toolchain
@@ -99,8 +105,8 @@ jobs:
           RUST_TOOLCHAIN="$(grep -oP '^channel.*"(\K.*?)(?=")' ../../rust-toolchain.toml)"
           echo "RUST_TOOLCHAIN=${RUST_TOOLCHAIN}" | tee -a "${GITHUB_OUTPUT}"
 
-      - name: NPM setup
-        run: npm ci
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
         working-directory: crates/bitwarden-wasm-internal/${{ matrix.license_type.npm_folder }}
 
       - name: Install rust
@@ -150,7 +156,7 @@ jobs:
       # from the build above.
       - name: Build host binaries for E2E tests
         if: matrix.license_type.artifact_name == 'sdk-internal'
-        run: npm run build:test-helpers --prefix ../../e2e/wasm
+        run: pnpm --dir ../../e2e/wasm run build:test-helpers
 
       - name: Upload host binaries for E2E tests
         if: matrix.license_type.artifact_name == 'sdk-internal'
@@ -187,8 +193,8 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
-          # A restored npm cache would let npm ci skip the Aikido proxy.
+          node-version-file: .nvmrc
+          # A restored package-manager cache would let pnpm install skip the Aikido proxy.
           package-manager-cache: false
 
       - name: Set up Aikido Endpoint Protection
@@ -197,6 +203,10 @@ jobs:
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+
+      # Runs after Aikido so Corepack's pnpm download goes through the proxy too.
+      - name: Enable corepack
+        run: corepack enable && corepack prepare --activate
 
       # The tests run against the commercial build. The GPL build is only here for the typecheck
       # below.
@@ -223,18 +233,18 @@ jobs:
         run: chmod +x "$RUNNER_TEMP"/e2e-host-binaries/*
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
         working-directory: e2e/wasm
 
       # Tests outside `e2e/wasm/bitwarden_license` also have to work on the GPL build, which lacks
       # the commercial APIs. This catches one that uses a commercial API by mistake.
       - name: Typecheck against the GPL build
-        run: npm run typecheck
+        run: pnpm run typecheck
         working-directory: e2e/wasm
 
       # The commercial build is a superset of the GPL build, so this run covers both.
       - name: Run e2e tests against the commercial build
-        run: npm run test:commercial
+        run: pnpm run test:commercial
         working-directory: e2e/wasm
         env:
           E2E_HOST_BINARIES_DIR: ${{ runner.temp }}/e2e-host-binaries

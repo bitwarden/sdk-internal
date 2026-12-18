@@ -20,3 +20,6 @@ clippy_result.sarif
 
 # Beads issue tracker (managed by bd)
 .beads/
+
+# Lockfiles
+pnpm-lock.yaml

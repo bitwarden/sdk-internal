@@ -12,7 +12,7 @@
 //
 // The wasm-bindgen Node output does not export the SDK's `WebAssembly.Memory`. This module wraps
 // `WebAssembly.Instance` to capture it, so it has to load before the SDK does. In benchmark mode,
-// which `npm run perf` selects, the vitest config lists this module in `setupFiles` and passes
+// which `pnpm run perf` selects, the vitest config lists this module in `setupFiles` and passes
 // `--expose-gc` to the harness processes, which `collectGarbage` needs.
 
 import { ok } from "node:assert/strict";
@@ -61,7 +61,7 @@ export function mib(bytes: number, digits = 1): number {
 export function wasmMemoryBytes(): number {
   ok(
     probe.memory,
-    "the SDK's WebAssembly.Memory was not captured; run the harness with npm run perf",
+    "the SDK's WebAssembly.Memory was not captured; run the harness with pnpm run perf",
   );
   return probe.memory.buffer.byteLength;
 }
@@ -74,7 +74,7 @@ const macrotask = () => new Promise((resolve) => setTimeout(resolve, 0));
  */
 export async function collectGarbage(): Promise<void> {
   const gc = globalThis.gc;
-  ok(gc, "gc is not exposed; run the harness with npm run perf");
+  ok(gc, "gc is not exposed; run the harness with pnpm run perf");
   for (let round = 0; round < 2; round++) {
     gc();
     await macrotask();
