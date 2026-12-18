@@ -1,14 +1,10 @@
-use bitwarden_api_api::models::{
-    ProjectServiceAccountsAccessPoliciesRequestModel, SecretAccessPoliciesRequestsModel,
-};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
     AccessPolicies, AccessPoliciesClient, AccessPolicyEntry, AccessPolicyPermission,
-    AccessPolicyTargetType, MACHINE_ACCOUNT_ON_MACHINE_ACCOUNT, group_entry, machine_account_entry,
-    map_entries, people_request, secret_policies, to_requests, user_entry,
+    AccessPolicyTargetType, endpoint::PolicyEndpoint,
 };
 use crate::error::SecretsManagerError;
 
@@ -105,52 +101,9 @@ impl AccessPoliciesClient {
             Option<AccessPolicyPermission>,
         ) -> Result<Option<AccessPolicyPermission>, SecretsManagerError>,
     ) -> Result<Option<AccessPolicyPermission>, SecretsManagerError> {
-        use AccessPolicyTargetType as Target;
+        let endpoint = PolicyEndpoint::for_grantee(target_type, grantee_type)?;
 
-        if target_type == Target::MachineAccount
-            && grantee_type == AccessPolicyGranteeType::MachineAccount
-        {
-            return Err(SecretsManagerError::InvalidRequest(
-                MACHINE_ACCOUNT_ON_MACHINE_ACCOUNT.to_string(),
-            ));
-        }
-
-        let api = self.api_configurations.api_client.access_policies_api();
-        let id = target_id;
-        // Users and groups share the people endpoints; machine accounts have their own on
-        // projects.
-        let people = grantee_type != AccessPolicyGranteeType::MachineAccount;
-
-        let current = match (target_type, people) {
-            (Target::Project, true) => {
-                let p = api.get_project_people_access_policies(id).await?;
-                AccessPolicies {
-                    users: map_entries(p.user_access_policies, user_entry)?,
-                    groups: map_entries(p.group_access_policies, group_entry)?,
-                    machine_accounts: Vec::new(),
-                }
-            }
-            (Target::Project, false) => {
-                let p = api.get_project_service_accounts_access_policies(id).await?;
-                AccessPolicies {
-                    machine_accounts: map_entries(
-                        p.service_account_access_policies,
-                        machine_account_entry,
-                    )?,
-                    ..Default::default()
-                }
-            }
-            (Target::MachineAccount, _) => {
-                let p = api.get_service_account_people_access_policies(id).await?;
-                AccessPolicies {
-                    users: map_entries(p.user_access_policies, user_entry)?,
-                    groups: map_entries(p.group_access_policies, group_entry)?,
-                    machine_accounts: Vec::new(),
-                }
-            }
-            (Target::Secret, _) => secret_policies(api.get_secret_access_policies(id).await?)?,
-        };
-
+        let current = endpoint.read(self, target_id).await?;
         let existing = find(&current, grantee_type, grantee_id);
         let desired = decide(existing)?;
         if desired == existing {
@@ -172,61 +125,7 @@ impl AccessPoliciesClient {
             (None, None) => {}
         }
 
-        let stored = match (target_type, people) {
-            (Target::Project, true) => {
-                let p = api
-                    .put_project_people_access_policies(id, Some(people_request(&modified)))
-                    .await?;
-                AccessPolicies {
-                    users: map_entries(p.user_access_policies, user_entry)?,
-                    groups: map_entries(p.group_access_policies, group_entry)?,
-                    machine_accounts: Vec::new(),
-                }
-            }
-            (Target::Project, false) => {
-                let p = api
-                    .put_project_service_accounts_access_policies(
-                        id,
-                        Some(ProjectServiceAccountsAccessPoliciesRequestModel {
-                            service_account_access_policy_requests: Some(to_requests(
-                                &modified.machine_accounts,
-                            )),
-                        }),
-                    )
-                    .await?;
-                AccessPolicies {
-                    machine_accounts: map_entries(
-                        p.service_account_access_policies,
-                        machine_account_entry,
-                    )?,
-                    ..Default::default()
-                }
-            }
-            (Target::MachineAccount, _) => {
-                let p = api
-                    .put_service_account_people_access_policies(id, Some(people_request(&modified)))
-                    .await?;
-                AccessPolicies {
-                    users: map_entries(p.user_access_policies, user_entry)?,
-                    groups: map_entries(p.group_access_policies, group_entry)?,
-                    machine_accounts: Vec::new(),
-                }
-            }
-            (Target::Secret, _) => secret_policies(
-                api.put_secret_access_policies(
-                    id,
-                    Some(SecretAccessPoliciesRequestsModel {
-                        user_access_policy_requests: Some(to_requests(&modified.users)),
-                        group_access_policy_requests: Some(to_requests(&modified.groups)),
-                        service_account_access_policy_requests: Some(to_requests(
-                            &modified.machine_accounts,
-                        )),
-                    }),
-                )
-                .await?,
-            )?,
-        };
-
+        let stored = endpoint.write(self, target_id, &modified).await?;
         let stored_permission = find(&stored, grantee_type, grantee_id);
         if stored_permission != desired {
             return Err(SecretsManagerError::GrantNotApplied);
@@ -246,57 +145,7 @@ pub(super) mod test_support {
     use super::*;
     use crate::{SecretsManagerClient, org_key::test_support::client_with_org_key};
 
-    /// Every target and grantee combination the server can hold.
-    pub(in crate::access_policies) const COMBOS: [(
-        AccessPolicyTargetType,
-        AccessPolicyGranteeType,
-    ); 8] = [
-        (
-            AccessPolicyTargetType::Project,
-            AccessPolicyGranteeType::User,
-        ),
-        (
-            AccessPolicyTargetType::Project,
-            AccessPolicyGranteeType::Group,
-        ),
-        (
-            AccessPolicyTargetType::Project,
-            AccessPolicyGranteeType::MachineAccount,
-        ),
-        (
-            AccessPolicyTargetType::MachineAccount,
-            AccessPolicyGranteeType::User,
-        ),
-        (
-            AccessPolicyTargetType::MachineAccount,
-            AccessPolicyGranteeType::Group,
-        ),
-        (
-            AccessPolicyTargetType::Secret,
-            AccessPolicyGranteeType::User,
-        ),
-        (
-            AccessPolicyTargetType::Secret,
-            AccessPolicyGranteeType::Group,
-        ),
-        (
-            AccessPolicyTargetType::Secret,
-            AccessPolicyGranteeType::MachineAccount,
-        ),
-    ];
-
-    #[derive(Clone, Copy, PartialEq)]
-    enum Endpoint {
-        People,
-        MachineAccounts,
-        Secret,
-    }
-
-    fn flags(permission: AccessPolicyPermission) -> (bool, bool) {
-        (true, permission.write())
-    }
-
-    /// A target with one existing grant of each kind, and the mock server standing in for it.
+    /// A target holding one grant of each kind, and the mock server standing in for it.
     pub(in crate::access_policies) struct Scenario {
         pub server: MockServer,
         pub client: SecretsManagerClient,
@@ -306,7 +155,7 @@ pub(super) mod test_support {
         pub grantee_id: Uuid,
         /// The grants on the target before the operation
         pub current: AccessPolicies,
-        endpoint: Endpoint,
+        endpoint: PolicyEndpoint,
     }
 
     impl Scenario {
@@ -320,13 +169,6 @@ pub(super) mod test_support {
                 grantee_id: Uuid::new_v4(),
                 permission,
             };
-            let endpoint = match (target_type, grantee_type) {
-                (AccessPolicyTargetType::Secret, _) => Endpoint::Secret,
-                (AccessPolicyTargetType::Project, AccessPolicyGranteeType::MachineAccount) => {
-                    Endpoint::MachineAccounts
-                }
-                _ => Endpoint::People,
-            };
             Self {
                 server,
                 client,
@@ -339,7 +181,7 @@ pub(super) mod test_support {
                     groups: vec![entry(AccessPolicyPermission::ReadWrite)],
                     machine_accounts: vec![entry(AccessPolicyPermission::Read)],
                 },
-                endpoint,
+                endpoint: PolicyEndpoint::for_grantee(target_type, grantee_type).unwrap(),
             }
         }
 
@@ -376,75 +218,79 @@ pub(super) mod test_support {
             policies
         }
 
-        fn path(&self) -> String {
+        pub fn path(&self) -> String {
             let id = self.target_id;
-            match (self.target_type, self.endpoint) {
-                (AccessPolicyTargetType::Project, Endpoint::MachineAccounts) => {
+            match self.endpoint {
+                PolicyEndpoint::ProjectPeople => format!("/projects/{id}/access-policies/people"),
+                PolicyEndpoint::ProjectMachineAccounts => {
                     format!("/projects/{id}/access-policies/service-accounts")
                 }
-                (AccessPolicyTargetType::Project, _) => {
-                    format!("/projects/{id}/access-policies/people")
-                }
-                (AccessPolicyTargetType::MachineAccount, _) => {
+                PolicyEndpoint::MachineAccountPeople => {
                     format!("/service-accounts/{id}/access-policies/people")
                 }
-                (AccessPolicyTargetType::Secret, _) => format!("/secrets/{id}/access-policies"),
+                PolicyEndpoint::Secret => format!("/secrets/{id}/access-policies"),
             }
         }
 
-        fn entries_json(entries: &[AccessPolicyEntry], id_key: &str) -> Vec<Value> {
-            entries
-                .iter()
-                .map(|e| {
-                    let (read, write) = flags(e.permission);
-                    json!({ id_key: e.grantee_id, "read": read, "write": write })
-                })
-                .collect()
+        /// The lists the endpoint holds, as `(users, groups, machine accounts)` flags.
+        fn holds(&self) -> (bool, bool, bool) {
+            match self.endpoint {
+                PolicyEndpoint::ProjectPeople | PolicyEndpoint::MachineAccountPeople => {
+                    (true, true, false)
+                }
+                PolicyEndpoint::ProjectMachineAccounts => (false, false, true),
+                PolicyEndpoint::Secret => (true, true, true),
+            }
+        }
+
+        /// Builds a JSON object from the lists the endpoint holds. `keys` names each list.
+        fn json(&self, p: &AccessPolicies, keys: [&str; 3], id_keys: [&str; 3]) -> Value {
+            let (users, groups, machine_accounts) = self.holds();
+            let mut object = serde_json::Map::new();
+            for (held, key, id_key, entries) in [
+                (users, keys[0], id_keys[0], &p.users),
+                (groups, keys[1], id_keys[1], &p.groups),
+                (machine_accounts, keys[2], id_keys[2], &p.machine_accounts),
+            ] {
+                if held {
+                    let list: Vec<Value> = entries
+                        .iter()
+                        .map(|e| {
+                            json!({
+                                id_key: e.grantee_id,
+                                "read": true,
+                                "write": e.permission.write(),
+                            })
+                        })
+                        .collect();
+                    object.insert(key.to_string(), list.into());
+                }
+            }
+            object.into()
         }
 
         fn response_json(&self, p: &AccessPolicies) -> Value {
-            let users = Self::entries_json(&p.users, "organizationUserId");
-            let groups = Self::entries_json(&p.groups, "groupId");
-            let machine_accounts = Self::entries_json(&p.machine_accounts, "serviceAccountId");
-            match self.endpoint {
-                Endpoint::People => {
-                    json!({ "userAccessPolicies": users, "groupAccessPolicies": groups })
-                }
-                Endpoint::MachineAccounts => {
-                    json!({ "serviceAccountAccessPolicies": machine_accounts })
-                }
-                Endpoint::Secret => json!({
-                    "userAccessPolicies": users,
-                    "groupAccessPolicies": groups,
-                    "serviceAccountAccessPolicies": machine_accounts,
-                }),
-            }
+            self.json(
+                p,
+                [
+                    "userAccessPolicies",
+                    "groupAccessPolicies",
+                    "serviceAccountAccessPolicies",
+                ],
+                ["organizationUserId", "groupId", "serviceAccountId"],
+            )
         }
 
         fn request_json(&self, p: &AccessPolicies) -> Value {
-            let requests = |entries: &[AccessPolicyEntry]| -> Vec<Value> {
-                entries
-                    .iter()
-                    .map(|e| {
-                        let (read, write) = flags(e.permission);
-                        json!({ "granteeId": e.grantee_id, "read": read, "write": write })
-                    })
-                    .collect()
-            };
-            match self.endpoint {
-                Endpoint::People => json!({
-                    "userAccessPolicyRequests": requests(&p.users),
-                    "groupAccessPolicyRequests": requests(&p.groups),
-                }),
-                Endpoint::MachineAccounts => {
-                    json!({ "serviceAccountAccessPolicyRequests": requests(&p.machine_accounts) })
-                }
-                Endpoint::Secret => json!({
-                    "userAccessPolicyRequests": requests(&p.users),
-                    "groupAccessPolicyRequests": requests(&p.groups),
-                    "serviceAccountAccessPolicyRequests": requests(&p.machine_accounts),
-                }),
-            }
+            self.json(
+                p,
+                [
+                    "userAccessPolicyRequests",
+                    "groupAccessPolicyRequests",
+                    "serviceAccountAccessPolicyRequests",
+                ],
+                ["granteeId", "granteeId", "granteeId"],
+            )
         }
 
         /// Expects exactly one GET of the grantee's endpoint, answering with `current`.

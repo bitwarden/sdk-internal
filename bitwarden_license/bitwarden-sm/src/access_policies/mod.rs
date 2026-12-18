@@ -4,12 +4,7 @@
 
 use std::sync::Arc;
 
-use bitwarden_api_api::models::{
-    AccessPolicyRequest, GroupAccessPolicyResponseModel, PeopleAccessPoliciesRequestModel,
-    SecretAccessPoliciesResponseModel, ServiceAccountAccessPolicyResponseModel,
-    UserAccessPolicyResponseModel,
-};
-use bitwarden_core::{FromClient, client::ApiConfigurations, key_management::KeySlotIds, require};
+use bitwarden_core::{FromClient, client::ApiConfigurations, key_management::KeySlotIds};
 use bitwarden_crypto::KeyStore;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -18,10 +13,10 @@ use uuid::Uuid;
 use crate::{SecretsManagerClient, error::SecretsManagerError};
 
 mod add_grant;
+mod endpoint;
 mod get;
 mod grant;
 mod potential_grantees;
-mod put;
 mod remove_grant;
 mod update_grant;
 
@@ -34,9 +29,8 @@ pub use potential_grantees::{
     PotentialGranteeKind, PotentialGranteeResponse, PotentialGranteeType, PotentialGranteesRequest,
     PotentialGranteesResponse,
 };
-pub use put::AccessPoliciesPutRequest;
 
-/// Reads and replaces access policies.
+/// Reads and changes access policies.
 #[derive(FromClient)]
 pub struct AccessPoliciesClient {
     pub(crate) key_store: KeyStore<KeySlotIds>,
@@ -64,9 +58,6 @@ pub enum AccessPolicyTargetType {
     #[serde(rename = "targetSecret")]
     Secret,
 }
-
-const MACHINE_ACCOUNT_ON_MACHINE_ACCOUNT: &str =
-    "machine accounts cannot be granted access to a machine account";
 
 /// What a grantee can do with the target.
 ///
@@ -106,8 +97,7 @@ pub struct AccessPolicyEntry {
     pub permission: AccessPolicyPermission,
 }
 
-/// The access policies on one target. A put replaces every list, so an empty list removes all
-/// grants of that kind.
+/// The access policies on one target.
 #[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessPolicies {
@@ -117,64 +107,4 @@ pub struct AccessPolicies {
     pub groups: Vec<AccessPolicyEntry>,
     /// Grants to machine accounts; must be empty on machine account targets
     pub machine_accounts: Vec<AccessPolicyEntry>,
-}
-
-fn user_entry(p: UserAccessPolicyResponseModel) -> Result<AccessPolicyEntry, SecretsManagerError> {
-    Ok(AccessPolicyEntry {
-        grantee_id: require!(p.organization_user_id),
-        permission: AccessPolicyPermission::from_flags(require!(p.read), require!(p.write))?,
-    })
-}
-
-fn group_entry(
-    p: GroupAccessPolicyResponseModel,
-) -> Result<AccessPolicyEntry, SecretsManagerError> {
-    Ok(AccessPolicyEntry {
-        grantee_id: require!(p.group_id),
-        permission: AccessPolicyPermission::from_flags(require!(p.read), require!(p.write))?,
-    })
-}
-
-fn machine_account_entry(
-    p: ServiceAccountAccessPolicyResponseModel,
-) -> Result<AccessPolicyEntry, SecretsManagerError> {
-    Ok(AccessPolicyEntry {
-        grantee_id: require!(p.service_account_id),
-        permission: AccessPolicyPermission::from_flags(require!(p.read), require!(p.write))?,
-    })
-}
-
-fn map_entries<T>(
-    list: Option<Vec<T>>,
-    f: fn(T) -> Result<AccessPolicyEntry, SecretsManagerError>,
-) -> Result<Vec<AccessPolicyEntry>, SecretsManagerError> {
-    list.unwrap_or_default().into_iter().map(f).collect()
-}
-
-fn to_requests(entries: &[AccessPolicyEntry]) -> Vec<AccessPolicyRequest> {
-    entries
-        .iter()
-        .map(|e| AccessPolicyRequest {
-            grantee_id: e.grantee_id,
-            read: true,
-            write: e.permission.write(),
-        })
-        .collect()
-}
-
-fn secret_policies(
-    p: SecretAccessPoliciesResponseModel,
-) -> Result<AccessPolicies, SecretsManagerError> {
-    Ok(AccessPolicies {
-        users: map_entries(p.user_access_policies, user_entry)?,
-        groups: map_entries(p.group_access_policies, group_entry)?,
-        machine_accounts: map_entries(p.service_account_access_policies, machine_account_entry)?,
-    })
-}
-
-fn people_request(policies: &AccessPolicies) -> PeopleAccessPoliciesRequestModel {
-    PeopleAccessPoliciesRequestModel {
-        user_access_policy_requests: Some(to_requests(&policies.users)),
-        group_access_policy_requests: Some(to_requests(&policies.groups)),
-    }
 }

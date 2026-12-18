@@ -3,8 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    AccessPolicies, AccessPoliciesClient, AccessPolicyTargetType, group_entry,
-    machine_account_entry, map_entries, secret_policies, user_entry,
+    AccessPolicies, AccessPoliciesClient, AccessPolicyTargetType, endpoint::PolicyEndpoint,
 };
 use crate::error::SecretsManagerError;
 
@@ -23,52 +22,43 @@ impl AccessPoliciesClient {
         &self,
         input: &AccessPoliciesGetRequest,
     ) -> Result<AccessPolicies, SecretsManagerError> {
-        let api = self.api_configurations.api_client.access_policies_api();
         let id = input.target_id;
 
         match input.target_type {
             AccessPolicyTargetType::Project => {
-                let people = api.get_project_people_access_policies(id).await?;
-                let machine_accounts = api.get_project_service_accounts_access_policies(id).await?;
+                let people = PolicyEndpoint::ProjectPeople.read(self, id).await?;
+                let machine_accounts = PolicyEndpoint::ProjectMachineAccounts
+                    .read(self, id)
+                    .await?;
                 Ok(AccessPolicies {
-                    users: map_entries(people.user_access_policies, user_entry)?,
-                    groups: map_entries(people.group_access_policies, group_entry)?,
-                    machine_accounts: map_entries(
-                        machine_accounts.service_account_access_policies,
-                        machine_account_entry,
-                    )?,
+                    machine_accounts: machine_accounts.machine_accounts,
+                    ..people
                 })
             }
             AccessPolicyTargetType::MachineAccount => {
-                let people = api.get_service_account_people_access_policies(id).await?;
-                Ok(AccessPolicies {
-                    users: map_entries(people.user_access_policies, user_entry)?,
-                    groups: map_entries(people.group_access_policies, group_entry)?,
-                    machine_accounts: Vec::new(),
-                })
+                PolicyEndpoint::MachineAccountPeople.read(self, id).await
             }
-            AccessPolicyTargetType::Secret => {
-                secret_policies(api.get_secret_access_policies(id).await?)
-            }
+            AccessPolicyTargetType::Secret => PolicyEndpoint::Secret.read(self, id).await,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    use super::*;
-    use crate::{
-        access_policies::AccessPoliciesPutRequest, org_key::test_support::client_with_org_key,
+    use serde_json::json;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{any, method},
     };
 
+    use super::*;
+    use crate::{error::SecretsManagerError, org_key::test_support::client_with_org_key};
+
     #[tokio::test]
-    async fn get_and_put_return_not_found() {
+    async fn get_returns_not_found() {
         let server = MockServer::start().await;
         let client = client_with_org_key(&server, Uuid::new_v4());
-        Mock::given(wiremock::matchers::any())
+        Mock::given(any())
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
@@ -78,27 +68,39 @@ mod tests {
             AccessPolicyTargetType::MachineAccount,
             AccessPolicyTargetType::Secret,
         ] {
-            let target_id = Uuid::new_v4();
             let err = client
                 .access_policies()
                 .get(&AccessPoliciesGetRequest {
                     target_type,
-                    target_id,
+                    target_id: Uuid::new_v4(),
                 })
                 .await
                 .unwrap_err();
             assert!(err.is_not_found(), "get {target_type:?}");
-
-            let err = client
-                .access_policies()
-                .put(&AccessPoliciesPutRequest {
-                    target_type,
-                    target_id,
-                    policies: AccessPolicies::default(),
-                })
-                .await
-                .unwrap_err();
-            assert!(err.is_not_found(), "put {target_type:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn response_with_write_but_no_read_is_rejected() {
+        let server = MockServer::start().await;
+        let client = client_with_org_key(&server, Uuid::new_v4());
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "userAccessPolicies": [
+                    { "organizationUserId": Uuid::new_v4(), "read": false, "write": true }
+                ],
+            })))
+            .mount(&server)
+            .await;
+
+        let err = client
+            .access_policies()
+            .get(&AccessPoliciesGetRequest {
+                target_type: AccessPolicyTargetType::MachineAccount,
+                target_id: Uuid::new_v4(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SecretsManagerError::InvalidResponse(_)));
     }
 }
