@@ -17,13 +17,21 @@ use uuid::Uuid;
 
 use crate::{SecretsManagerClient, error::SecretsManagerError};
 
+mod add_grant;
 mod get;
+mod grant;
 mod potential_grantees;
 mod put;
+mod remove_grant;
+mod update_grant;
 
 pub use get::AccessPoliciesGetRequest;
+pub use grant::{
+    AccessPolicyGrant, AccessPolicyGrantRemoveRequest, AccessPolicyGrantRemoveResponse,
+    AccessPolicyGranteeType,
+};
 pub use potential_grantees::{
-    PotentialGranteeResponse, PotentialGranteeType, PotentialGranteesRequest,
+    PotentialGranteeKind, PotentialGranteeResponse, PotentialGranteeType, PotentialGranteesRequest,
     PotentialGranteesResponse,
 };
 pub use put::AccessPoliciesPutRequest;
@@ -57,6 +65,37 @@ pub enum AccessPolicyTargetType {
     Secret,
 }
 
+const MACHINE_ACCOUNT_ON_MACHINE_ACCOUNT: &str =
+    "machine accounts cannot be granted access to a machine account";
+
+/// What a grantee can do with the target.
+///
+/// The wire names are prefixed for the same reason as [AccessPolicyTargetType].
+#[allow(missing_docs)]
+#[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, Copy, PartialEq, Eq)]
+pub enum AccessPolicyPermission {
+    #[serde(rename = "canRead")]
+    Read,
+    #[serde(rename = "canReadWrite")]
+    ReadWrite,
+}
+
+impl AccessPolicyPermission {
+    fn from_flags(read: bool, write: bool) -> Result<Self, SecretsManagerError> {
+        match (read, write) {
+            (true, true) => Ok(Self::ReadWrite),
+            (true, false) => Ok(Self::Read),
+            _ => Err(SecretsManagerError::InvalidResponse(format!(
+                "unsupported access policy permission: read={read}, write={write}"
+            ))),
+        }
+    }
+
+    fn write(self) -> bool {
+        matches!(self, Self::ReadWrite)
+    }
+}
+
 /// One grant. `grantee_id` is an organization user ID, group ID or machine account ID, depending
 /// on which list the entry is in.
 #[allow(missing_docs)]
@@ -64,8 +103,7 @@ pub enum AccessPolicyTargetType {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessPolicyEntry {
     pub grantee_id: Uuid,
-    pub read: bool,
-    pub write: bool,
+    pub permission: AccessPolicyPermission,
 }
 
 /// The access policies on one target. A put replaces every list, so an empty list removes all
@@ -84,8 +122,7 @@ pub struct AccessPolicies {
 fn user_entry(p: UserAccessPolicyResponseModel) -> Result<AccessPolicyEntry, SecretsManagerError> {
     Ok(AccessPolicyEntry {
         grantee_id: require!(p.organization_user_id),
-        read: require!(p.read),
-        write: require!(p.write),
+        permission: AccessPolicyPermission::from_flags(require!(p.read), require!(p.write))?,
     })
 }
 
@@ -94,8 +131,7 @@ fn group_entry(
 ) -> Result<AccessPolicyEntry, SecretsManagerError> {
     Ok(AccessPolicyEntry {
         grantee_id: require!(p.group_id),
-        read: require!(p.read),
-        write: require!(p.write),
+        permission: AccessPolicyPermission::from_flags(require!(p.read), require!(p.write))?,
     })
 }
 
@@ -104,8 +140,7 @@ fn machine_account_entry(
 ) -> Result<AccessPolicyEntry, SecretsManagerError> {
     Ok(AccessPolicyEntry {
         grantee_id: require!(p.service_account_id),
-        read: require!(p.read),
-        write: require!(p.write),
+        permission: AccessPolicyPermission::from_flags(require!(p.read), require!(p.write))?,
     })
 }
 
@@ -121,8 +156,8 @@ fn to_requests(entries: &[AccessPolicyEntry]) -> Vec<AccessPolicyRequest> {
         .iter()
         .map(|e| AccessPolicyRequest {
             grantee_id: e.grantee_id,
-            read: e.read,
-            write: e.write,
+            read: true,
+            write: e.permission.write(),
         })
         .collect()
 }

@@ -22,6 +22,35 @@ pub enum PotentialGranteeType {
     Projects,
 }
 
+/// The kind of a potential grantee. Wire names are prefixed for the same reason as
+/// [AccessPolicyTargetType].
+#[allow(missing_docs)]
+#[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, Copy, PartialEq, Eq)]
+pub enum PotentialGranteeKind {
+    #[serde(rename = "kindUser")]
+    User,
+    #[serde(rename = "kindGroup")]
+    Group,
+    #[serde(rename = "kindMachineAccount")]
+    MachineAccount,
+    #[serde(rename = "kindProject")]
+    Project,
+}
+
+impl PotentialGranteeKind {
+    fn from_server(value: &str) -> Result<Self, SecretsManagerError> {
+        match value {
+            "user" => Ok(Self::User),
+            "group" => Ok(Self::Group),
+            "serviceAccount" => Ok(Self::MachineAccount),
+            "project" => Ok(Self::Project),
+            other => Err(SecretsManagerError::InvalidResponse(format!(
+                "unknown potential grantee type: {other}"
+            ))),
+        }
+    }
+}
+
 /// Lists who or what can be granted access in an organization.
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, JsonSchema)]
@@ -45,8 +74,7 @@ pub struct PotentialGranteesResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PotentialGranteeResponse {
     pub id: Uuid,
-    /// Server grantee type, such as `user`, `group`, `serviceAccount` or `project`
-    pub r#type: String,
+    pub r#type: PotentialGranteeKind,
     pub name: Option<String>,
     pub email: Option<String>,
 }
@@ -90,7 +118,7 @@ impl AccessPoliciesClient {
                     };
                     Ok(PotentialGranteeResponse {
                         id: require!(g.id),
-                        r#type: require!(g.r#type),
+                        r#type: PotentialGranteeKind::from_server(&require!(g.r#type))?,
                         name,
                         email: g.email,
                     })
@@ -141,6 +169,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.data[0].name.as_deref(), Some("ci"));
-        assert_eq!(res.data[0].r#type, "serviceAccount");
+        assert_eq!(res.data[0].r#type, PotentialGranteeKind::MachineAccount);
+    }
+
+    #[tokio::test]
+    async fn unknown_potential_grantee_type_is_rejected() {
+        let server = MockServer::start().await;
+        let org = Uuid::new_v4();
+        let client = client_with_org_key(&server, org);
+
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/organizations/{org}/access-policies/people/potential-grantees"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{ "id": Uuid::new_v4(), "type": "robot" }]
+            })))
+            .mount(&server)
+            .await;
+
+        let err = client
+            .access_policies()
+            .potential_grantees(&PotentialGranteesRequest {
+                organization_id: org,
+                grantee_type: PotentialGranteeType::People,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SecretsManagerError::InvalidResponse(_)));
     }
 }

@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    AccessPolicies, AccessPoliciesClient, AccessPolicyTargetType, group_entry,
-    machine_account_entry, map_entries, people_request, secret_policies, to_requests, user_entry,
+    AccessPolicies, AccessPoliciesClient, AccessPolicyTargetType,
+    MACHINE_ACCOUNT_ON_MACHINE_ACCOUNT, group_entry, machine_account_entry, map_entries,
+    people_request, secret_policies, to_requests, user_entry,
 };
 use crate::error::SecretsManagerError;
 
@@ -24,6 +25,9 @@ pub struct AccessPoliciesPutRequest {
 impl AccessPoliciesClient {
     /// Replaces the access policies on a project, machine account or secret and returns the
     /// policies as stored on the server.
+    ///
+    /// A project's grants are written with two requests (machine accounts, then people), so if
+    /// the second fails the first may already have been saved.
     pub async fn put(
         &self,
         input: &AccessPoliciesPutRequest,
@@ -65,8 +69,7 @@ impl AccessPoliciesClient {
             AccessPolicyTargetType::MachineAccount => {
                 if !policies.machine_accounts.is_empty() {
                     return Err(SecretsManagerError::InvalidRequest(
-                        "machine accounts cannot be granted access to a machine account"
-                            .to_string(),
+                        MACHINE_ACCOUNT_ON_MACHINE_ACCOUNT.to_string(),
                     ));
                 }
                 let people = api
@@ -102,13 +105,18 @@ mod tests {
     };
 
     use super::*;
-    use crate::{access_policies::AccessPolicyEntry, org_key::test_support::client_with_org_key};
+    use crate::{
+        access_policies::{
+            AccessPolicyEntry,
+            AccessPolicyPermission::{self, Read, ReadWrite},
+        },
+        org_key::test_support::client_with_org_key,
+    };
 
-    fn entry(grantee_id: Uuid, read: bool, write: bool) -> AccessPolicyEntry {
+    fn entry(grantee_id: Uuid, permission: AccessPolicyPermission) -> AccessPolicyEntry {
         AccessPolicyEntry {
             grantee_id,
-            read,
-            write,
+            permission,
         }
     }
 
@@ -161,9 +169,9 @@ mod tests {
                 target_type: AccessPolicyTargetType::Project,
                 target_id: project,
                 policies: AccessPolicies {
-                    users: vec![entry(user, true, false)],
-                    groups: vec![entry(group, true, true)],
-                    machine_accounts: vec![entry(machine_account, true, false)],
+                    users: vec![entry(user, Read)],
+                    groups: vec![entry(group, ReadWrite)],
+                    machine_accounts: vec![entry(machine_account, Read)],
                 },
             })
             .await
@@ -172,9 +180,9 @@ mod tests {
         assert_eq!(
             res,
             AccessPolicies {
-                users: vec![entry(user, true, false)],
-                groups: vec![entry(group, true, true)],
-                machine_accounts: vec![entry(machine_account, true, false)],
+                users: vec![entry(user, Read)],
+                groups: vec![entry(group, ReadWrite)],
+                machine_accounts: vec![entry(machine_account, Read)],
             }
         );
     }
@@ -211,7 +219,7 @@ mod tests {
                 target_type: AccessPolicyTargetType::Project,
                 target_id: project,
                 policies: AccessPolicies {
-                    machine_accounts: vec![entry(machine_account, true, true)],
+                    machine_accounts: vec![entry(machine_account, ReadWrite)],
                     ..Default::default()
                 },
             })
@@ -287,16 +295,16 @@ mod tests {
                 target_type: AccessPolicyTargetType::Project,
                 target_id: project,
                 policies: AccessPolicies {
-                    users: vec![entry(user, true, false)],
-                    groups: vec![entry(group, true, true)],
+                    users: vec![entry(user, Read)],
+                    groups: vec![entry(group, ReadWrite)],
                     machine_accounts: Vec::new(),
                 },
             })
             .await
             .unwrap();
 
-        assert_eq!(res.users, vec![entry(user, true, false)]);
-        assert_eq!(res.groups, vec![entry(group, true, true)]);
+        assert_eq!(res.users, vec![entry(user, Read)]);
+        assert_eq!(res.groups, vec![entry(group, ReadWrite)]);
     }
 
     #[tokio::test]
@@ -321,15 +329,15 @@ mod tests {
                 target_type: AccessPolicyTargetType::MachineAccount,
                 target_id: machine_account,
                 policies: AccessPolicies {
-                    users: vec![entry(user, true, false)],
-                    groups: vec![entry(group, true, true)],
+                    users: vec![entry(user, Read)],
+                    groups: vec![entry(group, ReadWrite)],
                     machine_accounts: Vec::new(),
                 },
             })
             .await
             .unwrap();
 
-        assert_eq!(res.users, vec![entry(user, true, false)]);
+        assert_eq!(res.users, vec![entry(user, Read)]);
     }
 
     #[tokio::test]
@@ -343,7 +351,7 @@ mod tests {
                 target_type: AccessPolicyTargetType::MachineAccount,
                 target_id: Uuid::new_v4(),
                 policies: AccessPolicies {
-                    machine_accounts: vec![entry(Uuid::new_v4(), true, false)],
+                    machine_accounts: vec![entry(Uuid::new_v4(), Read)],
                     ..Default::default()
                 },
             })
@@ -351,6 +359,31 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, SecretsManagerError::InvalidRequest(_)));
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn response_with_write_but_no_read_is_rejected() {
+        let server = MockServer::start().await;
+        let client = client_with_org_key(&server, Uuid::new_v4());
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "userAccessPolicies": [
+                    { "organizationUserId": Uuid::new_v4(), "read": false, "write": true }
+                ],
+            })))
+            .mount(&server)
+            .await;
+
+        let err = client
+            .access_policies()
+            .put(&AccessPoliciesPutRequest {
+                target_type: AccessPolicyTargetType::MachineAccount,
+                target_id: Uuid::new_v4(),
+                policies: AccessPolicies::default(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SecretsManagerError::InvalidResponse(_)));
     }
 
     #[test]
@@ -392,9 +425,9 @@ mod tests {
                 target_type: AccessPolicyTargetType::Secret,
                 target_id: secret,
                 policies: AccessPolicies {
-                    users: vec![entry(user, true, true)],
+                    users: vec![entry(user, ReadWrite)],
                     groups: vec![],
-                    machine_accounts: vec![entry(machine_account, true, false)],
+                    machine_accounts: vec![entry(machine_account, Read)],
                 },
             })
             .await
@@ -403,9 +436,9 @@ mod tests {
         assert_eq!(
             res,
             AccessPolicies {
-                users: vec![entry(user, true, true)],
+                users: vec![entry(user, ReadWrite)],
                 groups: vec![],
-                machine_accounts: vec![entry(machine_account, true, false)],
+                machine_accounts: vec![entry(machine_account, Read)],
             }
         );
         // Only the policy PUT: the secret itself is never read or written.
