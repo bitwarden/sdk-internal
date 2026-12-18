@@ -738,6 +738,7 @@ dependencies = [
  "bitwarden-logging",
  "bitwarden-managed-settings-types",
  "bitwarden-random",
+ "bitwarden-sensitive-value",
  "bitwarden-state",
  "bitwarden-state-bridge-macro",
  "bitwarden-test",
