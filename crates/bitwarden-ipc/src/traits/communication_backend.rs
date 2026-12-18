@@ -346,13 +346,13 @@ pub(crate) mod pumped {
     use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot};
 
     use super::*;
-    use crate::endpoint::Source;
+    use crate::{endpoint::Source, error::ErrorKind};
 
     /// Fits every message delivered by a single `pump`.
     const DELIVERY_CAPACITY: usize = 16;
 
     /// One side of a [`PumpedNetwork`].
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub(crate) enum Side {
         /// Appears to its peer as [`Source::DesktopRenderer`].
         A,
@@ -389,13 +389,46 @@ pub(crate) mod pumped {
         }
     }
 
+    /// What the next send of a side does, set by the test before the send starts.
+    enum NextSend {
+        /// Waits until the test drops the matching sender, then delivers to the peer's inbox.
+        Hold(oneshot::Receiver<()>),
+        /// Fails with this kind, and the message is lost.
+        Fail(ErrorKind),
+    }
+
+    /// One step on the wire, in the order the network saw it.
+    #[derive(Clone, Debug)]
+    pub(crate) enum WireEvent {
+        /// `from`'s backend put `message` in its peer's inbox.
+        Sent {
+            from: Side,
+            message: OutgoingMessage,
+        },
+        /// The test delivered `message` to `to`.
+        Pumped { to: Side, message: OutgoingMessage },
+    }
+
+    /// The error a [`PumpedBackend`] send or receive fails with when the test asks for it.
+    #[derive(Debug)]
+    pub(crate) struct PumpedError(pub(crate) ErrorKind);
+
+    impl IpcErrorKind for PumpedError {
+        fn kind(&self) -> ErrorKind {
+            self.0
+        }
+    }
+
     struct Shared {
         /// Messages sent to each side and not yet pumped.
         inboxes: Mutex<[VecDeque<OutgoingMessage>; 2]>,
-        /// Hands a pumped message to every current receiver of a side.
-        delivery: [broadcast::Sender<IncomingMessage>; 2],
-        /// The next send of each side waits until the test drops the matching sender.
-        held_sends: Mutex<[Option<oneshot::Receiver<()>>; 2]>,
+        /// Hands a pumped message, or an injected receive error, to every current receiver of a
+        /// side.
+        delivery: [broadcast::Sender<Result<IncomingMessage, ErrorKind>>; 2],
+        /// What each side's next sends do, oldest first. A send with no entry passes.
+        next_sends: Mutex<[VecDeque<NextSend>; 2]>,
+        /// Every message the backends sent and the test pumped, in order.
+        wire: Mutex<Vec<WireEvent>>,
     }
 
     /// Controls delivery between the two backends returned by [`PumpedNetwork::new`].
@@ -412,7 +445,8 @@ pub(crate) mod pumped {
                     broadcast::channel(DELIVERY_CAPACITY).0,
                     broadcast::channel(DELIVERY_CAPACITY).0,
                 ],
-                held_sends: Mutex::new([None, None]),
+                next_sends: Mutex::new([VecDeque::new(), VecDeque::new()]),
+                wire: Mutex::new(Vec::new()),
             });
             let backend = |side| PumpedBackend {
                 side,
@@ -440,31 +474,71 @@ pub(crate) mod pumped {
             let message = self.shared.inboxes.lock().unwrap()[to.index()]
                 .pop_front()
                 .unwrap_or_else(|| panic!("inbox {to:?} is empty"));
+            self.shared.wire.lock().unwrap().push(WireEvent::Pumped {
+                to,
+                message: message.clone(),
+            });
             self.shared.delivery[to.index()]
-                .send(IncomingMessage {
+                .send(Ok(IncomingMessage {
                     payload: message.payload.clone(),
                     destination: message.destination.clone(),
                     source: to.peer().source(),
                     topic: message.topic.clone(),
-                })
+                }))
                 .unwrap_or_else(|_| panic!("side {to:?} has no receiver"));
 
             settle().await;
             message
         }
 
+        /// Makes the pending receive of every receiver of `to` fail with `kind`, and waits until
+        /// every task is idle. Panics if `to` has no receiver.
+        pub(crate) async fn fail_receive(&self, to: Side, kind: ErrorKind) {
+            settle().await;
+            self.shared.delivery[to.index()]
+                .send(Err(kind))
+                .unwrap_or_else(|_| panic!("side {to:?} has no receiver"));
+            settle().await;
+        }
+
+        /// Puts `payload` at the end of `to`'s inbox, as if `to`'s peer had sent it. The wire log
+        /// records it only when it is pumped.
+        pub(crate) fn inject(&self, to: Side, payload: Vec<u8>) {
+            self.shared.inboxes.lock().unwrap()[to.index()].push_back(OutgoingMessage {
+                payload,
+                destination: to.endpoint(),
+                topic: None,
+            });
+        }
+
         /// Blocks the next send from `side` inside the backend until the returned sender drops.
         /// Later sends pass.
         pub(crate) fn hold_next_send(&self, side: Side) -> oneshot::Sender<()> {
             let (release, held) = oneshot::channel();
-            self.shared.held_sends.lock().unwrap()[side.index()] = Some(held);
+            self.next_send(side, NextSend::Hold(held));
             release
+        }
+
+        /// Makes the next send from `side` fail with `kind`. The message is lost. Later sends
+        /// pass.
+        pub(crate) fn fail_next_send(&self, side: Side, kind: ErrorKind) {
+            self.next_send(side, NextSend::Fail(kind));
+        }
+
+        /// Queues `action` behind the actions already set for `side`'s next sends.
+        fn next_send(&self, side: Side, action: NextSend) {
+            self.shared.next_sends.lock().unwrap()[side.index()].push_back(action);
         }
 
         /// Returns how many messages wait in `to`'s inbox, after every task is idle.
         pub(crate) async fn queued(&self, to: Side) -> usize {
             settle().await;
             self.shared.inboxes.lock().unwrap()[to.index()].len()
+        }
+
+        /// Returns every message the backends sent and the test pumped so far, in order.
+        pub(crate) fn wire(&self) -> Vec<WireEvent> {
+            self.shared.wire.lock().unwrap().clone()
         }
     }
 
@@ -480,13 +554,17 @@ pub(crate) mod pumped {
     }
 
     impl CommunicationBackend for PumpedBackend {
-        type SendError = ();
+        type SendError = PumpedError;
         type Receiver = PumpedReceiver;
 
         async fn send(&self, message: OutgoingMessage) -> Result<(), Self::SendError> {
-            let held = self.shared.held_sends.lock().unwrap()[self.side.index()].take();
-            if let Some(held) = held {
-                let _ = held.await;
+            let next = self.shared.next_sends.lock().unwrap()[self.side.index()].pop_front();
+            match next {
+                Some(NextSend::Hold(held)) => {
+                    let _ = held.await;
+                }
+                Some(NextSend::Fail(kind)) => return Err(PumpedError(kind)),
+                None => {}
             }
 
             let peer = self.side.peer();
@@ -497,6 +575,10 @@ pub(crate) mod pumped {
                 self.side
             );
 
+            self.shared.wire.lock().unwrap().push(WireEvent::Sent {
+                from: self.side,
+                message: message.clone(),
+            });
             self.shared.inboxes.lock().unwrap()[peer.index()].push_back(message);
             Ok(())
         }
@@ -509,19 +591,21 @@ pub(crate) mod pumped {
     }
 
     /// Receives the messages pumped to one side after it subscribed.
-    pub(crate) struct PumpedReceiver(AsyncMutex<broadcast::Receiver<IncomingMessage>>);
+    pub(crate) struct PumpedReceiver(
+        AsyncMutex<broadcast::Receiver<Result<IncomingMessage, ErrorKind>>>,
+    );
 
     impl CommunicationBackendReceiver for PumpedReceiver {
-        type ReceiveError = ();
+        type ReceiveError = PumpedError;
 
         async fn receive(&self) -> Result<IncomingMessage, Self::ReceiveError> {
-            Ok(self
-                .0
+            self.0
                 .lock()
                 .await
                 .recv()
                 .await
-                .expect("Failed to receive pumped message"))
+                .expect("Failed to receive pumped message")
+                .map_err(PumpedError)
         }
     }
 }

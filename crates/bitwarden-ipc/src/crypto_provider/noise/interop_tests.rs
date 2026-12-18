@@ -8,6 +8,7 @@ use std::{collections::HashMap, sync::Arc};
 use Side::{A, B};
 use tokio::task::JoinHandle;
 
+use super::invariants::{self, SendLedger};
 use crate::{
     IpcClientImpl, SendError,
     crypto_provider::{
@@ -83,6 +84,10 @@ struct Net {
     b: CurrentClient,
     b_sessions: SessionsProbe,
     b_inbox: IpcClientSubscription,
+    /// Every send started with [`Net::send`], per side.
+    sends: [SendLedger; 2],
+    /// Every payload delivered to subscribers, per side, in order.
+    delivered: [Vec<u8>; 2],
 }
 
 impl Net {
@@ -116,6 +121,8 @@ impl Net {
             b,
             b_sessions,
             b_inbox,
+            sends: Default::default(),
+            delivered: Default::default(),
         }
     }
 
@@ -129,11 +136,11 @@ impl Net {
         match from {
             A => {
                 let client = self.a.clone();
-                tokio::spawn(async move { client.send(message).await })
+                self.sends[0].spawn(payload, async move { client.send(message).await })
             }
             B => {
                 let client = self.b.clone();
-                tokio::spawn(async move { client.send(message).await })
+                self.sends[1].spawn(payload, async move { client.send(message).await })
             }
         }
     }
@@ -160,6 +167,7 @@ impl Net {
         while let Ok(message) = inbox.receiver.try_recv() {
             payloads.extend(message.payload);
         }
+        self.delivered[index(side)].extend(&payloads);
         payloads
     }
 
@@ -201,12 +209,67 @@ impl Net {
         self.assert_idle().await;
     }
 
+    /// Asserts the invariants every two-client run keeps, at the end of a test. See
+    /// [`invariants`] for the list. `lost` names the payloads whose send returned Ok and that the
+    /// peer never delivers.
+    async fn check_invariants(&mut self, lost: &[u8]) {
+        // Every send ends, and the run is quiescent.
+        invariants::assert_sends_end([(A, &self.sends[0]), (B, &self.sends[1])]).await;
+        self.assert_idle().await;
+
+        // Only a local fault stops a client (I14).
+        assert!(self.a.is_running(), "I14: the client of A stopped");
+        assert!(self.b.is_running(), "I14: the client of B stopped");
+
+        // No one-sided session at quiescence (I9).
+        assert_eq!(
+            self.a_sessions.has_session().await,
+            self.b_sessions.has_session(&A.endpoint()),
+            "I9: A and B disagree on whether a session exists"
+        );
+
+        // Every Ok send arrives, in order and once (I5, I13).
+        self.delivered(A);
+        self.delivered(B);
+        invariants::assert_deliveries(B, &self.sends[0], &self.delivered[1], lost);
+        invariants::assert_deliveries(A, &self.sends[1], &self.delivered[0], lost);
+
+        // A message in each direction gets through, so the keys agree or both sides recover
+        // (I1, I9).
+        for (from, payload) in [(A, CANARY_A), (B, CANARY_B)] {
+            let send = self.send(from, payload);
+            while self.net.queued(A).await + self.net.queued(B).await > 0 {
+                let to = if self.net.queued(B).await > 0 { B } else { A };
+                self.net.pump(to).await;
+            }
+            send.await.unwrap().unwrap();
+            assert_eq!(
+                self.delivered(peer(from)),
+                vec![payload],
+                "I9: canary from {from:?}"
+            );
+        }
+
+        invariants::assert_wire(&self.net.wire());
+    }
+
     /// Exchanges `rounds` messages in each direction, starting at payload `first`.
     async fn perform_pingpong_test(&mut self, first: u8, rounds: u8) {
         for i in 0..rounds {
             self.send_transport_message(A, first + 2 * i).await;
             self.send_transport_message(B, first + 2 * i + 1).await;
         }
+    }
+}
+
+/// Payloads of the round trip at the end of [`Net::check_invariants`]. No test sends them itself.
+const CANARY_A: u8 = 254;
+const CANARY_B: u8 = 255;
+
+fn index(side: Side) -> usize {
+    match side {
+        A => 0,
+        B => 1,
     }
 }
 
@@ -247,6 +310,8 @@ async fn interop_session_lifecycle() {
     net.clear_session(B).await;
     net.handshake(B, 200).await;
     net.perform_pingpong_test(210, 20).await;
+
+    net.check_invariants(&[]).await;
 }
 
 /// B's frame is in flight when the vendored side re-handshakes. The vendored side decrypts it
@@ -283,6 +348,8 @@ async fn interop_rehandshake_inflight() {
     net.assert_idle().await;
 
     net.perform_pingpong_test(70, 5).await;
+
+    net.check_invariants(&[50]).await;
 }
 
 /// The vendored side reloads while B holds a session. B's next frame gets CryptoInvalidated
@@ -304,4 +371,6 @@ async fn interop_vendored_reload() {
 
     net.handshake(B, 60).await;
     net.perform_pingpong_test(70, 5).await;
+
+    net.check_invariants(&[50]).await;
 }

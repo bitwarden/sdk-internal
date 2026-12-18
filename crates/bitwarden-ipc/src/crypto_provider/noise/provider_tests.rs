@@ -5,7 +5,7 @@ use std::{collections::HashMap, time::Duration};
 use crate::{
     crypto_provider::noise::{
         crypto_provider::{Frame, NoiseCryptoProvider},
-        handshake::{CipherSuite, HandshakeInitiator},
+        handshake::{CipherSuite, HandshakeFinishMessage, HandshakeInitiator},
     },
     endpoint::{Endpoint, Source},
     message::{IncomingMessage, OutgoingMessage},
@@ -196,5 +196,79 @@ async fn cancelled_send_cleans_up() {
         frames(&backend.outgoing().await),
         vec!["HandshakeFinish"],
         "peer's handshake must be answered"
+    );
+}
+
+/// Frames from DesktopMain that reset its session do not touch the session with
+/// DesktopRenderer.
+#[tokio::test]
+async fn reset_by_one_peer_keeps_other_peer() {
+    let backend = TestCommunicationBackend::new();
+    let sessions = InMemorySessionRepository::new(HashMap::new());
+    let provider = NoiseCryptoProvider::new();
+    let probe = provider.probe();
+    let receiver = backend.subscribe().await;
+
+    // Both peers handshake as initiator; the provider responds to each.
+    let handshake = async |source: Source| {
+        let mut initiator = HandshakeInitiator::new(&CipherSuite::default());
+        let start = initiator.write_start_message().unwrap();
+        backend.push_incoming(incoming(Frame::HandshakeStart(start), source));
+        let _ = tokio::time::timeout(
+            Duration::from_millis(50),
+            provider.receive(&receiver, &backend, &sessions),
+        )
+        .await;
+        let finish = match Frame::from_cbor(&backend.drain_outgoing().await[0].payload) {
+            Ok(Frame::HandshakeFinish(f)) => f,
+            _ => panic!("expected HandshakeFinish"),
+        };
+        initiator.read_response_message(&finish).unwrap();
+        initiator.into_transport()
+    };
+    let mut main = handshake(Source::DesktopMain).await;
+    let mut renderer = handshake(Source::DesktopRenderer).await;
+    assert!(probe.has_session(&Endpoint::DesktopMain), "trigger");
+    assert!(probe.has_session(&Endpoint::DesktopRenderer), "trigger");
+
+    // DesktopMain sends a frame that does not decrypt, an unexpected Finish, and an invalidation.
+    let mut forged = main.send(vec![1].into()).unwrap();
+    forged.payload = vec![0; forged.payload.len()].into();
+    for frame in [
+        Frame::TransportFrame(forged),
+        Frame::HandshakeFinish(HandshakeFinishMessage {
+            noise_frame: vec![0; 48],
+        }),
+        Frame::CryptoInvalidated,
+    ] {
+        backend.push_incoming(incoming(frame, Source::DesktopMain));
+        let _ = tokio::time::timeout(
+            Duration::from_millis(50),
+            provider.receive(&receiver, &backend, &sessions),
+        )
+        .await;
+    }
+    assert!(
+        !probe.has_session(&Endpoint::DesktopMain),
+        "trigger: DesktopMain's session is reset"
+    );
+
+    assert!(
+        probe.has_session(&Endpoint::DesktopRenderer),
+        "DesktopRenderer's session must be kept"
+    );
+    let next = renderer.send(vec![2].into()).unwrap();
+    backend.push_incoming(incoming(
+        Frame::TransportFrame(next),
+        Source::DesktopRenderer,
+    ));
+    let delivered = tokio::time::timeout(
+        Duration::from_millis(50),
+        provider.receive(&receiver, &backend, &sessions),
+    )
+    .await;
+    assert!(
+        matches!(delivered, Ok(Ok(ref m)) if m.payload == vec![2]),
+        "DesktopRenderer's next frame must be delivered"
     );
 }
