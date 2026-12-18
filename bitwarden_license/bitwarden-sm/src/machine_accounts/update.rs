@@ -13,7 +13,8 @@ use crate::error::{SecretsManagerError, validate_only_whitespaces};
 pub struct MachineAccountPutRequest {
     /// ID of the machine account
     pub id: Uuid,
-    /// Organization that owns the machine account
+    /// Organization that owns the machine account. Its key encrypts the new name, and the update
+    /// is rejected if the machine account belongs to a different organization.
     pub organization_id: Uuid,
     /// New plaintext name
     #[validate(length(min = 1, max = 500), custom(function = validate_only_whitespaces))]

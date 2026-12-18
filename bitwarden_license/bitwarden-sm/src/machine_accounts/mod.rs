@@ -106,8 +106,12 @@ fn encrypt_name(
 }
 
 /// Resolves the organization key for an existing machine account, rejecting a caller-supplied
-/// organization that differs from the machine account's own. Encrypting with another
-/// organization's key would leak that key to anyone holding data meant for this account.
+/// organization that differs from the machine account's own.
+///
+/// The caller's organization is the source of truth, not the server's: an access token wraps the
+/// organization key for the token holder, so trusting the server here would let a malicious
+/// server get another organization's key put into a token. For a rename, the check keeps the new
+/// name readable by the machine account's own organization.
 pub(crate) async fn machine_account_org_key(
     api_configurations: &ApiConfigurations,
     key_store: &KeyStore<KeySlotIds>,
