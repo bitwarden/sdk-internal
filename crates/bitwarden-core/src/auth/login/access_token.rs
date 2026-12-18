@@ -153,13 +153,21 @@ async fn load_tokens_from_state(
 }
 
 /// Login to Bitwarden with access token
-#[derive(Serialize, Deserialize, Debug, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessTokenLoginRequest {
     /// Bitwarden service API access token
     pub access_token: String,
     /// Path to the state file
     pub state_file: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for AccessTokenLoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccessTokenLoginRequest")
+            .field("state_file", &self.state_file)
+            .finish_non_exhaustive()
+    }
 }
 
 #[allow(missing_docs)]
@@ -186,5 +194,19 @@ impl AccessTokenLoginResponse {
             force_password_reset: password_response.force_password_reset,
             two_factor: password_response.two_factor,
         })
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+
+    #[test]
+    fn request_debug_does_not_leak_access_token() {
+        let req = AccessTokenLoginRequest {
+            access_token: "0.SECRET-ACCESS-TOKEN".into(),
+            state_file: None,
+        };
+        assert!(!format!("{req:?}").contains("SECRET-ACCESS-TOKEN"));
     }
 }
