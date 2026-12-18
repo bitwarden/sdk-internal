@@ -1,5 +1,8 @@
 //! Token renewal module.
 
+#[cfg(test)]
+pub(crate) mod middleware;
+#[cfg(not(test))]
 mod middleware;
 mod password_manager_token_handler;
 #[cfg(feature = "secrets")]

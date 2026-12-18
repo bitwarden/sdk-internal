@@ -80,6 +80,9 @@ pub async fn renew_sm_token_sdk_managed(
 
             result
         }
+        // The token exchange lives in the auth crate, whose token handler renews OIDC logins
+        // before ever reaching this function.
+        ServiceAccountLoginMethod::Oidc { .. } => return Err(NotAuthenticatedError.into()),
     };
 
     match res {

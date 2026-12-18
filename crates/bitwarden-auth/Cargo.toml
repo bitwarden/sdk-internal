@@ -30,6 +30,7 @@ secrets = ["bitwarden-core/secrets"]
 # Note: dependencies must be alphabetized to pass the cargo sort check in the CI pipeline.
 [dependencies]
 async-trait = { workspace = true }
+bitwarden-access-token = { workspace = true }
 bitwarden-api-api = { workspace = true }
 bitwarden-api-identity = { workspace = true }
 bitwarden-api-key-connector = { workspace = true }

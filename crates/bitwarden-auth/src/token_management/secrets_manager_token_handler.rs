@@ -9,10 +9,12 @@ use bitwarden_core::{
     key_management::KeySlotIds,
 };
 use bitwarden_crypto::KeyStore;
+use bitwarden_sensitive_value::{ExposeSensitive, SensitiveString};
 use bitwarden_state::registry::StateRegistry;
 use chrono::Utc;
 
 use super::middleware::{MiddlewareExt, MiddlewareWrapper};
+use crate::oidc_exchange::OidcExchangeRequest;
 
 /// Token handler for Bitwarden authentication.
 #[derive(Clone, Default)]
@@ -29,6 +31,9 @@ struct SecretsManagerTokenHandlerInner {
     login_method: Option<Arc<ServiceAccountLoginMethod>>,
     identity_config: Option<bitwarden_api_api::Configuration>,
     key_store: Option<KeyStore<KeySlotIds>>,
+
+    /// Accept a plain `http` Identity URL for the OIDC exchange. Only test code can set it.
+    allow_insecure_http: bool,
 }
 
 #[async_trait::async_trait]
@@ -65,11 +70,23 @@ impl TokenHandler for SecretsManagerTokenHandler {
 }
 
 impl SecretsManagerTokenHandler {
+    /// Lets OIDC renewals talk to a plain `http` Identity URL. Test-only.
+    #[cfg(test)]
+    pub(crate) fn allow_insecure_http_for_tests(&self) {
+        self.inner
+            .write()
+            .expect("RwLock is not poisoned")
+            .allow_insecure_http = true;
+    }
+
     /// Get the organization ID associated with the current access token, if available.
     pub fn get_access_token_organization(&self) -> Option<OrganizationId> {
         let inner = self.inner.read().ok()?;
         match inner.login_method.as_deref()? {
             ServiceAccountLoginMethod::AccessToken {
+                organization_id, ..
+            }
+            | ServiceAccountLoginMethod::Oidc {
                 organization_id, ..
             } => Some(*organization_id),
         }
@@ -90,14 +107,46 @@ impl MiddlewareExt for SecretsManagerTokenHandler {
         let login_method = inner.login_method.ok_or(NotAuthenticatedError)?;
         let identity_config = inner.identity_config.ok_or(NotAuthenticatedError)?;
         let key_store = inner.key_store.ok_or(NotAuthenticatedError)?;
+        let allow_insecure_http = inner.allow_insecure_http;
 
-        let (access_token, refresh_token, expires_in) =
-            bitwarden_core::auth::renew::renew_sm_token_sdk_managed(
-                login_method.as_ref(),
-                identity_config,
-                key_store,
-            )
-            .await?;
+        let (access_token, refresh_token, expires_in) = match login_method.as_ref() {
+            ServiceAccountLoginMethod::Oidc {
+                decrypt_key,
+                token_source,
+                ..
+            } => {
+                // Re-read the workload token so a rotated token is used. The encrypted payload
+                // in the response is ignored: the organization key is already in the key store.
+                let subject_token = token_source.get_token().await?;
+                let response = crate::oidc_exchange::exchange_at(
+                    &identity_config.client,
+                    &identity_config.base_path,
+                    OidcExchangeRequest {
+                        api_key_id: decrypt_key.client_id(),
+                        client_secret: SensitiveString::from(
+                            decrypt_key.client_secret().expose().as_str(),
+                        ),
+                        subject_token,
+                    },
+                    allow_insecure_http,
+                )
+                .await
+                .map_err(|e| LoginError::OidcExchange(e.to_string()))?;
+                (
+                    response.access_token.expose_owned(),
+                    None,
+                    response.expires_in,
+                )
+            }
+            ServiceAccountLoginMethod::AccessToken { .. } => {
+                bitwarden_core::auth::renew::renew_sm_token_sdk_managed(
+                    login_method.as_ref(),
+                    identity_config,
+                    key_store,
+                )
+                .await?
+            }
+        };
 
         self.set_tokens(access_token.clone(), refresh_token, expires_in)
             .await;

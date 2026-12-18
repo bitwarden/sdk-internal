@@ -624,6 +624,7 @@ name = "bitwarden-auth"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "bitwarden-access-token",
  "bitwarden-api-api",
  "bitwarden-api-identity",
  "bitwarden-api-key-connector",
@@ -728,6 +729,7 @@ name = "bitwarden-core"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "bitwarden-access-token",
  "bitwarden-api-api",
  "bitwarden-api-base",
  "bitwarden-api-identity",
@@ -1630,6 +1632,7 @@ dependencies = [
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-generators",
+ "bitwarden-sensitive-value",
  "chrono",
  "schemars 1.2.3",
  "serde",

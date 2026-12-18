@@ -11,11 +11,15 @@ pub mod projects;
 #[allow(missing_docs)]
 pub mod secrets;
 
+pub use bitwarden_auth::oidc_exchange::{OidcLoginError, OidcLoginRequest};
 pub use bitwarden_core::{
     DeviceType,
     auth::{
         AccessToken,
-        login::{AccessTokenLoginRequest, AccessTokenLoginResponse},
+        login::{
+            AccessTokenLoginRequest, AccessTokenLoginResponse,
+            oidc_token_source::{FileOidcTokenSource, OidcTokenSource, OidcTokenSourceError},
+        },
     },
 };
 pub use client::{ClientSettings, SecretsManagerClient};

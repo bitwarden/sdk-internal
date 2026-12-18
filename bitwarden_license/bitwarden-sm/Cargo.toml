@@ -30,7 +30,8 @@ uuid = { workspace = true }
 validator = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt"] }
+bitwarden-sensitive-value = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros"] }
 wiremock = { workspace = true }
 
 [lints]
