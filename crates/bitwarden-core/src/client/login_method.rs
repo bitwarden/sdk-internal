@@ -1,11 +1,10 @@
 #[cfg(feature = "secrets")]
 use std::path::PathBuf;
+#[cfg(feature = "secrets")]
+use std::sync::Arc;
 
 use bitwarden_crypto::Kdf;
 use serde::{Deserialize, Serialize};
-
-#[cfg(feature = "secrets")]
-use std::sync::Arc;
 
 #[cfg(feature = "secrets")]
 use crate::{

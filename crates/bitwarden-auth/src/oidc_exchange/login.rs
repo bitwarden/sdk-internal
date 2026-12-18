@@ -105,14 +105,13 @@ impl LoginClient {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
-
-    use std::sync::Mutex;
+    use std::{fs, path::PathBuf, sync::Mutex};
 
     use bitwarden_access_token::make_access_token_secrets;
     use bitwarden_api_api::apis::AuthRequired;
     use bitwarden_core::{
         Client, ClientSettings, DeviceType, OrganizationId,
+        auth::login::oidc_token_source::FileOidcTokenSource,
         key_management::{KeySlotIds, SymmetricKeySlotId},
     };
     use bitwarden_crypto::{KeyStore, SymmetricCryptoKey, SymmetricKeyAlgorithm};
@@ -128,8 +127,6 @@ mod tests {
         oidc_exchange::OidcExchangeError,
         token_management::{SecretsManagerTokenHandler, middleware::MiddlewareExt},
     };
-
-    use bitwarden_core::auth::login::oidc_token_source::FileOidcTokenSource;
 
     const ORG_ID: &str = "00000000-0000-0000-0000-000000000001";
     const API_KEY_ID: &str = "11111111-1111-1111-1111-111111111111";
