@@ -16,7 +16,7 @@ export class AuthRequestCreateRequest {
   type!: number;
 }
 
-/** `AuthRequestResponseModel`, for a request that no one has answered yet. */
+/** `AuthRequestResponseModel`. */
 export class AuthRequestResponse {
   object!: "auth-request";
   id!: string;
@@ -26,11 +26,11 @@ export class AuthRequestResponse {
   requestDeviceType!: string;
   requestIpAddress!: string;
   requestCountryName!: string | null;
-  key!: null;
+  key!: string | null;
   masterPasswordHash!: null;
   creationDate!: string;
-  responseDate!: null;
-  requestApproved!: false;
+  responseDate!: string | null;
+  requestApproved!: boolean;
   origin!: string;
 
   static from(request: AuthRequestEntity): AuthRequestResponse {
@@ -43,11 +43,11 @@ export class AuthRequestResponse {
       requestDeviceType: request.requestDeviceType,
       requestIpAddress: request.requestIpAddress,
       requestCountryName: request.requestCountryName,
-      key: null,
+      key: request.key,
       masterPasswordHash: null,
       creationDate: request.creationDate,
-      responseDate: null,
-      requestApproved: false,
+      responseDate: request.responseDate,
+      requestApproved: request.approved ?? false,
       origin: "localhost",
     };
   }
