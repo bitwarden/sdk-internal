@@ -4,16 +4,14 @@
 //! only for the outcome the test is about:
 //!
 //! - wire: every message a client sends parses as a [`Frame`], so no application payload goes out
-//!   in cleartext (I3); every TransportFrame fits in one Noise message (I12); a side's
-//!   TransportFrame nonces increase between its handshake frames (I4); no handshake message
-//!   repeats, so every handshake uses fresh ephemeral keys (I7); a side never answers a
-//!   CryptoInvalidated with a CryptoInvalidated (I8);
-//! - sends: every send ends within a bounded time (I11); a side delivers only payloads whose send
-//!   returned Ok, in the order the sends returned, each at most once (I5); every payload whose send
-//!   returned Ok is delivered, unless the test names it as lost (I13);
-//! - end state: no client stops without a local fault (I14); both sides agree on whether a session
-//!   exists (I9 at quiescence); a message in each direction gets through, so the keys agree (I1,
-//!   I9).
+//!   in cleartext; every TransportFrame fits in one Noise message; a side's TransportFrame nonces
+//!   increase between its handshake frames; no handshake message repeats, so every handshake uses
+//!   fresh ephemeral keys; a side never answers a CryptoInvalidated with a CryptoInvalidated;
+//! - sends: every send ends within a bounded time; a side delivers only payloads whose send
+//!   returned Ok, in the order the sends returned, each at most once; every payload whose send
+//!   returned Ok is delivered, unless the test names it as lost;
+//! - end state: no client stops without a local fault; both sides agree on whether a session exists
+//!   once no frame is in flight; a message in each direction gets through, so the keys agree.
 //!
 //! The run-specific parts (clients, sessions, the round trip) live in each test module.
 //!
@@ -138,19 +136,19 @@ impl SendLedger {
     }
 }
 
-/// Waits [`SEND_BOUND`] and asserts that every recorded send ended (I11).
+/// Waits [`SEND_BOUND`] and asserts that every recorded send ended.
 pub(super) async fn assert_sends_end(ledgers: [(Side, &SendLedger); 2]) {
     tokio::time::sleep(SEND_BOUND).await;
     for (side, ledger) in ledgers {
         assert_eq!(
             ledger.pending(),
             Vec::<u8>::new(),
-            "I11: sends from {side:?} still running after {SEND_BOUND:?}"
+            "sends from {side:?} still running after {SEND_BOUND:?}"
         );
     }
 }
 
-/// Asserts what `to` delivered against what its peer sent (I2, I5, I6, I13). `lost` names the
+/// Asserts what `to` delivered against what its peer sent. `lost` names the
 /// payloads whose send returned Ok and that are expected to be lost.
 pub(super) fn assert_deliveries(to: Side, sender: &SendLedger, delivered: &[u8], lost: &[u8]) {
     let sent = sender.ok_in_order();
@@ -160,7 +158,7 @@ pub(super) fn assert_deliveries(to: Side, sender: &SendLedger, delivered: &[u8],
     for payload in delivered {
         assert!(
             rest.any(|sent| sent == payload),
-            "I5/I6: {to:?} delivered {payload} out of order, twice, or without an Ok send; Ok \
+            "{to:?} delivered {payload} out of order, twice, or without an Ok send; Ok \
              sends {sent:?}, delivered {delivered:?}"
         );
     }
@@ -178,11 +176,11 @@ pub(super) fn assert_deliveries(to: Side, sender: &SendLedger, delivered: &[u8],
         .collect();
     assert_eq!(
         undelivered, expected,
-        "I13: Ok sends to {to:?} that were not delivered"
+        "Ok sends to {to:?} that were not delivered"
     );
 }
 
-/// Asserts the invariants that the wire alone shows (I3, I4, I7, I8, I12).
+/// Asserts the invariants that the wire alone shows.
 pub(super) fn assert_wire(wire: &[WireEvent]) {
     let mut last_nonce: HashMap<Side, u64> = HashMap::new();
     let mut handshake_frames = HashSet::new();
@@ -200,33 +198,33 @@ pub(super) fn assert_wire(wire: &[WireEvent]) {
             }
             WireEvent::Sent { from, message } => {
                 let frame = Frame::from_cbor(&message.payload).unwrap_or_else(|()| {
-                    panic!("I3: wire step {step}: {from:?} sent a message that is not a frame")
+                    panic!("wire step {step}: {from:?} sent a message that is not a frame")
                 });
                 match frame {
                     Frame::HandshakeStart(start) => {
                         last_nonce.remove(from);
                         assert!(
                             handshake_frames.insert(start.noise_frame),
-                            "I7: wire step {step}: {from:?} repeated a HandshakeStart"
+                            "wire step {step}: {from:?} repeated a HandshakeStart"
                         );
                     }
                     Frame::HandshakeFinish(finish) => {
                         last_nonce.remove(from);
                         assert!(
                             handshake_frames.insert(finish.noise_frame),
-                            "I7: wire step {step}: {from:?} repeated a HandshakeFinish"
+                            "wire step {step}: {from:?} repeated a HandshakeFinish"
                         );
                     }
                     Frame::TransportFrame(transport) => {
                         assert!(
                             transport.payload.len() <= NOISE_MAX_MESSAGE_LEN,
-                            "I12: wire step {step}: {from:?} sent a TransportFrame of {} bytes",
+                            "wire step {step}: {from:?} sent a TransportFrame of {} bytes",
                             transport.payload.len()
                         );
                         if let Some(last) = last_nonce.insert(*from, transport.nonce) {
                             assert!(
                                 transport.nonce > last,
-                                "I4: wire step {step}: {from:?} sent nonce {} after {last}",
+                                "wire step {step}: {from:?} sent nonce {} after {last}",
                                 transport.nonce
                             );
                         }
@@ -235,7 +233,7 @@ pub(super) fn assert_wire(wire: &[WireEvent]) {
                         assert_ne!(
                             invalidated,
                             Some(*from),
-                            "I8: wire step {step}: {from:?} answered a CryptoInvalidated with one"
+                            "wire step {step}: {from:?} answered a CryptoInvalidated with one"
                         );
                     }
                 }

@@ -237,30 +237,30 @@ async fn check_invariants(net: &PumpedNetwork, a: &mut Peer, b: &mut Peer, allow
     invariants::assert_sends_end([(A, &a.sends), (B, &b.sends)]).await;
     assert_nothing_queued(net).await;
 
-    // Only a local fault stops a client (I14).
+    // Only a local fault stops a client.
     for peer in [&*a, &*b] {
         assert_eq!(
             peer.client.is_running(),
             !allowed.stopped.contains(&peer.side),
-            "I14: is the client of {:?} running",
+            "is the client of {:?} running",
             peer.side
         );
     }
 
-    // No one-sided session at quiescence (I9).
+    // Once no frame is in flight, neither side has a session the other lacks.
     assert_eq!(
         a.has_session(),
         b.has_session(),
-        "I9: A and B disagree on whether a session exists"
+        "A and B disagree on whether a session exists"
     );
 
-    // Every Ok send arrives, in order and once (I5, I13).
+    // Every Ok send arrives, in order and once.
     a.take_delivered();
     b.take_delivered();
     invariants::assert_deliveries(B, &a.sends, &b.delivered, &allowed.lost);
     invariants::assert_deliveries(A, &b.sends, &a.delivered, &allowed.lost);
 
-    // A message in each direction gets through, so the keys agree or both sides recover (I1, I9).
+    // A message in each direction gets through, so the keys agree or both sides recover.
     if allowed.stopped.is_empty() {
         assert_canary(net, a, b, CANARY_A).await;
         assert_canary(net, b, a, CANARY_B).await;
@@ -277,7 +277,7 @@ async fn assert_canary(net: &PumpedNetwork, from: &Peer, to: &mut Peer, payload:
     assert_eq!(
         to.take_delivered(),
         vec![payload],
-        "I9: canary from {:?}",
+        "canary from {:?}",
         from.side
     );
 }

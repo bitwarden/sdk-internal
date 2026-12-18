@@ -217,25 +217,24 @@ impl Net {
         invariants::assert_sends_end([(A, &self.sends[0]), (B, &self.sends[1])]).await;
         self.assert_idle().await;
 
-        // Only a local fault stops a client (I14).
-        assert!(self.a.is_running(), "I14: the client of A stopped");
-        assert!(self.b.is_running(), "I14: the client of B stopped");
+        // Only a local fault stops a client.
+        assert!(self.a.is_running(), "the client of A stopped");
+        assert!(self.b.is_running(), "the client of B stopped");
 
-        // No one-sided session at quiescence (I9).
+        // Once no frame is in flight, neither side has a session the other lacks.
         assert_eq!(
             self.a_sessions.has_session().await,
             self.b_sessions.has_session(&A.endpoint()),
-            "I9: A and B disagree on whether a session exists"
+            "A and B disagree on whether a session exists"
         );
 
-        // Every Ok send arrives, in order and once (I5, I13).
+        // Every Ok send arrives, in order and once.
         self.delivered(A);
         self.delivered(B);
         invariants::assert_deliveries(B, &self.sends[0], &self.delivered[1], lost);
         invariants::assert_deliveries(A, &self.sends[1], &self.delivered[0], lost);
 
-        // A message in each direction gets through, so the keys agree or both sides recover
-        // (I1, I9).
+        // A message in each direction gets through, so the keys agree or both sides recover.
         for (from, payload) in [(A, CANARY_A), (B, CANARY_B)] {
             let send = self.send(from, payload);
             while self.net.queued(A).await + self.net.queued(B).await > 0 {
@@ -246,7 +245,7 @@ impl Net {
             assert_eq!(
                 self.delivered(peer(from)),
                 vec![payload],
-                "I9: canary from {from:?}"
+                "canary from {from:?}"
             );
         }
 
