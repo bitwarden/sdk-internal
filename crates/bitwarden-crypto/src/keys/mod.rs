@@ -6,9 +6,9 @@ pub use master_key::{HashPurpose, MasterKey};
 mod shareable_key;
 pub use shareable_key::derive_shareable_key;
 mod symmetric_crypto_key;
-pub(crate) use symmetric_crypto_key::CoseKeyView;
 #[cfg(test)]
 pub use symmetric_crypto_key::derive_symmetric_key;
+pub(crate) use symmetric_crypto_key::{AES256_CBC_HMAC_KEY_OPERATIONS, CoseKeyView};
 pub use symmetric_crypto_key::{
     Aes256CbcHmacKey, Aes256CbcKey, Aes256GcmKey, EncodedSymmetricKey, SymmetricCryptoKey,
     SymmetricKeyAlgorithm, XAes256GcmKey, XChaCha20Poly1305Key,
