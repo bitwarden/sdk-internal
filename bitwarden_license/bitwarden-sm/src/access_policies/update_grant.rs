@@ -3,7 +3,7 @@ use crate::error::SecretsManagerError;
 
 impl AccessPoliciesClient {
     /// Changes the permission on an existing grant and returns it as stored. Fails with
-    /// [SecretsManagerError::GrantMissing], without writing, if there is none. Succeeds without
+    /// `SecretsManagerError::GrantMissing`, without writing, if there is none. Succeeds without
     /// writing if the permission is already the requested one.
     pub async fn update_grant(
         &self,

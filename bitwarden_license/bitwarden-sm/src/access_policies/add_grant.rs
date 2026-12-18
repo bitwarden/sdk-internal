@@ -2,7 +2,7 @@ use super::{AccessPoliciesClient, AccessPolicyGrant};
 use crate::error::SecretsManagerError;
 
 impl AccessPoliciesClient {
-    /// Adds a grant and returns it as stored. Fails with [SecretsManagerError::GrantExists],
+    /// Adds a grant and returns it as stored. Fails with `SecretsManagerError::GrantExists`,
     /// without writing, if the grantee already has one.
     pub async fn add_grant(
         &self,

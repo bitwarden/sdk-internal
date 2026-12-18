@@ -9,7 +9,7 @@ use super::AccessPoliciesClient;
 use crate::{error::SecretsManagerError, org_key::org_key};
 
 /// The kind of grantee to list. Wire names are prefixed for the same reason as
-/// [AccessPolicyTargetType].
+/// [AccessPolicyTargetType](super::AccessPolicyTargetType).
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, Copy, PartialEq, Eq)]
 pub enum PotentialGranteeType {
@@ -23,7 +23,7 @@ pub enum PotentialGranteeType {
 }
 
 /// The kind of a potential grantee. Wire names are prefixed for the same reason as
-/// [AccessPolicyTargetType].
+/// [AccessPolicyTargetType](super::AccessPolicyTargetType).
 #[allow(missing_docs)]
 #[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, Copy, PartialEq, Eq)]
 pub enum PotentialGranteeKind {
@@ -37,8 +37,10 @@ pub enum PotentialGranteeKind {
     Project,
 }
 
-impl PotentialGranteeKind {
-    fn from_server(value: &str) -> Result<Self, SecretsManagerError> {
+impl TryFrom<&str> for PotentialGranteeKind {
+    type Error = SecretsManagerError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
             "user" => Ok(Self::User),
             "group" => Ok(Self::Group),
@@ -118,7 +120,7 @@ impl AccessPoliciesClient {
                     };
                     Ok(PotentialGranteeResponse {
                         id: require!(g.id),
-                        r#type: PotentialGranteeKind::from_server(&require!(g.r#type))?,
+                        r#type: PotentialGranteeKind::try_from(require!(g.r#type).as_str())?,
                         name,
                         email: g.email,
                     })
