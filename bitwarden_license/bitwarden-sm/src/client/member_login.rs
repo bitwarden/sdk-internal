@@ -40,6 +40,22 @@ pub struct MemberLoginRequest {
     pub unlock: MemberUnlock,
 }
 
+impl MemberLoginRequest {
+    /// Builds the API key login request sent to the identity service for this member.
+    fn to_api_key_login_request(&self, device_identifier: &str) -> ApiKeyLoginRequest {
+        ApiKeyLoginRequest {
+            client_id: self.client_id.clone(),
+            client_secret: self.client_secret.clone(),
+            device: LoginDeviceRequest {
+                device_type: DeviceType::SDK,
+                device_identifier: device_identifier.to_string(),
+                device_name: DEVICE_NAME.to_string(),
+                device_push_token: None,
+            },
+        }
+    }
+}
+
 /// How to unlock the member's account after signing in.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(
@@ -135,7 +151,7 @@ impl SecretsManagerClient {
 
         let LoginResponse::Authenticated(response) = AuthClient::new(self.client.clone())
             .login()
-            .login_via_api_key(self.api_key_login_request(request, device_identifier))
+            .login_via_api_key(request.to_api_key_login_request(device_identifier))
             .await
             .map_err(MemberLoginError::from)?;
 
@@ -156,7 +172,7 @@ impl SecretsManagerClient {
             )
             .await;
         self.token_handler
-            .set_user_api_key(self.api_key_login_request(request, device_identifier));
+            .set_user_api_key(request.to_api_key_login_request(device_identifier));
 
         let config = self.client.internal.get_api_configurations();
         let profile = config.api_client.accounts_api().get_profile().await?;
@@ -187,23 +203,6 @@ impl SecretsManagerClient {
             .map_err(MemberLoginError::from)?;
 
         Ok(MemberLoginResponse { organization_ids })
-    }
-
-    fn api_key_login_request(
-        &self,
-        request: &MemberLoginRequest,
-        device_identifier: &str,
-    ) -> ApiKeyLoginRequest {
-        ApiKeyLoginRequest {
-            client_id: request.client_id.clone(),
-            client_secret: request.client_secret.clone(),
-            device: LoginDeviceRequest {
-                device_type: DeviceType::SDK,
-                device_identifier: device_identifier.to_string(),
-                device_name: DEVICE_NAME.to_string(),
-                device_push_token: None,
-            },
-        }
     }
 
     async fn unlock_member(
