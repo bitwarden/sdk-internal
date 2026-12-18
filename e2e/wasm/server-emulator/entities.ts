@@ -216,4 +216,9 @@ export interface AuthRequestEntity {
   /** The code the device chose. The server holds it; an admin never sees it. */
   accessCode: string;
   creationDate: string;
+  /** The user key an admin shared with the device, encapsulated to its public key. */
+  key: string | null;
+  /** `true` or `false` once an admin answered, `null` before. */
+  approved: boolean | null;
+  responseDate: string | null;
 }

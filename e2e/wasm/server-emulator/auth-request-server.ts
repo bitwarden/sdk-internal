@@ -3,11 +3,12 @@
 //
 // Only the admin approval request is modelled. A member logging in on a new device without their
 // master password asks an admin to approve it. The device sends its public key, and the request
-// waits in `db.authRequests` until an admin answers.
+// waits in `db.authRequests` until an admin answers. The device then reads the answer, which holds
+// the user key encapsulated to its public key.
 //
 // The admin's side of this (listing an organization's requests and answering them) is commercial
-// in the SDK, so its routes are in `bitwarden_license/server-emulator/`. They read the requests
-// this service stores.
+// in the SDK, so its routes are in `bitwarden_license/server-emulator/`. They read and answer the
+// requests this service stores.
 
 import type { Database } from "./database";
 import {
@@ -19,7 +20,7 @@ import type { AuthRequestEntity, UserEntity } from "./entities";
 import type { MockReply, MockRequest, Routes } from "./http-mock";
 
 import { authenticatedRoute } from "./authentication";
-import { error, HTTP_BAD_REQUEST } from "./replies";
+import { error, HTTP_BAD_REQUEST, HTTP_NOT_FOUND } from "./replies";
 
 /**
  * The address every request is recorded as coming from. The emulator sees no network, so it cannot
@@ -44,7 +45,23 @@ export class AuthRequestServer {
       "POST /auth-requests/admin-request": authenticatedRoute(this.db, (user, request) =>
         this.createAdminRequest(user, request),
       ),
+      "GET /auth-requests/:id": authenticatedRoute(this.db, (user, request) =>
+        this.get(user, request.params.id),
+      ),
     };
+  }
+
+  /**
+   * One of the caller's requests, with the admin's answer once there is one. As on the server, a
+   * request of another user is not found.
+   */
+  private get(user: UserEntity, id: string): MockReply {
+    const request = this.db.authRequests.get(id);
+    if (request === undefined || request.userId !== user.userId) {
+      return error(HTTP_NOT_FOUND, "Resource not found.");
+    }
+
+    return { json: AuthRequestResponse.from(request) };
   }
 
   /**
@@ -100,6 +117,9 @@ export class AuthRequestServer {
         requestCountryName: null,
         accessCode: posted.accessCode,
         creationDate: this.db.revisions.next(),
+        key: null,
+        approved: null,
+        responseDate: null,
       };
       this.db.authRequests.set(entity.id, entity);
 
