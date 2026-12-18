@@ -18,10 +18,18 @@ import { authenticatedRoute } from "../../server-emulator/authentication";
 import type { Database } from "../../server-emulator/database";
 import { ListResponse } from "../../server-emulator/dto/common";
 import type { OrganizationEntity, UserEntity } from "../../server-emulator/entities";
-import type { MockReply, Routes } from "../../server-emulator/http-mock";
-import { error, HTTP_UNAUTHORIZED } from "../../server-emulator/replies";
+import type { MockReply, MockRequest, Routes } from "../../server-emulator/http-mock";
+import {
+  error,
+  HTTP_BAD_REQUEST,
+  HTTP_NOT_FOUND,
+  HTTP_UNAUTHORIZED,
+} from "../../server-emulator/replies";
 
-import { PendingOrganizationAuthRequestResponse } from "./dto/admin-auth-requests";
+import {
+  AdminAuthRequestUpdateRequest,
+  PendingOrganizationAuthRequestResponse,
+} from "./dto/admin-auth-requests";
 
 /** Roles that can manage account recovery, which is what the server authorizes these routes by. */
 const ACCOUNT_RECOVERY_MANAGERS = [OrganizationUserType.Owner, OrganizationUserType.Admin];
@@ -34,7 +42,45 @@ export class AdminAuthRequestServer {
       "GET /organizations/:orgId/auth-requests": authenticatedRoute(this.db, (user, request) =>
         this.pending(user, request.params.orgId),
       ),
+      "POST /organizations/:orgId/auth-requests/:requestId": authenticatedRoute(
+        this.db,
+        (user, request) => this.answer(user, request),
+      ),
     };
+  }
+
+  /**
+   * Stores an admin's answer to one of the organization's requests. The checks and their order are
+   * the server's, from `OrganizationAuthRequestsController.UpdateAuthRequest` and
+   * `AuthRequestService.UpdateAuthRequestAsync`.
+   */
+  private answer(user: UserEntity, request: MockRequest): MockReply {
+    const { orgId, requestId } = request.params;
+    const organization = this.db.organizations.get(orgId);
+    if (organization === undefined || !this.managesAccountRecovery(user, organization)) {
+      return error(HTTP_UNAUTHORIZED, "Unauthorized.");
+    }
+
+    const authRequest = this.db.authRequests.get(requestId);
+    if (authRequest === undefined || authRequest.organizationId !== orgId) {
+      return error(HTTP_NOT_FOUND, "Resource not found.");
+    }
+
+    if (authRequest.approved !== null) {
+      return error(
+        HTTP_BAD_REQUEST,
+        "An authentication request with the same device already exists.",
+      );
+    }
+
+    const posted = request.json<AdminAuthRequestUpdateRequest>();
+    authRequest.responseDate = this.db.revisions.next();
+    authRequest.approved = posted.requestApproved;
+    if (posted.requestApproved) {
+      authRequest.key = posted.encryptedUserKey;
+    }
+
+    return {};
   }
 
   /**

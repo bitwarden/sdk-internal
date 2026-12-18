@@ -89,6 +89,13 @@ pub trait AccessPoliciesApi: Send + Sync {
         >,
     ) -> Result<models::ProjectServiceAccountsAccessPoliciesResponseModel, Error>;
 
+    /// PUT /secrets/{secretId}/access-policies
+    async fn put_secret_access_policies<'a>(
+        &self,
+        secret_id: uuid::Uuid,
+        secret_access_policies_requests_model: Option<models::SecretAccessPoliciesRequestsModel>,
+    ) -> Result<models::SecretAccessPoliciesResponseModel, Error>;
+
     /// PUT /service-accounts/{id}/granted-policies
     async fn put_service_account_granted_policies<'a>(
         &self,
@@ -270,6 +277,22 @@ impl AccessPoliciesApi for AccessPoliciesApiClient {
             )
             .with_extension(AuthRequired::Bearer)
             .json(&project_service_accounts_access_policies_request_model)
+            .send_json()
+            .await
+    }
+
+    async fn put_secret_access_policies<'a>(
+        &self,
+        secret_id: uuid::Uuid,
+        secret_access_policies_requests_model: Option<models::SecretAccessPoliciesRequestsModel>,
+    ) -> Result<models::SecretAccessPoliciesResponseModel, Error> {
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/secrets/{secretId}/access-policies", secretId = secret_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&secret_access_policies_requests_model)
             .send_json()
             .await
     }
