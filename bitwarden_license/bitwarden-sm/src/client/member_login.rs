@@ -10,7 +10,7 @@ use bitwarden_auth::{
     },
 };
 use bitwarden_core::{
-    OrganizationId, UserId,
+    DeviceType, OrganizationId, UserId,
     auth::TokenHandler,
     client::encryption_settings::EncryptionSettingsError,
     key_management::{
@@ -179,7 +179,7 @@ impl SecretsManagerClient {
             client_id: request.client_id.clone(),
             client_secret: request.client_secret.clone(),
             device: LoginDeviceRequest {
-                device_type: self.device_type,
+                device_type: DeviceType::SDK,
                 device_identifier: self
                     .device_identifier
                     .clone()
@@ -231,7 +231,7 @@ impl SecretsManagerClient {
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_core::{ClientSettings, DeviceType};
+    use bitwarden_core::ClientSettings;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers};
 
     use super::*;
@@ -504,6 +504,7 @@ mod tests {
             identity_url: format!("http://{}/identity", server.address()),
             api_url: format!("http://{}/api", server.address()),
             bitwarden_client_version: Some("2026.10.1".to_string()),
+            device_type: DeviceType::WindowsDesktop,
             ..Default::default()
         }));
         assert!(client.login_member(&password_request()).await.is_err());

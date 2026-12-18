@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bitwarden_auth::token_management::SecretsManagerTokenHandler;
 pub use bitwarden_core::ClientSettings;
 use bitwarden_core::{
-    OrganizationId, auth::auth_client::AuthClient, key_management::SymmetricKeySlotId,
+    DeviceType, OrganizationId, auth::auth_client::AuthClient, key_management::SymmetricKeySlotId,
 };
 use bitwarden_generators::GeneratorClientsExt;
 
@@ -22,27 +22,25 @@ pub struct SecretsManagerClient {
     client: bitwarden_core::Client,
     token_handler: Arc<SecretsManagerTokenHandler>,
     #[cfg(feature = "member")]
-    device_type: bitwarden_core::DeviceType,
-    #[cfg(feature = "member")]
     device_identifier: Option<String>,
 }
 
 impl SecretsManagerClient {
     /// Create a new SecretsManagerClient
+    ///
+    /// Secrets Manager always identifies itself to the server as [`DeviceType::SDK`]; any other
+    /// `device_type` in `settings` is ignored.
     pub fn new(settings: Option<ClientSettings>) -> Self {
+        let settings = settings.map(|settings| ClientSettings {
+            device_type: DeviceType::SDK,
+            ..settings
+        });
         let token_handler = Arc::new(SecretsManagerTokenHandler::default());
-        #[cfg(feature = "member")]
-        let device_type = settings
-            .as_ref()
-            .map(|s| s.device_type)
-            .unwrap_or(bitwarden_core::DeviceType::SDK);
         #[cfg(feature = "member")]
         let device_identifier = settings.as_ref().and_then(|s| s.device_identifier.clone());
         Self {
             client: bitwarden_core::Client::new_with_token_handler(settings, token_handler.clone()),
             token_handler,
-            #[cfg(feature = "member")]
-            device_type,
             #[cfg(feature = "member")]
             device_identifier,
         }
