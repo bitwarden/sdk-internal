@@ -75,6 +75,7 @@ pub(crate) async fn create_secret(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{ACCESS_TOKEN_ORG, access_token_login_mock, login, start_mock};
 
     async fn create_secret(
         key: Option<String>,
@@ -217,5 +218,105 @@ mod tests {
             response.err().unwrap().to_string(),
             "note must not exceed 7000 characters in length"
         );
+    }
+
+    fn secret_model(
+        organization_id: &str,
+        key: &str,
+        value: &str,
+        note: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": "15744a66-341a-4c62-af50-af960166b6bc",
+            "organizationId": organization_id,
+            "key": key,
+            "value": value,
+            "note": note,
+            "creationDate": "2023-01-26T21:46:02.2182556Z",
+            "revisionDate": "2023-01-26T21:46:02.2182557Z",
+            "object": "secret"
+        })
+    }
+
+    fn create_request(organization_id: uuid::Uuid) -> SecretCreateRequest {
+        SecretCreateRequest {
+            organization_id,
+            key: "TEST".into(),
+            value: "TEST".into(),
+            note: "TEST".into(),
+            project_ids: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn access_token_create_uses_the_token_organization() {
+        use wiremock::{Mock, ResponseTemplate, matchers};
+
+        let (server, client) = start_mock(vec![access_token_login_mock()]).await;
+        Mock::given(matchers::method("POST"))
+            .and(matchers::path(format!(
+                "/api/organizations/{ACCESS_TOKEN_ORG}/secrets"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(secret_model(
+                ACCESS_TOKEN_ORG,
+                "2.pMS6/icTQABtulw52pq2lg==|XXbxKxDTh+mWiN1HjH2N1w==|Q6PkuT+KX/axrgN9ubD5Ajk2YNwxQkgs3WJM0S0wtG8=",
+                "2.Gl34n9JYABC7V21qHcBzHg==|c1Ds244pob7i+8+MXe4++w==|Shimz/qKMYZmzSFWdeBzFb9dFz7oF6Uv9oqkws7rEe0=",
+                "2.Cn9ABJy7+WfR4uUHwdYepg==|+nbJyU/6hSknoa5dcEJEUg==|1DTp/ZbwGO3L3RN+VMsCHz8XDr8egn/M5iSitGGysPA=",
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        login(&client).await;
+
+        let res = client
+            .secrets()
+            .create(&create_request(uuid::Uuid::new_v4()))
+            .await
+            .unwrap();
+        assert_eq!(res.organization_id.to_string(), ACCESS_TOKEN_ORG);
+        assert_eq!(res.value, "TEST");
+    }
+
+    #[tokio::test]
+    async fn create_without_access_token_uses_the_request_organization() {
+        use bitwarden_core::key_management::SymmetricKeySlotId;
+        use wiremock::{Mock, ResponseTemplate, matchers};
+
+        let (server, client) = start_mock(vec![]).await;
+        let org = uuid::Uuid::new_v4();
+        let slot = SymmetricKeySlotId::Organization(OrganizationId::new(org));
+        let encrypted = {
+            let mut ctx = client.client().internal.get_key_store().context_mut();
+            let local = ctx.generate_symmetric_key();
+            ctx.persist_symmetric_key(local, slot).unwrap();
+            "TEST".encrypt(&mut ctx, slot).unwrap().to_string()
+        };
+
+        Mock::given(matchers::method("POST"))
+            .and(matchers::path(format!("/api/organizations/{org}/secrets")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(secret_model(
+                &org.to_string(),
+                &encrypted,
+                &encrypted,
+                &encrypted,
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let res = client.secrets().create(&create_request(org)).await.unwrap();
+        assert_eq!(res.organization_id, org);
+
+        let other = uuid::Uuid::new_v4();
+        let err = client
+            .secrets()
+            .create(&create_request(other))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SecretsManagerError::MissingOrganizationKey(id) if id == OrganizationId::new(other)
+        ));
     }
 }
