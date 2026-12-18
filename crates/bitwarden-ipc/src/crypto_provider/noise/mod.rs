@@ -86,6 +86,8 @@ mod transport_state;
 #[cfg(test)]
 mod interop_tests;
 #[cfg(test)]
+mod invariants;
+#[cfg(test)]
 mod order_tests;
 #[cfg(test)]
 mod provider_tests;

@@ -3,7 +3,7 @@ mod crypto_provider;
 mod session_repository;
 
 #[cfg(test)]
-pub(crate) use communication_backend::pumped::{PumpedBackend, PumpedNetwork, Side};
+pub(crate) use communication_backend::pumped::{PumpedBackend, PumpedNetwork, Side, WireEvent};
 #[cfg(any(test, feature = "test-support"))]
 pub use communication_backend::test_support::TestCommunicationBackend;
 #[cfg(test)]
