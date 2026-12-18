@@ -26,10 +26,6 @@ use uuid::Uuid;
 
 use crate::{SecretsManagerClient, error::SecretsManagerError};
 
-/// Device identifier sent when [`ClientSettings::device_identifier`] isn't set.
-///
-/// [`ClientSettings::device_identifier`]: bitwarden_core::ClientSettings::device_identifier
-const DEFAULT_DEVICE_IDENTIFIER: &str = "4bd3bd3c-2ad9-4c0e-8d4b-0c2b9a4b5f46";
 const DEVICE_NAME: &str = "Bitwarden Secrets Manager SDK";
 
 /// Sign in with a member's personal API key.
@@ -89,6 +85,12 @@ pub struct MemberLoginResponse {
 /// Errors from signing in as an organization member.
 #[derive(Debug, thiserror::Error)]
 pub enum MemberLoginError {
+    /// [`ClientSettings::device_identifier`] isn't set. The server tells a member's devices apart
+    /// by this identifier, so each installation must generate one and keep it.
+    ///
+    /// [`ClientSettings::device_identifier`]: bitwarden_core::ClientSettings::device_identifier
+    #[error("A device identifier must be configured to sign in as a member")]
+    MissingDeviceIdentifier,
     /// The server rejected the API key, or the request failed.
     #[error(transparent)]
     ApiKey(#[from] ApiKeyLoginError),
@@ -114,13 +116,24 @@ pub enum MemberLoginError {
 impl SecretsManagerClient {
     /// Sign in with a member's personal API key, unlock the account and load the keys of every
     /// organization the member belongs to.
+    ///
+    /// Requires [`ClientSettings::device_identifier`]: a stable identifier the caller generates
+    /// once per installation and persists. Without it this returns
+    /// [`MemberLoginError::MissingDeviceIdentifier`] before contacting the server.
+    ///
+    /// [`ClientSettings::device_identifier`]: bitwarden_core::ClientSettings::device_identifier
     pub async fn login_member(
         &self,
         request: &MemberLoginRequest,
     ) -> Result<MemberLoginResponse, SecretsManagerError> {
+        let device_identifier = self
+            .device_identifier
+            .as_deref()
+            .ok_or(MemberLoginError::MissingDeviceIdentifier)?;
+
         let LoginResponse::Authenticated(response) = AuthClient::new(self.client.clone())
             .login()
-            .login_via_api_key(self.api_key_login_request(request))
+            .login_via_api_key(self.api_key_login_request(request, device_identifier))
             .await
             .map_err(MemberLoginError::from)?;
 
@@ -141,7 +154,7 @@ impl SecretsManagerClient {
             )
             .await;
         self.token_handler
-            .set_user_api_key(self.api_key_login_request(request));
+            .set_user_api_key(self.api_key_login_request(request, device_identifier));
 
         let config = self.client.internal.get_api_configurations();
         let profile = config.api_client.accounts_api().get_profile().await?;
@@ -174,16 +187,17 @@ impl SecretsManagerClient {
         Ok(MemberLoginResponse { organization_ids })
     }
 
-    fn api_key_login_request(&self, request: &MemberLoginRequest) -> ApiKeyLoginRequest {
+    fn api_key_login_request(
+        &self,
+        request: &MemberLoginRequest,
+        device_identifier: &str,
+    ) -> ApiKeyLoginRequest {
         ApiKeyLoginRequest {
             client_id: request.client_id.clone(),
             client_secret: request.client_secret.clone(),
             device: LoginDeviceRequest {
                 device_type: DeviceType::SDK,
-                device_identifier: self
-                    .device_identifier
-                    .clone()
-                    .unwrap_or_else(|| DEFAULT_DEVICE_IDENTIFIER.to_string()),
+                device_identifier: device_identifier.to_string(),
                 device_name: DEVICE_NAME.to_string(),
                 device_push_token: None,
             },
@@ -247,6 +261,7 @@ mod tests {
             api_url: format!("http://{}/api", server.address()),
             user_agent: "Bitwarden Rust-SDK [TEST]".into(),
             device_type: DeviceType::SDK,
+            device_identifier: Some("test-device".to_string()),
             ..Default::default()
         }))
     }
@@ -505,8 +520,30 @@ mod tests {
             api_url: format!("http://{}/api", server.address()),
             bitwarden_client_version: Some("2026.10.1".to_string()),
             device_type: DeviceType::WindowsDesktop,
+            device_identifier: Some("test-device".to_string()),
             ..Default::default()
         }));
         assert!(client.login_member(&password_request()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn login_member_without_device_identifier_fails_before_contacting_the_server() {
+        let server = MockServer::start().await;
+        Mock::given(matchers::any())
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let client = SecretsManagerClient::new(Some(ClientSettings {
+            identity_url: format!("http://{}/identity", server.address()),
+            api_url: format!("http://{}/api", server.address()),
+            ..Default::default()
+        }));
+        let err = client.login_member(&password_request()).await.unwrap_err();
+        assert!(matches!(
+            err,
+            SecretsManagerError::MemberLogin(MemberLoginError::MissingDeviceIdentifier)
+        ));
     }
 }
