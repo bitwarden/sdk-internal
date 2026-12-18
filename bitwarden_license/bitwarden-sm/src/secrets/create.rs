@@ -44,7 +44,7 @@ pub(crate) async fn create_secret(
     let organization_id = client
         .get_access_token_organization()
         .unwrap_or_else(|| OrganizationId::new(input.organization_id));
-    let key = client.org_key(organization_id)?;
+    let key = client.require_org_key(organization_id)?;
 
     let secret = {
         let mut ctx = key_store.context();

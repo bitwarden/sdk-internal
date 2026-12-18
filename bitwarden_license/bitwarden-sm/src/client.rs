@@ -71,9 +71,10 @@ impl SecretsManagerClient {
         self.token_handler.get_access_token_organization()
     }
 
-    /// Key slot of an organization whose key is loaded, either by an access token login or by
-    /// a member login.
-    pub(crate) fn org_key(
+    /// Returns the key slot of the organization's key if that key is loaded in the key store (by
+    /// an access token login or a member login), and otherwise returns
+    /// [`SecretsManagerError::MissingOrganizationKey`].
+    pub(crate) fn require_org_key(
         &self,
         organization_id: OrganizationId,
     ) -> Result<SymmetricKeySlotId, SecretsManagerError> {
