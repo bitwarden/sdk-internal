@@ -68,7 +68,7 @@ impl PolicyEndpoint {
                 let p = api.get_service_account_people_access_policies(id).await?;
                 people_policies(p.user_access_policies, p.group_access_policies)
             }
-            Self::Secret => secret_policies(api.get_secret_access_policies(id).await?),
+            Self::Secret => api.get_secret_access_policies(id).await?.try_into(),
         }
     }
 
@@ -113,7 +113,9 @@ impl PolicyEndpoint {
                         &policies.machine_accounts,
                     )),
                 };
-                secret_policies(api.put_secret_access_policies(id, Some(request)).await?)
+                api.put_secret_access_policies(id, Some(request))
+                    .await?
+                    .try_into()
             }
         }
     }
@@ -126,36 +128,47 @@ fn permission(
     AccessPolicyPermission::from_flags(require!(read), require!(write))
 }
 
-fn user_entry(p: UserAccessPolicyResponseModel) -> Result<AccessPolicyEntry, SecretsManagerError> {
-    Ok(AccessPolicyEntry {
-        grantee_id: require!(p.organization_user_id),
-        permission: permission(p.read, p.write)?,
-    })
+impl TryFrom<UserAccessPolicyResponseModel> for AccessPolicyEntry {
+    type Error = SecretsManagerError;
+
+    fn try_from(p: UserAccessPolicyResponseModel) -> Result<Self, Self::Error> {
+        Ok(Self {
+            grantee_id: require!(p.organization_user_id),
+            permission: permission(p.read, p.write)?,
+        })
+    }
 }
 
-fn group_entry(
-    p: GroupAccessPolicyResponseModel,
-) -> Result<AccessPolicyEntry, SecretsManagerError> {
-    Ok(AccessPolicyEntry {
-        grantee_id: require!(p.group_id),
-        permission: permission(p.read, p.write)?,
-    })
+impl TryFrom<GroupAccessPolicyResponseModel> for AccessPolicyEntry {
+    type Error = SecretsManagerError;
+
+    fn try_from(p: GroupAccessPolicyResponseModel) -> Result<Self, Self::Error> {
+        Ok(Self {
+            grantee_id: require!(p.group_id),
+            permission: permission(p.read, p.write)?,
+        })
+    }
 }
 
-fn machine_account_entry(
-    p: ServiceAccountAccessPolicyResponseModel,
-) -> Result<AccessPolicyEntry, SecretsManagerError> {
-    Ok(AccessPolicyEntry {
-        grantee_id: require!(p.service_account_id),
-        permission: permission(p.read, p.write)?,
-    })
+impl TryFrom<ServiceAccountAccessPolicyResponseModel> for AccessPolicyEntry {
+    type Error = SecretsManagerError;
+
+    fn try_from(p: ServiceAccountAccessPolicyResponseModel) -> Result<Self, Self::Error> {
+        Ok(Self {
+            grantee_id: require!(p.service_account_id),
+            permission: permission(p.read, p.write)?,
+        })
+    }
 }
 
-fn map_entries<T>(
-    list: Option<Vec<T>>,
-    f: fn(T) -> Result<AccessPolicyEntry, SecretsManagerError>,
-) -> Result<Vec<AccessPolicyEntry>, SecretsManagerError> {
-    list.unwrap_or_default().into_iter().map(f).collect()
+fn map_entries<T>(list: Option<Vec<T>>) -> Result<Vec<AccessPolicyEntry>, SecretsManagerError>
+where
+    T: TryInto<AccessPolicyEntry, Error = SecretsManagerError>,
+{
+    list.unwrap_or_default()
+        .into_iter()
+        .map(T::try_into)
+        .collect()
 }
 
 fn people_policies(
@@ -163,8 +176,8 @@ fn people_policies(
     groups: Option<Vec<GroupAccessPolicyResponseModel>>,
 ) -> Result<AccessPolicies, SecretsManagerError> {
     Ok(AccessPolicies {
-        users: map_entries(users, user_entry)?,
-        groups: map_entries(groups, group_entry)?,
+        users: map_entries(users)?,
+        groups: map_entries(groups)?,
         machine_accounts: Vec::new(),
     })
 }
@@ -173,30 +186,35 @@ fn machine_account_policies(
     machine_accounts: Option<Vec<ServiceAccountAccessPolicyResponseModel>>,
 ) -> Result<AccessPolicies, SecretsManagerError> {
     Ok(AccessPolicies {
-        machine_accounts: map_entries(machine_accounts, machine_account_entry)?,
+        machine_accounts: map_entries(machine_accounts)?,
         ..Default::default()
     })
 }
 
-fn secret_policies(
-    p: SecretAccessPoliciesResponseModel,
-) -> Result<AccessPolicies, SecretsManagerError> {
-    Ok(AccessPolicies {
-        users: map_entries(p.user_access_policies, user_entry)?,
-        groups: map_entries(p.group_access_policies, group_entry)?,
-        machine_accounts: map_entries(p.service_account_access_policies, machine_account_entry)?,
-    })
+impl TryFrom<SecretAccessPoliciesResponseModel> for AccessPolicies {
+    type Error = SecretsManagerError;
+
+    fn try_from(p: SecretAccessPoliciesResponseModel) -> Result<Self, Self::Error> {
+        Ok(Self {
+            users: map_entries(p.user_access_policies)?,
+            groups: map_entries(p.group_access_policies)?,
+            machine_accounts: map_entries(p.service_account_access_policies)?,
+        })
+    }
 }
 
-fn to_requests(entries: &[AccessPolicyEntry]) -> Vec<AccessPolicyRequest> {
-    entries
-        .iter()
-        .map(|e| AccessPolicyRequest {
+impl From<&AccessPolicyEntry> for AccessPolicyRequest {
+    fn from(e: &AccessPolicyEntry) -> Self {
+        Self {
             grantee_id: e.grantee_id,
             read: true,
             write: e.permission.write(),
-        })
-        .collect()
+        }
+    }
+}
+
+fn to_requests(entries: &[AccessPolicyEntry]) -> Vec<AccessPolicyRequest> {
+    entries.iter().map(Into::into).collect()
 }
 
 fn people_request(policies: &AccessPolicies) -> PeopleAccessPoliciesRequestModel {
