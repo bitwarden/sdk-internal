@@ -33,7 +33,7 @@ uuid = { workspace = true }
 validator = { workspace = true }
 
 [dev-dependencies]
-serde_urlencoded = ">=0.7.1, <0.8"
+serde_urlencoded = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 wiremock = { workspace = true }
 
