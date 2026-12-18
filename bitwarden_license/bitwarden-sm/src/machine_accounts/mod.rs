@@ -1,10 +1,12 @@
 //! Machine account management for signed-in organization members.
 
+use std::sync::Arc;
+
 use bitwarden_api_api::models::{
     ServiceAccountResponseModel, ServiceAccountSecretsDetailsResponseModel,
 };
 use bitwarden_core::{
-    OrganizationId,
+    FromClient, OrganizationId,
     client::ApiConfigurations,
     key_management::{KeySlotIds, SymmetricKeySlotId},
     require,
@@ -15,21 +17,33 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{error::SecretsManagerError, org_key::org_key};
+use crate::{SecretsManagerClient, error::SecretsManagerError, org_key::org_key};
 
 mod create;
 mod delete;
 mod get;
 mod list;
-mod machine_accounts_client;
 mod update;
 
 pub use create::MachineAccountCreateRequest;
 pub use delete::MachineAccountsDeleteRequest;
 pub use get::MachineAccountGetRequest;
 pub use list::MachineAccountsListRequest;
-pub use machine_accounts_client::MachineAccountsClient;
 pub use update::MachineAccountPutRequest;
+
+/// Manages machine accounts.
+#[derive(FromClient)]
+pub struct MachineAccountsClient {
+    pub(crate) key_store: KeyStore<KeySlotIds>,
+    pub(crate) api_configurations: Arc<ApiConfigurations>,
+}
+
+impl SecretsManagerClient {
+    /// Get access to the Machine Accounts API
+    pub fn machine_accounts(&self) -> MachineAccountsClient {
+        MachineAccountsClient::from_client(self.client())
+    }
+}
 
 /// A machine account with its name decrypted.
 #[allow(missing_docs)]
