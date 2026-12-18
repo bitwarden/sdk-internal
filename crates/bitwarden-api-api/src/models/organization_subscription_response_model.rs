@@ -412,6 +412,14 @@ pub struct OrganizationSubscriptionResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub exempt_from_billing_automation: Option<bool>,
+    /// True when self-serve subscription changes are blocked because a hand-made schedule is
+    /// attached.
+    #[serde(
+        rename = "subscriptionChangesBlocked",
+        alias = "SubscriptionChangesBlocked",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub subscription_changes_blocked: Option<bool>,
 }
 
 impl OrganizationSubscriptionResponseModel {
@@ -482,6 +490,7 @@ impl OrganizationSubscriptionResponseModel {
             expiration_without_grace_period: None,
             expiration: None,
             exempt_from_billing_automation: None,
+            subscription_changes_blocked: None,
         }
     }
 }

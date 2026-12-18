@@ -2,6 +2,13 @@
 
 import type { AuthRequestEntity } from "../../../server-emulator/entities";
 
+/** `AdminAuthRequestUpdateRequestModel`: an admin's answer to one request. */
+export class AdminAuthRequestUpdateRequest {
+  /** The member's user key, encapsulated to the device's public key. Absent on a denial. */
+  encryptedUserKey!: string | null;
+  requestApproved!: boolean;
+}
+
 /** `PendingOrganizationAuthRequestResponseModel`. */
 export class PendingOrganizationAuthRequestResponse {
   object!: "pending-org-auth-request";
