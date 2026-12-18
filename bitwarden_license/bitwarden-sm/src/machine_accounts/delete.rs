@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{MachineAccountDeleteResponse, MachineAccountsClient, MachineAccountsDeleteResponse};
+use super::MachineAccountsClient;
 use crate::error::SecretsManagerError;
 
 /// Deletes machine accounts.
@@ -13,6 +13,23 @@ use crate::error::SecretsManagerError;
 pub struct MachineAccountsDeleteRequest {
     /// IDs of the machine accounts to delete
     pub ids: Vec<Uuid>,
+}
+
+/// Per-ID outcome of a bulk delete.
+#[allow(missing_docs)]
+#[derive(Serialize, Deserialize, Debug, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MachineAccountsDeleteResponse {
+    pub data: Vec<MachineAccountDeleteResponse>,
+}
+
+/// Outcome of deleting one machine account. `error` is set when the server refused it.
+#[allow(missing_docs)]
+#[derive(Serialize, Deserialize, Debug, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MachineAccountDeleteResponse {
+    pub id: Uuid,
+    pub error: Option<String>,
 }
 
 impl MachineAccountsClient {

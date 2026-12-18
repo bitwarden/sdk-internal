@@ -1,8 +1,11 @@
+use bitwarden_api_api::models::ServiceAccountSecretsDetailsResponseModel;
+use bitwarden_core::key_management::KeySlotIds;
+use bitwarden_crypto::KeyStoreContext;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{MachineAccountResponse, MachineAccountsClient, MachineAccountsResponse};
+use super::{MachineAccountResponse, MachineAccountsClient};
 use crate::error::SecretsManagerError;
 
 /// Lists the machine accounts the caller can see in an organization.
@@ -11,6 +14,30 @@ use crate::error::SecretsManagerError;
 pub struct MachineAccountsListRequest {
     /// Organization to list machine accounts for
     pub organization_id: Uuid,
+}
+
+/// A list of machine accounts.
+#[allow(missing_docs)]
+#[derive(Serialize, Deserialize, Debug, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MachineAccountsResponse {
+    pub data: Vec<MachineAccountResponse>,
+}
+
+impl MachineAccountResponse {
+    fn process_details(
+        r: ServiceAccountSecretsDetailsResponseModel,
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+    ) -> Result<Self, SecretsManagerError> {
+        Self::from_parts(
+            r.id,
+            r.organization_id,
+            r.name,
+            r.creation_date,
+            r.revision_date,
+            ctx,
+        )
+    }
 }
 
 impl MachineAccountsClient {

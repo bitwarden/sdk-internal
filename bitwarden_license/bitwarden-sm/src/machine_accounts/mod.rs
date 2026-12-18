@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use bitwarden_api_api::models::{
-    ServiceAccountResponseModel, ServiceAccountSecretsDetailsResponseModel,
-};
+use bitwarden_api_api::models::ServiceAccountResponseModel;
 use bitwarden_core::{
     FromClient, OrganizationId,
     client::ApiConfigurations,
@@ -26,9 +24,11 @@ mod list;
 mod update;
 
 pub use create::MachineAccountCreateRequest;
-pub use delete::MachineAccountsDeleteRequest;
+pub use delete::{
+    MachineAccountDeleteResponse, MachineAccountsDeleteRequest, MachineAccountsDeleteResponse,
+};
 pub use get::MachineAccountGetRequest;
-pub use list::MachineAccountsListRequest;
+pub use list::{MachineAccountsListRequest, MachineAccountsResponse};
 pub use update::MachineAccountPutRequest;
 
 /// Manages machine accounts.
@@ -57,31 +57,6 @@ pub struct MachineAccountResponse {
     pub revision_date: DateTime<Utc>,
 }
 
-/// A list of machine accounts.
-#[allow(missing_docs)]
-#[derive(Serialize, Deserialize, Debug, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MachineAccountsResponse {
-    pub data: Vec<MachineAccountResponse>,
-}
-
-/// Per-ID outcome of a bulk delete.
-#[allow(missing_docs)]
-#[derive(Serialize, Deserialize, Debug, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MachineAccountsDeleteResponse {
-    pub data: Vec<MachineAccountDeleteResponse>,
-}
-
-/// Outcome of deleting one machine account. `error` is set when the server refused it.
-#[allow(missing_docs)]
-#[derive(Serialize, Deserialize, Debug, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MachineAccountDeleteResponse {
-    pub id: Uuid,
-    pub error: Option<String>,
-}
-
 impl MachineAccountResponse {
     fn from_parts(
         id: Option<Uuid>,
@@ -106,20 +81,6 @@ impl MachineAccountResponse {
 
     pub(crate) fn process_response(
         r: ServiceAccountResponseModel,
-        ctx: &mut KeyStoreContext<KeySlotIds>,
-    ) -> Result<Self, SecretsManagerError> {
-        Self::from_parts(
-            r.id,
-            r.organization_id,
-            r.name,
-            r.creation_date,
-            r.revision_date,
-            ctx,
-        )
-    }
-
-    fn process_details(
-        r: ServiceAccountSecretsDetailsResponseModel,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<Self, SecretsManagerError> {
         Self::from_parts(
