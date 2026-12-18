@@ -9,6 +9,9 @@ pub enum AccessTokenKind {
     AccessConnector,
     /// Secrets Manager, whose tokens have no client-kind segment.
     SecretsManager,
+    /// A Secrets Manager decrypt-only key (`sm-decrypt`). Carries a client secret for the
+    /// per-key confidential client that performs the token exchange, plus the seed.
+    DecryptOnly,
 }
 
 impl AccessTokenKind {
@@ -17,6 +20,7 @@ impl AccessTokenKind {
         match self {
             Self::AccessConnector => Some("access-connector"),
             Self::SecretsManager => None,
+            Self::DecryptOnly => Some("sm-decrypt"),
         }
     }
 
@@ -25,7 +29,7 @@ impl AccessTokenKind {
     pub fn key_purpose(&self) -> KeyPurpose {
         match self {
             Self::AccessConnector => KeyPurpose::AccessConnector,
-            Self::SecretsManager => KeyPurpose::SecretsManager,
+            Self::SecretsManager | Self::DecryptOnly => KeyPurpose::SecretsManager,
         }
     }
 }
@@ -47,6 +51,15 @@ mod tests {
     #[test]
     fn secrets_manager_has_no_segment() {
         assert_eq!(AccessTokenKind::SecretsManager.segment(), None);
+    }
+
+    #[test]
+    fn decrypt_only_segment_and_purpose() {
+        assert_eq!(AccessTokenKind::DecryptOnly.segment(), Some("sm-decrypt"));
+        assert_eq!(
+            AccessTokenKind::DecryptOnly.key_purpose(),
+            KeyPurpose::SecretsManager
+        );
     }
 
     /// The strings themselves are pinned in `bitwarden-access-token-crypto`.

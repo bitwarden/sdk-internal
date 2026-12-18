@@ -128,9 +128,11 @@ impl AccessToken {
     }
 
     /// The OAuth `client_id`: `<kind>.<api_key_id>`, or the bare `<api_key_id>` for Secrets
-    /// Manager.
+    /// Manager. Decrypt-only keys also use the bare `<api_key_id>`, which the server routes to
+    /// the per-key client it registers for them.
     pub fn client_id(&self) -> String {
         match self.kind.segment() {
+            _ if self.kind == AccessTokenKind::DecryptOnly => self.api_key_id.to_string(),
             Some(segment) => format!("{segment}.{}", self.api_key_id),
             None => self.api_key_id.to_string(),
         }
@@ -158,6 +160,13 @@ mod tests {
 
     /// The same vector in Secrets Manager's three-part format.
     const VALID_SM_TOKEN: &str = "0.ec2c1d46-6a4b-4751-a310-af9601317f2d.C2IgxjjLF7qSshsbwe8JGcbM075YXw:X8vbvA0bduihIDe/qrzIQQ==";
+
+    /// Shared decrypt-only key test vector; the TypeScript parser (MVP-24) must reuse this exact
+    /// string. Same uuid, secret and seed as [`VALID_SM_TOKEN`], with the `sm-decrypt` segment.
+    /// Expected: api key id `ec2c1d46-6a4b-4751-a310-af9601317f2d`, client secret
+    /// `C2IgxjjLF7qSshsbwe8JGcbM075YXw`, seed `X8vbvA0bduihIDe/qrzIQQ==`, client id
+    /// `ec2c1d46-6a4b-4751-a310-af9601317f2d` (the bare api key id).
+    const DECRYPT_ONLY_TOKEN: &str = "0.sm-decrypt.ec2c1d46-6a4b-4751-a310-af9601317f2d.C2IgxjjLF7qSshsbwe8JGcbM075YXw:X8vbvA0bduihIDe/qrzIQQ==";
 
     fn parse_valid() -> AccessToken {
         AccessToken::parse(VALID_TOKEN, AccessTokenKind::AccessConnector)
@@ -325,6 +334,75 @@ mod tests {
             AccessToken::parse(VALID_SM_TOKEN, AccessTokenKind::AccessConnector),
             Err(AccessTokenInvalidError::WrongParts)
         ));
+    }
+
+    #[test]
+    fn decrypt_only_token_matches_the_vector() {
+        use bitwarden_sensitive_value::ExposeSensitive as _;
+        let token = AccessToken::parse(DECRYPT_ONLY_TOKEN, AccessTokenKind::DecryptOnly)
+            .expect("valid decrypt-only key must parse");
+        assert_eq!(token.kind(), AccessTokenKind::DecryptOnly);
+        assert_eq!(
+            token.api_key_id().to_string(),
+            "ec2c1d46-6a4b-4751-a310-af9601317f2d"
+        );
+        assert_eq!(
+            token.client_secret().expose(),
+            "C2IgxjjLF7qSshsbwe8JGcbM075YXw"
+        );
+        assert_eq!(token.client_id(), "ec2c1d46-6a4b-4751-a310-af9601317f2d");
+    }
+
+    #[test]
+    fn decrypt_only_without_padding_is_accepted() {
+        let t = DECRYPT_ONLY_TOKEN.trim_end_matches('=');
+        assert!(AccessToken::parse(t, AccessTokenKind::DecryptOnly).is_ok());
+    }
+
+    #[test]
+    fn decrypt_only_key_rejected_by_other_kinds() {
+        // Four parts, wrong segment.
+        assert!(matches!(
+            AccessToken::parse(DECRYPT_ONLY_TOKEN, AccessTokenKind::AccessConnector),
+            Err(AccessTokenInvalidError::WrongPrefix)
+        ));
+        // Three parts expected.
+        assert!(matches!(
+            AccessToken::parse(DECRYPT_ONLY_TOKEN, AccessTokenKind::SecretsManager),
+            Err(AccessTokenInvalidError::WrongParts)
+        ));
+    }
+
+    #[test]
+    fn other_tokens_rejected_as_decrypt_only() {
+        // Three-part SM access token.
+        assert!(matches!(
+            AccessToken::parse(VALID_SM_TOKEN, AccessTokenKind::DecryptOnly),
+            Err(AccessTokenInvalidError::WrongParts)
+        ));
+        // Four-part token with another segment.
+        assert!(matches!(
+            AccessToken::parse(VALID_TOKEN, AccessTokenKind::DecryptOnly),
+            Err(AccessTokenInvalidError::WrongPrefix)
+        ));
+    }
+
+    #[test]
+    fn bw_prefixed_tokens_are_rejected_by_both() {
+        let t = "bw_0.ec2c1d46-6a4b-4751-a310-af9601317f2d.C2IgxjjLF7qSshsbwe8JGcbM075YXw:X8vbvA0bduihIDe/qrzIQQ==";
+        assert!(AccessToken::parse(t, AccessTokenKind::SecretsManager).is_err());
+        assert!(AccessToken::parse(t, AccessTokenKind::DecryptOnly).is_err());
+        let t4 = "bw_0.sm-decrypt.ec2c1d46-6a4b-4751-a310-af9601317f2d.C2IgxjjLF7qSshsbwe8JGcbM075YXw:X8vbvA0bduihIDe/qrzIQQ==";
+        assert!(AccessToken::parse(t4, AccessTokenKind::SecretsManager).is_err());
+        assert!(AccessToken::parse(t4, AccessTokenKind::DecryptOnly).is_err());
+    }
+
+    #[test]
+    fn decrypt_only_debug_output_contains_no_secret_material() {
+        let token = AccessToken::parse(DECRYPT_ONLY_TOKEN, AccessTokenKind::DecryptOnly).unwrap();
+        let debug_str = format!("{token:?}");
+        assert!(!debug_str.contains("C2IgxjjLF7qSshsbwe8JGcbM075YXw"));
+        assert!(!debug_str.contains("X8vbvA0bduihIDe"));
     }
 
     #[test]

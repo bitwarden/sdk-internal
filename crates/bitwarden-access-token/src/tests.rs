@@ -52,6 +52,7 @@ fn mint_then_parse_then_open_round_trip() {
     for kind in [
         AccessTokenKind::AccessConnector,
         AccessTokenKind::SecretsManager,
+        AccessTokenKind::DecryptOnly,
     ] {
         let (issuer_store, org_key) = store_with_org_key();
 
