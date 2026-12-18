@@ -51,6 +51,7 @@ web-time = "1.1.0"
 zeroize = { workspace = true, features = ["zeroize_derive"] }
 
 [dev-dependencies]
+stateright = "0.31.0"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
 
 [lints]

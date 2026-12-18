@@ -77,6 +77,8 @@ const NOISE_MAX_MESSAGE_LEN: usize = 65535;
 /// Authentication tag that both supported transport ciphers append to every message.
 const NOISE_TAG_LEN: usize = 16;
 
+#[cfg(test)]
+mod actor_spike;
 pub mod crypto_provider;
 pub(super) mod handshake;
 mod peer_crypto_provider;
