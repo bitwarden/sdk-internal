@@ -13,9 +13,6 @@ pub use symmetric_crypto_key::{
     Aes256CbcHmacKey, Aes256CbcKey, Aes256GcmKey, EncodedSymmetricKey, SymmetricCryptoKey,
     SymmetricKeyAlgorithm, XAes256GcmKey, XChaCha20Poly1305Key,
 };
-mod public_key_encryption;
-pub use public_key_encryption::{PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm};
-pub(crate) use public_key_encryption::{RawPrivateKey, RawPublicKey};
 mod signed_public_key;
 pub use signed_public_key::{SignedPublicKey, SignedPublicKeyMessage};
 mod user_key;
