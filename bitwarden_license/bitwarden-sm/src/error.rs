@@ -3,7 +3,6 @@ use tracing::debug;
 use validator::ValidationErrors;
 
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum SecretsManagerError {
     #[error(transparent)]
     Validation(ValidationError),
