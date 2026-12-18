@@ -5,6 +5,7 @@
 
 use std::fmt::Debug;
 
+pub(crate) mod composite_kem_key;
 pub(crate) mod symmetric;
 mod thumbprint;
 use coset::{
@@ -47,6 +48,11 @@ pub(crate) const ALG_ARGON2ID13: i64 = -71000;
 /// PBKDF2-HMAC-SHA256 KDF algorithm discriminant, used by the password protected key envelope in
 /// the FIPS cipher suite. PBKDF2 is FIPS-approved, unlike Argon2id ([`ALG_ARGON2ID13`]).
 pub(crate) const ALG_PBKDF2_SHA256: i64 = -71010;
+/// id-MLKEM1024-ECDH-P384-SHA3-256 composite KEM
+/// (<https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23>) in COSE direct
+/// key agreement mode (<https://datatracker.ietf.org/doc/html/draft-ietf-cose-pqc-kem-01>).
+/// draft-ietf-cose-pqc-kem-01 registers no composite algorithms.
+pub(crate) const ALG_MLKEM1024_P384: i64 = -72000;
 
 // Custom labels for COSE headers
 // NOTE: Any label below -65536 is reserved for private use in the IANA allocations and can be used

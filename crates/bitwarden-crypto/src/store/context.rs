@@ -11,11 +11,10 @@ use super::{CipherSuite, KeyStoreInner};
 use crate::{
     BitwardenLegacyKeyBytes, ContentFormat, CoseEncrypt0Bytes, CoseKeyBytes, CoseSerializable,
     CryptoError, EncString, KeyDecryptable, KeyEncryptable, KeyId, KeySlotId, KeySlotIds, LocalId,
-    Pkcs8PrivateKeyBytes, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, Result, Signature,
-    SignatureAlgorithm, SignedObject, SignedPublicKey, SignedPublicKeyMessage, SigningKey,
-    SymmetricCryptoKey, SymmetricKeyAlgorithm, VerifyingKey, derive_shareable_key,
-    error::UnsupportedOperationError, hazmat::symmetric_encryption::Aes256CbcHmacSha256, signing,
-    store::backend::StoreBackend,
+    PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, Result, Signature, SignatureAlgorithm,
+    SignedObject, SignedPublicKey, SignedPublicKeyMessage, SigningKey, SymmetricCryptoKey,
+    SymmetricKeyAlgorithm, VerifyingKey, derive_shareable_key, error::UnsupportedOperationError,
+    hazmat::symmetric_encryption::Aes256CbcHmacSha256, signing, store::backend::StoreBackend,
 };
 
 /// The context of a crypto operation using [super::KeyStore]
@@ -382,8 +381,9 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
 
     /// Wrap (encrypt) a private key with a symmetric key.
     ///
-    /// The private key identified by `key_to_wrap` will be serialized to DER (PKCS#8) and
-    /// encrypted with `wrapping_key`, returning an `EncString` suitable for storage.
+    /// The private key identified by `key_to_wrap` will be serialized (PKCS#8 DER for RSA,
+    /// COSE_Key for composite ML-KEM) and encrypted with `wrapping_key`, returning an
+    /// `EncString` suitable for storage.
     ///
     /// # Errors
     /// Returns an error if the keys are missing or serialization/encryption fails.
@@ -393,14 +393,16 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
         key_to_wrap: Ids::Private,
     ) -> Result<EncString> {
         let wrapping_key = self.get_symmetric_key(wrapping_key)?;
-        let private_key = self.get_private_key(key_to_wrap)?.to_owned();
-        private_key.to_der()?.encrypt_with_key(wrapping_key)
+        let private_key = self.get_private_key(key_to_wrap)?;
+        private_key
+            .to_typed_encoded()?
+            .encrypt_with_key(wrapping_key)
     }
 
     /// Decrypt and import a previously wrapped private key into the context.
     ///
-    /// The `wrapped_key` will be decrypted using `wrapping_key` and parsed as a PKCS#8
-    /// private key; the resulting key will be inserted as a local private key and the
+    /// The `wrapped_key` will be decrypted using `wrapping_key` and parsed as a PKCS#8 or
+    /// COSE_Key private key; the resulting key will be inserted as a local private key and the
     /// new local identifier returned.
     ///
     /// # Errors
@@ -412,8 +414,9 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
         wrapped_key: &EncString,
     ) -> Result<Ids::Private> {
         let wrapping_key = self.get_symmetric_key(wrapping_key)?;
-        let private_key_bytes: Vec<u8> = wrapped_key.decrypt_with_key(wrapping_key)?;
-        let private_key = PrivateKey::from_der(&Pkcs8PrivateKeyBytes::from(private_key_bytes))?;
+        let private_key_bytes: Zeroizing<Vec<u8>> =
+            Zeroizing::new(wrapped_key.decrypt_with_key(wrapping_key)?);
+        let private_key = PrivateKey::from_encoded(&private_key_bytes)?;
         Ok(self.add_local_private_key(private_key))
     }
 
@@ -925,8 +928,9 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use crate::{
-        CompositeEncryptable, CryptoError, Decryptable, EncString, SignatureAlgorithm, SigningKey,
-        SigningNamespace, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        CompositeEncryptable, CryptoError, Decryptable, EncString, PublicKeyEncryptionAlgorithm,
+        SignatureAlgorithm, SigningKey, SigningNamespace, SymmetricCryptoKey,
+        SymmetricKeyAlgorithm,
         store::{
             KeyStore,
             tests::{Data, DataView},
@@ -1035,6 +1039,27 @@ mod tests {
             let encrypted = ctx.wrap_symmetric_key(wrapping_key, wrapped_key).unwrap();
             let unwrapped = ctx.unwrap_symmetric_key(wrapping_key, &encrypted).unwrap();
             ctx.assert_symmetric_keys_equal(unwrapped, wrapped_key);
+        }
+    }
+
+    #[test]
+    fn test_wrap_unwrap_private_key() {
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+
+        let wrapping_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
+        for algorithm in [
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+        ] {
+            let private_key = ctx.make_private_key(algorithm);
+            let wrapped = ctx.wrap_private_key(wrapping_key, private_key).unwrap();
+            let unwrapped = ctx.unwrap_private_key(wrapping_key, &wrapped).unwrap();
+
+            assert_eq!(
+                ctx.get_public_key(unwrapped).unwrap(),
+                ctx.get_public_key(private_key).unwrap()
+            );
         }
     }
 

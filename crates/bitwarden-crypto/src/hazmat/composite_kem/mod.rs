@@ -81,9 +81,9 @@ impl From<CompositeKemError> for CryptoError {
 /// [§3]: https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23#section-3
 pub(crate) trait PostQuantumKem {
     /// Encapsulation (public) key.
-    type EncapsulationKey;
+    type EncapsulationKey: Clone + PartialEq;
     /// Decapsulation (private) key.
-    type DecapsulationKey;
+    type DecapsulationKey: Clone + zeroize::ZeroizeOnDrop;
 
     /// Serialized length of the encapsulation key.
     const ENCAPSULATION_KEY_LEN: usize;
@@ -121,9 +121,9 @@ pub(crate) trait PostQuantumKem {
 /// [§2.2]: https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23#section-2.2
 pub(crate) trait ClassicalKem {
     /// Encapsulation (public) key.
-    type EncapsulationKey;
+    type EncapsulationKey: Clone + PartialEq;
     /// Decapsulation (private) key.
-    type DecapsulationKey;
+    type DecapsulationKey: Clone + zeroize::ZeroizeOnDrop;
 
     /// Serialized length of the encapsulation key. Fixed per algorithm.
     const ENCAPSULATION_KEY_LEN: usize;
