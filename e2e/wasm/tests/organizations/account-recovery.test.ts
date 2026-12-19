@@ -9,7 +9,7 @@ import {
 } from "@bitwarden/sdk-internal";
 
 import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-emulator";
-import { validateVault } from "../../client-emulator/validate";
+import { IGNORED_FIELDS, validateVault } from "../../client-emulator/validate";
 import type { SeededOrganization } from "../../server-emulator/server-emulator";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
@@ -625,6 +625,7 @@ describe("account recovery", () => {
       seeded: SeededOrganization,
       member: string,
       oldPassword: string,
+      ignoredFields: readonly string[] = [],
     ) {
       const { email } = seeded.members[member];
 
@@ -636,7 +637,7 @@ describe("account recovery", () => {
 
       // The new password unwraps the same user key, so the vault decrypts unchanged.
       const recovered = await unlocked(email, NEW_PASSWORD);
-      await validateVault(recovered, memberVault(seeded, member), []);
+      await validateVault(recovered, memberVault(seeded, member), ignoredFields);
     }
 
     it(
@@ -705,6 +706,48 @@ describe("account recovery", () => {
 
         // 3. Verify the member logs in with the new password and decrypts their vault.
         await expectRecoveredWithNewPassword(seeded, V2_MEMBER, V2_MEMBER_PASSWORD);
+      },
+      TIMEOUT,
+    );
+
+    it(
+      "sets a new master password on a member who upgraded to user encryption V2 after enrolling",
+      async () => {
+        const seeded = seedOrganization({
+          roles: { [ADMIN]: OrganizationUserType.Admin },
+          membersEnrolledInAccountRecovery: [V1_MEMBER],
+        });
+        const organizationId = seeded.organizationId;
+        const organization = organizationId as unknown as string;
+        const member = seeded.members[V1_MEMBER];
+
+        // 1. The member upgrades to user encryption V2. The account recovery key still holds the
+        //    V1 user key, and the membership's V2 upgrade token holds the V2 one.
+        const upgrading = await unlocked(member.email, V1_MEMBER_PASSWORD);
+        await rotateByPassword(
+          upgrading.getPasswordManagerClient(),
+          V1_MEMBER_PASSWORD,
+          "CreateIfNeeded",
+        );
+        expect(memberRecord(organization, String(member.userId)).v2UpgradeToken).toBeDefined();
+
+        // 2. The admin sets the member a new master password.
+        const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
+        await admin
+          .getPasswordManagerClient()
+          .account_recovery_administrator()
+          .recover_account(
+            organizationId,
+            organizationUserId(organization, member.userId as unknown as string),
+            { resetMasterPassword: { newMasterPassword: NEW_PASSWORD, email: member.email } },
+          );
+
+        // 3. Verify the new password unlocks the V2 user key, which the vault is now encrypted
+        //    with. The rotation re-encrypted the cipher keys.
+        await expectRecoveredWithNewPassword(seeded, V1_MEMBER, V1_MEMBER_PASSWORD, [
+          ...IGNORED_FIELDS,
+          "key",
+        ]);
       },
       TIMEOUT,
     );

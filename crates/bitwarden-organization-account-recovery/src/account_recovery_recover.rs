@@ -8,8 +8,15 @@
 //! ```text
 //! Organization key         -> wrapped organization private key -> OrganizationPrivateKey
 //! OrganizationPrivateKey   -> AccountRecovery                  -> member's user key
+//! Member's V1 user key     -> V2UpgradeToken (if returned)     -> member's V2 user key
 //! New master password      +  member's KDF settings and salt   -> new unlock and authentication data
 //! ```
+//!
+//! The account recovery key does not always hold the member's current user key. A member who
+//! upgraded to user encryption V2 after enrolling still has their V1 user key in it, and the server
+//! returns the membership's V2 upgrade token alongside it. The token opens the V2 user key, which
+//! is the one the new master password must wrap: wrapping the V1 user key would leave the member
+//! unable to unlock their vault (see [`crate::unseal_member_user_key`]).
 //!
 //! Every key in that chain is unwrapped into a local slot of a key store context that is dropped
 //! before the request is sent. The member's user key never leaves the SDK: only the new master
@@ -29,7 +36,7 @@ use bitwarden_core::{
     ApiError, MissingFieldError, OrganizationId,
     key_management::{
         MasterPasswordAuthenticationData, MasterPasswordError, MasterPasswordUnlockData,
-        SymmetricKeySlotId,
+        SymmetricKeySlotId, V2UpgradeToken,
     },
     require,
 };
@@ -43,7 +50,10 @@ use bitwarden_organizations::OrganizationUserId;
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::AccountRecoveryAdministratorClient;
+use crate::{
+    AccountRecoveryAdministratorClient,
+    member_user_key::{MemberUserKeyError, unseal_member_user_key},
+};
 
 /// Errors returned when recovering a member's account.
 #[bitwarden_error(flat)]
@@ -71,6 +81,14 @@ pub enum RecoverAccountError {
     /// because it is corrupt or was encapsulated to a different organization key pair.
     #[error(transparent)]
     AccountRecoveryUnseal(#[from] AccountRecoveryUnsealError),
+    /// The membership's V2 upgrade token from the server is missing a wrapped key, or holds one in
+    /// no known format.
+    #[error("The V2 upgrade token is malformed")]
+    UpgradeTokenMalformed,
+    /// The membership's V2 upgrade token could not be unwrapped with the V1 user key in the
+    /// account recovery key, because it was made with another V1 user key or was tampered with.
+    #[error("The upgrade token could not be unwrapped with the member's V1 user key")]
+    UpgradeTokenUnwrapFailed,
     /// The member's KDF settings are malformed, or deriving the new master password data failed.
     #[error(transparent)]
     MasterPassword(#[from] MasterPasswordError),
@@ -131,6 +149,9 @@ impl AccountRecoveryAction {
 struct AccountRecoveryDetails {
     /// The member's user key, encapsulated to the organization's public key.
     account_recovery: AccountRecovery,
+    /// The membership's V2 upgrade token. Returned only while `account_recovery` holds the V1 user
+    /// key of a member who upgraded to user encryption V2.
+    v2_upgrade_token: Option<V2UpgradeToken>,
     /// The organization's private key, wrapped with the organization key.
     wrapped_organization_private_key: EncString,
     kdf: Kdf,
@@ -145,6 +166,12 @@ impl TryFrom<OrganizationUserResetPasswordDetailsResponseModel> for AccountRecov
         response: OrganizationUserResetPasswordDetailsResponseModel,
     ) -> Result<Self, Self::Error> {
         let account_recovery = require!(response.reset_password_key).parse()?;
+        let v2_upgrade_token = response
+            .v2_upgrade_token
+            .as_deref()
+            .map(V2UpgradeToken::try_from)
+            .transpose()
+            .map_err(|_| RecoverAccountError::UpgradeTokenMalformed)?;
         // Parsing never fails: a corrupt value fails to unwrap with the organization key instead.
         let wrapped_organization_private_key =
             EncString::from(require!(response.encrypted_private_key));
@@ -164,6 +191,7 @@ impl TryFrom<OrganizationUserResetPasswordDetailsResponseModel> for AccountRecov
 
         Ok(Self {
             account_recovery,
+            v2_upgrade_token,
             wrapped_organization_private_key,
             kdf,
             salt: response.master_password_salt,
@@ -176,7 +204,8 @@ impl AccountRecoveryAdministratorClient {
     /// Recovers a member's account, as an owner or admin of their organization.
     ///
     /// When `action` sets a new master password, the member's user key is opened from their
-    /// account recovery key with the organization's private key, and wrapped with a key derived
+    /// account recovery key with the organization's private key, and from the membership's V2
+    /// upgrade token when the server returns one, and wrapped with a key derived
     /// from the new password and the member's KDF settings and salt. The key store must hold the
     /// organization key, which unwraps the organization's private key. The member's user key is
     /// never returned, and only the new unlock and authentication data are sent to the server.
@@ -237,9 +266,25 @@ impl AccountRecoveryAdministratorClient {
                         &details.wrapped_organization_private_key,
                         &mut ctx,
                     )?;
-                let member_user_key = details
-                    .account_recovery
-                    .unseal_member_user_key(&organization_private_key, &mut ctx)?;
+                // With an upgrade token, this is the V2 user key it holds, not the V1 user key in
+                // the account recovery key.
+                let member_user_key = unseal_member_user_key(
+                    &details.account_recovery,
+                    details.v2_upgrade_token.as_ref(),
+                    &organization_private_key,
+                    &mut ctx,
+                )
+                .map_err(|error| match error {
+                    MemberUserKeyError::AccountRecoveryKeyDecapsulationFailed => {
+                        AccountRecoveryUnsealError::DecapsulationFailed.into()
+                    }
+                    MemberUserKeyError::OrganizationPrivateKeyNotInContext => {
+                        AccountRecoveryUnsealError::PrivateKeyNotInContext.into()
+                    }
+                    MemberUserKeyError::UpgradeTokenUnwrapFailed => {
+                        RecoverAccountError::UpgradeTokenUnwrapFailed
+                    }
+                })?;
 
                 let authentication_data = MasterPasswordAuthenticationData::derive(
                     &reset.new_master_password,
@@ -285,7 +330,10 @@ mod tests {
 
     use bitwarden_api_api::{
         apis::{ApiClient, ApiClientMock},
-        models::{KdfRequestModel, KdfType, OrganizationPublicKeyResponseModel},
+        models::{
+            KdfRequestModel, KdfType, OrganizationPublicKeyResponseModel,
+            V2UpgradeTokenResponseModel,
+        },
     };
     use bitwarden_core::{
         Client, UserId,
@@ -408,6 +456,34 @@ mod tests {
         create_test_crypto_with_user_key(SymmetricCryptoKey::make(
             SymmetricKeyAlgorithm::Aes256CbcHmac,
         ))
+    }
+
+    /// A member who upgraded to user encryption V2 after enrolling: the key store holding their V1
+    /// user key, the one holding their V2 user key, and the membership's V2 upgrade token that
+    /// wraps each with the other, as the server returns it.
+    fn upgraded_member() -> (
+        KeyStore<KeySlotIds>,
+        KeyStore<KeySlotIds>,
+        V2UpgradeTokenResponseModel,
+    ) {
+        let v1 = member_key_store();
+        let v2_user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+        let v2 = create_test_crypto_with_user_key(v2_user_key.clone());
+
+        let token = {
+            let mut ctx = v1.context();
+            let v2_slot = ctx.add_local_symmetric_key(v2_user_key);
+            V2UpgradeToken::create::<KeySlotIds>(SymmetricKeySlotId::User, v2_slot, &ctx).unwrap()
+        };
+
+        (v1, v2, upgrade_token_response(&token))
+    }
+
+    fn upgrade_token_response(token: &V2UpgradeToken) -> V2UpgradeTokenResponseModel {
+        V2UpgradeTokenResponseModel {
+            wrapped_user_key1: Some(token.wrapped_user_key_1.to_string()),
+            wrapped_user_key2: Some(token.wrapped_user_key_2.to_string()),
+        }
     }
 
     fn client(
@@ -712,6 +788,34 @@ mod tests {
         assert_new_password_opens_the_members_user_key(&request, &member, &argon2id, SERVER_SALT);
     }
 
+    #[tokio::test]
+    async fn test_upgraded_member_new_password_wraps_the_v2_user_key_from_the_upgrade_token() {
+        let organization = TestOrganization::new();
+        let (v1, v2, token) = upgraded_member();
+        let details = OrganizationUserResetPasswordDetailsResponseModel {
+            v2_upgrade_token: Some(Box::new(token)),
+            // The account recovery key still holds the V1 user key.
+            ..organization.details(Some(organization.account_recovery_key(&v1)))
+        };
+        let posted = Arc::new(Mutex::new(None));
+
+        let recorded = posted.clone();
+        let admin = organization.admin(move |mock| serve(mock, details, recorded));
+
+        admin
+            .recover_account(
+                organization.organization_id,
+                OrganizationUserId::new_v4(),
+                AccountRecoveryAction::ResetMasterPassword(reset()),
+            )
+            .await
+            .unwrap();
+
+        // The new password opens the V2 user key, which the member's vault is encrypted with.
+        let request = posted.lock().unwrap().take().unwrap();
+        assert_new_password_opens_the_members_user_key(&request, &v2, &pbkdf2(), SERVER_SALT);
+    }
+
     /// Runs a master password reset against `details` and returns the error. Nothing may be sent
     /// to the server when the member's user key cannot be recovered.
     async fn recover_expecting_failure(
@@ -852,6 +956,50 @@ mod tests {
             error,
             RecoverAccountError::MasterPassword(MasterPasswordError::KdfMalformed)
         ));
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_token_of_another_v1_user_key_fails() {
+        let organization = TestOrganization::new();
+        let (_, _, other_members_token) = upgraded_member();
+        let details = OrganizationUserResetPasswordDetailsResponseModel {
+            v2_upgrade_token: Some(Box::new(other_members_token)),
+            ..organization.details(Some(organization.account_recovery_key(&member_key_store())))
+        };
+
+        let error = recover_expecting_failure(
+            admin_key_store(organization.organization_id, &organization.organization_key),
+            organization.organization_id,
+            Some(details),
+        )
+        .await;
+
+        assert!(matches!(
+            error,
+            RecoverAccountError::UpgradeTokenUnwrapFailed
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_malformed_upgrade_token_fails() {
+        let organization = TestOrganization::new();
+        let (v1, _, token) = upgraded_member();
+        let details = OrganizationUserResetPasswordDetailsResponseModel {
+            v2_upgrade_token: Some(Box::new(V2UpgradeTokenResponseModel {
+                wrapped_user_key2: None,
+                ..token
+            })),
+            ..organization.details(Some(organization.account_recovery_key(&v1)))
+        };
+
+        let error = recover_expecting_failure(
+            admin_key_store(organization.organization_id, &organization.organization_key),
+            organization.organization_id,
+            Some(details),
+        )
+        .await;
+
+        assert!(matches!(error, RecoverAccountError::UpgradeTokenMalformed));
     }
 
     /// A member's client, signed in, whose enrollment requests are recorded in `enrolled`.
