@@ -42,7 +42,7 @@ use bitwarden_core::{
     key_management::{MasterPasswordAuthenticationData, SymmetricKeySlotId},
     require,
 };
-use bitwarden_crypto::{PublicKey, SpkiPublicKeyBytes};
+use bitwarden_crypto::PublicKey;
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto::{
     account_recovery::AccountRecovery,
@@ -93,10 +93,10 @@ impl AccountRecoveryMemberClient {
     ) -> Result<String, AccountRecoveryMemberError> {
         let public_key = self.fetch_organization_public_key(organization_id).await?;
 
-        Ok(bitwarden_crypto::fingerprint(
-            &organization_id.to_string(),
-            &SpkiPublicKeyBytes::from(public_key.to_encoded()?),
-        )?)
+        Ok(
+            bitwarden_crypto::calculate_fingerprint(&organization_id.to_string(), &public_key)?
+                .to_string(),
+        )
     }
 
     /// Enrolls the signed-in member into the organization's account recovery.
@@ -367,11 +367,9 @@ mod tests {
         // fingerprint would see, so it is derived independently here.
         assert_eq!(
             phrase,
-            bitwarden_crypto::fingerprint(
-                &organization_id.to_string(),
-                &public_key.to_der().unwrap()
-            )
-            .unwrap()
+            bitwarden_crypto::calculate_fingerprint(&organization_id.to_string(), &public_key)
+                .unwrap()
+                .to_string()
         );
     }
 
@@ -393,11 +391,10 @@ mod tests {
     async fn test_enroll_with_the_confirmed_fingerprint_posts_the_account_recovery_key() {
         let organization_id = OrganizationId::new_v4();
         let (public_key_b64, public_key) = organization_key_pair();
-        let phrase = bitwarden_crypto::fingerprint(
-            &organization_id.to_string(),
-            &public_key.to_der().unwrap(),
-        )
-        .unwrap();
+        let phrase =
+            bitwarden_crypto::calculate_fingerprint(&organization_id.to_string(), &public_key)
+                .unwrap()
+                .to_string();
 
         let client = test_client(Some(public_key_b64), move |mock| {
             mock.organization_users_api
@@ -601,11 +598,12 @@ mod tests {
         // The member confirmed the phrase of one key, but the server returns a different one.
         let (_, trusted_public_key) = organization_key_pair();
         let (swapped_public_key_b64, _) = organization_key_pair();
-        let phrase = bitwarden_crypto::fingerprint(
+        let phrase = bitwarden_crypto::calculate_fingerprint(
             &organization_id.to_string(),
-            &trusted_public_key.to_der().unwrap(),
+            &trusted_public_key,
         )
-        .unwrap();
+        .unwrap()
+        .to_string();
 
         let client = test_client(Some(swapped_public_key_b64), |mock| {
             // Nothing may be posted: the user key must not reach a key the member did not confirm.

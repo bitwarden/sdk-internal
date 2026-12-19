@@ -4,7 +4,7 @@ use bitwarden_core::key_management::KeySlotIds;
 #[allow(deprecated)]
 use bitwarden_crypto::dangerous_derive_kdf_material;
 use bitwarden_crypto::{
-    BitwardenLegacyKeyBytes, CryptoError, Decryptable, EncString, Kdf, KeyDecryptable,
+    BitwardenLegacyKeyBytes, CryptoError, Decryptable, EncString, Fingerprint, Kdf, KeyDecryptable,
     KeyEncryptable, KeyStore, MasterKey, OctetStreamBytes, Pkcs8PrivateKeyBytes,
     PrimitiveEncryptable, PrivateKey, PublicKey, SpkiPublicKeyBytes, SymmetricCryptoKey,
     SymmetricKeyAlgorithm, UnsignedSharedKey, UnsignedSharedKeyNamespace,
@@ -424,6 +424,18 @@ impl PureCrypto {
         Err(MlDsaError::KeyParse)
     }
 
+    /// Returns the fingerprint a user compares to verify that `public_key` belongs to
+    /// `fingerprint_material`'s owner.
+    #[wasm_bindgen(unchecked_return_type = "Fingerprint")]
+    pub fn calculate_fingerprint(
+        fingerprint_material: String,
+        public_key: Vec<u8>,
+    ) -> Result<Fingerprint, CryptoError> {
+        let _span = tracing::info_span!("PureCrypto::calculate_fingerprint").entered();
+        let public_key = PublicKey::from_encoded(&public_key)?;
+        bitwarden_crypto::calculate_fingerprint(&fingerprint_material, &public_key)
+    }
+
     /// Generates a cryptographically secure random number between the given min and max
     /// (inclusive).
     #[deprecated(
@@ -824,6 +836,20 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         let parsed = uuid::Uuid::parse_str(&first).expect("new_guid output must parse as a UUID");
         assert_eq!(parsed.get_version_num(), 4);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn test_calculate_fingerprint() {
+        let private_key = PrivateKey::from_pem(PEM_KEY).unwrap();
+        let public_key = private_key.to_public_key().to_der().unwrap().to_vec();
+
+        let fingerprint =
+            PureCrypto::calculate_fingerprint("material".to_string(), public_key).unwrap();
+
+        assert_eq!(
+            fingerprint.to_string(),
+            "devalue-epiphany-sank-daybreak-cola"
+        );
     }
 
     #[test]
