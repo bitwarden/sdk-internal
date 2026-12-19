@@ -2,7 +2,7 @@
 //!
 //! This module contains the logic for generating fingerprints.
 
-use bitwarden_crypto::{SpkiPublicKeyBytes, fingerprint};
+use bitwarden_crypto::{PublicKey, calculate_fingerprint};
 use bitwarden_encoding::B64;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -40,10 +40,8 @@ pub enum FingerprintError {
 }
 
 pub(crate) fn generate_fingerprint(input: &FingerprintRequest) -> Result<String, FingerprintError> {
-    Ok(fingerprint(
-        &input.fingerprint_material,
-        &SpkiPublicKeyBytes::from(&input.public_key),
-    )?)
+    let public_key = PublicKey::from_encoded(input.public_key.as_bytes())?;
+    Ok(calculate_fingerprint(&input.fingerprint_material, &public_key)?.to_string())
 }
 
 /// Errors that can occur when computing a fingerprint.
@@ -68,10 +66,7 @@ pub(crate) fn generate_user_fingerprint(
     #[allow(deprecated)]
     let private_key = ctx.dangerous_get_private_key(PrivateKeySlotId::UserPrivateKey)?;
 
-    let public_key = private_key.to_public_key().to_der()?;
-    let fingerprint = fingerprint(&fingerprint_material, &public_key)?;
-
-    Ok(fingerprint)
+    Ok(calculate_fingerprint(&fingerprint_material, &private_key.to_public_key())?.to_string())
 }
 
 #[cfg(test)]

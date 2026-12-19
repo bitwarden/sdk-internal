@@ -12,7 +12,8 @@
 //! fingerprint phrase.
 
 use bitwarden_crypto::{
-    CoseKeyThumbprint, CoseKeyThumbprintExt, KeySlotIds, KeyStoreContext, PublicKey, fingerprint,
+    CoseKeyThumbprint, CoseKeyThumbprintExt, KeySlotIds, KeyStoreContext, PublicKey,
+    calculate_fingerprint,
 };
 use uuid::Uuid;
 
@@ -68,11 +69,12 @@ impl<Ids: KeySlotIds> TrustProof<Ids> {
     ) -> Result<(), TrustProofError> {
         match self {
             Self::ManuallyTrustedFingerprint(trusted_fingerprint) => {
-                let phrase = public_key.to_der().and_then(|spki| {
-                    fingerprint(&trusted_fingerprint.fingerprint_material.to_string(), &spki)
-                });
+                let phrase = calculate_fingerprint(
+                    &trusted_fingerprint.fingerprint_material.to_string(),
+                    public_key,
+                );
                 match phrase {
-                    Ok(phrase) if phrase == trusted_fingerprint.phrase => Ok(()),
+                    Ok(phrase) if phrase.to_string() == trusted_fingerprint.phrase => Ok(()),
                     _ => Err(TrustProofError::UntrustedPublicKey),
                 }
             }
@@ -127,11 +129,7 @@ mod tests {
 
         println!(
             "const TEST_VECTOR_V1_ORGANIZATION_FINGERPRINT_PHRASE: &str = \"{}\";",
-            fingerprint(
-                TEST_VECTOR_V1_ORGANIZATION_ID,
-                &public_key.to_der().unwrap()
-            )
-            .unwrap()
+            calculate_fingerprint(TEST_VECTOR_V1_ORGANIZATION_ID, &public_key).unwrap()
         );
     }
 
