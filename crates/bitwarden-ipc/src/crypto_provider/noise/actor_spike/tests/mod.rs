@@ -1,5 +1,8 @@
 //! Tests for the spike.
 //!
+//! - [`client_model`] and [`client_model_checks`]: a `stateright` model of two client cores, and
+//!   the model checker runs over it.
+//! - [`client_replay`]: client model paths replayed through two driver clients.
 //! - [`existing_client_tests`]: the crate's client test suites, run against the client core.
 //! - [`fake_crypto`]: crypto with key ids, so that states can be compared and hashed.
 //! - [`model`]: a `stateright` model of two peers with the fake crypto, and the properties that
@@ -13,6 +16,9 @@
 //! - [`peer_task`]: two peer tasks that talk over channels, with each session protocol.
 //! - [`session_protocol`]: the two session protocols, driven directly through the trait.
 
+mod client_model;
+mod client_model_checks;
+mod client_replay;
 mod existing_client_tests;
 mod fake_crypto;
 mod model;

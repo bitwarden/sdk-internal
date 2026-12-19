@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{sync::Mutex, time::Duration};
 
 use thiserror::Error;
 use web_time::Instant;
@@ -32,7 +32,7 @@ const WEB_POOL_LIMIT: Usage = Usage {
     bytes: MAX_PAYLOAD_SIZE,
 };
 
-/// Reason a fragment was dropped by [`Reassembler::accept`].
+/// Reason a fragment was dropped by [`ReassemblyBuffer::accept`].
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(crate) enum ReassemblyError {
     #[error("Malformed fragment header")]
@@ -84,12 +84,10 @@ impl Pool {
     }
 }
 
-struct PartialMessage {
-    /// [`REASSEMBLY_TIMEOUT`] after the first fragment.
-    deadline: Instant,
-    /// Time at which the message is discarded if still incomplete: the earlier of `deadline` and
-    /// [`REASSEMBLY_IDLE_TIMEOUT`] after the last fragment.
-    expires_at: Instant,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PartialMessage<T> {
+    /// When the message expires, in the caller's terms (see [`ReassemblyBuffer`]).
+    expiry: T,
     total_len: usize,
     topic: OriginalTopic,
     next_index: u32,
@@ -98,7 +96,7 @@ struct PartialMessage {
     payload: Vec<u8>,
 }
 
-impl PartialMessage {
+impl<T> PartialMessage<T> {
     /// Returns an error if a fragment cannot be the next one of this message.
     fn check(
         &self,
@@ -136,12 +134,27 @@ impl PartialMessage {
     }
 }
 
-#[derive(Default)]
-struct ReassemblyState {
-    partials: HashMap<MessageKey, PartialMessage>,
+/// The incomplete messages of a receiver, without a clock or a lock.
+///
+/// Each incomplete message carries an expiry record `T` that only the caller reads: the caller
+/// creates it for the first fragment, updates it for every fragment, and removes expired messages
+/// with [`retain`](Self::retain). [`Reassembler`] keeps deadlines in it; a caller without a clock
+/// can keep timer ids.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ReassemblyBuffer<T> {
+    /// Few entries (see the limits above), so a list keeps the state comparable and hashable.
+    partials: Vec<(MessageKey, PartialMessage<T>)>,
 }
 
-impl ReassemblyState {
+impl<T> Default for ReassemblyBuffer<T> {
+    fn default() -> Self {
+        Self {
+            partials: Vec::new(),
+        }
+    }
+}
+
+impl<T> ReassemblyBuffer<T> {
     fn usage(&self, filter: impl Fn(&Source) -> bool) -> Usage {
         self.partials
             .iter()
@@ -173,20 +186,127 @@ impl ReassemblyState {
         Ok(())
     }
 
-    fn remove_expired(&mut self, now: Instant) {
-        self.partials.retain(|(source, _), partial| {
-            let keep = partial.expires_at > now;
-            if !keep {
+    /// The source and message id of each incomplete message.
+    #[cfg(test)]
+    pub(crate) fn incomplete(&self) -> Vec<(Source, u64)> {
+        self.partials.iter().map(|(key, _)| key.clone()).collect()
+    }
+
+    fn position(&self, key: &MessageKey) -> Option<usize> {
+        self.partials.iter().position(|(k, _)| k == key)
+    }
+
+    /// Discards every incomplete message for which `keep` returns `false`.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        self.partials.retain(|((source, _), partial)| {
+            let kept = keep(&partial.expiry);
+            if !kept {
                 tracing::warn!(?source, "Discarding incomplete IPC message after timeout");
             }
-            keep
+            kept
         });
+    }
+
+    /// Passes non-fragment messages through, and returns a reassembled message once its last
+    /// fragment arrives. Invalid fragments are logged and dropped. For a valid fragment, first
+    /// discards the incomplete messages for which `keep` returns `false`. `start` creates the
+    /// expiry record of a new message; `received` updates it after each fragment.
+    pub(crate) fn process(
+        &mut self,
+        message: IncomingMessage,
+        keep: impl FnMut(&T) -> bool,
+        start: impl FnOnce() -> T,
+        received: impl FnOnce(&mut T),
+    ) -> Option<IncomingMessage> {
+        let Some(topic) = Reassembler::original_topic(message.topic.as_deref()) else {
+            return Some(message);
+        };
+        let source = message.source.clone();
+        self.accept(message, topic, keep, start, received)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, ?source, "Dropping invalid IPC fragment");
+                None
+            })
+    }
+
+    /// Appends one fragment and returns the reassembled message once the last fragment arrived.
+    /// Any inconsistency discards the whole incomplete message. Once the fragment's header is
+    /// valid, first discards the incomplete messages for which `keep` returns `false`.
+    fn accept(
+        &mut self,
+        message: IncomingMessage,
+        topic: OriginalTopic,
+        keep: impl FnMut(&T) -> bool,
+        start: impl FnOnce() -> T,
+        received: impl FnOnce(&mut T),
+    ) -> Result<Option<IncomingMessage>, ReassemblyError> {
+        let FragmentFrame { header, data } =
+            FragmentFrame::decode(&message.payload).ok_or(ReassemblyError::Malformed)?;
+
+        let total_len = header.total_len as usize;
+        // Every fragment carries data, so a message has at most `total_len` fragments.
+        if total_len > MAX_PAYLOAD_SIZE || data.is_empty() {
+            return Err(ReassemblyError::InvalidHeader);
+        }
+
+        let key = (message.source, header.message_id);
+        self.retain(keep);
+        let position = match self.position(&key) {
+            Some(position) => position,
+            None => {
+                if header.index != 0 {
+                    return Err(ReassemblyError::OutOfOrder);
+                }
+                self.admit(&key.0, total_len)?;
+                self.partials.push((
+                    key.clone(),
+                    PartialMessage {
+                        expiry: start(),
+                        total_len,
+                        topic: topic.clone(),
+                        next_index: 0,
+                        payload: Vec::new(),
+                    },
+                ));
+                self.partials.len() - 1
+            }
+        };
+
+        let partial = &mut self.partials[position].1;
+        if let Err(error) = partial.check(&header, &topic, data.len()) {
+            self.partials.remove(position);
+            return Err(error);
+        }
+        partial.append(data);
+        received(&mut partial.expiry);
+        if !partial.is_complete() {
+            return Ok(None);
+        }
+
+        let (key, partial) = self.partials.remove(position);
+        Ok(Some(IncomingMessage {
+            payload: partial.payload,
+            destination: message.destination,
+            source: key.0,
+            topic: partial.topic,
+        }))
     }
 }
 
-/// Reassembles fragmented messages received from untrusted peers.
+/// When an incomplete message is discarded, for [`Reassembler`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Deadlines {
+    /// [`REASSEMBLY_TIMEOUT`] after the first fragment.
+    deadline: Instant,
+    /// Time at which the message is discarded if still incomplete: the earlier of `deadline` and
+    /// [`REASSEMBLY_IDLE_TIMEOUT`] after the last fragment.
+    expires_at: Instant,
+}
+
+/// Reassembles fragmented messages received from untrusted peers. A [`ReassemblyBuffer`] behind a
+/// lock, with deadlines from the system clock.
 pub(crate) struct Reassembler {
-    state: Mutex<ReassemblyState>,
+    state: Mutex<ReassemblyBuffer<Deadlines>>,
     timeout: Duration,
     idle_timeout: Duration,
 }
@@ -216,81 +336,45 @@ impl Reassembler {
     /// Passes non-fragment messages through, and returns a reassembled message once its last
     /// fragment arrives. Invalid fragments are logged and dropped.
     pub(crate) fn process(&self, message: IncomingMessage) -> Option<IncomingMessage> {
-        let Some(topic) = Self::original_topic(message.topic.as_deref()) else {
-            return Some(message);
-        };
-        let source = message.source.clone();
-        self.accept(message, topic, Instant::now())
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, ?source, "Dropping invalid IPC fragment");
-                None
-            })
+        let now = Instant::now();
+        let (deadline, idle_deadline) = (now + self.timeout, now + self.idle_timeout);
+        self.state
+            .lock()
+            .expect("Failed to lock reassembly state")
+            .process(
+                message,
+                |deadlines| deadlines.expires_at > now,
+                || Deadlines {
+                    deadline,
+                    expires_at: deadline,
+                },
+                |deadlines| deadlines.expires_at = deadlines.deadline.min(idle_deadline),
+            )
     }
 
-    /// Appends one fragment received at `now` and returns the reassembled message once the last
-    /// fragment arrived. Any inconsistency discards the whole incomplete message.
+    /// Appends one fragment received at `now`, as [`process`](Self::process) does, and returns
+    /// the error for an invalid fragment.
+    #[cfg(test)]
     fn accept(
         &self,
         message: IncomingMessage,
         topic: OriginalTopic,
         now: Instant,
     ) -> Result<Option<IncomingMessage>, ReassemblyError> {
-        let FragmentFrame { header, data } =
-            FragmentFrame::decode(&message.payload).ok_or(ReassemblyError::Malformed)?;
-
-        let total_len = header.total_len as usize;
-        // Every fragment carries data, so a message has at most `total_len` fragments.
-        if total_len > MAX_PAYLOAD_SIZE || data.is_empty() {
-            return Err(ReassemblyError::InvalidHeader);
-        }
-
-        let key = (message.source, header.message_id);
-        let mut state = self.state.lock().expect("Failed to lock reassembly state");
-        state.remove_expired(now);
-
-        if !state.partials.contains_key(&key) {
-            if header.index != 0 {
-                return Err(ReassemblyError::OutOfOrder);
-            }
-            state.admit(&key.0, total_len)?;
-            let deadline = now + self.timeout;
-            state.partials.insert(
-                key.clone(),
-                PartialMessage {
+        let (deadline, idle_deadline) = (now + self.timeout, now + self.idle_timeout);
+        self.state
+            .lock()
+            .expect("Failed to lock reassembly state")
+            .accept(
+                message,
+                topic,
+                |deadlines| deadlines.expires_at > now,
+                || Deadlines {
                     deadline,
                     expires_at: deadline,
-                    total_len,
-                    topic: topic.clone(),
-                    next_index: 0,
-                    payload: Vec::new(),
                 },
-            );
-        }
-
-        let partial = state
-            .partials
-            .get_mut(&key)
-            .expect("Partial message was just checked or inserted");
-        if let Err(error) = partial.check(&header, &topic, data.len()) {
-            state.partials.remove(&key);
-            return Err(error);
-        }
-        partial.append(data);
-        partial.expires_at = partial.deadline.min(now + self.idle_timeout);
-        if !partial.is_complete() {
-            return Ok(None);
-        }
-
-        let partial = state
-            .partials
-            .remove(&key)
-            .expect("Partial message was just updated");
-        Ok(Some(IncomingMessage {
-            payload: partial.payload,
-            destination: message.destination,
-            source: key.0,
-            topic: partial.topic,
-        }))
+                |deadlines| deadlines.expires_at = deadlines.deadline.min(idle_deadline),
+            )
     }
 }
 

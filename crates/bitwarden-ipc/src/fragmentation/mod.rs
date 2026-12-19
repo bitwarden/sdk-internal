@@ -20,6 +20,8 @@
 mod reassembler;
 mod split;
 
+#[cfg(test)]
+pub(crate) use reassembler::ReassemblyBuffer;
 pub(crate) use reassembler::{REASSEMBLY_IDLE_TIMEOUT, REASSEMBLY_TIMEOUT, Reassembler};
 use serde::{Deserialize, Serialize};
 pub(crate) use split::{FragmentationError, Fragments};
@@ -70,6 +72,13 @@ impl<'a> FragmentFrame<'a> {
 
 /// Topic of the message a fragment belongs to, which may itself have no topic.
 type OriginalTopic = Option<String>;
+
+/// The message id and index of a fragment, or `None` if `payload` is not a fragment frame.
+#[cfg(test)]
+pub(crate) fn fragment_id(payload: &[u8]) -> Option<(u64, u32)> {
+    let frame = FragmentFrame::decode(payload)?;
+    Some((frame.header.message_id, frame.header.index))
+}
 
 #[cfg(test)]
 pub(crate) mod test_support {

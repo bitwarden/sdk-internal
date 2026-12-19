@@ -1,5 +1,7 @@
 //! A [`CommunicationBackend`] for two nodes that the test moves one step at a time.
 //!
+//! Every broadcast group resolves to the other node and one endpoint that no node has.
+//!
 //! A write never reaches the other node by itself: its frame waits in flight until the test calls
 //! [`ReplayNetwork::deliver_next`] or [`ReplayNetwork::lose_next`]. The outcome of each node's
 //! writes, in order, comes from a script that the test sets up front.
@@ -12,10 +14,11 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use crate::{
+    broadcast::BroadcastGroup,
     endpoint::{Endpoint, Source},
     error::{ErrorKind, IpcErrorKind},
     message::{IncomingMessage, OutgoingMessage},
-    traits::{CommunicationBackend, CommunicationBackendReceiver},
+    traits::{BroadcastResolution, CommunicationBackend, CommunicationBackendReceiver},
 };
 
 /// The outcome of one write.
@@ -29,19 +32,27 @@ pub(crate) enum WriteOutcome {
     FailedAfterSending,
 }
 
-/// The error of a failed write. Its kind is always [`ErrorKind::Other`].
+/// The error of a failed write.
 #[derive(Debug)]
-pub(crate) struct ReplayWriteError;
+pub(crate) struct ReplayWriteError(ErrorKind);
 
 impl IpcErrorKind for ReplayWriteError {
     fn kind(&self) -> ErrorKind {
-        ErrorKind::Other
+        self.0
     }
 }
 
-/// The sources of the two nodes, by node index.
+/// The sources of the two nodes, by node index. Both are browser foregrounds, so that a
+/// broadcast to all browser foregrounds can reach them.
 pub(crate) fn source(node: usize) -> Source {
-    [Source::DesktopMain, Source::DesktopRenderer][node].clone()
+    Source::BrowserForeground {
+        id: node as i32 + 1,
+    }
+}
+
+/// An endpoint that no node has. A write to it fails as unreachable.
+pub(crate) fn unreachable_endpoint() -> Endpoint {
+    Endpoint::BrowserForeground { id: 3 }
 }
 
 pub(crate) fn endpoint(node: usize) -> Endpoint {
@@ -114,27 +125,33 @@ impl CommunicationBackend for ReplayBackend {
 
     async fn send(&self, message: OutgoingMessage) -> Result<(), ReplayWriteError> {
         let other = 1 - self.node;
-        assert_eq!(
-            message.destination,
-            endpoint(other),
-            "a node writes only to the other node"
-        );
         let mut state = self.network.0.lock().expect("not poisoned");
         let outcome = state.write_outcomes[self.node]
             .pop_front()
             .unwrap_or(WriteOutcome::Sent);
-        if outcome != WriteOutcome::Failed {
-            state.in_flight[other].push_back(IncomingMessage {
-                payload: message.payload,
-                destination: message.destination,
-                source: source(self.node),
-                topic: message.topic,
-            });
+        if outcome == WriteOutcome::Failed {
+            return Err(ReplayWriteError(ErrorKind::Other));
         }
+        if message.destination != endpoint(other) {
+            assert_eq!(message.destination, unreachable_endpoint());
+            return Err(ReplayWriteError(ErrorKind::Unreachable));
+        }
+        state.in_flight[other].push_back(IncomingMessage {
+            payload: message.payload,
+            destination: message.destination,
+            source: source(self.node),
+            topic: message.topic,
+        });
         match outcome {
             WriteOutcome::Sent => Ok(()),
-            WriteOutcome::Failed | WriteOutcome::FailedAfterSending => Err(ReplayWriteError),
+            WriteOutcome::Failed | WriteOutcome::FailedAfterSending => {
+                Err(ReplayWriteError(ErrorKind::Other))
+            }
         }
+    }
+
+    async fn resolve(&self, _group: &BroadcastGroup) -> BroadcastResolution {
+        BroadcastResolution::Endpoints(vec![endpoint(1 - self.node), unreachable_endpoint()])
     }
 
     async fn subscribe(&self) -> ReplayReceiver {

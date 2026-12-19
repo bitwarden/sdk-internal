@@ -21,21 +21,25 @@ use std::{
 };
 
 use bitwarden_threading::cancellation_token::CancellationToken;
+use erased_serde::Serialize as ErasedSerialize;
+use rand::RngExt;
 use tokio::{
     sync::{broadcast, mpsc, oneshot},
     task::JoinHandle,
 };
 
 use super::{
-    client_core::{CallId, ClientCore, CoreAction, CoreEvent, TimerId},
+    client_core::{CallId, ClientCore, CoreAction, CoreEvent, ReassemblyTimeout, TimerId},
     session_protocol::SessionProtocol,
 };
 use crate::{
     broadcast::{BroadcastGroup, EndpointSendResult},
     constants::CHANNEL_BUFFER_CAPACITY,
-    endpoint::Endpoint,
+    endpoint::{Endpoint, Source},
     error::{AlreadyRunningError, BroadcastError, IpcErrorKind, SendError, SubscribeError},
-    fragmentation::{FragmentationError, MAX_PAYLOAD_SIZE},
+    fragmentation::{
+        FragmentationError, MAX_PAYLOAD_SIZE, REASSEMBLY_IDLE_TIMEOUT, REASSEMBLY_TIMEOUT,
+    },
     ipc_client::IpcClientSubscription,
     ipc_client_trait::IpcClient,
     message::{IncomingMessage, OutgoingMessage},
@@ -97,15 +101,22 @@ enum Input<P: SessionProtocol> {
 
 type Inspection<P> = Box<dyn FnOnce(&ClientCore<P>) + Send>;
 
-/// The timers of the sessions.
+/// The timers of the core.
 enum Timers<T> {
-    /// A timer task fires each timer after [`SESSION_TIMEOUT`].
+    /// A timer task fires each timer after its timeout.
     Real,
-    /// Each peer's latest timer waits in the map until [`CoreIpcClient::fire_timer`] fires it.
+    /// Timers wait until the test fires them, with [`CoreIpcClient::fire_timer`] or
+    /// [`CoreIpcClient::fire_reassembly_timer`].
     Manual(ManualTimers<T>),
 }
 
-type ManualTimers<T> = Arc<Mutex<HashMap<Endpoint, (TimerId, T)>>>;
+type ManualTimers<T> = Arc<Mutex<WaitingTimers<T>>>;
+
+struct WaitingTimers<T> {
+    /// The latest timer of each peer's session.
+    sessions: HashMap<Endpoint, (TimerId, T)>,
+    reassembly: Vec<TimerId>,
+}
 
 impl<Com, P: SessionProtocol> Clone for CoreIpcClient<Com, P> {
     fn clone(&self) -> Self {
@@ -137,7 +148,10 @@ where
         Self::with_timers(
             communication,
             new_session,
-            Timers::Manual(Arc::new(Mutex::new(HashMap::new()))),
+            Timers::Manual(Arc::new(Mutex::new(WaitingTimers {
+                sessions: HashMap::new(),
+                reassembly: Vec::new(),
+            }))),
         )
     }
 
@@ -150,6 +164,11 @@ where
             Timers::Real => None,
             Timers::Manual(waiting) => Some(waiting.clone()),
         };
+        // A test that compares the core with a model needs the model's message ids.
+        let first_message_id = match manual_timers {
+            None => bitwarden_random::rng().random(),
+            Some(_) => 0,
+        };
         let communication = Arc::new(communication);
         let shared = Arc::new(Shared {
             cancellation_token: Mutex::new(None),
@@ -158,7 +177,7 @@ where
         });
         let (inputs, inputs_receiver) = mpsc::unbounded_channel();
         let task = CoreTask {
-            core: ClientCore::new(new_session),
+            core: ClientCore::new(new_session, first_message_id),
             communication: communication.clone(),
             shared: shared.clone(),
             inputs: inputs.downgrade(),
@@ -183,14 +202,28 @@ where
     #[cfg(test)]
     pub(crate) fn fire_timer(&self, peer: &Endpoint) -> bool {
         let waiting = self.manual_timers.as_ref().expect("manual timers");
-        let Some((timer, tag)) = waiting.lock().expect("not poisoned").remove(peer) else {
+        let Some((timer, tag)) = waiting.lock().expect("not poisoned").sessions.remove(peer) else {
             return false;
         };
-        self.input(Input::Core(CoreEvent::TimerFired {
+        self.input(Input::Core(CoreEvent::SessionTimerFired {
             peer: peer.clone(),
             timer,
             tag,
         }));
+        true
+    }
+
+    /// Fires the reassembly timer `timer`. Returns `false` if it did not start or already fired.
+    /// Only for a client created with [`with_manual_timers`](Self::with_manual_timers).
+    #[cfg(test)]
+    pub(crate) fn fire_reassembly_timer(&self, timer: TimerId) -> bool {
+        let waiting = self.manual_timers.as_ref().expect("manual timers");
+        let mut waiting = waiting.lock().expect("not poisoned");
+        let Some(position) = waiting.reassembly.iter().position(|id| *id == timer) else {
+            return false;
+        };
+        waiting.reassembly.remove(position);
+        self.input(Input::Core(CoreEvent::ReassemblyTimerFired(timer)));
         true
     }
 
@@ -456,11 +489,12 @@ where
                     let _ = caller.send(results);
                 }
             }
-            CoreAction::StartTimer { peer, timer, tag } => {
+            CoreAction::StartSessionTimer { peer, timer, tag } => {
                 if let Timers::Manual(waiting) = &self.timers {
                     waiting
                         .lock()
                         .expect("not poisoned")
+                        .sessions
                         .insert(peer, (timer, tag));
                     return None;
                 }
@@ -468,8 +502,28 @@ where
                 tokio::spawn(async move {
                     tokio::time::sleep(SESSION_TIMEOUT).await;
                     if let Some(inputs) = inputs.upgrade() {
-                        let _ =
-                            inputs.send(Input::Core(CoreEvent::TimerFired { peer, timer, tag }));
+                        let _ = inputs.send(Input::Core(CoreEvent::SessionTimerFired {
+                            peer,
+                            timer,
+                            tag,
+                        }));
+                    }
+                });
+            }
+            CoreAction::StartReassemblyTimer { timer, timeout } => {
+                if let Timers::Manual(waiting) = &self.timers {
+                    waiting.lock().expect("not poisoned").reassembly.push(timer);
+                    return None;
+                }
+                let after = match timeout {
+                    ReassemblyTimeout::Total => REASSEMBLY_TIMEOUT,
+                    ReassemblyTimeout::Idle => REASSEMBLY_IDLE_TIMEOUT,
+                };
+                let inputs = self.inputs.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(after).await;
+                    if let Some(inputs) = inputs.upgrade() {
+                        let _ = inputs.send(Input::Core(CoreEvent::ReassemblyTimerFired(timer)));
                     }
                 });
             }
@@ -539,7 +593,7 @@ async fn run_handler<P: SessionProtocol>(
     }
 }
 
-/// Builds the response to an RPC request, as `IpcClientImpl` does.
+/// Runs the handler for an RPC request and builds the response.
 async fn handle_request(
     request: IncomingMessage,
     handlers: &RpcHandlerRegistry,
@@ -553,6 +607,16 @@ async fn handle_request(
         source: source.clone(),
     };
     let result = handlers.handle(&request, info).await;
+    rpc_response(&request, source, result)
+}
+
+/// Builds the response message to an RPC request from the handler's `result`, as
+/// `IpcClientImpl` does: on the request's response topic, back to its source.
+pub(crate) fn rpc_response(
+    request: &RpcRequestPayload,
+    source: Source,
+    result: Result<Box<dyn ErasedSerialize>, RpcError>,
+) -> Result<OutgoingMessage, String> {
     let response = OutgoingRpcResponseMessage {
         request_id: request.request_id(),
         request_type: request.request_type(),

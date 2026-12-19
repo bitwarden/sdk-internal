@@ -14,8 +14,15 @@
 //!                     one SessionProtocol per peer          ├──► API call results
 //!                                                           └──► timers to start
 //! ```
+//!
+//! The core never reads a clock. Time enters only as a fired timer, and every timer has an id, so
+//! the state is plain data: two cores that saw the same events are equal, and a model checker can
+//! compare and hash them.
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, VecDeque},
+};
 
 use super::session_protocol::{
     Message, ProtocolAction, ProtocolEvent, SendError as SessionError, SendId, SessionProtocol,
@@ -24,7 +31,7 @@ use crate::{
     broadcast::EndpointSendResult,
     endpoint::{Endpoint, Source},
     error::{ErrorKind, SendError},
-    fragmentation::{Fragments, REASSEMBLY_IDLE_TIMEOUT, REASSEMBLY_TIMEOUT, Reassembler},
+    fragmentation::{Fragments, ReassemblyBuffer},
     message::{IncomingMessage, OutgoingMessage},
     rpc::request_message::RPC_REQUEST_PAYLOAD_TYPE_NAME,
 };
@@ -34,8 +41,8 @@ use crate::{
 pub(crate) type CallId = u64;
 /// Identifies one write to the backend. The driver reports its result with the same id.
 pub(crate) type WriteId = u64;
-/// Identifies one started timer. Starting or cancelling a peer's timer gives the peer a new id, so
-/// a timer that was replaced or cancelled fires with an old id, and the core ignores it.
+/// Identifies one started timer. Starting or cancelling a timer gives it a new id, so a timer that
+/// was replaced or cancelled fires with an old id, and the core ignores it.
 pub(crate) type TimerId = u64;
 
 /// Something that happened to the client. `T` is the session protocol's timer tag.
@@ -65,12 +72,23 @@ pub(crate) enum CoreEvent<T> {
         write: WriteId,
         result: Result<(), ErrorKind>,
     },
-    /// A timer fired.
-    TimerFired {
+    /// A session's timer fired.
+    SessionTimerFired {
         peer: Endpoint,
         timer: TimerId,
         tag: T,
     },
+    /// A reassembly timer fired.
+    ReassemblyTimerFired(TimerId),
+}
+
+/// How long a reassembly timer runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ReassemblyTimeout {
+    /// From the first fragment of a message (`REASSEMBLY_TIMEOUT`).
+    Total,
+    /// From the latest fragment of a message (`REASSEMBLY_IDLE_TIMEOUT`).
+    Idle,
 }
 
 /// Something the driver must do for the core.
@@ -94,11 +112,17 @@ pub(crate) enum CoreAction<T> {
         call: CallId,
         results: Vec<EndpointSendResult>,
     },
-    /// Start a timer for the peer's session, and report it as [`CoreEvent::TimerFired`].
-    StartTimer {
+    /// Start a timer for the peer's session, and report it as [`CoreEvent::SessionTimerFired`].
+    StartSessionTimer {
         peer: Endpoint,
         timer: TimerId,
         tag: T,
+    },
+    /// Start a timer for an incomplete message, and report it as
+    /// [`CoreEvent::ReassemblyTimerFired`]. When it fires, the message is discarded.
+    StartReassemblyTimer {
+        timer: TimerId,
+        timeout: ReassemblyTimeout,
     },
     /// The client stopped: stop receiving, and end the subscriptions.
     Stopped,
@@ -106,65 +130,186 @@ pub(crate) enum CoreAction<T> {
 
 type Actions<P> = Vec<CoreAction<<P as SessionProtocol>::TimerTag>>;
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ClientCore<P: SessionProtocol> {
-    new_session: fn() -> P,
+    new_session: SessionFactory<P>,
     /// The payload limit of the session protocol. All sessions of a client use one protocol.
     max_payload_len: usize,
     running: bool,
-    peers: HashMap<Endpoint, Peer<P>>,
-    calls: HashMap<CallId, Call>,
+    peers: PeerList<P>,
+    calls: BTreeMap<CallId, Call>,
     /// The writes the driver has not completed, with the peer and the session's tag.
-    writes: HashMap<WriteId, (Endpoint, P::WriteTag)>,
+    writes: BTreeMap<WriteId, (Endpoint, P::WriteTag)>,
     next_write: WriteId,
     next_timer: TimerId,
-    reassembler: Reassembler,
+    /// The id of the next message that needs fragments.
+    next_message_id: u64,
+    reassembly: ReassemblyBuffer<ReassemblyTimers>,
 }
 
-struct Peer<P: SessionProtocol> {
+/// Creates the session for a new peer. It is fixed for the life of a client, so it does not take
+/// part in comparing or hashing a core.
+struct SessionFactory<P>(fn() -> P);
+
+impl<P> Clone for SessionFactory<P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<P> Copy for SessionFactory<P> {}
+impl<P> PartialEq for SessionFactory<P> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl<P> Eq for SessionFactory<P> {}
+impl<P> std::hash::Hash for SessionFactory<P> {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+impl<P> std::fmt::Debug for SessionFactory<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionFactory")
+    }
+}
+
+/// The timers of an incomplete message. Either one firing discards the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ReassemblyTimers {
+    total: TimerId,
+    idle: TimerId,
+}
+
+/// The peers in the order they first appeared. `Endpoint` has no order, and a client has few
+/// peers, so a list keeps the state comparable and hashable.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PeerList<P>(Vec<(Endpoint, Peer<P>)>);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Peer<P> {
     session: P,
     next_send_id: SendId,
     /// The API call that each of the session's pending sends belongs to.
-    calls: HashMap<SendId, CallId>,
+    calls: BTreeMap<SendId, CallId>,
     armed_timer: TimerId,
     /// The source and destination of the last frame from this peer. A message that the session
     /// delivers later, for example after a handshake, carries them.
     last_received: Option<(Source, Endpoint)>,
     /// The kind of the last failed write. The session reports only that a write failed; the core
     /// needs the kind to complete the send with the right error.
-    last_write_error: Option<ErrorKind>,
+    last_write_error: Option<WriteFailure>,
+}
+
+/// [`ErrorKind`], with the derives the core's state needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum WriteFailure {
+    Fatal,
+    Unreachable,
+    Other,
+}
+
+impl From<ErrorKind> for WriteFailure {
+    fn from(kind: ErrorKind) -> Self {
+        match kind {
+            ErrorKind::Fatal => WriteFailure::Fatal,
+            ErrorKind::Unreachable => WriteFailure::Unreachable,
+            ErrorKind::Other => WriteFailure::Other,
+        }
+    }
+}
+
+/// [`OutgoingMessage`], with the derives the core's state needs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PendingMessage {
+    payload: Vec<u8>,
+    destination: Endpoint,
+    topic: Option<String>,
+}
+
+impl From<OutgoingMessage> for PendingMessage {
+    fn from(message: OutgoingMessage) -> Self {
+        Self {
+            payload: message.payload,
+            destination: message.destination,
+            topic: message.topic,
+        }
+    }
+}
+
+impl From<PendingMessage> for OutgoingMessage {
+    fn from(message: PendingMessage) -> Self {
+        Self {
+            payload: message.payload,
+            destination: message.destination,
+            topic: message.topic,
+        }
+    }
+}
+
+/// [`SendError`], with the derives the core's state needs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum CallError {
+    Unreachable,
+    Other(String),
+}
+
+impl From<CallError> for SendError {
+    fn from(error: CallError) -> Self {
+        match error {
+            CallError::Unreachable => SendError::Unreachable,
+            CallError::Other(message) => SendError::Other(message),
+        }
+    }
 }
 
 /// An API call in progress: the messages still to send, one destination at a time, and the
 /// results so far.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Call {
     is_broadcast: bool,
     /// The messages for the destinations that have not started.
-    waiting: VecDeque<OutgoingMessage>,
+    waiting: VecDeque<PendingMessage>,
     /// The destination being sent to, and the fragments of its message that have not been sent.
-    current: Option<(Endpoint, Fragments)>,
-    results: Vec<EndpointSendResult>,
+    current: Option<(Endpoint, VecDeque<PendingMessage>)>,
+    results: Vec<(Endpoint, Result<(), CallError>)>,
     /// A fatal error ended the call. The destinations after it are not tried.
     fatal: bool,
 }
 
 impl<P: SessionProtocol> ClientCore<P> {
-    pub(crate) fn new(new_session: fn() -> P) -> Self {
+    /// `first_message_id` is the id of the first fragmented message. A driver picks it at random,
+    /// so that a restarted client does not reuse the ids of the client before it.
+    pub(crate) fn new(new_session: fn() -> P, first_message_id: u64) -> Self {
         Self {
-            new_session,
+            new_session: SessionFactory(new_session),
             max_payload_len: new_session().max_payload_len(),
             running: false,
-            peers: HashMap::new(),
-            calls: HashMap::new(),
-            writes: HashMap::new(),
+            peers: PeerList(Vec::new()),
+            calls: BTreeMap::new(),
+            writes: BTreeMap::new(),
             next_write: 0,
             next_timer: 0,
-            reassembler: Reassembler::new(REASSEMBLY_TIMEOUT, REASSEMBLY_IDLE_TIMEOUT),
+            next_message_id: first_message_id,
+            reassembly: ReassemblyBuffer::default(),
         }
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        self.running
+    }
+
+    /// The source and message id of each incomplete message.
+    #[cfg(test)]
+    pub(crate) fn incomplete_messages(&self) -> Vec<(Source, u64)> {
+        self.reassembly.incomplete()
     }
 
     /// The session with `peer`, if the client has one.
     pub(crate) fn session(&self, peer: &Endpoint) -> Option<&P> {
-        self.peers.get(peer).map(|peer| &peer.session)
+        self.peers
+            .0
+            .iter()
+            .find(|(endpoint, _)| endpoint == peer)
+            .map(|(_, peer)| &peer.session)
     }
 
     /// Applies `event` and returns what the driver must do, in order.
@@ -174,7 +319,7 @@ impl<P: SessionProtocol> ClientCore<P> {
             CoreEvent::Start => self.running = true,
             CoreEvent::Stop => self.stop(&mut actions),
             CoreEvent::Send { call, message } => {
-                self.start_call(call, false, VecDeque::from([message]), &mut actions)
+                self.start_call(call, false, VecDeque::from([message.into()]), &mut actions)
             }
             CoreEvent::Broadcast {
                 call,
@@ -184,7 +329,7 @@ impl<P: SessionProtocol> ClientCore<P> {
             } => {
                 let messages = endpoints
                     .into_iter()
-                    .map(|destination| OutgoingMessage {
+                    .map(|destination| PendingMessage {
                         payload: payload.clone(),
                         destination,
                         topic: topic.clone(),
@@ -199,7 +344,7 @@ impl<P: SessionProtocol> ClientCore<P> {
             CoreEvent::WriteCompleted { write, result } => {
                 self.on_write_completed(write, result, &mut actions)
             }
-            CoreEvent::TimerFired { peer, timer, tag } => {
+            CoreEvent::SessionTimerFired { peer, timer, tag } => {
                 let Some(state) = self.peers.get_mut(&peer) else {
                     return actions;
                 };
@@ -208,6 +353,9 @@ impl<P: SessionProtocol> ClientCore<P> {
                     self.perform(&peer, session_actions, &mut actions);
                 }
             }
+            CoreEvent::ReassemblyTimerFired(timer) => self
+                .reassembly
+                .retain(|timers| timers.total != timer && timers.idle != timer),
         }
         actions
     }
@@ -219,7 +367,7 @@ impl<P: SessionProtocol> ClientCore<P> {
             return;
         }
         self.running = false;
-        let peers: Vec<_> = self.peers.keys().cloned().collect();
+        let peers: Vec<_> = self.peers.0.iter().map(|(peer, _)| peer.clone()).collect();
         for peer in peers {
             let session_actions = self.peer(&peer).session.handle(ProtocolEvent::Stop);
             self.perform(&peer, session_actions, actions);
@@ -253,7 +401,7 @@ impl<P: SessionProtocol> ClientCore<P> {
             return;
         };
         let state = self.peer(&peer);
-        state.last_write_error = result.err();
+        state.last_write_error = result.err().map(WriteFailure::from);
         let session_actions = state.session.handle(ProtocolEvent::WriteCompleted {
             tag,
             ok: result.is_ok(),
@@ -293,22 +441,22 @@ impl<P: SessionProtocol> ClientCore<P> {
                     let Some(call) = state.calls.remove(&id) else {
                         continue;
                     };
-                    let fatal = state.last_write_error == Some(ErrorKind::Fatal);
-                    let result = result.map_err(|error| client_error(error, state));
+                    let fatal = state.last_write_error == Some(WriteFailure::Fatal);
+                    let result = result.map_err(|error| call_error(error, state));
                     self.on_fragment_sent(call, result, fatal, actions);
                 }
                 ProtocolAction::StartTimer(tag) => {
-                    self.next_timer += 1;
-                    self.peer(peer).armed_timer = self.next_timer;
-                    actions.push(CoreAction::StartTimer {
+                    let timer = self.new_timer();
+                    self.peer(peer).armed_timer = timer;
+                    actions.push(CoreAction::StartSessionTimer {
                         peer: peer.clone(),
-                        timer: self.next_timer,
+                        timer,
                         tag,
                     });
                 }
                 ProtocolAction::CancelTimer => {
-                    self.next_timer += 1;
-                    self.peer(peer).armed_timer = self.next_timer;
+                    let timer = self.new_timer();
+                    self.peer(peer).armed_timer = timer;
                 }
             }
         }
@@ -328,7 +476,40 @@ impl<P: SessionProtocol> ClientCore<P> {
             source,
             topic: message.topic,
         };
-        let Some(incoming) = self.reassembler.process(incoming) else {
+
+        // Ids for the timers of an incomplete message, taken only if a timer starts.
+        let (total, idle) = (self.next_timer + 1, self.next_timer + 2);
+        let started = Cell::new(false);
+        let received = Cell::new(false);
+        let complete = self.reassembly.process(
+            incoming,
+            // Messages expire only through their timers.
+            |_| true,
+            || {
+                started.set(true);
+                ReassemblyTimers { total, idle }
+            },
+            |timers| {
+                received.set(true);
+                timers.idle = idle;
+            },
+        );
+        let Some(incoming) = complete else {
+            if received.get() {
+                self.next_timer += 2;
+            }
+            if started.get() {
+                actions.push(CoreAction::StartReassemblyTimer {
+                    timer: total,
+                    timeout: ReassemblyTimeout::Total,
+                });
+            }
+            if received.get() {
+                actions.push(CoreAction::StartReassemblyTimer {
+                    timer: idle,
+                    timeout: ReassemblyTimeout::Idle,
+                });
+            }
             return;
         };
         if incoming.topic.as_deref() == Some(RPC_REQUEST_PAYLOAD_TYPE_NAME) {
@@ -342,7 +523,7 @@ impl<P: SessionProtocol> ClientCore<P> {
         &mut self,
         call: CallId,
         is_broadcast: bool,
-        waiting: VecDeque<OutgoingMessage>,
+        waiting: VecDeque<PendingMessage>,
         actions: &mut Actions<P>,
     ) {
         self.calls.insert(
@@ -361,11 +542,8 @@ impl<P: SessionProtocol> ClientCore<P> {
     /// Starts the call's next destination: splits its message and sends the first fragment. If no
     /// destination is left, or a fatal error ended the call, completes the call.
     fn next_destination(&mut self, call_id: CallId, actions: &mut Actions<P>) {
-        let max_payload_len = self.max_payload_len;
         loop {
-            let Some(call) = self.calls.get_mut(&call_id) else {
-                return;
-            };
+            let call = self.calls.get_mut(&call_id).expect("the call exists");
             let next = if call.fatal {
                 None
             } else {
@@ -377,17 +555,29 @@ impl<P: SessionProtocol> ClientCore<P> {
                 return;
             };
             let destination = message.destination.clone();
-            match Fragments::split(message, max_payload_len) {
+            let split = Fragments::split_with_message_id(
+                message.into(),
+                self.max_payload_len,
+                self.next_message_id,
+            );
+            match split {
                 Ok(fragments) => {
+                    let fragments: VecDeque<PendingMessage> =
+                        fragments.map(PendingMessage::from).collect();
+                    if fragments.len() > 1 {
+                        self.next_message_id = self.next_message_id.wrapping_add(1);
+                    }
+                    let call = self.calls.get_mut(&call_id).expect("the call exists");
                     call.current = Some((destination, fragments));
-                    self.next_fragment(call_id, actions);
-                    return;
+                    return self.next_fragment(call_id, actions);
                 }
                 // A message that cannot be split fails only its own destination.
-                Err(error) => call.results.push(EndpointSendResult {
-                    endpoint: destination,
-                    result: Err(SendError::Other(error.to_string())),
-                }),
+                Err(error) => call_result(
+                    &mut self.calls,
+                    call_id,
+                    destination,
+                    Err(CallError::Other(error.to_string())),
+                ),
             }
         }
     }
@@ -397,12 +587,9 @@ impl<P: SessionProtocol> ClientCore<P> {
         let call = self.calls.get_mut(&call_id).expect("the call exists");
         let (destination, fragments) = call.current.as_mut().expect("a destination is current");
         let destination = destination.clone();
-        let Some(fragment) = fragments.next() else {
+        let Some(fragment) = fragments.pop_front() else {
             call.current = None;
-            call.results.push(EndpointSendResult {
-                endpoint: destination,
-                result: Ok(()),
-            });
+            call_result(&mut self.calls, call_id, destination, Ok(()));
             return self.next_destination(call_id, actions);
         };
         let state = self.peer(&destination);
@@ -421,7 +608,7 @@ impl<P: SessionProtocol> ClientCore<P> {
     fn on_fragment_sent(
         &mut self,
         call_id: CallId,
-        result: Result<(), SendError>,
+        result: Result<(), CallError>,
         fatal: bool,
         actions: &mut Actions<P>,
     ) {
@@ -432,46 +619,90 @@ impl<P: SessionProtocol> ClientCore<P> {
             return self.next_fragment(call_id, actions);
         }
         let (endpoint, _) = call.current.take().expect("a destination is current");
-        call.results.push(EndpointSendResult { endpoint, result });
         call.fatal = fatal;
+        call_result(&mut self.calls, call_id, endpoint, result);
         self.next_destination(call_id, actions);
+    }
+
+    fn new_timer(&mut self) -> TimerId {
+        self.next_timer += 1;
+        self.next_timer
     }
 
     /// The state of `peer`, created on first use.
     fn peer(&mut self, peer: &Endpoint) -> &mut Peer<P> {
-        let new_session = self.new_session;
-        self.peers.entry(peer.clone()).or_insert_with(|| Peer {
-            session: new_session(),
-            next_send_id: 0,
-            calls: HashMap::new(),
-            armed_timer: 0,
-            last_received: None,
-            last_write_error: None,
-        })
+        let position = match self
+            .peers
+            .0
+            .iter()
+            .position(|(endpoint, _)| endpoint == peer)
+        {
+            Some(position) => position,
+            None => {
+                self.peers.0.push((
+                    peer.clone(),
+                    Peer {
+                        session: (self.new_session.0)(),
+                        next_send_id: 0,
+                        calls: BTreeMap::new(),
+                        armed_timer: 0,
+                        last_received: None,
+                        last_write_error: None,
+                    },
+                ));
+                self.peers.0.len() - 1
+            }
+        };
+        &mut self.peers.0[position].1
     }
+}
+
+impl<P> PeerList<P> {
+    fn get_mut(&mut self, peer: &Endpoint) -> Option<&mut Peer<P>> {
+        self.0
+            .iter_mut()
+            .find(|(endpoint, _)| endpoint == peer)
+            .map(|(_, peer)| peer)
+    }
+}
+
+fn call_result(
+    calls: &mut BTreeMap<CallId, Call>,
+    call_id: CallId,
+    endpoint: Endpoint,
+    result: Result<(), CallError>,
+) {
+    calls
+        .get_mut(&call_id)
+        .expect("the call exists")
+        .results
+        .push((endpoint, result));
 }
 
 /// The error the app sees for a failed send of the session.
-fn client_error<P: SessionProtocol>(error: SessionError, peer: &Peer<P>) -> SendError {
+fn call_error<P>(error: SessionError, peer: &Peer<P>) -> CallError {
     match (error, peer.last_write_error) {
-        (SessionError::WriteFailed, Some(ErrorKind::Unreachable)) => SendError::Unreachable,
-        (SessionError::WriteFailed, kind) => SendError::Other(format!("write failed: {kind:?}")),
-        (error, _) => SendError::Other(format!("{error:?}")),
+        (SessionError::WriteFailed, Some(WriteFailure::Unreachable)) => CallError::Unreachable,
+        (SessionError::WriteFailed, kind) => CallError::Other(format!("write failed: {kind:?}")),
+        (error, _) => CallError::Other(format!("{error:?}")),
     }
 }
 
-fn complete<T>(call_id: CallId, mut call: Call) -> CoreAction<T> {
+fn complete<T>(call_id: CallId, call: Call) -> CoreAction<T> {
+    let mut results = call
+        .results
+        .into_iter()
+        .map(|(endpoint, result)| EndpointSendResult {
+            endpoint,
+            result: result.map_err(SendError::from),
+        });
     if call.is_broadcast {
         return CoreAction::CompleteBroadcast {
             call: call_id,
-            results: call.results,
+            results: results.collect(),
         };
     }
-    let result = call
-        .results
-        .pop()
-        .expect("a send has one destination")
-        .result;
+    let result = results.next().expect("a send has one destination").result;
     CoreAction::CompleteSend {
         call: call_id,
         result,

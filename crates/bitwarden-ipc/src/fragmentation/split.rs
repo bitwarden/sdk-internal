@@ -36,6 +36,17 @@ impl Fragments {
         message: OutgoingMessage,
         max_payload_len: usize,
     ) -> Result<Self, FragmentationError> {
+        Self::split_with_message_id(message, max_payload_len, bitwarden_random::rng().random())
+    }
+
+    /// Like [`split`](Self::split), with the message id that fragments carry. The receiver
+    /// combines only fragments with the same source and message id, so a sender must not reuse an
+    /// id while the receiver may still hold an incomplete message with it.
+    pub(crate) fn split_with_message_id(
+        message: OutgoingMessage,
+        max_payload_len: usize,
+        message_id: u64,
+    ) -> Result<Self, FragmentationError> {
         // The receiver would treat such a message as a fragment and drop it.
         if let Some(topic) = &message.topic
             && Reassembler::original_topic(Some(topic)).is_some()
@@ -56,7 +67,7 @@ impl Fragments {
         }
 
         Ok(Fragments::Many {
-            message_id: bitwarden_random::rng().random(),
+            message_id,
             topic: Self::fragment_topic(message.topic.as_deref()),
             message,
             fragment_len,
