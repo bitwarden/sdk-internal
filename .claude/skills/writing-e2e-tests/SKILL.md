@@ -128,15 +128,14 @@ describe("feature", () => {
   config, key IDs), and say why in a comment; the state bridge is temporary and will be replaced.
   Server: a fresh client that starts with no local state, or any SDK call that reads from the server
   rather than local state. A client that made the change can't show the server side through what it
-  already holds locally. Don't assert on emulator state (`harness.server.db` or its getters) when a
-  client call can show the same outcome. Verify steps that only make client calls can be reused
-  unchanged in a `*.live.test.ts` variant (see
+  already holds locally. Read emulator state (`harness.server.db` or its getters) only when no
+  client call can show the same outcome, and say why in a comment. Verification that only makes
+  client calls can be reused unchanged in a `*.live.test.ts` variant (see
   `tests/user-crypto-management/rotate-user-keys.live.test.ts` and "Running against a real server"
-  in `README.md`). Read emulator state only when no client request exposes it, and say why in a
-  comment. Arranging server state a client can't produce (a replayed or corrupted row) through the
-  emulator is fine; that is setup, not verification. To assert what crossed the wire (a secret never
-  sent), use `harness.requests`. It is emulator-only and throws in live mode, so keep it out of
-  steps shared with a live variant.
+  in `README.md`). Arranging server state a client can't produce (a replayed or corrupted row)
+  through the emulator is fine; that is setup, not verification. To assert what crossed the wire (a
+  secret never sent), use `harness.requests`. It is emulator-only and throws in live mode, so keep
+  it out of steps shared with a live variant.
 - **Multi-device** flows: two emulators on one harness; call `second.sync()` explicitly (no push
   notifications). Draw an ASCII timeline in the test's doc comment (see `change-kdf.test.ts`,
   `rotate-user-keys.test.ts`).
