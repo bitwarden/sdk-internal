@@ -1,6 +1,6 @@
 use bitwarden_crypto::{
-    CryptoError, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, SpkiPublicKeyBytes,
-    UnsignedSharedKey, UnsignedSharedKeyNamespace, fingerprint, generate_random_alphanumeric,
+    CryptoError, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace, calculate_fingerprint, generate_random_alphanumeric,
 };
 #[cfg(feature = "internal")]
 use bitwarden_crypto::{KeyStore, SymmetricCryptoKey};
@@ -54,10 +54,8 @@ pub(crate) fn new_auth_request(
 ) -> Result<AuthRequestResponse, CryptoError> {
     let key = PrivateKey::make(algorithm);
 
+    let fingerprint = calculate_fingerprint(email, &key.to_public_key())?.to_string();
     let public_key = key.to_public_key().to_encoded()?;
-
-    // The fingerprint is computed over the encoded public key bytes.
-    let fingerprint = fingerprint(email, &SpkiPublicKeyBytes::from(public_key.as_slice()))?;
 
     Ok(AuthRequestResponse {
         private_key: key.to_encoded()?.as_slice().into(),
@@ -187,9 +185,12 @@ mod tests {
         let public_key: B64 = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvyLRDUwXB4BfQ507D4meFPmwn5zwy3IqTPJO4plrrhnclWahXa240BzyFW9gHgYu+Jrgms5xBfRTBMcEsqqNm7+JpB6C1B6yvnik0DpJgWQw1rwvy4SUYidpR/AWbQi47n/hvnmzI/sQxGddVfvWu1iTKOlf5blbKYAXnUE5DZBGnrWfacNXwRRdtP06tFB0LwDgw+91CeLSJ9py6dm1qX5JIxoO8StJOQl65goLCdrTWlox+0Jh4xFUfCkb+s3px+OhSCzJbvG/hlrSRcUz5GnwlCEyF3v5lfUtV96MJD+78d8pmH6CfFAp2wxKRAbGdk+JccJYO6y6oIXd3Fm7twIDAQAB".parse().unwrap();
 
         // Verify fingerprint
-        let pubkey = SpkiPublicKeyBytes::from(&public_key);
-        let fingerprint = fingerprint("test@bitwarden.com", &pubkey).unwrap();
-        assert_eq!(fingerprint, "childless-unfair-prowler-dropbox-designate");
+        let pubkey = PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key)).unwrap();
+        let fingerprint = calculate_fingerprint("test@bitwarden.com", &pubkey).unwrap();
+        assert_eq!(
+            fingerprint.to_string(),
+            "childless-unfair-prowler-dropbox-designate"
+        );
 
         approve_auth_request(&client, public_key).unwrap();
     }
@@ -246,7 +247,8 @@ mod tests {
         .unwrap();
 
         let public_key = PublicKey::from_encoded(request.public_key.as_bytes()).unwrap();
-        assert!(public_key.key_id().is_some());
+        // Composite ML-KEM keys have no SPKI DER encoding.
+        assert!(public_key.to_der().is_err());
         assert!(PrivateKey::from_encoded(request.private_key.as_bytes()).is_ok());
     }
 
