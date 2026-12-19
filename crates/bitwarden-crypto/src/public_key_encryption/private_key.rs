@@ -3,10 +3,7 @@ use std::pin::Pin;
 use bitwarden_crypto_primitives::rsa::{KeySize, PrivateKey as RsaPrivateKey};
 use zeroize::Zeroizing;
 
-use super::{
-    KeyEncoding, PublicKeyEncryptionAlgorithm,
-    public_key::{PublicKey, RawPublicKey},
-};
+use super::{KeyEncoding, PublicKeyEncryptionAlgorithm, public_key::PublicKey};
 use crate::{
     CoseKeyBytes, CoseKeyThumbprint, CryptoKey, EncString, KeyEncryptable, KeyId,
     Pkcs8PrivateKeyBytes, SymmetricCryptoKey,
@@ -40,16 +37,14 @@ pub(crate) enum RawPrivateKey {
     // we use a Box to keep the values on the heap. We also pin the box to make sure
     // that the contents can't be pulled out of the box and moved
     RsaOaepSha1(Pin<Box<RsaPrivateKey>>),
-    MlKem1024EcdhP384 {
-        key: Pin<Box<CompositeDecapsulationKey<MlKem1024EcdhP384>>>,
-        key_id: KeyId,
-    },
+    MlKem1024EcdhP384(Pin<Box<CompositeDecapsulationKey<MlKem1024EcdhP384>>>),
 }
 
 /// Private key of a key pair used in a public key encryption scheme. It is used for
 /// decrypting data that was encrypted with the corresponding public key.
 #[derive(Clone)]
 pub struct PrivateKey {
+    key_id: KeyId,
     inner: RawPrivateKey,
 }
 
@@ -69,20 +64,18 @@ impl PrivateKey {
         match algorithm {
             PublicKeyEncryptionAlgorithm::RsaOaepSha1 => {
                 let _span = SlowCryptoSpan::start(SlowCryptoOp::RsaKeyGeneration);
+                let key = Box::pin(RsaPrivateKey::generate(KeySize::Rsa2048));
                 Self {
-                    inner: RawPrivateKey::RsaOaepSha1(Box::pin(RsaPrivateKey::generate(
-                        KeySize::Rsa2048,
-                    ))),
+                    key_id: PublicKey::from(key.public_key()).key_id(),
+                    inner: RawPrivateKey::RsaOaepSha1(key),
                 }
             }
             PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384 => {
                 let (_, key) = CompositeKem::<MlKem1024EcdhP384>::make_key_pair()
                     .expect("a freshly sampled seed has the ML-KEM seed length");
                 Self {
-                    inner: RawPrivateKey::MlKem1024EcdhP384 {
-                        key: Box::pin(key),
-                        key_id: KeyId::make(),
-                    },
+                    key_id: KeyId::make(),
+                    inner: RawPrivateKey::MlKem1024EcdhP384(Box::pin(key)),
                 }
             }
         }
@@ -103,10 +96,11 @@ impl PrivateKey {
         bitwarden_logging::instrument(err)
     )]
     pub fn from_pem(pem: &str) -> Result<Self> {
+        let key =
+            Box::pin(RsaPrivateKey::from_pkcs8_pem(pem).map_err(|_| CryptoError::InvalidKey)?);
         Ok(Self {
-            inner: RawPrivateKey::RsaOaepSha1(Box::pin(
-                RsaPrivateKey::from_pkcs8_pem(pem).map_err(|_| CryptoError::InvalidKey)?,
-            )),
+            key_id: PublicKey::from(key.public_key()).key_id(),
+            inner: RawPrivateKey::RsaOaepSha1(key),
         })
     }
 
@@ -121,10 +115,12 @@ impl PrivateKey {
         bitwarden_logging::instrument(err)
     )]
     pub fn from_der(der: &Pkcs8PrivateKeyBytes) -> Result<Self> {
+        let key = Box::pin(
+            RsaPrivateKey::from_pkcs8_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
+        );
         Ok(Self {
-            inner: RawPrivateKey::RsaOaepSha1(Box::pin(
-                RsaPrivateKey::from_pkcs8_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
-            )),
+            key_id: PublicKey::from(key.public_key()).key_id(),
+            inner: RawPrivateKey::RsaOaepSha1(key),
         })
     }
 
@@ -174,10 +170,8 @@ impl PrivateKey {
                 }
 
                 Ok(Self {
-                    inner: RawPrivateKey::MlKem1024EcdhP384 {
-                        key: Box::pin(key),
-                        key_id: cose_key.key_id,
-                    },
+                    key_id: cose_key.key_id,
+                    inner: RawPrivateKey::MlKem1024EcdhP384(Box::pin(key)),
                 })
             }
         }
@@ -187,8 +181,8 @@ impl PrivateKey {
     pub fn to_encoded(&self) -> Result<Zeroizing<Vec<u8>>> {
         match &self.inner {
             RawPrivateKey::RsaOaepSha1(_) => Ok(Zeroizing::new(self.to_der()?.to_vec())),
-            RawPrivateKey::MlKem1024EcdhP384 { key, key_id } => Ok(CompositeKemCosePrivateKey {
-                key_id: key_id.clone(),
+            RawPrivateKey::MlKem1024EcdhP384(key) => Ok(CompositeKemCosePrivateKey {
+                key_id: self.key_id.clone(),
                 public: key.encapsulation_key().to_bytes().to_vec(),
                 private: Zeroizing::new(key.to_bytes().to_vec()),
             }
@@ -210,20 +204,20 @@ impl PrivateKey {
     /// and always derives the same public key.
     pub fn to_public_key(&self) -> PublicKey {
         match &self.inner {
-            RawPrivateKey::RsaOaepSha1(private_key) => PublicKey {
-                inner: RawPublicKey::RsaOaepSha1(private_key.public_key()),
-            },
-            RawPrivateKey::MlKem1024EcdhP384 { key, key_id } => PublicKey {
-                inner: RawPublicKey::MlKem1024EcdhP384 {
-                    key: Box::new(key.encapsulation_key()),
-                    key_id: key_id.clone(),
-                },
-            },
+            RawPrivateKey::RsaOaepSha1(private_key) => PublicKey::from(private_key.public_key()),
+            RawPrivateKey::MlKem1024EcdhP384(key) => {
+                PublicKey::from((self.key_id.clone(), key.encapsulation_key()))
+            }
         }
     }
 
     pub(crate) fn inner(&self) -> &RawPrivateKey {
         &self.inner
+    }
+
+    /// Returns the key ID. It matches [`PublicKey::key_id`] of the derived public key.
+    pub(crate) fn key_id(&self) -> KeyId {
+        self.key_id.clone()
     }
 }
 
@@ -453,7 +447,6 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         let encoded = public_key.to_encoded().unwrap();
 
         assert_eq!(PublicKey::from_encoded(&encoded).unwrap(), public_key);
-        assert!(public_key.key_id().is_some());
         assert!(public_key.to_der().is_err());
 
         let b64 = public_key.to_string();
@@ -470,12 +463,44 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
     fn test_from_encoded_detects_der() {
         let public_key =
             PublicKey::from_encoded(RSA_PUBLIC_KEY_B64.parse::<B64>().unwrap().as_bytes()).unwrap();
-        assert_eq!(public_key.key_id(), None);
 
         let private_key =
             PrivateKey::from_encoded(RSA_PRIVATE_KEY_B64.parse::<B64>().unwrap().as_bytes())
                 .unwrap();
         assert_eq!(private_key.to_public_key(), public_key);
+    }
+
+    #[test]
+    fn test_rsa_key_id_is_truncated_thumbprint() {
+        let public_key =
+            PublicKey::from_encoded(RSA_PUBLIC_KEY_B64.parse::<B64>().unwrap().as_bytes()).unwrap();
+        let private_key =
+            PrivateKey::from_encoded(RSA_PRIVATE_KEY_B64.parse::<B64>().unwrap().as_bytes())
+                .unwrap();
+
+        let thumbprint = public_key.thumbprint().unwrap();
+        assert_eq!(public_key.key_id().as_slice(), &thumbprint.as_bytes()[..16]);
+        assert_eq!(private_key.key_id(), public_key.key_id());
+    }
+
+    #[test]
+    fn test_composite_key_id_survives_round_trip() {
+        let private_key = composite_private_key();
+        let public_key = private_key.to_public_key();
+
+        assert_eq!(private_key.key_id(), public_key.key_id());
+        assert_eq!(
+            PrivateKey::from_encoded(&private_key.to_encoded().unwrap())
+                .unwrap()
+                .key_id(),
+            private_key.key_id()
+        );
+        assert_eq!(
+            PublicKey::from_encoded(&public_key.to_encoded().unwrap())
+                .unwrap()
+                .key_id(),
+            public_key.key_id()
+        );
     }
 
     #[test]
@@ -494,8 +519,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_from_encoded_rejects_raw_composite_key() {
-        let RawPublicKey::MlKem1024EcdhP384 { key, .. } =
-            composite_private_key().to_public_key().inner
+        let RawPublicKey::MlKem1024EcdhP384(key) = composite_private_key().to_public_key().inner
         else {
             panic!("composite key");
         };
@@ -552,8 +576,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_composite_private_key_rejects_mismatched_public_parameter() {
-        let RawPublicKey::MlKem1024EcdhP384 { key, .. } =
-            composite_private_key().to_public_key().inner
+        let RawPublicKey::MlKem1024EcdhP384(key) = composite_private_key().to_public_key().inner
         else {
             panic!("composite key");
         };

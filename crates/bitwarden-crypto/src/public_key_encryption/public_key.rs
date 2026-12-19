@@ -37,16 +37,14 @@ bitwarden_ffi::impl_wire_string!(
 #[derive(Clone, PartialEq)]
 pub(crate) enum RawPublicKey {
     RsaOaepSha1(RsaPublicKey),
-    MlKem1024EcdhP384 {
-        key: Box<CompositeEncapsulationKey<MlKem1024EcdhP384>>,
-        key_id: KeyId,
-    },
+    MlKem1024EcdhP384(Box<CompositeEncapsulationKey<MlKem1024EcdhP384>>),
 }
 
 /// Public key of a key pair used in a public key encryption scheme. It is used for
 /// encrypting data.
 #[derive(Clone, PartialEq)]
 pub struct PublicKey {
+    key_id: KeyId,
     pub(super) inner: RawPublicKey,
 }
 
@@ -72,11 +70,9 @@ impl PublicKey {
     /// Build a public key from the SubjectPublicKeyInfo DER.
     #[bitwarden_logging::instrument(err)]
     pub fn from_der(der: &SpkiPublicKeyBytes) -> Result<Self> {
-        Ok(PublicKey {
-            inner: RawPublicKey::RsaOaepSha1(
-                RsaPublicKey::from_spki_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
-            ),
-        })
+        Ok(PublicKey::from(
+            RsaPublicKey::from_spki_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
+        ))
     }
 
     /// Makes a SubjectPublicKeyInfo DER serialized version of the public key.
@@ -100,12 +96,7 @@ impl PublicKey {
             KeyEncoding::CoseKey => {
                 let cose_key = CompositeKemCosePublicKey::decode(bytes)?;
                 let key = CompositeEncapsulationKey::from_bytes(&cose_key.public)?;
-                Ok(PublicKey {
-                    inner: RawPublicKey::MlKem1024EcdhP384 {
-                        key: Box::new(key),
-                        key_id: cose_key.key_id,
-                    },
-                })
+                Ok(PublicKey::from((cose_key.key_id, key)))
             }
         }
     }
@@ -115,27 +106,50 @@ impl PublicKey {
     pub fn to_encoded(&self) -> Result<Vec<u8>> {
         match &self.inner {
             RawPublicKey::RsaOaepSha1(_) => Ok(self.to_der()?.to_vec()),
-            RawPublicKey::MlKem1024EcdhP384 { key, key_id } => Ok(CompositeKemCosePublicKey {
-                key_id: key_id.clone(),
+            RawPublicKey::MlKem1024EcdhP384(key) => Ok(CompositeKemCosePublicKey {
+                key_id: self.key_id.clone(),
                 public: key.to_bytes().to_vec(),
             }
             .encode()),
         }
     }
 
-    /// Returns the key ID. RSA keys have none.
-    pub fn key_id(&self) -> Option<KeyId> {
-        match &self.inner {
-            RawPublicKey::RsaOaepSha1(_) => None,
-            RawPublicKey::MlKem1024EcdhP384 { key_id, .. } => Some(key_id.clone()),
+    /// Returns the key ID.
+    pub fn key_id(&self) -> KeyId {
+        self.key_id.clone()
+    }
+}
+
+impl From<RsaPublicKey> for PublicKey {
+    fn from(key: RsaPublicKey) -> Self {
+        let inner = RawPublicKey::RsaOaepSha1(key);
+        Self {
+            key_id: inner.thumbprint().to_key_id(),
+            inner,
+        }
+    }
+}
+
+impl From<(KeyId, CompositeEncapsulationKey<MlKem1024EcdhP384>)> for PublicKey {
+    fn from((key_id, key): (KeyId, CompositeEncapsulationKey<MlKem1024EcdhP384>)) -> Self {
+        Self {
+            key_id,
+            inner: RawPublicKey::MlKem1024EcdhP384(Box::new(key)),
         }
     }
 }
 
 impl CoseKeyThumbprintExt for PublicKey {
     fn thumbprint(&self) -> Result<CoseKeyThumbprint> {
-        let params = match &self.inner {
-            RawPublicKey::RsaOaepSha1(key) => vec![
+        Ok(self.inner.thumbprint())
+    }
+}
+
+impl RawPublicKey {
+    /// Computes the [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679) thumbprint of the key.
+    fn thumbprint(&self) -> CoseKeyThumbprint {
+        match self {
+            RawPublicKey::RsaOaepSha1(key) => thumbprint_from_required_params(vec![
                 (
                     KeyParameter::Kty.to_i64(),
                     Value::Integer(Integer::from(KeyType::RSA.to_i64())),
@@ -144,9 +158,9 @@ impl CoseKeyThumbprintExt for PublicKey {
                 // zero or sign byte; `modulus` and `exponent` return exactly this minimal form.
                 (RsaKeyParameter::N.to_i64(), Value::Bytes(key.modulus())),
                 (RsaKeyParameter::E.to_i64(), Value::Bytes(key.exponent())),
-            ],
+            ]),
             // https://datatracker.ietf.org/doc/rfc9964/
-            RawPublicKey::MlKem1024EcdhP384 { key, .. } => vec![
+            RawPublicKey::MlKem1024EcdhP384(key) => thumbprint_from_required_params(vec![
                 (
                     KeyParameter::Kty.to_i64(),
                     Value::Integer(Integer::from(KeyType::AKP.to_i64())),
@@ -156,9 +170,8 @@ impl CoseKeyThumbprintExt for PublicKey {
                     Value::Integer(Integer::from(ALG_MLKEM1024_P384)),
                 ),
                 (AkpKeyParameter::Pub.to_i64(), Value::Bytes(key.to_bytes())),
-            ],
-        };
-        Ok(thumbprint_from_required_params(params))
+            ]),
+        }
     }
 }
 
