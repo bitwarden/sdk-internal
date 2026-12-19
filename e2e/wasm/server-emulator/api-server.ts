@@ -157,19 +157,6 @@ export class ApiServer {
           ),
       ),
 
-      "GET /organizations/:orgId/users/keys/pending-v2-upgrades": authenticatedRoute(
-        this.db,
-        (user, request) => this.pendingV2Upgrades(user, request.params.orgId),
-      ),
-      "POST /organizations/:orgId/users/keys/v2-upgrades": authenticatedRoute(
-        this.db,
-        (user, request) =>
-          this.applyV2Upgrades(
-            user,
-            request.params.orgId,
-            request.json<OrganizationUserV2UpgradesRequest>(),
-          ),
-      ),
       "GET /organizations/:orgId/users/:id/reset-password-details": authenticatedRoute(
         this.db,
         (user, request) => this.resetPasswordDetails(user, request.params.orgId, request.params.id),
@@ -182,6 +169,20 @@ export class ApiServer {
             request.params.orgId,
             request.params.id,
             request.json<OrganizationUserResetPasswordRequest>(),
+          ),
+      ),
+
+      "GET /organizations/:orgId/users/keys/pending-v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) => this.pendingV2Upgrades(user, request.params.orgId),
+      ),
+      "POST /organizations/:orgId/users/keys/v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.applyV2Upgrades(
+            user,
+            request.params.orgId,
+            request.json<OrganizationUserV2UpgradesRequest>(),
           ),
       ),
 
@@ -646,7 +647,8 @@ export class ApiServer {
   }
 
   /**
-   * Sets the master password of the account of the organization member `organizationUserId`.
+   * Sets the master password of the account of the organization member `organizationUserId`,
+   * resets their two-step login, or both.
    *
    * The account recovery key and the membership's V2 upgrade token stay as they are. The server
    * refuses a failed authorization with 400 rather than 403, because a 403 logs out the client
@@ -681,8 +683,12 @@ export class ApiServer {
       return error(HTTP_BAD_REQUEST, "the organization member is not enrolled in account recovery");
     }
 
+    if (!posted.resetMasterPassword && !posted.resetTwoFactor) {
+      return error(HTTP_BAD_REQUEST, "nothing to recover");
+    }
+    // Two-step login is not modelled, so resetting it alone changes nothing stored.
     if (!posted.resetMasterPassword) {
-      return error(HTTP_BAD_REQUEST, "no master password reset requested");
+      return {};
     }
 
     const { authenticationData, unlockData } = posted;

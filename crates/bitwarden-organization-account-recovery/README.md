@@ -15,6 +15,12 @@ confirms it, and that confirmed phrase is passed back as
 `AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint`. `Untrusted` skips the check and is
 reserved for V1 flows that can show the member no prompt.
 
+An owner or admin recovers an enrolled member's account with
+`AccountRecoveryAdministratorClient::recover_account`, choosing an `AccountRecoveryAction`: reset
+the master password, reset two-step login, or both. Resetting the master password opens the member's
+user key with the organization's private key and wraps it with the new password, all inside the key
+store, so the member's user key never leaves the SDK.
+
 Owners and Admins keep the organization's account recovery keys current: a member who upgrades to a
 V2 user key leaves behind an account recovery key that no longer opens their vault, and only an
 Owner or an Admin can replace it.
