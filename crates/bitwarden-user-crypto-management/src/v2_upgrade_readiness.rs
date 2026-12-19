@@ -7,7 +7,9 @@ use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
 use bitwarden_crypto::KeyStore;
 use bitwarden_error::bitwarden_error;
 use bitwarden_state::repository::Repository;
-use bitwarden_vault::{AttachmentEncryptionVersion, Cipher, CipherId, CipherView};
+use bitwarden_vault::{
+    AttachmentEncryptionVersion, Cipher, CipherId, CipherOwner, CipherView, StrictDecrypt,
+};
 use thiserror::Error;
 use tracing::debug;
 
@@ -75,20 +77,35 @@ impl UserCryptoManagementClient {
     pub async fn get_ciphers_with_legacy_attachments(
         &self,
     ) -> Result<Vec<CipherId>, V2UpgradeReadinessError> {
-        get_ciphers_with_legacy_attachments(self.cipher_repository()?.as_ref()).await
+        let repository = self
+            .client
+            .platform()
+            .state()
+            .get::<Cipher>()
+            .map_err(|e| {
+                debug!(error = ?e);
+                V2UpgradeReadinessError::CipherStateUnavailable
+            })?;
+        get_ciphers_with_legacy_attachments(repository.as_ref()).await
     }
 
-    /// Returns the personal ciphers in local state that fail to decrypt with the user key.
+    /// Returns the personal ciphers in local state with a cipher key or field that fails to decrypt
+    /// with the user key.
     ///
     /// Temporary API until the V2 user upgrade moves into the SDK encrypted migrator.
     pub async fn get_undecryptable_ciphers(
         &self,
     ) -> Result<Vec<CipherId>, V2UpgradeReadinessError> {
-        get_undecryptable_ciphers(
-            self.client.internal.get_key_store(),
-            self.cipher_repository()?.as_ref(),
-        )
-        .await
+        let repository = self
+            .client
+            .platform()
+            .state()
+            .get::<Cipher>()
+            .map_err(|e| {
+                debug!(error = ?e);
+                V2UpgradeReadinessError::CipherStateUnavailable
+            })?;
+        get_undecryptable_ciphers(self.client.internal.get_key_store(), repository.as_ref()).await
     }
 
     /// Returns whether the private key on the server is missing, fails to decrypt, or does not
@@ -97,6 +114,8 @@ impl UserCryptoManagementClient {
     /// Temporary API until the V2 user upgrade moves into the SDK encrypted migrator.
     pub async fn is_private_key_corrupt(&self) -> Result<bool, V2UpgradeReadinessError> {
         let key_store = self.client.internal.get_key_store();
+        require_user_key(key_store)?;
+
         let api_client = &self.client.internal.get_api_configurations().api_client;
         Ok(
             public_key_encryption_key_pair_regeneration::is_private_key_corrupt(
@@ -107,26 +126,13 @@ impl UserCryptoManagementClient {
     }
 }
 
-impl UserCryptoManagementClient {
-    fn cipher_repository(
-        &self,
-    ) -> Result<std::sync::Arc<dyn Repository<Cipher>>, V2UpgradeReadinessError> {
-        self.client.platform().state().get::<Cipher>().map_err(|e| {
-            debug!(error = ?e);
-            V2UpgradeReadinessError::CipherStateUnavailable
-        })
-    }
-}
-
 fn get_user_key_version(
     key_store: &KeyStore<KeySlotIds>,
 ) -> Result<UserKeyVersion, V2UpgradeReadinessError> {
-    let ctx = key_store.context();
-    if !ctx.has_symmetric_key(SymmetricKeySlotId::User) {
-        return Err(V2UpgradeReadinessError::UserKeyNotAvailable);
-    }
+    require_user_key(key_store)?;
 
-    let is_v1 = ctx
+    let is_v1 = key_store
+        .context()
         .is_v1_symmetric_key(SymmetricKeySlotId::User)
         .map_err(|_| V2UpgradeReadinessError::Crypto)?;
     if is_v1 {
@@ -155,10 +161,26 @@ async fn get_undecryptable_ciphers(
     key_store: &KeyStore<KeySlotIds>,
     repository: &dyn Repository<Cipher>,
 ) -> Result<Vec<CipherId>, V2UpgradeReadinessError> {
-    let ciphers = personal_ciphers(repository).await?;
+    require_user_key(key_store)?;
+    let ciphers: Vec<StrictDecrypt<Cipher>> = personal_ciphers(repository)
+        .await?
+        .into_iter()
+        .map(StrictDecrypt)
+        .collect();
 
+    // Strict decryption fails a cipher when any field fails to decrypt.
     let (_, failures) = key_store.decrypt_list_with_failures::<_, _, CipherView>(&ciphers);
-    Ok(failures.into_iter().filter_map(|c| c.id).collect())
+    Ok(failures.into_iter().filter_map(|c| c.0.id).collect())
+}
+
+fn require_user_key(key_store: &KeyStore<KeySlotIds>) -> Result<(), V2UpgradeReadinessError> {
+    if !key_store
+        .context()
+        .has_symmetric_key(SymmetricKeySlotId::User)
+    {
+        return Err(V2UpgradeReadinessError::UserKeyNotAvailable);
+    }
+    Ok(())
 }
 
 /// Reads the ciphers from local state. Organization ciphers are encrypted with organization keys
@@ -173,7 +195,7 @@ async fn personal_ciphers(
 
     Ok(ciphers
         .into_iter()
-        .filter(|c| c.organization_id.is_none())
+        .filter(|c| c.owner() == CipherOwner::User)
         .collect())
 }
 
@@ -380,6 +402,37 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn test_corrupt_field_reported() {
+        let key_store = key_store_with_user_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let other_key_store = key_store_with_user_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let corrupt = Cipher {
+            notes: Some(encrypt(&other_key_store, "notes").parse().unwrap()),
+            ..cipher(&key_store)
+        };
+        let repository = repository(&[cipher(&key_store), corrupt.clone()]).await;
+
+        let ids = get_undecryptable_ciphers(&key_store, repository.as_ref())
+            .await
+            .unwrap();
+
+        assert_eq!(ids, vec![id(&corrupt)]);
+    }
+
+    #[tokio::test]
+    async fn test_locked_cipher_check() {
+        let key_store = key_store_with_user_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let repository = repository(&[cipher(&key_store)]).await;
+        let locked: KeyStore<KeySlotIds> = KeyStore::default();
+
+        let result = get_undecryptable_ciphers(&locked, repository.as_ref()).await;
+
+        assert!(matches!(
+            result,
+            Err(V2UpgradeReadinessError::UserKeyNotAvailable)
+        ));
+    }
+
     /// Builds a client holding a user key of `algorithm`, with its API calls served by
     /// `api_client`.
     fn client(algorithm: SymmetricKeyAlgorithm, api_client: ApiClient) -> Client {
@@ -442,6 +495,26 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn test_locked_key_pair_check() {
+        let api_client = ApiClient::new_mocked(|mock| {
+            mock.accounts_api.expect_get_keys().never();
+        });
+        let client = Client::builder()
+            .with_api_configurations(Arc::new(ApiConfigurations::from_api_client(api_client)))
+            .build();
+
+        let result = client
+            .user_crypto_management()
+            .is_private_key_corrupt()
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(V2UpgradeReadinessError::UserKeyNotAvailable)
+        ));
     }
 
     #[tokio::test]

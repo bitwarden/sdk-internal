@@ -37,9 +37,9 @@ pub use blob::{BlobEncryptionError, SealedCipherBlobError};
 pub use card::{CardBrand, CardListView, CardView};
 pub use change_login_password::ChangeLoginPasswordError;
 pub use cipher::{
-    Cipher, CipherError, CipherId, CipherListView, CipherListViewType, CipherRepromptType,
-    CipherType, CipherView, DecryptCipherListResult, DecryptCipherResult, EncryptMode,
-    EncryptionContext, ListOrganizationCiphersResult,
+    Cipher, CipherError, CipherId, CipherListView, CipherListViewType, CipherOwner,
+    CipherRepromptType, CipherType, CipherView, DecryptCipherListResult, DecryptCipherResult,
+    EncryptMode, EncryptionContext, ListOrganizationCiphersResult, StrictDecrypt,
 };
 pub use cipher_client::{
     BulkUpdateCollectionsCipherError, CipherCreateRequest, CipherEditRequest,
