@@ -62,7 +62,7 @@ bitwarden-api-api = { workspace = true, features = ["mockall"] }
 bitwarden-api-identity = { workspace = true, features = ["mockall"] }
 bitwarden-test = { workspace = true }
 serde_json = { workspace = true }
-serde_urlencoded = ">=0.7.1, <0.8"
+serde_urlencoded = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 wiremock = "0.6.0"
 
