@@ -9,7 +9,19 @@ use num_bigint::BigUint;
 use num_traits::cast::ToPrimitive;
 use thiserror::Error;
 
-use crate::{CryptoError, PublicKey, error::Result, wordlist::EFF_LONG_WORD_LIST};
+use crate::{
+    CoseKeyThumbprintExt, CryptoError, PublicKey, RawPublicKey, error::Result,
+    wordlist::EFF_LONG_WORD_LIST,
+};
+
+/// Minimum entropy of a word phrase fingerprint, in bits.
+const MINIMUM_ENTROPY_BITS: usize = 64;
+
+/// Leading thumbprint bytes shown in a composite ML-KEM fingerprint.
+const THUMBPRINT_FINGERPRINT_BYTES: usize = 16;
+
+/// Bytes per space-separated group in a hex fingerprint.
+const HEX_GROUP_BYTES: usize = 2;
 
 #[cfg(feature = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
@@ -17,7 +29,7 @@ const TS_CUSTOM_TYPES: &'static str = r#"
 export type Fingerprint = Tagged<string, "Fingerprint">;
 "#;
 
-/// A phrase a user compares out of band to verify that a public key belongs to who they expect.
+/// A value a user compares out of band to verify that a public key belongs to who they expect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fingerprint(String);
 
@@ -34,51 +46,65 @@ bitwarden_ffi::impl_wire_string!(
 );
 
 /// Returns the fingerprint a user compares to verify that `public_key` belongs to
-/// `fingerprint_material`'s owner.
+/// `fingerprint_material`'s owner. Composite ML-KEM fingerprints do not depend on
+/// `fingerprint_material`.
 pub fn calculate_fingerprint(
     fingerprint_material: &str,
     public_key: &PublicKey,
 ) -> Result<Fingerprint> {
-    let key_hash = sha256::digest(&public_key.to_encoded()?);
+    let fingerprint = match public_key.inner() {
+        RawPublicKey::RsaOaepSha1(_) => {
+            // SHA-256 of the SPKI DER.
+            let key_hash = sha256::digest(&public_key.to_encoded()?);
 
-    let mut fingerprint_hash = [0u8; 32];
-    hkdf::expand(
-        &key_hash,
-        fingerprint_material.as_bytes(),
-        &mut fingerprint_hash,
-    )
-    .map_err(|_| CryptoError::InvalidKeyLen)?;
+            let mut fingerprint_hash = [0u8; 32];
+            hkdf::expand(
+                &key_hash,
+                fingerprint_material.as_bytes(),
+                &mut fingerprint_hash,
+            )
+            .map_err(|_| CryptoError::InvalidKeyLen)?;
 
-    hash_word(fingerprint_hash).map(Fingerprint)
-}
+            // Words from the EFF long word list, read from the hash as a big-endian integer.
+            let entropy_per_word = (EFF_LONG_WORD_LIST.len() as f64).log2();
+            let num_words = (MINIMUM_ENTROPY_BITS as f64 / entropy_per_word).ceil() as usize;
+            let entropy_available = fingerprint_hash.len() * 4;
+            if num_words as f64 * entropy_per_word > entropy_available as f64 {
+                return Err(FingerprintError::EntropyTooSmall.into());
+            }
 
-/// Derive a 5 word phrase from a 32 byte hash.
-fn hash_word(hash: [u8; 32]) -> Result<String> {
-    let minimum_entropy = 64;
+            let mut hash_number = BigUint::from_bytes_be(&fingerprint_hash);
+            let mut phrase = Vec::with_capacity(num_words);
+            for _ in 0..num_words {
+                let index = (hash_number.clone() % EFF_LONG_WORD_LIST.len())
+                    .to_usize()
+                    .expect("Remainder is less than EFF_LONG_WORD_LIST.len()");
+                hash_number /= EFF_LONG_WORD_LIST.len();
 
-    let entropy_per_word = (EFF_LONG_WORD_LIST.len() as f64).log2();
-    let num_words = ((minimum_entropy as f64 / entropy_per_word).ceil()).to_owned() as i64;
+                phrase.push(EFF_LONG_WORD_LIST[index]);
+            }
 
-    let hash_arr: Vec<u8> = hash.to_vec();
-    let entropy_available = hash_arr.len() * 4;
-    if num_words as f64 * entropy_per_word > entropy_available as f64 {
-        return Err(FingerprintError::EntropyTooSmall.into());
-    }
+            phrase.join("-")
+        }
+        // https://www.rfc-editor.org/rfc/rfc9679
+        RawPublicKey::MlKem1024EcdhP384 { .. } => {
+            let thumbprint = public_key.thumbprint()?;
 
-    let mut phrase = Vec::new();
+            // Uppercase hex in groups of four characters, e.g. `ABCD EF01 2345`.
+            thumbprint.as_bytes()[..THUMBPRINT_FINGERPRINT_BYTES]
+                .chunks(HEX_GROUP_BYTES)
+                .map(|group| {
+                    group
+                        .iter()
+                        .map(|byte| format!("{byte:02X}"))
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+    };
 
-    let mut hash_number = BigUint::from_bytes_be(&hash_arr);
-    for _ in 0..num_words {
-        let remainder = hash_number.clone() % EFF_LONG_WORD_LIST.len();
-        hash_number /= EFF_LONG_WORD_LIST.len();
-
-        let index = remainder
-            .to_usize()
-            .expect("Remainder is less than EFF_LONG_WORD_LIST.len()");
-        phrase.push(EFF_LONG_WORD_LIST[index].to_string());
-    }
-
-    Ok(phrase.join("-"))
+    Ok(Fingerprint(fingerprint))
 }
 
 #[derive(Debug, Error)]
@@ -92,7 +118,9 @@ mod tests {
     use bitwarden_encoding::B64;
 
     use super::calculate_fingerprint;
-    use crate::{PublicKey, SpkiPublicKeyBytes};
+    use crate::{
+        KeyId, PublicKey, SpkiPublicKeyBytes, cose::composite_kem_key::CompositeKemCosePublicKey,
+    };
 
     #[test]
     fn test_fingerprint() {
@@ -129,10 +157,25 @@ mod tests {
         let public_key = composite_public_key();
 
         assert_eq!(
-            "giveaway-vertigo-sugar-flashy-bribe",
+            "90C6 7395 C603 2B9C EEA9 14E1 F060 055E",
             calculate_fingerprint("a09726a0-9590-49d1-a5f5-afe300b6a515", &public_key)
                 .unwrap()
                 .to_string()
+        );
+    }
+
+    #[test]
+    fn test_calculate_fingerprint_composite_key_ignores_key_id() {
+        let public_key = composite_public_key();
+        let mut cose_key =
+            CompositeKemCosePublicKey::decode(&public_key.to_encoded().unwrap()).unwrap();
+        cose_key.key_id = KeyId::try_from([0xff; 16].as_slice()).unwrap();
+        let renamed_key = PublicKey::from_encoded(&cose_key.encode()).unwrap();
+
+        assert_ne!(public_key.key_id(), renamed_key.key_id());
+        assert_eq!(
+            calculate_fingerprint("a09726a0-9590-49d1-a5f5-afe300b6a515", &public_key).unwrap(),
+            calculate_fingerprint("a09726a0-9590-49d1-a5f5-afe300b6a515", &renamed_key).unwrap()
         );
     }
 
