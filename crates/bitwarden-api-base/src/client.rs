@@ -79,7 +79,7 @@ mod native {
     /// The process-wide rustls provider, shared with certificate validation so that it verifies
     /// signatures with the same algorithms the handshake uses.
     pub(crate) fn crypto_provider() -> &'static Arc<CryptoProvider> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         CryptoProvider::get_default().expect("a default crypto provider should be installed")
     }
 
