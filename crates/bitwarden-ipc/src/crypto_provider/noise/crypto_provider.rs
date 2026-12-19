@@ -148,7 +148,7 @@ where
 
 /// The raw frame that is sent via IPC.
 #[derive(Serialize, Deserialize)]
-pub(super) enum Frame {
+pub(crate) enum Frame {
     // Handshake Frames
     HandshakeStart(HandshakeStartMessage),
     HandshakeFinish(HandshakeFinishMessage),

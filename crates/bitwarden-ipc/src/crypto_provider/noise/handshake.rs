@@ -47,14 +47,14 @@ impl Display for CipherSuite {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct HandshakeStartMessage {
-    pub(super) ciphersuite: CipherSuite,
-    pub(super) noise_frame: Vec<u8>,
+    pub(crate) ciphersuite: CipherSuite,
+    pub(crate) noise_frame: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct HandshakeFinishMessage {
-    pub(super) noise_frame: Vec<u8>,
+    pub(crate) noise_frame: Vec<u8>,
 }
 
 pub(crate) struct HandshakeInitiator {

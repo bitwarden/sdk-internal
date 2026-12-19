@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
 #[cfg(test)]
+mod actor_spike;
+#[cfg(test)]
 mod behavior_tests;
 mod broadcast;
 #[cfg(test)]

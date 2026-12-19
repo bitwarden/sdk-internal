@@ -73,14 +73,12 @@
 //! loses its state. A compromise of a session's keys exposes all messages of that session.
 
 // Ref: http://noiseprotocol.org/noise.html#message-format
-const NOISE_MAX_MESSAGE_LEN: usize = 65535;
+pub(crate) const NOISE_MAX_MESSAGE_LEN: usize = 65535;
 /// Authentication tag that both supported transport ciphers append to every message.
-const NOISE_TAG_LEN: usize = 16;
+pub(crate) const NOISE_TAG_LEN: usize = 16;
 
-#[cfg(test)]
-mod actor_spike;
 pub mod crypto_provider;
-pub(super) mod handshake;
+pub(crate) mod handshake;
 mod peer_crypto_provider;
 mod peer_session;
-mod transport_state;
+pub(crate) mod transport_state;
