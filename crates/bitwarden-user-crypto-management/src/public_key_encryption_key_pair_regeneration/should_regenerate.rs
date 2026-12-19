@@ -48,7 +48,7 @@ pub(super) async fn internal_should_regenerate_public_key_encryption_key_pair_wi
 
 /// Returns whether the user's public key encryption key pair is missing, fails to decrypt, or does
 /// not match the public key on the server.
-pub(super) async fn internal_is_key_pair_corrupt(
+pub(crate) async fn is_private_key_corrupt(
     key_store: &KeyStore<KeySlotIds>,
     api_client: &bitwarden_api_api::apis::ApiClient,
 ) -> Result<bool, KeyPairRegenerationError> {

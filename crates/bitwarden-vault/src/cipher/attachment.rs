@@ -46,7 +46,7 @@ impl From<Attachment> for CipherAttachmentModel {
 
 /// The encryption format an attachment uses, derived from whether it carries its own key.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum AttachmentEncryptionVersion {
+pub enum AttachmentEncryptionVersion {
     /// Legacy v1: contents are encrypted directly with the cipher key; no per-attachment key.
     LegacyNoKeyV1,
     /// V2: a per-attachment key, wrapped by the cipher key, encrypts the contents.
@@ -55,7 +55,7 @@ pub(crate) enum AttachmentEncryptionVersion {
 
 impl Attachment {
     /// Returns the [`AttachmentEncryptionVersion`] this attachment uses.
-    pub(crate) fn encryption_version(&self) -> AttachmentEncryptionVersion {
+    pub fn encryption_version(&self) -> AttachmentEncryptionVersion {
         match self.key {
             Some(_) => AttachmentEncryptionVersion::AttachmentKeyV2,
             None => AttachmentEncryptionVersion::LegacyNoKeyV1,

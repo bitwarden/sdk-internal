@@ -20,4 +20,4 @@ pub use user_crypto_management_client::{
     UserCryptoManagementClient, UserCryptoManagementClientExt,
 };
 pub use v2_migration_permission::MigrationPermission;
-pub use v2_upgrade_readiness::{UserKeyVersion, V2UpgradeBlocker, V2UpgradeReadinessError};
+pub use v2_upgrade_readiness::{UserKeyVersion, V2UpgradeReadinessError};

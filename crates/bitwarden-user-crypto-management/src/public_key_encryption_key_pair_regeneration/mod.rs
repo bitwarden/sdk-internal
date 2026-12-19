@@ -13,10 +13,11 @@ use bitwarden_error::bitwarden_error;
 use bitwarden_vault::Cipher;
 use thiserror::Error;
 
+pub(crate) use self::should_regenerate::is_private_key_corrupt;
 use self::{
     regenerate::internal_regenerate_public_key_encryption_key_pair,
     should_regenerate::{
-        internal_is_key_pair_corrupt, internal_should_regenerate_public_key_encryption_key_pair,
+        internal_should_regenerate_public_key_encryption_key_pair,
         internal_should_regenerate_public_key_encryption_key_pair_with_ciphers,
     },
 };
@@ -81,14 +82,6 @@ impl UserCryptoManagementClient {
         let key_store = self.client.internal.get_key_store();
         let api_client = &self.client.internal.get_api_configurations().api_client;
         internal_should_regenerate_public_key_encryption_key_pair(key_store, api_client).await
-    }
-
-    /// Returns whether the user's public key encryption key pair is missing, fails to decrypt, or
-    /// does not match the public key on the server. Returns `false` for a V2 user key.
-    pub(crate) async fn is_key_pair_corrupt(&self) -> Result<bool, KeyPairRegenerationError> {
-        let key_store = self.client.internal.get_key_store();
-        let api_client = &self.client.internal.get_api_configurations().api_client;
-        internal_is_key_pair_corrupt(key_store, api_client).await
     }
 
     /// Variant of [`Self::regenerate_public_key_encryption_key_pair_if_needed`] that accepts
