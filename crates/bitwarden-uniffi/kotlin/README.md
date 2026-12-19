@@ -1,14 +1,9 @@
 # Android
 
-Android builds needs vendored OpenSSL to function correctly. The easiest way to build this is by
-using [cross](https://github.com/cross-rs/cross).
-
-The pinned `cross` revision lives in the root `Cargo.toml` under `[workspace.metadata.bin]`. Install
-the bootstrap once and invoke `cross` via `cargo bin`:
-
-```bash
-cargo install cargo-run-bin --locked
-```
+Android builds compile on the host with the [Android NDK](https://developer.android.com/ndk).
+Install it through the Android Studio SDK Manager (SDK Tools > NDK). `build-android.sh` uses
+`ANDROID_NDK_HOME` if set, otherwise the newest NDK under `$ANDROID_HOME/ndk` or
+`~/Library/Android/sdk/ndk`.
 
 ## Development
 
@@ -24,20 +19,20 @@ open -a /Applications/Android\ Studio.app
 Depending on which CPU architecture you will need to specify different targets. Please refer to the
 [Android ABIs](https://developer.android.com/ndk/guides/abis) for more details.
 
+`publish-local.sh` builds the arm64 library, generates the bindings, and publishes them to the local
+Maven repository. Pass `all` to also build the armv7, x86_64, and x86 libraries.
+
 ```bash
-mkdir -p ./sdk/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64,x86}
+./publish-local.sh all
+```
 
-cargo bin cross build -p bitwarden-uniffi --release --target=aarch64-linux-android
-mv ../../../target/aarch64-linux-android/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/arm64-v8a/libbitwarden_uniffi.so
+The libraries land in `sdk/src/main/jniLibs/<abi>/`. To build libraries without publishing, run
+`build-android.sh` with one or more Rust targets; CI builds each target this way. For each target,
+it installs the Rust target with `rustup` and points `CC_<target>`, `AR_<target>`, and
+`CARGO_TARGET_<TARGET>_LINKER` at the NDK's API 28 clang wrapper and `llvm-ar`.
 
-cargo bin cross build -p bitwarden-uniffi --release --target=armv7-linux-androideabi
-mv ../../../target/armv7-linux-androideabi/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/armeabi-v7a/libbitwarden_uniffi.so
-
-cargo bin cross build -p bitwarden-uniffi --release --target=x86_64-linux-android
-mv ../../../target/x86_64-linux-android/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/x86_64/libbitwarden_uniffi.so
-
-cargo bin cross build -p bitwarden-uniffi --release --target=i686-linux-android
-mv ../../../target/i686-linux-android/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/x86/libbitwarden_uniffi.so
+```bash
+./build-android.sh aarch64-linux-android
 ```
 
 ### Schemas

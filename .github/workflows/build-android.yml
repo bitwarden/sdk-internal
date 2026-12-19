@@ -59,29 +59,15 @@ jobs:
           # The build output cache below restores target/, including the dependencies.
           cache-targets: false
 
-      # Cache cargo-run-bin's built tools (.bin), so cross isn't compiled on every run. The tools
-      # depend only on their pinned versions (Cargo.toml) and the toolchain. There are no restore
-      # keys: cargo-run-bin stores cross under its version only, not its git rev, so an older cache
-      # would keep an old cross after the rev in Cargo.toml changes.
-      - name: Cache cargo-run-bin tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .bin
-          key: cargo-bin-v1-${{ runner.os }}-cross-${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
-
-      # cross builds inside this image, which provides the NDK and linker. Cargo's fingerprints don't
-      # cover them, so the build output cache is keyed on the image digest: a new image starts a new
-      # cache instead of reusing output built with the old one.
-      - name: Pull cross image
-        id: cross-image
-        env:
-          TARGET: ${{ matrix.settings.target }}
+      # The runner image provides the NDK. Cargo's fingerprints don't cover the NDK's compiler and
+      # linker, so the build output cache is keyed on the NDK revision: a new NDK starts a new cache
+      # instead of reusing output built with the old one.
+      - name: Get NDK revision
+        id: ndk
         run: |
-          image="ghcr.io/cross-rs/${TARGET}:main"
-          docker pull --quiet "$image"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
-          echo "Using $digest"
-          echo "digest=${digest##*@sha256:}" >> "$GITHUB_OUTPUT"
+          revision=$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK_HOME/source.properties")
+          echo "Using NDK $revision at $ANDROID_NDK_HOME"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
 
       # The build output cache also holds the workspace crates, so a run only recompiles the crates
       # that changed and the crates that depend on them. Without any match, the run builds
@@ -89,7 +75,7 @@ jobs:
       - name: Cache build output
         uses: bitwarden/gh-actions/cargo-build-cache@main
         with:
-          key: ${{ github.job }}-${{ matrix.settings.target }}-${{ steps.cross-image.outputs.digest }}
+          key: ${{ github.job }}-${{ matrix.settings.target }}-ndk-${{ steps.ndk.outputs.revision }}
 
       - name: Set up Aikido Endpoint Protection
         uses: bitwarden/gh-actions/setup-aikido-endpoint-protection@main
@@ -98,25 +84,11 @@ jobs:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
 
-      - name: Install cargo-run-bin
-        run: cargo install cargo-run-bin --locked --version 1.7.4
-
-      - name: Check cargo-binstall is not configured
-        run: ./scripts/check-no-binstall.sh
-
-      # cross runs Cargo in a container, which doesn't go through the runner's Aikido proxy. Fetch the
-      # crates here and keep the container's Cargo offline.
-      - name: Fetch crates
-        run: |
-          cargo bin cross --version
-          cargo fetch --locked
-
       - name: Build
         id: build
         env:
           TARGET: ${{ matrix.settings.target }}
-          CARGO_NET_OFFLINE: "true"
-        run: cargo bin cross build -p bitwarden-uniffi --release --target=${{ matrix.settings.target }}
+        run: ./crates/bitwarden-uniffi/kotlin/build-android.sh "$TARGET"
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
