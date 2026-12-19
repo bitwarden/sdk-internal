@@ -15,6 +15,7 @@ pub enum EmergencyAccessUpdateError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Changes the access type and wait time of an emergency access.
     ///
