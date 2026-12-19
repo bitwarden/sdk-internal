@@ -123,17 +123,20 @@ describe("feature", () => {
   via `sync()` → crypto sync handler → state bridge. The password is the only secret a test
   supplies.
 - **Verify both sides, the way a client would.** Local: lock and unlock (or restart) the client,
-  then read back what the operation changed — `validateVault` for vault contents,
-  `client.bridge.get_*()` for state. Server: a fresh client that starts with no local state, or any
-  SDK call that reads from the server rather than local state. A client that made the change can't
-  show the server side through what it already holds locally. Don't assert on emulator state
-  (`harness.server.db` or its getters) when a client call can show the same outcome: verify steps
-  that talk to the server only as a client does carry over to a `*.live.test.ts` variant (see
+  then show the outcome through public SDK calls, such as unlocking with each method or decrypting
+  with `validateVault`. Read `client.bridge.get_*()` only for values no public call exposes (KDF
+  config, key IDs), and say why in a comment; the state bridge is temporary and will be replaced.
+  Server: a fresh client that starts with no local state, or any SDK call that reads from the server
+  rather than local state. A client that made the change can't show the server side through what it
+  already holds locally. Don't assert on emulator state (`harness.server.db` or its getters) when a
+  client call can show the same outcome. Verify steps that only make client calls can be reused
+  unchanged in a `*.live.test.ts` variant (see
   `tests/user-crypto-management/rotate-user-keys.live.test.ts` and "Running against a real server"
   in `README.md`). Read emulator state only when no client request exposes it, and say why in a
   comment. Arranging server state a client can't produce (a replayed or corrupted row) through the
   emulator is fine; that is setup, not verification. To assert what crossed the wire (a secret never
-  sent), use `harness.requests`.
+  sent), use `harness.requests`. It is emulator-only and throws in live mode, so keep it out of
+  steps shared with a live variant.
 - **Multi-device** flows: two emulators on one harness; call `second.sync()` explicitly (no push
   notifications). Draw an ASCII timeline in the test's doc comment (see `change-kdf.test.ts`,
   `rotate-user-keys.test.ts`).
@@ -148,8 +151,8 @@ describe("feature", () => {
 - **Failures**: `rejection(promise, isXxxError)` from `tests/utils.ts`, assert `error.variant`, then
   assert neither side changed, checking each side as "Verify both sides" describes. Pick the check
   that would catch the change the failed call could have made: a fresh client still logging in with
-  the original password, a pending request still listed, a key the client still reads back. Skip the
-  server check when the test made the server misbehave on purpose.
+  the original password, a pending request still listed, the client still unlocking the way it did
+  before. Skip the server check when the test made the server misbehave on purpose.
 - **Ignore lists**: `validateVault` ignores `revisionDate`/`creationDate`. Pass `[]` when nothing
   was written; extend (`[...IGNORED_FIELDS, "key"]`) only for fields the operation legitimately
   changes.
