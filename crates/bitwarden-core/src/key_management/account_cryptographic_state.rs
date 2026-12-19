@@ -788,6 +788,14 @@ mod tests {
             .to_string()
         );
 
+        let public_key = ctx
+            .get_public_key(PrivateKeySlotId::UserPrivateKey)
+            .unwrap();
+        assert_eq!(
+            public_key.algorithm(),
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1
+        );
+
         let pk_pair = model.public_key_encryption_key_pair.unwrap();
         assert_eq!(
             pk_pair.public_key.unwrap(),
@@ -829,13 +837,15 @@ mod tests {
             .unwrap();
 
         let mut ctx = store.context_mut();
-        let public_key = B64::from(
-            ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
-                .unwrap()
-                .to_encoded()
-                .unwrap(),
-        )
-        .to_string();
+        let user_public_key = ctx
+            .get_public_key(PrivateKeySlotId::UserPrivateKey)
+            .unwrap();
+        assert_eq!(
+            user_public_key.algorithm(),
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        );
+
+        let public_key = B64::from(user_public_key.to_encoded().unwrap()).to_string();
 
         let model = wrapped
             .to_request_model(&SymmetricKeySlotId::User, &mut ctx)
