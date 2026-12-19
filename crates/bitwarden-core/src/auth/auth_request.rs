@@ -246,7 +246,8 @@ mod tests {
         .unwrap();
 
         let public_key = PublicKey::from_encoded(request.public_key.as_bytes()).unwrap();
-        assert!(public_key.key_id().is_some());
+        // Composite ML-KEM keys have no SPKI DER encoding.
+        assert!(public_key.to_der().is_err());
         assert!(PrivateKey::from_encoded(request.private_key.as_bytes()).is_ok());
     }
 
