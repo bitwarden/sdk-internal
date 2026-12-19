@@ -33,10 +33,12 @@
 use std::collections::VecDeque;
 
 use super::{
+    super::{NOISE_MAX_MESSAGE_LEN, NOISE_TAG_LEN},
     noise_crypto::{DecryptError, NoiseHandshakeCrypto, SnowCrypto, from_wire, to_wire},
-    session_protocol::{ProtocolAction, ProtocolEvent, SendError, SendId, SessionProtocol},
+    session_protocol::{
+        Message, ProtocolAction, ProtocolEvent, SendError, SendId, SessionProtocol,
+    },
 };
-use crate::crypto_provider::noise::crypto_provider::Frame as WireFrame;
 
 /// Numbers the handshakes that this peer started or answered, starting at 1.
 ///
@@ -207,6 +209,12 @@ where
         self.crypto.hash(state);
         self.state.hash(state);
         self.handshake_number.hash(state);
+    }
+}
+
+impl<C: NoiseHandshakeCrypto + Default> Default for PeerSession<C> {
+    fn default() -> Self {
+        Self::new(C::default())
     }
 }
 
@@ -659,25 +667,65 @@ fn send_crypto_invalidated<C: NoiseHandshakeCrypto>(actions: &mut Vec<Action<C>>
     });
 }
 
-/// The Noise session with the real crypto, as the per-peer task drives it. Frames travel as the
-/// CBOR bytes of the crypto provider's wire `Frame`.
-impl SessionProtocol for PeerSession<SnowCrypto> {
+/// How a Noise session's frames and payloads look on the wire. The session protocol below works
+/// for every crypto that has one.
+pub(crate) trait NoiseFrameEncoding: NoiseHandshakeCrypto {
+    /// The largest payload that one send carries.
+    const MAX_PAYLOAD_LEN: usize;
+    fn encode(frame: Frame<Self>) -> Message
+    where
+        Self: Sized;
+    /// Returns `None` if the bytes are not a frame.
+    fn decode(message: &Message) -> Option<Frame<Self>>
+    where
+        Self: Sized;
+    fn plaintext(message: Message) -> Self::Plaintext;
+    fn message(plaintext: Self::Plaintext) -> Message;
+}
+
+impl NoiseFrameEncoding for SnowCrypto {
+    /// The largest Noise message, less its authentication tag, as for the crypto provider.
+    const MAX_PAYLOAD_LEN: usize = NOISE_MAX_MESSAGE_LEN - NOISE_TAG_LEN;
+
+    fn encode(frame: Frame<Self>) -> Message {
+        to_wire(frame)
+    }
+
+    fn decode(message: &Message) -> Option<Frame<Self>> {
+        from_wire(message)
+    }
+
+    fn plaintext(message: Message) -> Message {
+        message
+    }
+
+    fn message(plaintext: Message) -> Message {
+        plaintext
+    }
+}
+
+/// The Noise session as the client drives it.
+impl<C: NoiseFrameEncoding> SessionProtocol for PeerSession<C> {
     type WriteTag = WritePurpose;
     type TimerTag = HandshakeNumber;
+
+    fn max_payload_len(&self) -> usize {
+        C::MAX_PAYLOAD_LEN
+    }
 
     fn handle(
         &mut self,
         event: ProtocolEvent<WritePurpose, HandshakeNumber>,
     ) -> Vec<ProtocolAction<WritePurpose, HandshakeNumber>> {
         let event = match event {
-            ProtocolEvent::Send { id, payload } => Event::Send {
+            ProtocolEvent::Send { id, message } => Event::Send {
                 id,
-                plaintext: payload,
+                plaintext: C::plaintext(message),
             },
-            ProtocolEvent::Received(bytes) => match WireFrame::from_cbor(&bytes) {
-                Ok(frame) => Event::Received(from_wire(frame)),
+            ProtocolEvent::Received(message) => match C::decode(&message) {
+                Some(frame) => Event::Received(frame),
                 // Bytes that do not decode are not a frame of this protocol.
-                Err(()) => return Vec::new(),
+                None => return Vec::new(),
             },
             ProtocolEvent::TimerFired(handshake) => Event::HandshakeTimerFired(handshake),
             ProtocolEvent::WriteCompleted { tag, ok } => Event::WriteCompleted { purpose: tag, ok },
@@ -687,10 +735,10 @@ impl SessionProtocol for PeerSession<SnowCrypto> {
             .into_iter()
             .map(|action| match action {
                 Action::Write { frame, purpose } => ProtocolAction::Write {
-                    bytes: to_wire(frame).to_cbor(),
+                    frame: C::encode(frame),
                     tag: purpose,
                 },
-                Action::Deliver(plaintext) => ProtocolAction::Deliver(plaintext),
+                Action::Deliver(plaintext) => ProtocolAction::Deliver(C::message(plaintext)),
                 Action::CompleteSend { id, result } => ProtocolAction::CompleteSend { id, result },
                 Action::StartHandshakeTimer(handshake) => ProtocolAction::StartTimer(handshake),
                 Action::CancelHandshakeTimer => ProtocolAction::CancelTimer,

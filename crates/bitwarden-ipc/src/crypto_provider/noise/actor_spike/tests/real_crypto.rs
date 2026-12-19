@@ -5,9 +5,8 @@ use std::collections::VecDeque;
 use super::super::{
     noise_crypto::{SnowCrypto, from_wire, to_wire},
     session::{Action, Event, PeerSession, SessionState},
-    session_protocol::SendId,
+    session_protocol::{Message, SendId},
 };
-use crate::crypto_provider::noise::crypto_provider::Frame as WireFrame;
 
 /// One peer with the real crypto and no peer task. Every write succeeds at once, and its CBOR
 /// bytes wait in `written` until [`exchange_frames`] moves them.
@@ -32,13 +31,13 @@ impl SnowPeer {
     fn send(&mut self, id: SendId, plaintext: &[u8]) {
         self.handle(Event::Send {
             id,
-            plaintext: plaintext.to_vec(),
+            plaintext: Message::new(plaintext.to_vec(), None),
         });
     }
 
     fn receive(&mut self, bytes: &[u8]) {
-        let frame = WireFrame::from_cbor(bytes).expect("valid CBOR");
-        self.handle(Event::Received(from_wire(frame)));
+        let frame = from_wire(&Message::new(bytes.to_vec(), None)).expect("valid CBOR");
+        self.handle(Event::Received(frame));
     }
 
     /// Applies the event, then the results of the writes it caused.
@@ -48,10 +47,10 @@ impl SnowPeer {
             for action in self.session.handle(event) {
                 match action {
                     Action::Write { frame, purpose } => {
-                        self.written.push_back(to_wire(frame).to_cbor());
+                        self.written.push_back(to_wire(frame).payload);
                         events.push_back(Event::WriteCompleted { purpose, ok: true });
                     }
-                    Action::Deliver(plaintext) => self.delivered.push(plaintext),
+                    Action::Deliver(message) => self.delivered.push(message.payload),
                     Action::CompleteSend { id, result } => {
                         self.send_results.push((id, result.is_ok()))
                     }

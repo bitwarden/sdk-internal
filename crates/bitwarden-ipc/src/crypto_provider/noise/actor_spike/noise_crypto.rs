@@ -3,7 +3,7 @@
 //!
 //! The fake implementation for the model checker is in `tests/fake_crypto.rs`.
 
-use super::session::Frame;
+use super::{session::Frame, session_protocol::Message};
 use crate::crypto_provider::noise::{
     crypto_provider::Frame as WireFrame,
     handshake::{
@@ -69,6 +69,13 @@ pub(crate) trait NoiseHandshakeCrypto {
     fn tie_break_key(start: &Self::StartMessage) -> Self::TieBreakKey;
 }
 
+/// A transport frame and the topic that travels in clear next to it.
+#[derive(Debug, Clone)]
+pub(crate) struct TopicFrame {
+    pub(crate) frame: TransportFrame,
+    pub(crate) topic: Option<String>,
+}
+
 /// The real crypto: the snow-based Noise NN handshake from `handshake.rs` and the transport from
 /// `transport_state.rs`. It holds no state; the snow handshake and transport states live in the
 /// session.
@@ -80,8 +87,9 @@ impl NoiseHandshakeCrypto for SnowCrypto {
     type Transport = TransportState;
     type StartMessage = HandshakeStartMessage;
     type FinishMessage = HandshakeFinishMessage;
-    type Ciphertext = TransportFrame;
-    type Plaintext = Vec<u8>;
+    /// The topic is not encrypted, so it stays next to the frame.
+    type Ciphertext = TopicFrame;
+    type Plaintext = Message;
     /// In Noise NN, the first message is `-> e` with an empty payload, so the noise frame is the
     /// initiator's ephemeral public key. Both peers see both HandshakeStarts.
     type TieBreakKey = Vec<u8>;
@@ -115,19 +123,23 @@ impl NoiseHandshakeCrypto for SnowCrypto {
         Ok(initiator.into_transport())
     }
 
-    fn encrypt(&mut self, transport: &mut TransportState, plaintext: Vec<u8>) -> TransportFrame {
-        transport
-            .send(plaintext.into())
-            .expect("encryption should not fail")
+    fn encrypt(&mut self, transport: &mut TransportState, plaintext: Message) -> TopicFrame {
+        let frame = transport
+            .send(plaintext.payload.into())
+            .expect("encryption should not fail");
+        TopicFrame {
+            frame,
+            topic: plaintext.topic,
+        }
     }
 
     fn decrypt(
         &mut self,
         transport: &mut TransportState,
-        ciphertext: &TransportFrame,
-    ) -> Result<Vec<u8>, DecryptError> {
-        match transport.receive(ciphertext) {
-            Ok(payload) => Ok(payload.0),
+        ciphertext: &TopicFrame,
+    ) -> Result<Message, DecryptError> {
+        match transport.receive(&ciphertext.frame) {
+            Ok(payload) => Ok(Message::new(payload.0, ciphertext.topic.clone())),
             Err(ReceiveError::NonceReplay) => Err(DecryptError::Replay),
             Err(ReceiveError::Decryption) => Err(DecryptError::Invalid),
         }
@@ -138,23 +150,29 @@ impl NoiseHandshakeCrypto for SnowCrypto {
     }
 }
 
-/// Converts the session's frame to the wire frame of the crypto provider. Both use the same CBOR
-/// encoding.
-pub(crate) fn to_wire(frame: Frame<SnowCrypto>) -> WireFrame {
-    match frame {
-        Frame::HandshakeStart(start) => WireFrame::HandshakeStart(start),
-        Frame::HandshakeFinish(finish) => WireFrame::HandshakeFinish(finish),
-        Frame::Transport(ciphertext) => WireFrame::TransportFrame(ciphertext),
-        Frame::CryptoInvalidated => WireFrame::CryptoInvalidated,
-    }
+/// Encodes the session's frame as the crypto provider does: the CBOR bytes of its wire frame,
+/// and, for a transport frame, the topic in clear. Handshake and control frames have no topic.
+pub(crate) fn to_wire(frame: Frame<SnowCrypto>) -> Message {
+    let (frame, topic) = match frame {
+        Frame::HandshakeStart(start) => (WireFrame::HandshakeStart(start), None),
+        Frame::HandshakeFinish(finish) => (WireFrame::HandshakeFinish(finish), None),
+        Frame::Transport(TopicFrame { frame, topic }) => (WireFrame::TransportFrame(frame), topic),
+        Frame::CryptoInvalidated => (WireFrame::CryptoInvalidated, None),
+    };
+    Message::new(frame.to_cbor(), topic)
 }
 
-/// Converts the wire frame of the crypto provider to the session's frame.
-pub(crate) fn from_wire(frame: WireFrame) -> Frame<SnowCrypto> {
-    match frame {
+/// Decodes a frame that the crypto provider or [`to_wire`] encoded. Returns `None` if the bytes
+/// are not a frame.
+pub(crate) fn from_wire(message: &Message) -> Option<Frame<SnowCrypto>> {
+    let frame = match WireFrame::from_cbor(&message.payload).ok()? {
         WireFrame::HandshakeStart(start) => Frame::HandshakeStart(start),
         WireFrame::HandshakeFinish(finish) => Frame::HandshakeFinish(finish),
-        WireFrame::TransportFrame(ciphertext) => Frame::Transport(ciphertext),
+        WireFrame::TransportFrame(frame) => Frame::Transport(TopicFrame {
+            frame,
+            topic: message.topic.clone(),
+        }),
         WireFrame::CryptoInvalidated => Frame::CryptoInvalidated,
-    }
+    };
+    Some(frame)
 }

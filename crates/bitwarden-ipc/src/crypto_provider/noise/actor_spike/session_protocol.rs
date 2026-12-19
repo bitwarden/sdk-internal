@@ -23,7 +23,21 @@ pub(crate) enum SendError {
 
 pub(crate) type SendResult = Result<(), SendError>;
 
-/// One peer's session, as the per-peer task sees it: bytes in, bytes out.
+/// Bytes and the topic they travel with. The topic is never encrypted: it travels in clear next to
+/// the bytes, so that the backend and the receiver can route by it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Message {
+    pub(crate) payload: Vec<u8>,
+    pub(crate) topic: Option<String>,
+}
+
+impl Message {
+    pub(crate) fn new(payload: Vec<u8>, topic: Option<String>) -> Self {
+        Self { payload, topic }
+    }
+}
+
+/// One peer's session, as the per-peer task sees it: messages in, messages out.
 ///
 /// This is the point where the IPC framework plugs in an encryption scheme. The per-peer task
 /// depends only on this trait, and knows nothing about handshakes or keys. An implementation is
@@ -37,6 +51,10 @@ pub(crate) trait SessionProtocol {
     /// session can tell a stale timer from the current one.
     type TimerTag;
 
+    /// The largest payload that one send carries. The client splits larger payloads into
+    /// fragments of at most this size.
+    fn max_payload_len(&self) -> usize;
+
     fn handle(
         &mut self,
         event: ProtocolEvent<Self::WriteTag, Self::TimerTag>,
@@ -45,10 +63,10 @@ pub(crate) trait SessionProtocol {
 
 /// Something that happened to the session.
 pub(crate) enum ProtocolEvent<W, T> {
-    /// The app sends `payload` to the peer.
-    Send { id: SendId, payload: Vec<u8> },
-    /// The raw bytes of a frame from the peer.
-    Received(Vec<u8>),
+    /// The app sends `message` to the peer.
+    Send { id: SendId, message: Message },
+    /// A frame from the peer: its raw bytes and topic, as the backend received them.
+    Received(Message),
     /// The session's timer fired.
     TimerFired(T),
     /// A write that the session asked for completed.
@@ -60,14 +78,14 @@ pub(crate) enum ProtocolEvent<W, T> {
 /// Something the per-peer task must do for the session.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ProtocolAction<W, T> {
-    /// Write the bytes to the backend, after all earlier writes, and report the result as
+    /// Write the frame to the backend, after all earlier writes, and report the result as
     /// [`ProtocolEvent::WriteCompleted`] with the same tag.
     Write {
-        bytes: Vec<u8>,
+        frame: Message,
         tag: W,
     },
-    /// Deliver the payload to the app.
-    Deliver(Vec<u8>),
+    /// Deliver the message to the app.
+    Deliver(Message),
     /// Give the result of a send to the app.
     CompleteSend {
         id: SendId,

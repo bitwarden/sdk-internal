@@ -6,7 +6,11 @@
 //! - a ciphertext decrypts only with keys of the same id;
 //! - a ciphertext with a nonce that is not higher than the last one received is a replay.
 
-use super::super::noise_crypto::{DecryptError, NoiseHandshakeCrypto};
+use super::super::{
+    noise_crypto::{DecryptError, NoiseHandshakeCrypto},
+    session::{Frame, NoiseFrameEncoding},
+    session_protocol::Message,
+};
 
 /// Stands for the keys of one handshake. Peer A uses even ids and peer B odd ids, so the two
 /// peers never pick the same id.
@@ -109,5 +113,51 @@ impl NoiseHandshakeCrypto for FakeCrypto {
 
     fn tie_break_key(start: &HandshakeId) -> HandshakeId {
         *start
+    }
+}
+
+/// Fake frames on the wire, so that clients can run the Noise session with fake keys. A frame is
+/// its kind byte followed by its fields; a payload is one byte.
+impl NoiseFrameEncoding for FakeCrypto {
+    const MAX_PAYLOAD_LEN: usize = usize::MAX;
+
+    fn encode(frame: Frame<Self>) -> Message {
+        let bytes = match frame {
+            Frame::HandshakeStart(id) => vec![0, id],
+            Frame::HandshakeFinish(id) => vec![1, id],
+            Frame::Transport(ciphertext) => vec![
+                2,
+                ciphertext.handshake,
+                ciphertext.nonce,
+                ciphertext.plaintext,
+            ],
+            Frame::CryptoInvalidated => vec![3],
+        };
+        Message::new(bytes, None)
+    }
+
+    fn decode(message: &Message) -> Option<Frame<Self>> {
+        match message.payload.as_slice() {
+            [0, id] => Some(Frame::HandshakeStart(*id)),
+            [1, id] => Some(Frame::HandshakeFinish(*id)),
+            [2, handshake, nonce, plaintext] => Some(Frame::Transport(FakeCiphertext {
+                handshake: *handshake,
+                nonce: *nonce,
+                plaintext: *plaintext,
+            })),
+            [3] => Some(Frame::CryptoInvalidated),
+            _ => None,
+        }
+    }
+
+    fn plaintext(message: Message) -> u8 {
+        match message.payload.as_slice() {
+            [byte] => *byte,
+            _ => panic!("a fake payload is one byte"),
+        }
+    }
+
+    fn message(plaintext: u8) -> Message {
+        Message::new(vec![plaintext], None)
     }
 }

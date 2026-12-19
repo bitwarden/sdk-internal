@@ -12,10 +12,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+// The client under test comes from the parent module. At the crate root it is `IpcClientImpl`;
+// `actor_spike` includes this file a second time with its own client under the same name.
+use super::IpcClientImpl;
 use crate::{
-    Endpoint, HostId, IncomingMessage, IpcClient, IpcClientExt, IpcClientImpl,
-    NoEncryptionCryptoProvider, NoiseCryptoProvider, NoiseCryptoProviderState, OutgoingMessage,
-    RpcRequest, SendError, Source,
+    Endpoint, HostId, IncomingMessage, IpcClient, IpcClientExt, NoEncryptionCryptoProvider,
+    NoiseCryptoProvider, NoiseCryptoProviderState, OutgoingMessage, RpcRequest, SendError, Source,
     rpc::{request_message::RpcRequestMessage, response_message::IncomingRpcResponseMessage},
     serde_utils,
     traits::{InMemorySessionRepository, SessionRepository, TestCommunicationBackend},

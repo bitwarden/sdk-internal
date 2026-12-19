@@ -20,16 +20,18 @@ use std::{
 
 use tokio::sync::{mpsc, oneshot};
 
-use super::session_protocol::{ProtocolAction, ProtocolEvent, SendId, SendResult, SessionProtocol};
+use super::session_protocol::{
+    Message, ProtocolAction, ProtocolEvent, SendId, SendResult, SessionProtocol,
+};
 
 pub(crate) enum PeerTaskInput<T> {
-    /// The app sends `payload` to the peer and waits for the result on `result`.
+    /// The app sends `message` to the peer and waits for the result on `result`.
     Send {
-        payload: Vec<u8>,
+        message: Message,
         result: oneshot::Sender<SendResult>,
     },
-    /// The bytes of a frame from the peer.
-    Received(Vec<u8>),
+    /// A frame from the peer.
+    Received(Message),
     /// The session's timer fired. `timer_id` identifies the timer; see [`PeerTask::armed_timer`].
     TimerFired { timer_id: u64, tag: T },
 }
@@ -43,9 +45,9 @@ pub(crate) struct PeerTask<P: SessionProtocol> {
     inputs: mpsc::UnboundedSender<PeerTaskInput<P::TimerTag>>,
     /// Stands in for the communication backend: a send on an unbounded channel completes at once,
     /// in order.
-    wire: mpsc::UnboundedSender<Vec<u8>>,
+    wire: mpsc::UnboundedSender<Message>,
     /// The payloads from the peer, for the app.
-    delivered: mpsc::UnboundedSender<Vec<u8>>,
+    delivered: mpsc::UnboundedSender<Message>,
     timeout: Duration,
     /// The callers of the sends that have not completed yet.
     callers: HashMap<SendId, oneshot::Sender<SendResult>>,
@@ -63,8 +65,8 @@ where
     pub(crate) fn new(
         session: P,
         inputs: mpsc::UnboundedSender<PeerTaskInput<P::TimerTag>>,
-        wire: mpsc::UnboundedSender<Vec<u8>>,
-        delivered: mpsc::UnboundedSender<Vec<u8>>,
+        wire: mpsc::UnboundedSender<Message>,
+        delivered: mpsc::UnboundedSender<Message>,
         timeout: Duration,
     ) -> Self {
         Self {
@@ -95,13 +97,13 @@ where
     /// cancelled: the session must not see it.
     fn event_for(&mut self, input: PeerTaskInput<P::TimerTag>) -> Option<Event<P>> {
         match input {
-            PeerTaskInput::Send { payload, result } => {
+            PeerTaskInput::Send { message, result } => {
                 let id = self.next_send_id;
                 self.next_send_id = self.next_send_id.wrapping_add(1);
                 self.callers.insert(id, result);
-                Some(ProtocolEvent::Send { id, payload })
+                Some(ProtocolEvent::Send { id, message })
             }
-            PeerTaskInput::Received(bytes) => Some(ProtocolEvent::Received(bytes)),
+            PeerTaskInput::Received(frame) => Some(ProtocolEvent::Received(frame)),
             PeerTaskInput::TimerFired { timer_id, tag } => {
                 (timer_id == self.armed_timer).then_some(ProtocolEvent::TimerFired(tag))
             }
@@ -125,12 +127,12 @@ where
     /// Performs one action. For a write, returns its result as an event for the session.
     fn perform(&mut self, action: Action<P>) -> Option<Event<P>> {
         match action {
-            ProtocolAction::Write { bytes, tag } => {
-                let ok = self.wire.send(bytes).is_ok();
+            ProtocolAction::Write { frame, tag } => {
+                let ok = self.wire.send(frame).is_ok();
                 return Some(ProtocolEvent::WriteCompleted { tag, ok });
             }
-            ProtocolAction::Deliver(payload) => {
-                let _ = self.delivered.send(payload);
+            ProtocolAction::Deliver(message) => {
+                let _ = self.delivered.send(message);
             }
             ProtocolAction::CompleteSend { id, result } => {
                 if let Some(caller) = self.callers.remove(&id) {

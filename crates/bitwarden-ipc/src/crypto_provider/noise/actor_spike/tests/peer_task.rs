@@ -11,13 +11,13 @@ use super::super::{
     peer_task::{PeerTask, PeerTaskInput},
     plaintext_session::PlaintextSession,
     session::PeerSession,
-    session_protocol::{SendResult, SessionProtocol},
+    session_protocol::{Message, SendResult, SessionProtocol},
 };
 
 /// What a test holds of one running peer task.
 struct PeerHandle<T> {
     inputs: mpsc::UnboundedSender<PeerTaskInput<T>>,
-    delivered: mpsc::UnboundedReceiver<Vec<u8>>,
+    delivered: mpsc::UnboundedReceiver<Message>,
 }
 
 impl<T> PeerHandle<T> {
@@ -25,7 +25,7 @@ impl<T> PeerHandle<T> {
         let (result, result_receiver) = oneshot::channel();
         self.inputs
             .send(PeerTaskInput::Send {
-                payload: payload.to_vec(),
+                message: Message::new(payload.to_vec(), None),
                 result,
             })
             .unwrap_or_else(|_| panic!("the peer task runs"));
@@ -35,12 +35,16 @@ impl<T> PeerHandle<T> {
     }
 
     async fn next_delivered(&mut self) -> Vec<u8> {
-        self.delivered.recv().await.expect("the peer task runs")
+        self.delivered
+            .recv()
+            .await
+            .expect("the peer task runs")
+            .payload
     }
 }
 
 /// Starts one peer task. Returns its handle and the receiving end of its wire.
-fn spawn_peer<P>(session: P) -> (PeerHandle<P::TimerTag>, mpsc::UnboundedReceiver<Vec<u8>>)
+fn spawn_peer<P>(session: P) -> (PeerHandle<P::TimerTag>, mpsc::UnboundedReceiver<Message>)
 where
     P: SessionProtocol + Send + 'static,
     P::WriteTag: Send,
@@ -62,12 +66,12 @@ where
 
 /// Forwards everything written on `wire` to the other peer's inputs.
 fn connect<T: Send + 'static>(
-    mut wire: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut wire: mpsc::UnboundedReceiver<Message>,
     other_peer: mpsc::UnboundedSender<PeerTaskInput<T>>,
 ) {
     tokio::spawn(async move {
-        while let Some(bytes) = wire.recv().await {
-            let _ = other_peer.send(PeerTaskInput::Received(bytes));
+        while let Some(frame) = wire.recv().await {
+            let _ = other_peer.send(PeerTaskInput::Received(frame));
         }
     });
 }

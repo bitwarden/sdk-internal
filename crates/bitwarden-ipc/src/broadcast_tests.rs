@@ -8,11 +8,14 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, broadcast};
 
+// The client under test comes from the parent module. At the crate root it is `IpcClientImpl`;
+// `actor_spike` includes this file a second time with its own client under the same name.
+use super::IpcClientImpl;
 use crate::{
     BroadcastError, BroadcastGroup, Endpoint, EndpointSendResult, ErrorKind, HostId,
-    IncomingMessage, IpcClient, IpcClientExt, IpcClientImpl, IpcErrorKind,
-    NoEncryptionCryptoProvider, NoiseCryptoProvider, NoiseCryptoProviderState,
-    NoopCommunicationBackend, OutgoingMessage, PayloadTypeName, SendError, Source,
+    IncomingMessage, IpcClient, IpcClientExt, IpcErrorKind, NoEncryptionCryptoProvider,
+    NoiseCryptoProvider, NoiseCryptoProviderState, NoopCommunicationBackend, OutgoingMessage,
+    PayloadTypeName, SendError, Source,
     crypto_provider::noise::crypto_provider::SessionsProbe,
     traits::{
         BroadcastResolution, CommunicationBackend, CommunicationBackendReceiver,

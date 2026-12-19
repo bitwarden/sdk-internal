@@ -1,5 +1,5 @@
 //! A [`SessionProtocol`] without encryption, like `NoEncryptionCryptoProvider`: no handshake, and
-//! a frame on the wire is the payload as it is.
+//! a frame on the wire is the message as it is.
 
 use super::session_protocol::{ProtocolAction, ProtocolEvent, SendError, SendId, SessionProtocol};
 
@@ -12,16 +12,20 @@ impl SessionProtocol for PlaintextSession {
     /// The session never starts a timer.
     type TimerTag = std::convert::Infallible;
 
+    fn max_payload_len(&self) -> usize {
+        usize::MAX
+    }
+
     fn handle(
         &mut self,
         event: ProtocolEvent<SendId, Self::TimerTag>,
     ) -> Vec<ProtocolAction<SendId, Self::TimerTag>> {
         match event {
-            ProtocolEvent::Send { id, payload } => vec![ProtocolAction::Write {
-                bytes: payload,
+            ProtocolEvent::Send { id, message } => vec![ProtocolAction::Write {
+                frame: message,
                 tag: id,
             }],
-            ProtocolEvent::Received(bytes) => vec![ProtocolAction::Deliver(bytes)],
+            ProtocolEvent::Received(frame) => vec![ProtocolAction::Deliver(frame)],
             ProtocolEvent::WriteCompleted { tag, ok } => vec![ProtocolAction::CompleteSend {
                 id: tag,
                 result: if ok {
