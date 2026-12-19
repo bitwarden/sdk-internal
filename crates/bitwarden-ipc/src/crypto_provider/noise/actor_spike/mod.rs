@@ -1,15 +1,20 @@
-//! Spike: the per-peer Noise session as a pure step function, checked with `stateright`.
+//! Spike: one peer's Noise session as a synchronous state machine, driven by one task per peer.
 //!
-//! Test-only. Production code does not use this module.
+//! Test-only for now. Production code does not use this module.
 //!
-//! - [`step`]: `step(state, event) -> effects`, no locks, channels, or async.
-//! - [`crypto`]: the crypto behind a trait, with the real snow-based implementation and an abstract
-//!   one for the checker.
-//! - [`model`]: two peers, FIFO networks, timers, write faults, loss; invariants ported from the
-//!   Quint model.
+//! Candidates for production code:
+//! - [`session`]: [`PeerSession`](session::PeerSession), the state machine. It takes one event at a
+//!   time and returns the actions to perform. It has no locks, channels, or async code.
+//! - [`noise_crypto`]: the crypto that the session uses, behind a trait, with the real snow-based
+//!   implementation.
+//! - [`peer_task`]: the task that owns one peer's session and does its I/O.
+//!
+//! Test-only code is in `tests/`: fake crypto with key ids, a `stateright` model of two peers that
+//! the model checker explores in every order of events, replays of specific orders, and tests with
+//! the real crypto and the existing `NoiseCryptoProvider`.
 
-mod crypto;
-mod model;
-mod scenarios;
-mod shell;
-mod step;
+mod noise_crypto;
+mod peer_task;
+mod session;
+#[cfg(test)]
+mod tests;
