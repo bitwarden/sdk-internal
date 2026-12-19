@@ -14,6 +14,7 @@ pub enum EmergencyAccessReinviteError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Re-sends the invite email of an emergency access the grantee has not accepted yet.
     ///

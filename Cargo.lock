@@ -918,6 +918,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tsify",
+ "uniffi",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1259,6 +1260,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
+ "uniffi",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1778,6 +1780,7 @@ dependencies = [
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-crypto-sync-handler",
+ "bitwarden-emergency-access",
  "bitwarden-encoding",
  "bitwarden-exporters",
  "bitwarden-fido",
@@ -1785,6 +1788,7 @@ dependencies = [
  "bitwarden-importers",
  "bitwarden-managed-settings",
  "bitwarden-managed-settings-types",
+ "bitwarden-organization-account-recovery",
  "bitwarden-organizations",
  "bitwarden-pm",
  "bitwarden-policies",
@@ -2720,7 +2724,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6250a2d96a09edbe8e75ed29c87d05512ee2cbb24c7e8c684657f7930ffd3c6"
 dependencies = [
- "digest 0.11.3",
+ "digest",
  "keccak",
  "sponge-cursor",
 ]

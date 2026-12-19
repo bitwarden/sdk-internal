@@ -15,6 +15,7 @@ pub enum EmergencyAccessInviteError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Invites `grantee_email` to become a trusted emergency contact. Step 1 of the setup; the
     /// grantee accepts next.

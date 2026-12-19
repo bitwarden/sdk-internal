@@ -54,6 +54,7 @@ use crate::{AccountRecoveryMemberClient, AccountRecoveryMemberError};
 /// How the member trusts the organization's public key when enrolling.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[bitwarden_ffi::wasm_record]
 pub enum AccountRecoveryEnrollmentTrust {
     /// The member was shown and confirmed this fingerprint phrase.
@@ -70,6 +71,7 @@ pub enum AccountRecoveryEnrollmentTrust {
 /// How the member proves who they are when enrolling.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[bitwarden_ffi::wasm_record]
 pub enum AccountRecoveryEnrollmentVerification {
     /// The member's master password.
@@ -79,6 +81,7 @@ pub enum AccountRecoveryEnrollmentVerification {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl AccountRecoveryMemberClient {
     /// Returns the fingerprint phrase of the organization's public key, to show to the member
     /// before they enroll into account recovery.

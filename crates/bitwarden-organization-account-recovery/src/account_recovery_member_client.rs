@@ -50,6 +50,7 @@ pub enum AccountRecoveryMemberError {
 }
 
 /// Client for the signed-in member's own enrollment into an organization's account recovery.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 #[bitwarden_ffi::wasm_object]
 pub struct AccountRecoveryMemberClient {
     pub(crate) client: Client,
