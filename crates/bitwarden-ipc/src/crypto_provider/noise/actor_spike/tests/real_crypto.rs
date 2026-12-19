@@ -4,7 +4,8 @@ use std::collections::VecDeque;
 
 use super::super::{
     noise_crypto::{SnowCrypto, from_wire, to_wire},
-    session::{Action, Event, PeerSession, SendId, SessionState},
+    session::{Action, Event, PeerSession, SessionState},
+    session_protocol::SendId,
 };
 use crate::crypto_provider::noise::crypto_provider::Frame as WireFrame;
 

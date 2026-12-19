@@ -15,9 +15,9 @@ use std::collections::VecDeque;
 use stateright::{Model, Property};
 
 use super::{
-    super::session::{
-        Action, Event, Frame, HandshakeNumber, PeerSession, SendError, SendId, SessionState,
-        WritePurpose,
+    super::{
+        session::{Action, Event, Frame, HandshakeNumber, PeerSession, SessionState, WritePurpose},
+        session_protocol::{SendError, SendId},
     },
     fake_crypto::{FakeCrypto, HandshakeId},
 };

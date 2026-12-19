@@ -32,10 +32,11 @@
 
 use std::collections::VecDeque;
 
-use super::noise_crypto::{DecryptError, NoiseHandshakeCrypto};
-
-/// Identifies one send from the app. The peer task completes the send with the same id.
-pub(crate) type SendId = u8;
+use super::{
+    noise_crypto::{DecryptError, NoiseHandshakeCrypto, SnowCrypto, from_wire, to_wire},
+    session_protocol::{ProtocolAction, ProtocolEvent, SendError, SendId, SessionProtocol},
+};
+use crate::crypto_provider::noise::crypto_provider::Frame as WireFrame;
 
 /// Numbers the handshakes that this peer started or answered, starting at 1.
 ///
@@ -72,18 +73,6 @@ pub(crate) enum WritePurpose {
     HandshakeFinish(HandshakeNumber),
     /// A CryptoInvalidated. The session ignores the result.
     CryptoInvalidated,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum SendError {
-    /// No HandshakeFinish arrived before the handshake timer fired.
-    Timeout,
-    /// The backend write failed.
-    WriteFailed,
-    /// The session that this send waited for was reset before the send was encrypted.
-    Reset,
-    /// The client stopped while the send waited.
-    Stopped,
 }
 
 /// Something that happened to the session.
@@ -668,4 +657,44 @@ fn send_crypto_invalidated<C: NoiseHandshakeCrypto>(actions: &mut Vec<Action<C>>
         frame: Frame::CryptoInvalidated,
         purpose: WritePurpose::CryptoInvalidated,
     });
+}
+
+/// The Noise session with the real crypto, as the per-peer task drives it. Frames travel as the
+/// CBOR bytes of the crypto provider's wire `Frame`.
+impl SessionProtocol for PeerSession<SnowCrypto> {
+    type WriteTag = WritePurpose;
+    type TimerTag = HandshakeNumber;
+
+    fn handle(
+        &mut self,
+        event: ProtocolEvent<WritePurpose, HandshakeNumber>,
+    ) -> Vec<ProtocolAction<WritePurpose, HandshakeNumber>> {
+        let event = match event {
+            ProtocolEvent::Send { id, payload } => Event::Send {
+                id,
+                plaintext: payload,
+            },
+            ProtocolEvent::Received(bytes) => match WireFrame::from_cbor(&bytes) {
+                Ok(frame) => Event::Received(from_wire(frame)),
+                // Bytes that do not decode are not a frame of this protocol.
+                Err(()) => return Vec::new(),
+            },
+            ProtocolEvent::TimerFired(handshake) => Event::HandshakeTimerFired(handshake),
+            ProtocolEvent::WriteCompleted { tag, ok } => Event::WriteCompleted { purpose: tag, ok },
+            ProtocolEvent::Stop => Event::Stop,
+        };
+        PeerSession::handle(self, event)
+            .into_iter()
+            .map(|action| match action {
+                Action::Write { frame, purpose } => ProtocolAction::Write {
+                    bytes: to_wire(frame).to_cbor(),
+                    tag: purpose,
+                },
+                Action::Deliver(plaintext) => ProtocolAction::Deliver(plaintext),
+                Action::CompleteSend { id, result } => ProtocolAction::CompleteSend { id, result },
+                Action::StartHandshakeTimer(handshake) => ProtocolAction::StartTimer(handshake),
+                Action::CancelHandshakeTimer => ProtocolAction::CancelTimer,
+            })
+            .collect()
+    }
 }
