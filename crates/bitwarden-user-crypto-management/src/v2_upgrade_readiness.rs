@@ -144,10 +144,15 @@ fn get_user_key_version(
 async fn get_ciphers_with_legacy_attachments(
     repository: &dyn Repository<Cipher>,
 ) -> Result<Vec<CipherId>, V2UpgradeReadinessError> {
-    let ciphers = personal_ciphers(repository).await?;
+    let ciphers = repository.list().await.map_err(|e| {
+        debug!(error = ?e);
+        V2UpgradeReadinessError::CipherStateUnavailable
+    })?;
 
+    // Organization ciphers are encrypted with organization keys and are not rotated.
     Ok(ciphers
         .iter()
+        .filter(|c| c.owner() == CipherOwner::User)
         .filter(|c| {
             c.attachments.iter().flatten().any(|attachment| {
                 attachment.encryption_version() == AttachmentEncryptionVersion::LegacyNoKeyV1
@@ -162,9 +167,15 @@ async fn get_undecryptable_ciphers(
     repository: &dyn Repository<Cipher>,
 ) -> Result<Vec<CipherId>, V2UpgradeReadinessError> {
     require_user_key(key_store)?;
-    let ciphers: Vec<StrictDecrypt<Cipher>> = personal_ciphers(repository)
-        .await?
+    let ciphers = repository.list().await.map_err(|e| {
+        debug!(error = ?e);
+        V2UpgradeReadinessError::CipherStateUnavailable
+    })?;
+
+    // Organization ciphers are encrypted with organization keys and are not rotated.
+    let ciphers: Vec<StrictDecrypt<Cipher>> = ciphers
         .into_iter()
+        .filter(|c| c.owner() == CipherOwner::User)
         .map(StrictDecrypt)
         .collect();
 
@@ -181,22 +192,6 @@ fn require_user_key(key_store: &KeyStore<KeySlotIds>) -> Result<(), V2UpgradeRea
         return Err(V2UpgradeReadinessError::UserKeyNotAvailable);
     }
     Ok(())
-}
-
-/// Reads the ciphers from local state. Organization ciphers are encrypted with organization keys
-/// and are not rotated.
-async fn personal_ciphers(
-    repository: &dyn Repository<Cipher>,
-) -> Result<Vec<Cipher>, V2UpgradeReadinessError> {
-    let ciphers = repository.list().await.map_err(|e| {
-        debug!(error = ?e);
-        V2UpgradeReadinessError::CipherStateUnavailable
-    })?;
-
-    Ok(ciphers
-        .into_iter()
-        .filter(|c| c.owner() == CipherOwner::User)
-        .collect())
 }
 
 #[cfg(test)]
