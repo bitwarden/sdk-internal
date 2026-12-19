@@ -56,7 +56,7 @@ impl SnowPeer {
                     NoiseAction::CompleteSend { id, result } => {
                         self.send_results.push((id, result.is_ok()))
                     }
-                    NoiseAction::StartHandshakeTimer(_) | NoiseAction::CancelHandshakeTimer => {}
+                    NoiseAction::StartHandshakeTimer | NoiseAction::CancelHandshakeTimer => {}
                 }
             }
         }

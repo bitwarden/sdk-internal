@@ -9,7 +9,7 @@
 use crate::rpc::response_message::RPC_RESPONSE_PAYLOAD_TYPE_NAME;
 
 /// How a send from the app ended, as far as the rules need to know.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SendOutcome {
     Waiting,
     Succeeded,

@@ -7,8 +7,8 @@
 //!   scheme plugs in; the client holds one per peer.
 //! - [`crypto_provider`]: its implementations, one folder each: `noise` (the Noise NN handshake and
 //!   transport, as a synchronous state machine) and `no_encryption`.
-//! - [`client`]: the client core without I/O, the driver that implements the crate's `IpcClient` on
-//!   top of it, and a per-peer task.
+//! - [`client`]: the client core without I/O, and the driver that implements the crate's
+//!   `IpcClient` on top of it.
 //! - `tests`: the rules, the tests, and the harness they run on. `REPLAY.md` explains the replay.
 
 pub(crate) mod client;

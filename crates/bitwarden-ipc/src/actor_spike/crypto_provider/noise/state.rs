@@ -81,8 +81,8 @@ pub(crate) enum NoiseAction<Keys: NoiseHandshakeCrypto> {
         id: SendId,
         result: Result<(), SendError>,
     },
-    /// Start the handshake timer for this handshake. It replaces a timer that runs.
-    StartHandshakeTimer(HandshakeNumber),
+    /// Start the handshake timer for the current handshake. It replaces a timer that runs.
+    StartHandshakeTimer,
     CancelHandshakeTimer,
 }
 

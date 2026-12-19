@@ -133,7 +133,7 @@ impl<Keys: NoiseHandshakeCrypto> NoiseCryptoProvider<Keys> {
             frame: NoiseFrame::HandshakeStart(start.clone()),
             purpose: WritePurpose::HandshakeStart(self.handshake_number),
         });
-        actions.push(NoiseAction::StartHandshakeTimer(self.handshake_number));
+        actions.push(NoiseAction::StartHandshakeTimer);
         NoiseSessionState::Initiating {
             initiator,
             my_start: start,

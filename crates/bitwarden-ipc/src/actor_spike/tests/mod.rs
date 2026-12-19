@@ -6,7 +6,6 @@ mod crypto_providers;
 mod existing_client_tests;
 mod harness;
 mod model_checks;
-mod peer_task;
 mod properties;
 mod real_keys;
 mod replay;

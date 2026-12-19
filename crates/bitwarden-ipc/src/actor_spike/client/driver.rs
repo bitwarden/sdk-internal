@@ -98,7 +98,7 @@ enum Timers<T> {
     /// A timer task fires each timer after its duration.
     Real,
     /// Timers wait, with the id of their latest start, until the test fires them with
-    /// [`CoreIpcClient::fire_timer`] or [`CoreIpcClient::fire_reassembly_timer`].
+    /// [`CoreIpcClient::fire_timer`].
     Manual(ManualTimers<T>),
 }
 
@@ -128,7 +128,7 @@ where
     }
 
     /// Like [`new`](Self::new), but a timer fires only when the test calls
-    /// [`fire_timer`](Self::fire_timer) or [`fire_reassembly_timer`](Self::fire_reassembly_timer).
+    /// [`fire_timer`](Self::fire_timer).
     #[cfg(test)]
     pub(crate) fn with_manual_timers(communication: Com, new_provider: fn() -> Crypto) -> Self {
         Self::with_timers(
@@ -180,30 +180,13 @@ where
         }
     }
 
-    /// Fires the waiting timer of the crypto provider of `peer`. Returns `false` if there is
-    /// none. Only for a client created with [`with_manual_timers`](Self::with_manual_timers).
-    #[cfg(test)]
-    pub(crate) fn fire_timer(&self, peer: &Endpoint) -> bool {
-        self.fire_first(|timer, _| {
-            matches!(timer, ClientTimer::Peer { peer: timer_peer, .. } if timer_peer == peer)
-        })
-    }
-
-    /// Fires the reassembly timer that started with `id`. Returns `false` if it is not waiting.
+    /// Fires the waiting timer that started with `id`. Returns `false` if it is not waiting.
     /// Only for a client created with [`with_manual_timers`](Self::with_manual_timers).
     #[cfg(test)]
-    pub(crate) fn fire_reassembly_timer(&self, id: TimerId) -> bool {
-        self.fire_first(|timer, timer_id| {
-            matches!(timer, ClientTimer::Reassembly(_)) && timer_id == id
-        })
-    }
-
-    /// Fires the first waiting timer that `select` picks.
-    #[cfg(test)]
-    fn fire_first(&self, select: impl Fn(&ClientTimer<Crypto::Timer>, TimerId) -> bool) -> bool {
+    pub(crate) fn fire_timer(&self, id: TimerId) -> bool {
         let waiting = self.manual_timers.as_ref().expect("manual timers");
         let mut waiting = waiting.lock().expect("not poisoned");
-        let Some(position) = waiting.iter().position(|(timer, id)| select(timer, *id)) else {
+        let Some(position) = waiting.iter().position(|(_, timer_id)| *timer_id == id) else {
             return false;
         };
         let (timer, id) = waiting.remove(position);

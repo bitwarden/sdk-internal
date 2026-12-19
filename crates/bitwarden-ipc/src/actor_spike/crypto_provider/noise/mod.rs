@@ -56,8 +56,7 @@ use std::time::Duration;
 use handshake_crypto::{NoiseFrameEncoding, NoiseHandshakeCrypto};
 use reset::{on_crypto_invalidated, on_stop};
 pub(crate) use state::{
-    HandshakeNumber, NoiseAction, NoiseCryptoProvider, NoiseEvent, NoiseFrame, NoiseSessionState,
-    WritePurpose,
+    NoiseAction, NoiseCryptoProvider, NoiseEvent, NoiseFrame, NoiseSessionState, WritePurpose,
 };
 
 use crate::actor_spike::traits::crypto_provider::{CryptoAction, CryptoEvent, CryptoProvider};
@@ -160,7 +159,7 @@ impl<Keys: NoiseFrameEncoding> CryptoProvider for NoiseCryptoProvider<Keys> {
                 NoiseAction::CompleteSend { id, result } => {
                     CryptoAction::CompleteSend { id, result }
                 }
-                NoiseAction::StartHandshakeTimer(_) => CryptoAction::StartTimer {
+                NoiseAction::StartHandshakeTimer => CryptoAction::StartTimer {
                     timer: NoiseTimer::HandshakeFinish,
                     after: HANDSHAKE_FINISH_TIMEOUT,
                 },

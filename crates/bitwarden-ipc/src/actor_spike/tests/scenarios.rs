@@ -1,71 +1,90 @@
-//! Hand-picked orders of events, applied to the two-peer model with fake keys.
+//! Hand-picked orders of events, applied to the model of two clients with Noise providers with
+//! fake keys.
 //!
 //! Each test lists the choices in order, with a comment on what each one does, and asserts what
-//! the peers show at the end. The model prints the world after each choice.
+//! the clients show at the end. The model prints the world after each choice.
 
 use std::collections::VecDeque;
 
-use super::harness::session_model::{A, B, Choice::*, TwoPeerModel, replay_choices as replay};
-use crate::actor_spike::crypto_provider::noise::NoiseSessionState;
-
-const WITH_TIMERS: TwoPeerModel = TwoPeerModel {
-    sends_per_peer: 2,
-    timers: true,
-    write_failures: false,
-    writes_fail_after_sending: false,
-    lossy_network: false,
-    stops: false,
+use super::harness::{
+    fake_crypto::FakeCrypto,
+    model::{A, B, Choice::*, ClientModel, ClientWorld, apply_choices, byte_sends},
 };
+use crate::actor_spike::crypto_provider::noise::{NoiseCryptoProvider, NoiseSessionState};
+
+type World = ClientWorld<NoiseCryptoProvider<FakeCrypto>>;
+
+/// Two one-byte sends per client, and handshake timers.
+fn two_sends_each() -> ClientModel<NoiseCryptoProvider<FakeCrypto>> {
+    ClientModel::noise([byte_sends(A, 2), byte_sends(B, 2)])
+}
+
+/// The payloads that `client` delivered, in order.
+fn delivered(world: &World, client: usize) -> Vec<u8> {
+    world.clients[client]
+        .delivered
+        .iter()
+        .map(|message| message.payload[0])
+        .collect()
+}
+
+/// The state of `client`'s Noise provider for the other client.
+fn state(world: &World, client: usize) -> &NoiseSessionState<FakeCrypto> {
+    &world.clients[client]
+        .provider(1 - client)
+        .expect("the client has a provider")
+        .state
+}
 
 /// The responder can send a transport frame right after its HandshakeFinish. The initiator must
 /// apply the HandshakeFinish before it reads the next frame, or it cannot decrypt the frame.
 #[test]
 fn frame_sent_right_after_finish_is_delivered() {
-    let world = replay(
-        &WITH_TIMERS,
+    let world = apply_choices(
+        &two_sends_each(),
         &[
-            AppSends(A),      // A: Initiating(h0), Start(h0) waits to be written
-            WriteSucceeds(A), // Start(h0) on its way to B
-            Receives(B),      // B: Responding(h0), Finish(h0) waits to be written
-            AppSends(B),      // B's payload 11 waits for the Finish write
-            WriteSucceeds(B), // Finish(h0) on its way to A; B: Established, Data(11) waits
-            WriteSucceeds(B), // Data(11) on its way to A; B's send returns Ok
-            Receives(A),      // A: Finish verifies, Established(h0), Data(1) waits
-            Receives(A),      // A delivers 11
-            WriteSucceeds(A), // Data(1) on its way to B
-            Receives(B),      // B delivers 1
+            ApiCall(A),        // A: Initiating(h0), Start(h0) waits to be written
+            WriteCompletes(A), // Start(h0) on its way to B
+            Receives(B),       // B: Responding(h0), Finish(h0) waits to be written
+            ApiCall(B),        // B's payload 11 waits for the Finish write
+            WriteCompletes(B), // Finish(h0) on its way to A; B: Established, Data(11) waits
+            WriteCompletes(B), // Data(11) on its way to A; B's send returns Ok
+            Receives(A),       // A: Finish verifies, Established(h0), Data(1) waits
+            Receives(A),       // A delivers 11
+            WriteCompletes(A), // Data(1) on its way to B
+            Receives(B),       // B delivers 1
         ],
     );
-    assert_eq!(world.peers[A].delivered, vec![11]);
-    assert_eq!(world.peers[B].delivered, vec![1]);
-    assert_eq!(world.peers[A].key(), world.peers[B].key());
+    assert_eq!(delivered(&world, A), vec![11]);
+    assert_eq!(delivered(&world, B), vec![1]);
+    assert_eq!(world.clients[A].key(B), world.clients[B].key(A));
 }
 
-/// Both peers start a handshake at the same time. The tie-break picks one handshake, and no
+/// Both clients start a handshake at the same time. The tie-break picks one handshake, and no
 /// CryptoInvalidated is sent.
 #[test]
 fn simultaneous_handshakes_settle_on_one_without_reset() {
-    let world = replay(
-        &WITH_TIMERS,
+    let world = apply_choices(
+        &two_sends_each(),
         &[
-            AppSends(A),      // A: Initiating(h0)
-            WriteSucceeds(A), // Start(h0) on its way to B
-            AppSends(B),      // B: Initiating(h1)
-            WriteSucceeds(B), // Start(h1) on its way to A
-            Receives(A),      // A reads Start(h1): its own h0 is lower, so A stays initiator
-            Receives(B),      // B reads Start(h0): its own h1 is higher, so B answers; 11 waits
-            WriteSucceeds(B), // Finish(h0) on its way to A; B: Established, Data(11) waits
-            WriteSucceeds(B), // Data(11) on its way to A
-            Receives(A),      // A: Finish verifies, Established(h0), Data(1) waits
-            Receives(A),      // A delivers 11
-            WriteSucceeds(A), // Data(1) on its way to B
-            Receives(B),      // B delivers 1
+            ApiCall(A),        // A: Initiating(h0)
+            WriteCompletes(A), // Start(h0) on its way to B
+            ApiCall(B),        // B: Initiating(h1)
+            WriteCompletes(B), // Start(h1) on its way to A
+            Receives(A),       // A reads Start(h1): its own h0 is lower, so A stays initiator
+            Receives(B),       // B reads Start(h0): its own h1 is higher, so B answers; 11 waits
+            WriteCompletes(B), // Finish(h0) on its way to A; B: Established, Data(11) waits
+            WriteCompletes(B), // Data(11) on its way to A
+            Receives(A),       // A: Finish verifies, Established(h0), Data(1) waits
+            Receives(A),       // A delivers 11
+            WriteCompletes(A), // Data(1) on its way to B
+            Receives(B),       // B delivers 1
         ],
     );
-    assert_eq!(world.peers[A].delivered, vec![11]);
-    assert_eq!(world.peers[B].delivered, vec![1]);
-    assert_eq!(world.peers[A].key(), Some(0));
-    assert_eq!(world.peers[B].key(), Some(0));
+    assert_eq!(delivered(&world, A), vec![11]);
+    assert_eq!(delivered(&world, B), vec![1]);
+    assert_eq!(world.clients[A].key(B), Some(0));
+    assert_eq!(world.clients[B].key(A), Some(0));
 }
 
 /// The handshake timer fires while the peer's HandshakeFinish is in flight. The timer fails the
@@ -73,23 +92,23 @@ fn simultaneous_handshakes_settle_on_one_without_reset() {
 /// frame decrypts.
 #[test]
 fn handshake_timer_fails_waiting_sends_but_keeps_the_handshake() {
-    let world = replay(
-        &WITH_TIMERS,
+    let world = apply_choices(
+        &two_sends_each(),
         &[
-            AppSends(A),      //
-            WriteSucceeds(A), //
-            Receives(B),      // B: Responding(h0)
-            WriteSucceeds(B), // Finish(h0) on its way to A
-            TimerFires(A),    // A's send returns Timeout; A stays Initiating(h0)
-            AppSends(B),      // B: Established, Data(11) waits
-            WriteSucceeds(B), // Data(11) on its way to A; B's send returns Ok
-            Receives(A),      // A: Finish verifies, Established(h0)
-            Receives(A),      // A delivers 11
+            ApiCall(A),             //
+            WriteCompletes(A),      //
+            Receives(B),            // B: Responding(h0)
+            WriteCompletes(B),      // Finish(h0) on its way to A
+            CryptoTimerFires(A, 0), // A's send returns Timeout; A stays Initiating(h0)
+            ApiCall(B),             // B: Established, Data(11) waits
+            WriteCompletes(B),      // Data(11) on its way to A; B's send returns Ok
+            Receives(A),            // A: Finish verifies, Established(h0)
+            Receives(A),            // A delivers 11
         ],
     );
-    assert_eq!(world.peers[A].delivered, vec![11]);
+    assert_eq!(delivered(&world, A), vec![11]);
     assert!(matches!(
-        world.peers[A].provider.state,
+        state(&world, A),
         NoiseSessionState::Established { .. }
     ));
 }
@@ -98,25 +117,25 @@ fn handshake_timer_fails_waiting_sends_but_keeps_the_handshake() {
 /// later send starts a new handshake. Every send times out until the peer starts one.
 #[test]
 fn lost_handshake_start_is_never_retried() {
-    let lossy = TwoPeerModel {
+    let model = ClientModel {
         lossy_network: true,
-        ..WITH_TIMERS
+        ..two_sends_each()
     };
-    let world = replay(
-        &lossy,
+    let world = apply_choices(
+        &model,
         &[
-            AppSends(A),      //
-            WriteSucceeds(A), //
-            NetworkLoses(B),  // Start(h0) is lost
-            TimerFires(A),    // send 1: Timeout
-            AppSends(A),      // send 2 waits for the same handshake; no new Start
-            TimerFires(A),    // send 2: Timeout
+            ApiCall(A),             //
+            WriteCompletes(A),      //
+            NetworkLoses(B),        // Start(h0) is lost
+            CryptoTimerFires(A, 0), // send 1: Timeout
+            ApiCall(A),             // send 2 waits for the same handshake; no new Start
+            CryptoTimerFires(A, 0), // send 2: Timeout
         ],
     );
     assert!(world.in_flight_to.iter().all(VecDeque::is_empty));
-    assert!(world.peers[A].pending_writes.is_empty());
+    assert!(world.clients[A].pending_writes.is_empty());
     assert!(matches!(
-        world.peers[A].provider.state,
+        state(&world, A),
         NoiseSessionState::Initiating { .. }
     ));
 }

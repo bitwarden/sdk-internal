@@ -20,7 +20,7 @@ impl<Keys: NoiseHandshakeCrypto> NoiseCryptoProvider<Keys> {
                 // An empty queue means that the timer fired for the earlier sends. Start it again,
                 // so that this send also waits for one timeout at most.
                 if waiting_sends.is_empty() {
-                    actions.push(NoiseAction::StartHandshakeTimer(self.handshake_number));
+                    actions.push(NoiseAction::StartHandshakeTimer);
                 }
                 waiting_sends.push_back((id, plaintext));
             }
