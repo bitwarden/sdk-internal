@@ -3,7 +3,7 @@
 
 use bitwarden_crypto::{
     KeyStore, KeyStoreContext, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm::Aes256CbcHmac,
-    fingerprint, key_slot_ids,
+    calculate_fingerprint, key_slot_ids,
 };
 use bitwarden_organization_crypto::{
     organization_shared_key::OrganizationSharedKey,
@@ -49,13 +49,10 @@ fn main() {
     let server_member_public_key = ctx
         .get_public_key(member_private_key)
         .expect("getting the member's public key should work");
-    let verified_member_phrase = fingerprint(
-        &member_user_id.to_string(),
-        &server_member_public_key
-            .to_der()
-            .expect("encoding the public key should work"),
-    )
-    .expect("deriving the fingerprint phrase should work");
+    let verified_member_phrase =
+        calculate_fingerprint(&member_user_id.to_string(), &server_member_public_key)
+            .expect("deriving the fingerprint phrase should work")
+            .to_string();
     let member_shared_key = OrganizationSharedKey::make(
         org_key,
         &server_member_public_key,
