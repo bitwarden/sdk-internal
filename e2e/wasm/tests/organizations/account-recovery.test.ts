@@ -729,6 +729,9 @@ describe("account recovery", () => {
           V1_MEMBER_PASSWORD,
           "CreateIfNeeded",
         );
+        // Without a token the recovery takes the path the other tests cover, and the verify step
+        // below would pass on it too. Read from the emulator: no client request returns a
+        // membership's upgrade token.
         expect(memberRecord(organization, String(member.userId)).v2UpgradeToken).toBeDefined();
 
         // 2. The admin sets the member a new master password.
@@ -759,7 +762,6 @@ describe("account recovery", () => {
         const organizationId = seeded.organizationId;
         const organization = organizationId as unknown as string;
         const member = seeded.members[V2_MEMBER];
-        const unlockBefore = harness.server.getUser(member.email).masterPasswordUnlock;
 
         // 1. The admin resets the member's two-step login.
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
@@ -772,14 +774,14 @@ describe("account recovery", () => {
             "resetTwoFactor",
           );
 
-        // 2. Verify server state: the request asked for two-step login only, which is not
-        //    modelled, and the master password is untouched.
+        // 2. Verify the request asked for two-step login only. The emulator does not model
+        //    two-step login, so the flag is read off the request.
         expect(postedRecoveries(organization)).toEqual([
           expect.objectContaining({ resetMasterPassword: false, resetTwoFactor: true }),
         ]);
-        expect(harness.server.getUser(member.email).masterPasswordUnlock).toEqual(unlockBefore);
 
-        // 3. Verify the member still logs in with their own password.
+        // 3. Verify server state: a fresh client still logs in with the member's own password
+        //    and decrypts their vault.
         const memberClient = await unlocked(member.email, V2_MEMBER_PASSWORD);
         await validateVault(memberClient, memberVault(seeded, V2_MEMBER), []);
       },
@@ -804,9 +806,8 @@ describe("account recovery", () => {
           "untrusted",
         );
         await memberSdk.withdraw_from_account_recovery(organizationId);
-        const unlockBefore = harness.server.getUser(member.email).masterPasswordUnlock;
 
-        // 2. The admin finds no key to open the member's user key with.
+        // 2. The admin tries to set the member a new master password.
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
         const error = await rejection(
           admin
@@ -817,11 +818,16 @@ describe("account recovery", () => {
             }),
           isRecoverAccountError,
         );
-        expect(error.variant).toBe("MissingField");
 
-        // 3. Verify server state: nothing was posted, and the member's password is unchanged.
+        // 3. Verify the SDK refused it: the server returned no key to open the member's user
+        //    key with, so no recovery request was sent.
+        expect(error.variant).toBe("MissingField");
         expect(postedRecoveries(organization)).toEqual([]);
-        expect(harness.server.getUser(member.email).masterPasswordUnlock).toEqual(unlockBefore);
+
+        // 4. Verify server state: a fresh client still logs in with the member's own password
+        //    and decrypts their vault.
+        const relogin = await unlocked(member.email, V1_MEMBER_PASSWORD);
+        await validateVault(relogin, memberVault(seeded, V1_MEMBER), []);
       },
       TIMEOUT,
     );
