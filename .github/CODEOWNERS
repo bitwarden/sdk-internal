@@ -52,6 +52,7 @@ crates/bitwarden-crypto-sync-handler/** @bitwarden/team-key-management-dev
 crates/bitwarden-emergency-access/** @bitwarden/team-auth-dev
 crates/bitwarden-encrypted-migrator/** @bitwarden/team-key-management-dev
 crates/bitwarden-exporters/** @bitwarden/team-tools-dev
+crates/bitwarden-fido/** @bitwarden/team-skunkworks @bitwarden/team-passkeys-dev @bitwarden/team-platform-dev
 crates/bitwarden-generators/** @bitwarden/team-tools-dev
 crates/bitwarden-importers/** @bitwarden/team-tools-dev
 crates/bitwarden-member-administration/** @bitwarden/team-admin-console-dev
@@ -71,6 +72,7 @@ crates/bitwarden-state-bridge-macro/** @bitwarden/team-key-management-dev
 crates/bitwarden-unlock/** @bitwarden/team-key-management-dev
 crates/bitwarden-user-crypto-management/** @bitwarden/team-key-management-dev
 crates/bitwarden-vault/** @bitwarden/team-vault-dev
+crates/bitwarden-web-connector/** @bitwarden/team-skunkworks @bitwarden/team-platform-dev
 protocols/** @bitwarden/team-key-management-dev
 
 # Team-owned folders in other crates (to be avoided if possible)
@@ -89,6 +91,7 @@ e2e/wasm/tests/policies/** @bitwarden/team-admin-console-dev
 e2e/wasm/tests/registration/** @bitwarden/team-auth-dev
 e2e/wasm/tests/unlock/** @bitwarden/team-key-management-dev
 e2e/wasm/tests/user-crypto-management/** @bitwarden/team-key-management-dev
+e2e/wasm/bitwarden_license/tests/device-approvals/** @bitwarden/team-admin-console-dev
 crates/bitwarden-wasm-internal/src/pure_crypto.rs @bitwarden/team-key-management-dev
 crates/bitwarden-core/src/key_management/** @bitwarden/team-key-management-dev
 crates/bitwarden-ipc/src/crypto_provider/noise/ @bitwarden/team-key-management-dev

@@ -7,10 +7,14 @@ use bitwarden_crypto::{
     BitwardenLegacyKeyBytes, CryptoError, Decryptable, EncString, Kdf, KeyDecryptable,
     KeyEncryptable, KeyStore, MasterKey, OctetStreamBytes, Pkcs8PrivateKeyBytes,
     PrimitiveEncryptable, PrivateKey, PublicKey, SpkiPublicKeyBytes, SymmetricCryptoKey,
-    SymmetricKeyAlgorithm, UnsignedSharedKey,
+    SymmetricKeyAlgorithm, UnsignedSharedKey, UnsignedSharedKeyNamespace,
 };
-use bitwarden_crypto_primitives::rsa::{self as rsa_primitives, OaepHash};
+use bitwarden_crypto_primitives::{
+    ml_dsa_44, ml_dsa_65, ml_dsa_87,
+    rsa::{self as rsa_primitives, OaepHash},
+};
 use rand::RngExt;
+use zeroize::Zeroizing;
 
 /// This module represents a stopgap solution to provide access to primitive crypto functions for JS
 /// clients. It is not intended to be used outside of the JS clients and this pattern should not be
@@ -255,38 +259,43 @@ impl PureCrypto {
         EncString::from_str(wrapped_key.as_str())?.decrypt(&mut context, wrapping_key)
     }
 
-    /// Encapsulates (encrypts) a symmetric key using an public-key/encapsulation-key
-    /// in SPKI format, returning the encapsulated key as a string. Note: This is unsigned, so
-    /// the sender's authenticity cannot be verified by the recipient.
+    /// Encapsulates (encrypts) a symmetric key to an encapsulation (public) key. Note: This is
+    /// unsigned, so the sender's authenticity cannot be verified by the recipient.
+    #[wasm_bindgen(unchecked_return_type = "UnsignedSharedKey")]
     pub fn encapsulate_key_unsigned(
-        shared_key: Vec<u8>,
-        encapsulation_key: Vec<u8>,
-    ) -> Result<String, CryptoError> {
+        shared_key: SymmetricCryptoKey,
+        encapsulation_key: PublicKey,
+        namespace: UnsignedSharedKeyNamespace,
+    ) -> Result<UnsignedSharedKey, CryptoError> {
         let _span = tracing::info_span!("PureCrypto::encapsulate_key_unsigned").entered();
-        let encapsulation_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(encapsulation_key))?;
-        #[expect(deprecated)]
-        Ok(UnsignedSharedKey::encapsulate_key_unsigned(
-            &SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(shared_key))?,
-            &encapsulation_key,
-        )?
-        .to_string())
+
+        let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut context = tmp_store.context();
+        let shared_key = context.add_local_symmetric_key(shared_key);
+
+        UnsignedSharedKey::encapsulate(shared_key, &encapsulation_key, namespace, &context)
     }
 
-    /// Decapsulates (decrypts) a symmetric key using an decapsulation-key/private-key in PKCS8
-    /// DER format. Note: This is unsigned, so the sender's authenticity cannot be verified by the
-    /// recipient.
+    /// Decapsulates (decrypts) a symmetric key using a decapsulation (private) key in PKCS8 DER
+    /// or COSE_Key format. Note: This is unsigned, so the sender's authenticity cannot be
+    /// verified by the recipient.
+    #[wasm_bindgen(unchecked_return_type = "SymmetricKey")]
     pub fn decapsulate_key_unsigned(
-        encapsulated_key: String,
+        encapsulated_key: UnsignedSharedKey,
         decapsulation_key: Vec<u8>,
-    ) -> Result<Vec<u8>, CryptoError> {
+        namespace: UnsignedSharedKeyNamespace,
+    ) -> Result<SymmetricCryptoKey, CryptoError> {
         let _span = tracing::info_span!("PureCrypto::decapsulate_key_unsigned").entered();
-        #[expect(deprecated)]
-        Ok(UnsignedSharedKey::from_str(encapsulated_key.as_str())?
-            .decapsulate_key_unsigned(&PrivateKey::from_der(&Pkcs8PrivateKeyBytes::from(
-                decapsulation_key,
-            ))?)?
-            .to_encoded()
-            .to_vec())
+
+        let tmp_store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut context = tmp_store.context_mut();
+        let decapsulation_key =
+            context.add_local_private_key(PrivateKey::from_encoded(&decapsulation_key)?);
+
+        let shared_key =
+            encapsulated_key.decapsulate(decapsulation_key, namespace, &mut context)?;
+        #[allow(deprecated)]
+        Ok(context.dangerous_get_symmetric_key(shared_key)?.clone())
     }
 
     /// Derive output of the KDF for a [bitwarden_crypto::Kdf] configuration.
@@ -300,7 +309,8 @@ impl PureCrypto {
         dangerous_derive_kdf_material(password, salt, &kdf)
     }
 
-    /// Generates a key pair for `algorithm` and returns its private key in PKCS8 DER format.
+    /// Generates a key pair for `algorithm` and returns its private key in PKCS8 DER (RSA) or
+    /// COSE_Key (composite ML-KEM) format.
     /// Pair it with [`PureCrypto::derive_public_key_encryption_public_key`] to get the matching
     /// public key.
     /// HAZMAT WARNING: Do not use outside of implementing cryptofunctionservice
@@ -310,20 +320,19 @@ impl PureCrypto {
         let _span =
             tracing::info_span!("PureCrypto::make_public_key_encryption_private_key").entered();
         let decapsulation_key = PrivateKey::make(algorithm.into());
-        Ok(decapsulation_key.to_der()?.to_vec())
+        Ok(decapsulation_key.to_encoded()?.to_vec())
     }
 
-    /// Given a decapsulation (private) key in PKCS8 DER format, returns the matching
-    /// encapsulation (public) key in SPKI DER format.
+    /// Given a decapsulation (private) key in PKCS8 DER or COSE_Key format, returns the matching
+    /// encapsulation (public) key in SPKI DER or COSE_Key format.
     /// HAZMAT WARNING: Do not use outside of implementing cryptofunctionservice
     pub fn derive_public_key_encryption_public_key(
         decapsulation_key: Vec<u8>,
     ) -> Result<Vec<u8>, CryptoError> {
         let _span =
             tracing::info_span!("PureCrypto::derive_public_key_encryption_public_key").entered();
-        let decapsulation_key =
-            PrivateKey::from_der(&Pkcs8PrivateKeyBytes::from(decapsulation_key))?;
-        Ok(decapsulation_key.to_public_key().to_der()?.to_vec())
+        let decapsulation_key = PrivateKey::from_encoded(&decapsulation_key)?;
+        Ok(decapsulation_key.to_public_key().to_encoded()?.to_vec())
     }
 
     /// Decrypts data using RSAES-OAEP with SHA-1
@@ -350,6 +359,69 @@ impl PureCrypto {
         public_key
             .encrypt_oaep(OaepHash::Sha1, &plain_data)
             .map_err(|_| RsaError::Encryption)
+    }
+
+    /// Generates an ML-DSA key pair.
+    /// TEMPORARY: ML-DSA passkeys until the SDK owns FIDO2 on web.
+    /// HAZMAT WARNING: Do not use outside of the FIDO2 authenticator.
+    pub fn ml_dsa_generate(parameter_set: MlDsaParameterSet) -> Result<MlDsaKeyPair, MlDsaError> {
+        let _span = tracing::info_span!("PureCrypto::ml_dsa_generate").entered();
+        let (private_key, public_key_spki, public_key) = match parameter_set {
+            MlDsaParameterSet::MlDsa44 => {
+                let key = ml_dsa_44::SigningKey::generate();
+                let public_key = key.verifying_key();
+                (
+                    key.to_pkcs8_der(),
+                    public_key.to_spki_der(),
+                    public_key.to_bytes(),
+                )
+            }
+            MlDsaParameterSet::MlDsa65 => {
+                let key = ml_dsa_65::SigningKey::generate();
+                let public_key = key.verifying_key();
+                (
+                    key.to_pkcs8_der(),
+                    public_key.to_spki_der(),
+                    public_key.to_bytes(),
+                )
+            }
+            MlDsaParameterSet::MlDsa87 => {
+                let key = ml_dsa_87::SigningKey::generate();
+                let public_key = key.verifying_key();
+                (
+                    key.to_pkcs8_der(),
+                    public_key.to_spki_der(),
+                    public_key.to_bytes(),
+                )
+            }
+        };
+
+        Ok(MlDsaKeyPair {
+            private_key: private_key.map_err(|_| MlDsaError::KeySerialize)?,
+            public_key_spki: public_key_spki.map_err(|_| MlDsaError::KeySerialize)?,
+            public_key,
+        })
+    }
+
+    /// Signs `message` with an ML-DSA-44, ML-DSA-65, ML-DSA-87 PKCS#8 private key and an empty
+    /// context. Returns the raw signature.
+    /// TEMPORARY: ML-DSA passkeys until the SDK owns FIDO2 on web.
+    /// HAZMAT WARNING: Do not use outside of the FIDO2 authenticator.
+    pub fn ml_dsa_sign(private_key: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, MlDsaError> {
+        let _span = tracing::info_span!("PureCrypto::ml_dsa_sign").entered();
+        let private_key = Zeroizing::new(private_key);
+
+        // Each parser checks the key's algorithm identifier, so at most one accepts it.
+        if let Ok(key) = ml_dsa_44::SigningKey::from_pkcs8_der(&private_key) {
+            return Ok(key.sign(&message));
+        }
+        if let Ok(key) = ml_dsa_65::SigningKey::from_pkcs8_der(&private_key) {
+            return Ok(key.sign(&message));
+        }
+        if let Ok(key) = ml_dsa_87::SigningKey::from_pkcs8_der(&private_key) {
+            return Ok(key.sign(&message));
+        }
+        Err(MlDsaError::KeyParse)
     }
 
     /// Generates a cryptographically secure random number between the given min and max
@@ -381,12 +453,15 @@ impl PureCrypto {
 pub enum PublicKeyEncryptionAlgorithm {
     /// RSA-2048 with OAEP padding and SHA-1 hashing.
     RsaOaepSha1,
+    /// id-MLKEM1024-ECDH-P384-SHA3-256 composite KEM.
+    MlKem1024EcdhP384,
 }
 
 impl From<PublicKeyEncryptionAlgorithm> for bitwarden_crypto::PublicKeyEncryptionAlgorithm {
     fn from(algorithm: PublicKeyEncryptionAlgorithm) -> Self {
         match algorithm {
             PublicKeyEncryptionAlgorithm::RsaOaepSha1 => Self::RsaOaepSha1,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384 => Self::MlKem1024EcdhP384,
         }
     }
 }
@@ -396,6 +471,48 @@ impl From<PublicKeyEncryptionAlgorithm> for bitwarden_crypto::PublicKeyEncryptio
 pub enum RsaError {
     Decryption,
     Encryption,
+    KeyParse,
+    KeySerialize,
+}
+
+/// ML-DSA parameter set. <https://csrc.nist.gov/pubs/fips/204/final>
+#[bitwarden_ffi::wasm_object]
+#[derive(Clone, Copy, Debug)]
+pub enum MlDsaParameterSet {
+    MlDsa44,
+    MlDsa65,
+    MlDsa87,
+}
+
+/// ML-DSA key pair made by [`PureCrypto::ml_dsa_generate`].
+#[bitwarden_ffi::wasm_object]
+pub struct MlDsaKeyPair {
+    private_key: Zeroizing<Vec<u8>>,
+    public_key: Vec<u8>,
+    public_key_spki: Vec<u8>,
+}
+
+#[bitwarden_ffi::wasm_export]
+impl MlDsaKeyPair {
+    /// Returns the private key as PKCS#8 DER, seed-only form.
+    pub fn private_key(&self) -> Vec<u8> {
+        self.private_key.to_vec()
+    }
+
+    /// Returns the raw 1312-byte public key.
+    pub fn public_key(&self) -> Vec<u8> {
+        self.public_key.clone()
+    }
+
+    /// Returns the public key as `SubjectPublicKeyInfo` DER.
+    pub fn public_key_spki(&self) -> Vec<u8> {
+        self.public_key_spki.clone()
+    }
+}
+
+#[bitwarden_ffi::wasm_object]
+#[derive(Debug)]
+pub enum MlDsaError {
     KeyParse,
     KeySerialize,
 }
@@ -600,17 +717,58 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_encapsulate_key_unsigned() {
-        let shared_key = PureCrypto::make_user_key_aes256_cbc_hmac();
+        let shared_key = PureCrypto::make_aes256_cbc_hmac_key();
         let decapsulation_key = PrivateKey::from_pem(PEM_KEY).unwrap();
-        let encapsulation_key = decapsulation_key.to_public_key().to_der().unwrap();
         let encapsulated_key = PureCrypto::encapsulate_key_unsigned(
             shared_key.clone(),
-            encapsulation_key.clone().to_vec(),
+            decapsulation_key.to_public_key(),
+            UnsignedSharedKeyNamespace::AuthRequest,
         )
         .unwrap();
         let unwrapped_key = PureCrypto::decapsulate_key_unsigned(
             encapsulated_key,
             decapsulation_key.to_der().unwrap().to_vec(),
+            UnsignedSharedKeyNamespace::AuthRequest,
+        )
+        .unwrap();
+        assert_eq!(shared_key, unwrapped_key);
+    }
+
+    #[test]
+    fn test_encapsulate_key_unsigned_composite() {
+        let shared_key = PureCrypto::make_aes256_cbc_hmac_key();
+        let decapsulation_key = PureCrypto::make_public_key_encryption_private_key(
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+        )
+        .unwrap();
+        let encapsulation_key = PublicKey::from_encoded(
+            &PureCrypto::derive_public_key_encryption_public_key(decapsulation_key.clone())
+                .unwrap(),
+        )
+        .unwrap();
+
+        let encapsulated_key = PureCrypto::encapsulate_key_unsigned(
+            shared_key.clone(),
+            encapsulation_key,
+            UnsignedSharedKeyNamespace::AuthRequest,
+        )
+        .unwrap();
+        assert!(matches!(
+            encapsulated_key,
+            UnsignedSharedKey::CoseEncrypt { .. }
+        ));
+
+        let wrong_namespace = PureCrypto::decapsulate_key_unsigned(
+            encapsulated_key.clone(),
+            decapsulation_key.clone(),
+            UnsignedSharedKeyNamespace::EmergencyAccess,
+        );
+        assert!(wrong_namespace.is_err());
+
+        let unwrapped_key = PureCrypto::decapsulate_key_unsigned(
+            encapsulated_key,
+            decapsulation_key,
+            UnsignedSharedKeyNamespace::AuthRequest,
         )
         .unwrap();
         assert_eq!(shared_key, unwrapped_key);
@@ -666,5 +824,70 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         let parsed = uuid::Uuid::parse_str(&first).expect("new_guid output must parse as a UUID");
         assert_eq!(parsed.get_version_num(), 4);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn test_ml_dsa_sign_verifies_with_public_key() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44).unwrap();
+        let message = b"authData || clientDataHash".to_vec();
+
+        let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
+
+        ml_dsa_44::VerifyingKey::from_bytes(&key_pair.public_key())
+            .unwrap()
+            .verify(&message, &signature)
+            .unwrap();
+    }
+
+    #[test]
+    fn test_ml_dsa_generate_encodes_der() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44).unwrap();
+
+        let private_key = ml_dsa_44::SigningKey::from_pkcs8_der(&key_pair.private_key()).unwrap();
+        let public_key = private_key.verifying_key();
+        assert_eq!(public_key.to_bytes(), key_pair.public_key());
+        assert_eq!(
+            public_key.to_spki_der().unwrap(),
+            key_pair.public_key_spki()
+        );
+    }
+
+    #[test]
+    fn test_ml_dsa_65_sign_verifies_with_public_key() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa65).unwrap();
+        let message = b"authData || clientDataHash".to_vec();
+
+        let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
+
+        ml_dsa_65::VerifyingKey::from_bytes(&key_pair.public_key())
+            .unwrap()
+            .verify(&message, &signature)
+            .unwrap();
+    }
+
+    #[test]
+    fn test_ml_dsa_87_sign_verifies_with_public_key() {
+        let key_pair = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa87).unwrap();
+        let message = b"authData || clientDataHash".to_vec();
+
+        let signature = PureCrypto::ml_dsa_sign(key_pair.private_key(), message.clone()).unwrap();
+
+        ml_dsa_87::VerifyingKey::from_bytes(&key_pair.public_key())
+            .unwrap()
+            .verify(&message, &signature)
+            .unwrap();
+    }
+
+    #[test]
+    fn test_ml_dsa_sign_rejects_malformed_key() {
+        let private_key = PureCrypto::ml_dsa_generate(MlDsaParameterSet::MlDsa44)
+            .unwrap()
+            .private_key();
+
+        let truncated = private_key[..private_key.len() - 1].to_vec();
+        assert!(matches!(
+            PureCrypto::ml_dsa_sign(truncated, vec![]),
+            Err(MlDsaError::KeyParse)
+        ));
     }
 }

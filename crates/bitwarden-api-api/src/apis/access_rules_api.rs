@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -72,22 +71,18 @@ impl AccessRulesApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl AccessRulesApi for AccessRulesApiClient {
     async fn delete<'a>(&self, org_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/access-rules/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organizations/{orgId}/access-rules/{id}",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(
@@ -95,43 +90,32 @@ impl AccessRulesApi for AccessRulesApiClient {
         org_id: uuid::Uuid,
         id: uuid::Uuid,
     ) -> Result<models::AccessRuleResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/access-rules/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/access-rules/{id}",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::AccessRuleResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/access-rules",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/access-rules", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn post<'a>(
@@ -139,22 +123,15 @@ impl AccessRulesApi for AccessRulesApiClient {
         org_id: uuid::Uuid,
         access_rule_request_model: models::AccessRuleRequestModel,
     ) -> Result<models::AccessRuleResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/access-rules",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&access_rule_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/organizations/{orgId}/access-rules", orgId = org_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&access_rule_request_model)
+            .send_json()
+            .await
     }
 
     async fn put<'a>(
@@ -163,22 +140,18 @@ impl AccessRulesApi for AccessRulesApiClient {
         id: uuid::Uuid,
         access_rule_request_model: models::AccessRuleRequestModel,
     ) -> Result<models::AccessRuleResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/access-rules/{id}",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&access_rule_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{orgId}/access-rules/{id}",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&access_rule_request_model)
+            .send_json()
+            .await
     }
 }

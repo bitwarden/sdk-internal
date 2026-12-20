@@ -2864,7 +2864,7 @@ mod tests {
     /// performs when populating `EncryptionContext::encrypted_by_key_id`.
     #[test]
     fn test_encrypted_by_key_id_uses_user_key_for_personal_cipher() {
-        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let expected = user_key.key_id().unwrap().to_string();
         let key_store = create_test_crypto_with_user_key(user_key);
 
@@ -2887,8 +2887,8 @@ mod tests {
     #[test]
     fn test_encrypted_by_key_id_uses_org_key_for_org_cipher() {
         let org = OrganizationId::new_v4();
-        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XChaCha20Poly1305);
-        let org_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+        let org_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let user_key_id = user_key.key_id().unwrap().to_string();
         let org_key_id = org_key.key_id().unwrap().to_string();
         assert_ne!(user_key_id, org_key_id);
@@ -2911,7 +2911,7 @@ mod tests {
     /// the cipher key itself is sealed under.
     #[test]
     fn test_encrypted_by_key_id_ignores_cipher_key() {
-        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XChaCha20Poly1305);
+        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
         let expected = user_key.key_id().unwrap().to_string();
         let key_store = create_test_crypto_with_user_key(user_key);
 

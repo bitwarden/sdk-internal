@@ -152,6 +152,12 @@ impl std::fmt::Display for DeviceType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for DeviceType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for DeviceType {
     fn default() -> DeviceType {
         Self::Android

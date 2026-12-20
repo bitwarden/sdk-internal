@@ -1,6 +1,8 @@
 use bitwarden_api_api::models::OrganizationUserConfirmRequestModel;
 use bitwarden_core::{ApiError, key_management::SymmetricKeySlotId};
-use bitwarden_crypto::{CryptoError, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey};
+use bitwarden_crypto::{
+    CryptoError, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey, UnsignedSharedKeyNamespace,
+};
 use bitwarden_encoding::B64;
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
@@ -40,6 +42,7 @@ impl EmergencyAccessClient {
         let key = UnsignedSharedKey::encapsulate(
             SymmetricKeySlotId::User,
             &grantee_public_key,
+            UnsignedSharedKeyNamespace::EmergencyAccess,
             &self.key_store.context(),
         )?;
 
@@ -119,10 +122,18 @@ mod tests {
         let key_store = grantee.internal.get_key_store();
         let mut ctx = key_store.context();
         let sent = sent_key
-            .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )
             .unwrap();
         let recorded = recorded_key
-            .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )
             .unwrap();
 
         #[allow(deprecated)]

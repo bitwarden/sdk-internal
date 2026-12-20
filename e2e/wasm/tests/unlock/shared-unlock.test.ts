@@ -50,6 +50,7 @@ type FollowerName = "browser" | "cli";
 function makeDriver(clientName: ClientName, initialKey: SymmetricKey | undefined): MockDriver {
   let key = initialKey;
   let lastManualLock: number | undefined;
+  let lastActivity: number | undefined;
   const suppressions: number[] = [];
 
   // Settled by the first `on_peer_state` call; later reports are ignored.
@@ -79,6 +80,10 @@ function makeDriver(clientName: ClientName, initialKey: SymmetricKey | undefined
         lastManualLock = locked_at;
       },
       get_last_manual_lock: async () => lastManualLock,
+      set_last_activity: async (_user_id, active_at) => {
+        lastActivity = active_at;
+      },
+      get_last_activity: async () => lastActivity,
     },
     getUserKey: () => key,
     suppressions,

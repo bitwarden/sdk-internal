@@ -38,6 +38,12 @@ impl std::fmt::Display for PublicKeyCredentialHint {
     }
 }
 
+impl bitwarden_api_base::ParamValue for PublicKeyCredentialHint {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PublicKeyCredentialHint {
     fn default() -> PublicKeyCredentialHint {
         Self::SecurityKey

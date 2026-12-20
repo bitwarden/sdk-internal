@@ -30,6 +30,7 @@ wasm = [
 bitwarden-collections = { workspace = true }
 bitwarden-core = { workspace = true }
 bitwarden-crypto = { workspace = true }
+bitwarden-crypto-primitives = { workspace = true }
 bitwarden-encoding = { workspace = true }
 bitwarden-error = { workspace = true }
 bitwarden-ffi = { workspace = true }
@@ -40,7 +41,7 @@ chrono = { workspace = true, features = ["std"] }
 credential-exchange-format = { version = ">=0.4, <0.5" }
 csv = "1.3.0"
 num-traits = ">=0.2, <0.3"
-pkcs8 = { version = "0.11.0", default-features = false }
+pkcs8 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

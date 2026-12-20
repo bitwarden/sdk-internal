@@ -22,12 +22,21 @@ pub struct Flags {
     #[serde(alias = "pm-34429-invite-link-auto-confirm")]
     pub invite_link_auto_confirm: bool,
 
+    /// Generate composite ML-KEM key pairs instead of RSA key pairs for auth requests.
+    pub post_quantum_e2e_crypto_m1: bool,
+
     /// Upgrade V1 user keys to V2 on key rotation. While off, a V1 user key rotates to a new V1
     /// user key, so older devices that cannot read V2 data keep working.
     pub force_upgrade_v2_encryption: bool,
 
+    /// Allow creating ML-DSA passkeys. Signing with existing ML-DSA passkeys is not gated.
+    pub ml_dsa_passkeys: bool,
+
     /// Allow creating ES384 (P-384) passkeys. Signing with existing P-384 passkeys is not gated.
     pub p384_passkeys: bool,
+
+    /// Allow creating ES512 (P-521) passkeys. Signing with existing P-521 passkeys is not gated.
+    pub p521_passkeys: bool,
 }
 
 impl Flags {
@@ -74,6 +83,14 @@ mod tests {
         map.insert("pm-34429-invite-link-auto-confirm".into(), true);
         let flags = Flags::load_from_map(map);
         assert!(flags.invite_link_auto_confirm);
+    }
+
+    #[test]
+    fn test_load_post_quantum_e2e_crypto_m1() {
+        let mut map = std::collections::HashMap::new();
+        map.insert("post-quantum-e2e-crypto-m1".into(), true);
+        let flags = Flags::load_from_map(map);
+        assert!(flags.post_quantum_e2e_crypto_m1);
     }
 
     #[test]

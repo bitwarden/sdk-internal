@@ -81,6 +81,12 @@ impl std::fmt::Display for ReversePremiumTrialGroup {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for ReversePremiumTrialGroup {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for ReversePremiumTrialGroup {
     fn default() -> ReversePremiumTrialGroup {
         Self::Ineligible
