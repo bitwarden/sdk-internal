@@ -13,6 +13,10 @@ use bitwarden_state::registry::StateRegistry;
 use chrono::Utc;
 
 use super::middleware::{MiddlewareExt, MiddlewareWrapper};
+use crate::login::{
+    login_via_api_key::{ApiKeyLoginRequest, send_api_key_login_request},
+    models::LoginResponse,
+};
 
 /// Token handler for Bitwarden authentication.
 #[derive(Clone, Default)]
@@ -25,10 +29,19 @@ struct SecretsManagerTokenHandlerInner {
     access_token: Option<String>,
     expires_on: Option<i64>,
 
-    // Filled in by initialize_middleware / set_sm_login_method.
-    login_method: Option<Arc<ServiceAccountLoginMethod>>,
+    // Filled in by set_sm_login_method or set_user_api_key; the latest login wins.
+    credential: Option<RenewalCredential>,
     identity_config: Option<bitwarden_api_api::Configuration>,
     key_store: Option<KeyStore<KeySlotIds>>,
+}
+
+/// What the handler logs in with again when the access token expires.
+#[derive(Clone)]
+enum RenewalCredential {
+    /// A machine account access token.
+    AccessToken(Arc<ServiceAccountLoginMethod>),
+    /// A member's personal API key. Its grant issues no refresh token.
+    UserApiKey(Arc<ApiKeyLoginRequest>),
 }
 
 #[async_trait::async_trait]
@@ -60,15 +73,25 @@ impl TokenHandler for SecretsManagerTokenHandler {
 
     async fn set_sm_login_method(&self, login_method: ServiceAccountLoginMethod) {
         let mut inner = self.inner.write().expect("RwLock is not poisoned");
-        inner.login_method = Some(Arc::new(login_method));
+        inner.credential = Some(RenewalCredential::AccessToken(Arc::new(login_method)));
     }
 }
 
 impl SecretsManagerTokenHandler {
+    /// Renew tokens by logging in again with this personal API key, replacing any access token
+    /// login method. The API key grant issues no refresh token.
+    pub fn set_user_api_key(&self, request: ApiKeyLoginRequest) {
+        let mut inner = self.inner.write().expect("RwLock is not poisoned");
+        inner.credential = Some(RenewalCredential::UserApiKey(Arc::new(request)));
+    }
+
     /// Get the organization ID associated with the current access token, if available.
     pub fn get_access_token_organization(&self) -> Option<OrganizationId> {
         let inner = self.inner.read().ok()?;
-        match inner.login_method.as_deref()? {
+        let RenewalCredential::AccessToken(login_method) = inner.credential.as_ref()? else {
+            return None;
+        };
+        match login_method.as_ref() {
             ServiceAccountLoginMethod::AccessToken {
                 organization_id, ..
             } => Some(*organization_id),
@@ -87,17 +110,34 @@ impl MiddlewareExt for SecretsManagerTokenHandler {
     async fn renew_token(&mut self) -> Result<Option<String>, LoginError> {
         let inner = self.inner.read().expect("RwLock is not poisoned").clone();
 
-        let login_method = inner.login_method.ok_or(NotAuthenticatedError)?;
         let identity_config = inner.identity_config.ok_or(NotAuthenticatedError)?;
-        let key_store = inner.key_store.ok_or(NotAuthenticatedError)?;
 
         let (access_token, refresh_token, expires_in) =
-            bitwarden_core::auth::renew::renew_sm_token_sdk_managed(
-                login_method.as_ref(),
-                identity_config,
-                key_store,
-            )
-            .await?;
+            match inner.credential.ok_or(NotAuthenticatedError)? {
+                RenewalCredential::AccessToken(login_method) => {
+                    let key_store = inner.key_store.ok_or(NotAuthenticatedError)?;
+                    bitwarden_core::auth::renew::renew_sm_token_sdk_managed(
+                        login_method.as_ref(),
+                        identity_config,
+                        key_store,
+                    )
+                    .await?
+                }
+                RenewalCredential::UserApiKey(request) => {
+                    let LoginResponse::Authenticated(success) =
+                        send_api_key_login_request(&identity_config, &request)
+                            .await
+                            .map_err(|e| {
+                                tracing::warn!("Renewing with the personal API key failed: {e}");
+                                LoginError::AuthenticationFailed
+                            })?;
+                    (
+                        success.access_token,
+                        success.refresh_token,
+                        success.expires_in,
+                    )
+                }
+            };
 
         self.set_tokens(access_token.clone(), refresh_token, expires_in)
             .await;
@@ -301,5 +341,106 @@ mod tests {
                 "Bearer renewed-token"
             );
         }
+    }
+
+    fn user_api_key_request() -> ApiKeyLoginRequest {
+        ApiKeyLoginRequest {
+            client_id: "user.client-id".to_string(),
+            client_secret: "client-secret".to_string(),
+            device: crate::login::models::LoginDeviceRequest {
+                device_type: bitwarden_core::DeviceType::SDK,
+                device_identifier: "device-id".to_string(),
+                device_name: "Device".to_string(),
+                device_push_token: None,
+            },
+        }
+    }
+
+    async fn start_user_api_key_identity_server(status: u16) -> MockServer {
+        let server = MockServer::start().await;
+        let response = if status == 200 {
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "renewed-token",
+                "expires_in": 3600,
+                "token_type": "Bearer",
+                "scope": "api",
+                "UserDecryptionOptions": { "HasMasterPassword": true }
+            }))
+        } else {
+            wiremock::ResponseTemplate::new(status)
+                .set_body_json(serde_json::json!({ "error": "invalid_client" }))
+        };
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/connect/token"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn renews_with_user_api_key_when_no_access_token() {
+        let app_server = start_app_server().await;
+        let identity_server = start_user_api_key_identity_server(200).await;
+
+        let handler = SecretsManagerTokenHandler::default();
+        handler.set_user_api_key(user_api_key_request());
+        handler
+            .set_tokens("expired-token".to_string(), None, 0)
+            .await;
+
+        let registry = StateRegistry::new_with_memory_db();
+        let client = build_client(&handler, &registry, &identity_server);
+
+        let auth = send_auth_request(&client, &app_server).await;
+        assert_eq!(auth.as_deref(), Some("Bearer renewed-token"));
+
+        let requests = identity_server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body = String::from_utf8(requests[0].body.clone()).unwrap();
+        assert!(body.contains("grant_type=client_credentials"));
+        assert!(body.contains("client_id=user.client-id"));
+        assert!(body.contains("deviceIdentifier=device-id"));
+    }
+
+    #[tokio::test]
+    async fn user_api_key_replaces_an_earlier_access_token_login() {
+        let app_server = start_app_server().await;
+        let identity_server = start_user_api_key_identity_server(200).await;
+
+        let handler = SecretsManagerTokenHandler::default();
+        handler
+            .set_sm_login_method(service_account_login_method())
+            .await;
+        handler.set_user_api_key(user_api_key_request());
+        handler
+            .set_tokens("expired-token".to_string(), None, 0)
+            .await;
+        assert_eq!(handler.get_access_token_organization(), None);
+
+        let registry = StateRegistry::new_with_memory_db();
+        let client = build_client(&handler, &registry, &identity_server);
+
+        let auth = send_auth_request(&client, &app_server).await;
+        assert_eq!(auth.as_deref(), Some("Bearer renewed-token"));
+
+        let requests = identity_server.received_requests().await.unwrap();
+        let body = String::from_utf8(requests[0].body.clone()).unwrap();
+        assert!(body.contains("client_id=user.client-id"));
+    }
+
+    #[tokio::test]
+    async fn rejected_user_api_key_renewal_fails_authentication() {
+        let identity_server = start_user_api_key_identity_server(400).await;
+
+        let mut handler = SecretsManagerTokenHandler::default();
+        handler.set_user_api_key(user_api_key_request());
+        let registry = StateRegistry::new_with_memory_db();
+        let _client = build_client(&handler, &registry, &identity_server);
+
+        assert!(matches!(
+            handler.renew_token().await,
+            Err(LoginError::AuthenticationFailed)
+        ));
     }
 }
