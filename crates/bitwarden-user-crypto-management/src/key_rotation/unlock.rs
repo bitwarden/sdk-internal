@@ -18,7 +18,7 @@ use bitwarden_core::{
     require,
 };
 use bitwarden_crypto::{
-    CoseKeyThumbprintExt, Kdf, KeyStoreContext, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey,
+    CoseKeyThumbprintExt, Kdf, KeyStoreContext, PublicKey, UnsignedSharedKey,
     UnsignedSharedKeyNamespace,
 };
 use bitwarden_encoding::B64;
@@ -82,9 +82,9 @@ impl TryFrom<OrganizationPasswordResetKeyDataResponseModel> for V1OrganizationMe
 }
 
 fn parse_public_key(public_key_b64: &str) -> Result<PublicKey, KeyRotationDataParseError> {
-    Ok(PublicKey::from_der(&SpkiPublicKeyBytes::from(
-        B64::from_str(public_key_b64)?.into_bytes(),
-    ))?)
+    Ok(PublicKey::from_encoded(
+        B64::from_str(public_key_b64)?.as_bytes(),
+    )?)
 }
 
 #[derive(Debug)]
@@ -430,6 +430,23 @@ mod tests {
 
     use super::*;
     use crate::key_rotation::partial_rotateable_keyset::PartialRotateableKeyset;
+
+    #[test]
+    fn test_parse_composite_grantee_public_key() {
+        let public_key =
+            bitwarden_crypto::PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384)
+                .to_public_key();
+        let model = EmergencyAccessKeyDataResponseModel {
+            id: Some(Uuid::new_v4()),
+            grantee_id: Some(Uuid::new_v4()),
+            grantee_name: Some("grantee".to_string()),
+            public_key: Some(B64::from(public_key.to_encoded().unwrap()).to_string()),
+            ..Default::default()
+        };
+
+        let membership = V1EmergencyAccessMembership::try_from(model).unwrap();
+        assert_eq!(membership.public_key, public_key);
+    }
 
     fn create_test_kdf_pbkdf2() -> Kdf {
         Kdf::PBKDF2 {
