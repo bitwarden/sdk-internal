@@ -46,7 +46,9 @@ use bitwarden_api_api::{
 };
 use bitwarden_core::{
     ApiError, MissingFieldError, OrganizationId,
-    key_management::{KeySlotIds, PrivateKeySlotId, SymmetricKeySlotId, V2UpgradeToken},
+    key_management::{
+        KeySlotIds, OrganizationKeyLookup, PrivateKeySlotId, SymmetricKeySlotId, V2UpgradeToken,
+    },
     require,
 };
 use bitwarden_crypto::{EncString, KeyId, KeyStoreContext, PublicKey};
@@ -155,10 +157,7 @@ impl AccountRecoveryAdministratorClient {
         user_type: &OrganizationUserType,
     ) -> bool {
         has_account_recovery_permissions(user_type)
-            && self
-                .key_store
-                .context()
-                .has_symmetric_key(SymmetricKeySlotId::Organization(organization_id))
+            && self.key_store.organization_key(organization_id).is_some()
     }
 
     /// Reads the organization's private key, wrapped with the organization key.
@@ -355,11 +354,7 @@ impl AccountRecoveryAdministratorClient {
         &self,
         organization_id: OrganizationId,
     ) -> Result<(), AccountRecoveryV2UpgradeError> {
-        if !self
-            .key_store
-            .context()
-            .has_symmetric_key(SymmetricKeySlotId::Organization(organization_id))
-        {
+        if self.key_store.organization_key(organization_id).is_none() {
             return Err(AccountRecoveryV2UpgradeError::OrganizationKeyMissing);
         }
 

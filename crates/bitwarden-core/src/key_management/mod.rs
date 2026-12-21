@@ -6,6 +6,9 @@ pub use bitwarden_crypto::key_slots::{
 };
 use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey};
 
+mod organization_keys;
+pub use organization_keys::OrganizationKeyLookup;
+
 #[cfg(feature = "internal")]
 pub mod account_cryptographic_state;
 #[cfg(feature = "internal")]
