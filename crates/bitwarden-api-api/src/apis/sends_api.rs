@@ -25,12 +25,6 @@ use crate::{
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 pub trait SendsApi: Send + Sync {
-    /// POST /sends/access
-    async fn access_using_auth<'a>(
-        &self,
-        access_token: &'a str,
-    ) -> Result<models::SendAccessResponseModel, Error>;
-
     /// POST /sends/file/validate/azure
     async fn azure_validate_file(&self) -> Result<(), Error>;
 
@@ -42,13 +36,6 @@ pub trait SendsApi: Send + Sync {
 
     /// GET /sends
     async fn get_all(&self) -> Result<models::SendResponseModelListResponseModel, Error>;
-
-    /// POST /sends/access/file/{fileId}
-    async fn get_send_file_download_data_using_auth<'a>(
-        &self,
-        file_id: &'a str,
-        access_token: &'a str,
-    ) -> Result<models::SendFileDownloadDataResponseModel, Error>;
 
     /// POST /sends
     async fn post<'a>(
@@ -107,20 +94,6 @@ impl SendsApiClient {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl SendsApi for SendsApiClient {
-    async fn access_using_auth<'a>(
-        &self,
-        access_token: &'a str,
-    ) -> Result<models::SendAccessResponseModel, Error> {
-        self.configuration
-            .request(Method::POST, "/sends/access")
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {}", access_token),
-            )
-            .send_json()
-            .await
-    }
-
     async fn azure_validate_file(&self) -> Result<(), Error> {
         self.configuration
             .request(Method::POST, "/sends/file/validate/azure")
@@ -154,27 +127,6 @@ impl SendsApi for SendsApiClient {
         self.configuration
             .request(Method::GET, "/sends")
             .with_extension(AuthRequired::Bearer)
-            .send_json()
-            .await
-    }
-
-    async fn get_send_file_download_data_using_auth<'a>(
-        &self,
-        file_id: &'a str,
-        access_token: &'a str,
-    ) -> Result<models::SendFileDownloadDataResponseModel, Error> {
-        self.configuration
-            .request(
-                Method::POST,
-                &format!(
-                    "/sends/access/file/{fileId}",
-                    fileId = crate::apis::urlencode(file_id)
-                ),
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {}", access_token),
-            )
             .send_json()
             .await
     }

@@ -191,6 +191,8 @@ mod tests {
                 ApiClient::new_mocked(configure),
             )),
             repository: Some(repository),
+            flags: bitwarden_state::registry::StateRegistry::new_with_memory_db()
+                .value::<bitwarden_core::client::persisted_state::FLAGS>(),
         }
     }
 

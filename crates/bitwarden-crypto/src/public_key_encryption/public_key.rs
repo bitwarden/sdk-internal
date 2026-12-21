@@ -6,7 +6,7 @@ use ciborium::{Value, value::Integer};
 use coset::iana::{AkpKeyParameter, EnumI64, KeyParameter, KeyType, RsaKeyParameter};
 use serde::{Deserialize, Serialize};
 
-use super::KeyEncoding;
+use super::{KeyEncoding, PublicKeyEncryptionAlgorithm};
 use crate::{
     CoseKeyThumbprint, KeyId, SpkiPublicKeyBytes,
     cose::{
@@ -123,6 +123,16 @@ impl PublicKey {
         }
     }
 
+    /// Returns the public key encryption scheme of the key.
+    pub fn algorithm(&self) -> PublicKeyEncryptionAlgorithm {
+        match &self.inner {
+            RawPublicKey::RsaOaepSha1(_) => PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+            RawPublicKey::MlKem1024EcdhP384 { .. } => {
+                PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+            }
+        }
+    }
+
     /// Returns the key ID. RSA keys have none.
     pub fn key_id(&self) -> Option<KeyId> {
         match &self.inner {
@@ -203,7 +213,20 @@ impl Serialize for PublicKey {
 mod tests {
     use bitwarden_encoding::B64;
 
-    use crate::PublicKey;
+    use crate::{PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm};
+
+    #[test]
+    fn test_algorithm() {
+        let rsa = PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1).to_public_key();
+        assert_eq!(rsa.algorithm(), PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+
+        let composite =
+            PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384).to_public_key();
+        assert_eq!(
+            composite.algorithm(),
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        );
+    }
 
     #[test]
     fn test_asymmetric_public_crypto_key_from_str() {
