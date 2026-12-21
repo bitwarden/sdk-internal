@@ -70,6 +70,7 @@ pub mod self_hosted_account_billing_v_next_api;
 pub mod self_hosted_organization_billing_v_next_api;
 pub mod self_hosted_organization_licenses_api;
 pub mod self_hosted_organization_sponsorships_api;
+pub mod sends_access_api;
 pub mod sends_api;
 pub mod service_accounts_api;
 pub mod settings_api;
@@ -170,6 +171,7 @@ struct ApiClientReal {
     self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::SelfHostedOrganizationLicensesApiClient,
     self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::SelfHostedOrganizationSponsorshipsApiClient,
     sends_api: sends_api::SendsApiClient,
+    sends_access_api: sends_access_api::SendsAccessApiClient,
     service_accounts_api: service_accounts_api::ServiceAccountsApiClient,
     settings_api: settings_api::SettingsApiClient,
     slack_integration_api: slack_integration_api::SlackIntegrationApiClient,
@@ -257,6 +259,7 @@ pub struct ApiClientMock {
     pub self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::MockSelfHostedOrganizationLicensesApi,
     pub self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::MockSelfHostedOrganizationSponsorshipsApi,
     pub sends_api: sends_api::MockSendsApi,
+    pub sends_access_api: sends_access_api::MockSendsAccessApi,
     pub service_accounts_api: service_accounts_api::MockServiceAccountsApi,
     pub settings_api: settings_api::MockSettingsApi,
     pub slack_integration_api: slack_integration_api::MockSlackIntegrationApi,
@@ -345,6 +348,7 @@ impl ApiClient {
             self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::SelfHostedOrganizationLicensesApiClient::new(configuration.clone()),
             self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::SelfHostedOrganizationSponsorshipsApiClient::new(configuration.clone()),
             sends_api: sends_api::SendsApiClient::new(configuration.clone()),
+            sends_access_api: sends_access_api::SendsAccessApiClient::new(configuration.clone()),
             service_accounts_api: service_accounts_api::ServiceAccountsApiClient::new(configuration.clone()),
             settings_api: settings_api::SettingsApiClient::new(configuration.clone()),
             slack_integration_api: slack_integration_api::SlackIntegrationApiClient::new(configuration.clone()),
@@ -434,6 +438,7 @@ impl ApiClient {
             self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::MockSelfHostedOrganizationLicensesApi::new(),
             self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::MockSelfHostedOrganizationSponsorshipsApi::new(),
             sends_api: sends_api::MockSendsApi::new(),
+            sends_access_api: sends_access_api::MockSendsAccessApi::new(),
             service_accounts_api: service_accounts_api::MockServiceAccountsApi::new(),
             settings_api: settings_api::MockSettingsApi::new(),
             slack_integration_api: slack_integration_api::MockSlackIntegrationApi::new(),
@@ -997,6 +1002,13 @@ impl ApiClient {
             ApiClient::Real(real) => &real.sends_api,
             #[cfg(feature = "mockall")]
             ApiClient::Mock(mock) => &mock.sends_api,
+        }
+    }
+    pub fn sends_access_api(&self) -> &dyn sends_access_api::SendsAccessApi {
+        match self {
+            ApiClient::Real(real) => &real.sends_access_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.sends_access_api,
         }
     }
     pub fn service_accounts_api(&self) -> &dyn service_accounts_api::ServiceAccountsApi {
