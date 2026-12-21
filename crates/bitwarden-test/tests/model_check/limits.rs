@@ -1,4 +1,4 @@
-//! A search that reaches a limit says so, and never claims a full proof.
+//! When a search reaches a limit, the report says so and does not claim a full proof.
 
 use std::time::Duration;
 
@@ -96,6 +96,6 @@ fn the_default_state_limit_stops_an_unbounded_model() {
         report.limit_reached,
         Some(LimitReached::States(Limits::DEFAULT_MAX_STATES))
     );
-    // Levels 0 to 18 hold 2^19 - 1 = 524,287 states, so the limit cuts level 19.
+    // Levels 0 to 18 contain 2^19 - 1 = 524,287 states, so the search stops in level 19.
     assert_eq!(report.depth, 19);
 }

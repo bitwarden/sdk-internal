@@ -2,28 +2,28 @@ use std::{collections::BinaryHeap, fmt, future::Future};
 
 use super::{Model, Path, fingerprint::fingerprint_with_seed};
 
-/// The real system behind a model, driven step by step by [`replay`].
+/// The real system behind a model. [`replay`] drives it step by step.
 ///
-/// An implementation wraps the real component and the real (or fake) environment it runs in.
-/// [`apply`](RealSystem::apply) makes one choice happen for real, and
-/// [`snapshot`](RealSystem::snapshot) reads the same snapshot type the rules read.
+/// An implementation contains the real component and the environment that it runs in. The
+/// environment can be real or fake. [`apply`](RealSystem::apply) makes one choice happen for
+/// real. [`snapshot`](RealSystem::snapshot) reads the same snapshot type that the rules read.
 ///
 /// Both methods return plain futures, so any async runtime can drive them. A tokio test with a
-/// paused clock works: the futures may sleep and spawn tasks.
+/// paused clock works. The futures can sleep and spawn tasks.
 pub trait RealSystem<M: Model> {
-    /// Makes `choice` happen in the real system, and returns once its effects are visible to
-    /// [`snapshot`](RealSystem::snapshot).
+    /// Makes `choice` happen in the real system. Returns when
+    /// [`snapshot`](RealSystem::snapshot) can see all effects of the choice.
     fn apply(&mut self, choice: &M::Choice) -> impl Future<Output = ()>;
 
     /// Reads the real system's current snapshot.
     fn snapshot(&mut self) -> impl Future<Output = M::Snapshot>;
 }
 
-/// Drives `path` through the model and the real system side by side, and compares their
+/// Drives `path` through the model and the real system at the same time. Compares their
 /// snapshots before the first step and after each step.
 ///
-/// The model recomputes each state from `path.initial`, so a path built by hand works too. The
-/// real system must start in the state that matches `path.initial`.
+/// The model calculates each state again from `path.initial`, so a path made by hand also works.
+/// The real system must start in the state that matches `path.initial`.
 pub async fn replay<M, System>(
     model: &M,
     system: &mut System,
@@ -56,8 +56,8 @@ where
     Ok(())
 }
 
-/// Replays every path in `paths`, each against a new real system made by `start` from the
-/// path's initial state. Stops at the first mismatch.
+/// Replays every path in `paths`. For each path, `start` makes a new real system from the initial
+/// state of the path. Stops at the first mismatch.
 ///
 /// ```ignore
 /// replay_all(&model, Paths::up_to_depth(&model, 4), async |_initial| RealCounter::start().await)
@@ -105,10 +105,10 @@ where
 
 /// The real system and the model disagree on a path.
 ///
-/// Its `Debug` and `Display` output is a readable report, so `replay(..).await.unwrap()` in a
+/// The `Debug` and `Display` output is a readable report. So `replay(..).await.unwrap()` in a
 /// test prints the path and the difference.
 pub struct ReplayError {
-    /// The step after which the two disagree; 0 means before the first step.
+    /// The step after which the two disagree. 0 means before the first step.
     pub step: usize,
     /// The path, as numbered steps.
     pub path: String,
@@ -119,10 +119,10 @@ pub struct ReplayError {
 /// The kind of a [`ReplayError`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayErrorKind {
-    /// The snapshots differ. The diff marks lines only the model has with `-` and lines only the
-    /// real system has with `+`.
+    /// The snapshots are different. The diff marks lines that only the model has with `-`, and
+    /// lines that only the real system has with `+`.
     Snapshot {
-        /// A line diff of the two snapshots' pretty `Debug` text.
+        /// A line diff of the pretty `Debug` text of the two snapshots.
         diff: String,
     },
     /// The model rejects a choice on the path.
@@ -173,8 +173,12 @@ fn write_indented(formatter: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result
     Ok(())
 }
 
-/// A line diff based on the longest common subsequence. Unchanged lines start with two spaces,
-/// lines only in `expected` with `- `, and lines only in `actual` with `+ `.
+/// A line diff based on the longest common subsequence. Each line of the diff starts with one of
+/// these prefixes:
+///
+/// - Two spaces for a line in both texts.
+/// - `- ` for a line only in `expected`.
+/// - `+ ` for a line only in `actual`.
 fn line_diff(expected: &str, actual: &str) -> String {
     let left: Vec<&str> = expected.lines().collect();
     let right: Vec<&str> = actual.lines().collect();
@@ -209,12 +213,12 @@ fn line_diff(expected: &str, actual: &str) -> String {
 
 /// Every path of a model up to a depth, for replay against the real system.
 ///
-/// A path ends at the depth limit, or earlier in a state where no choice is possible. Shorter
-/// paths are not listed separately: replaying a long path compares the snapshot after every
-/// step, so it covers each of its prefixes.
+/// A path ends at the depth limit, or earlier in a state where no choice is possible. The list
+/// does not contain the shorter paths that are the start of a longer path. A replay of the long
+/// path compares the snapshot after every step, so it also checks each of these shorter paths.
 ///
-/// The number of paths grows quickly with the depth. [`sample`](Paths::sample) caps it with a
-/// deterministic sample.
+/// The number of paths grows fast with the depth. To keep a deterministic sample, use
+/// [`sample`](Paths::sample).
 ///
 /// ```ignore
 /// for path in Paths::up_to_depth(&model, 4).sample(200) {
@@ -240,20 +244,20 @@ impl<'model, M: Model> Paths<'model, M> {
         }
     }
 
-    /// Keeps at most `count` paths. The sample depends only on the model, the depth, and the
-    /// [`seed`](Paths::seed), so every run picks the same paths.
+    /// Keeps a maximum of `count` paths. The sample depends only on the model, the depth, and the
+    /// [`seed`](Paths::seed). So every run picks the same paths.
     pub fn sample(mut self, count: usize) -> Self {
         self.sample = Some(count);
         self
     }
 
-    /// Picks another deterministic sample. The default seed is 0.
+    /// Sets the seed, which picks a different deterministic sample. The default seed is 0.
     pub fn seed(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
     }
 
-    /// Lists the paths, in depth-first order of the model's choices.
+    /// Lists the paths in depth-first order of the choices of the model.
     pub fn list(self) -> Vec<Path<M>> {
         let mut collector = Collector {
             sample: self.sample,
@@ -332,7 +336,7 @@ impl<M: Model> Collector<M> {
     }
 }
 
-/// A kept path, ordered by its rank so the heap's top is the first to drop.
+/// A kept path, ordered by its rank. So the top of the heap is the first path to remove.
 struct Kept<M: Model> {
     rank: u64,
     order: usize,

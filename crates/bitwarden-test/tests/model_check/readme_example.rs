@@ -21,7 +21,7 @@ pub enum DoorAction {
 }
 
 impl Door {
-    /// The door's one step. `None` means the action is not possible right now.
+    /// The step function of the door. `None` means that the action is not possible in this state.
     pub fn step(&self, action: &DoorAction) -> Option<Door> {
         let (open, locked) = match action {
             DoorAction::Open if !self.open && !self.locked => (true, false),

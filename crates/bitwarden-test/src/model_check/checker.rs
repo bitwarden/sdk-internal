@@ -2,23 +2,24 @@ use std::{collections::HashSet, time::Duration};
 
 use super::{Model, Report, Rule, search};
 
-/// The limits of one search. A search that reaches a limit says so in its report, and its
-/// results hold only within the limit.
+/// The limits of one search. When the search reaches a limit, its report says so. The results then
+/// hold only within the limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// The search does not take more than this many steps from an initial state.
     pub max_depth: Option<usize>,
     /// The search stops after finding this many distinct states.
     pub max_states: Option<usize>,
-    /// The search stops after this much time. The checker looks at the clock between levels, so
-    /// a run can exceed the budget by the time one level takes. A run that stops on this limit
-    /// is not deterministic.
+    /// The search stops after this much time. The checker reads the clock only between levels.
+    /// So a run can take longer than the budget, by up to the time of one level. A run that stops
+    /// at this limit is not deterministic.
     pub time_budget: Option<Duration>,
 }
 
 impl Limits {
-    /// The state limit a [`Checker`] uses unless told otherwise. It stops a model with an
-    /// unbounded state space with "limit reached" rather than running until memory runs out.
+    /// The state limit of a [`Checker`] when you set no other state limit. With this limit, the
+    /// search of a model with no upper bound on its states stops, and does not run until memory
+    /// runs out.
     pub const DEFAULT_MAX_STATES: usize = 1_000_000;
 }
 
@@ -42,9 +43,9 @@ impl Default for Limits {
 /// report.assert().fails(["no_lost_message"]).reaches(["session_established"]).others_hold();
 /// ```
 ///
-/// The search is breadth first, level by level. It computes each level's successors in
-/// parallel and merges them in a fixed order, so two runs with the same limits (other than a
-/// time budget) give the same report, and every reported path is a shortest one.
+/// The search is breadth first, level by level, so every reported path is a shortest path. The
+/// search computes the successors of each level in parallel, and adds them in a fixed order. So
+/// two runs with the same limits give the same report, unless a time budget stops them.
 pub struct Checker<M: Model> {
     model: M,
     rules: Vec<Rule<M::Snapshot>>,
@@ -105,8 +106,8 @@ impl<M: Model> Checker<M> {
         self
     }
 
-    /// Runs the search on its own pool of `threads` threads. By default it uses rayon's global
-    /// pool. The report does not depend on the number of threads.
+    /// Runs the search on its own pool of `threads` threads. By default, the search uses the
+    /// global rayon pool. The report does not depend on the number of threads.
     pub fn threads(mut self, threads: usize) -> Self {
         self.threads = Some(threads);
         self
@@ -116,8 +117,11 @@ impl<M: Model> Checker<M> {
     ///
     /// # Panics
     ///
-    /// Panics when two rules have the same name, when the thread pool cannot be built, or when
-    /// [`Model::apply`] is not deterministic.
+    /// Panics in these cases:
+    ///
+    /// - Two rules have the same name.
+    /// - Rayon cannot build the thread pool.
+    /// - [`Model::apply`] is not deterministic.
     pub fn run(&self) -> Report<M> {
         let mut names = HashSet::new();
         for rule in &self.rules {

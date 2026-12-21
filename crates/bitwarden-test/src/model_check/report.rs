@@ -6,7 +6,7 @@ use super::{Limits, Model, RuleKind};
 pub struct Path<M: Model> {
     /// The state the path starts from.
     pub initial: M::State,
-    /// The choices in order, each with the state it leads to.
+    /// The choices in order, each with the state that it leads to.
     pub steps: Vec<Step<M>>,
 }
 
@@ -14,7 +14,7 @@ pub struct Path<M: Model> {
 pub struct Step<M: Model> {
     /// The choice taken.
     pub choice: M::Choice,
-    /// The model's readable text for the choice (see [`Model::describe`]).
+    /// The readable text of the model for the choice (see [`Model::describe`]).
     pub description: String,
     /// The state after the choice.
     pub state: M::State,
@@ -49,7 +49,7 @@ impl<M: Model> Path<M> {
         self.steps.last().map_or(&self.initial, |step| &step.state)
     }
 
-    /// Appends the step `choice` and the state it leads to.
+    /// Adds a step to the end of the path: `choice` and the state that it leads to.
     pub(super) fn push(&mut self, model: &M, choice: M::Choice, state: M::State) {
         self.steps.push(Step {
             description: model.describe(&choice),
@@ -132,9 +132,10 @@ impl<M: Model> fmt::Display for Path<M> {
     }
 }
 
-/// A path the search found for a rule, and the snapshot at its end.
+/// A path that the search found for a rule, and the snapshot at the end of the path.
 pub struct Example<M: Model> {
-    /// A shortest path to a state that settles the rule.
+    /// A shortest path to a state that breaks the `always` rule or satisfies the `sometimes`
+    /// rule.
     pub path: Path<M>,
     /// The `Debug` text of the snapshot at the end of the path.
     pub snapshot: String,
@@ -167,20 +168,21 @@ impl<M: Model> fmt::Debug for Example<M> {
 
 /// The result of one rule.
 pub enum Outcome<M: Model> {
-    /// An `always` rule was true in every state the search found.
+    /// An `always` rule was true in every state that the search found.
     Holds,
-    /// An `always` rule was false in at least one state. The example is a shortest path to such
-    /// a state.
+    /// An `always` rule was false in at least one state. The example is a shortest path to one
+    /// of these states.
     Fails(Example<M>),
-    /// A `sometimes` rule was true in at least one state. The example is a shortest path to such
-    /// a state.
+    /// A `sometimes` rule was true in at least one state. The example is a shortest path to one
+    /// of these states.
     Reached(Example<M>),
-    /// A `sometimes` rule was false in every state the search found.
+    /// A `sometimes` rule was false in every state that the search found.
     NotReached,
 }
 
 impl<M: Model> Outcome<M> {
-    /// The path that settled the rule, if any.
+    /// The example of a failing or reached rule. `None` for a rule that holds or is not
+    /// reached.
     pub fn example(&self) -> Option<&Example<M>> {
         match self {
             Outcome::Fails(example) | Outcome::Reached(example) => Some(example),
@@ -226,9 +228,9 @@ impl<M: Model> fmt::Debug for Outcome<M> {
 pub struct RuleResult<M: Model> {
     /// The rule's name.
     pub name: String,
-    /// Whether the rule must hold everywhere or somewhere.
+    /// Whether the rule must hold in every reachable state or in at least one.
     pub kind: RuleKind,
-    /// The spec decision the rule encodes.
+    /// The spec decision that the rule checks.
     pub decision: String,
     /// What the search found.
     pub outcome: Outcome<M>,
@@ -265,14 +267,14 @@ impl<M: Model> fmt::Debug for RuleResult<M> {
     }
 }
 
-/// The limit that stopped a search before it found every reachable state.
+/// The limit that stopped a search before the search found every reachable state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimitReached {
-    /// States deeper than this number of steps exist, and the search did not visit them.
+    /// States exist at more than this number of steps, and the search did not visit them.
     Depth(usize),
     /// The search stopped after finding this many states.
     States(usize),
-    /// The search stopped after this time budget ran out.
+    /// The search stopped at the end of this time budget.
     Time(Duration),
 }
 
@@ -293,23 +295,24 @@ impl fmt::Display for LimitReached {
 /// Print it with `{}` for a readable summary. Use [`assert`](Report::assert) in a test.
 #[non_exhaustive]
 pub struct Report<M: Model> {
-    /// The number of distinct states found (distinct canonical forms, when the model has them).
+    /// The number of distinct states that the search found. When the model has canonical forms,
+    /// this is the number of distinct canonical forms.
     pub states: usize,
-    /// The number of steps from an initial state to the deepest state found.
+    /// The number of steps from an initial state to the deepest state that the search found.
     pub depth: usize,
     /// How long the search took.
     pub elapsed: Duration,
-    /// The limits the search ran with.
+    /// The limits of the search.
     pub limits: Limits,
-    /// The limit that stopped the search, or `None` when it found every reachable state.
+    /// The limit that stopped the search, or `None` when the search found every reachable state.
     pub limit_reached: Option<LimitReached>,
-    /// One result per rule, in the order the rules were given.
+    /// One result for each rule, in the order of the rules in the checker.
     pub rules: Vec<RuleResult<M>>,
 }
 
 impl<M: Model> Report<M> {
-    /// True when the search found every reachable state, so an `always` rule that holds is
-    /// proven for this model, not only within limits.
+    /// True when the search found every reachable state. Then an `always` rule that holds is
+    /// proven for this model, not only within the limits.
     pub fn is_complete(&self) -> bool {
         self.limit_reached.is_none()
     }
@@ -319,7 +322,7 @@ impl<M: Model> Report<M> {
         self.rules.iter().find(|rule| rule.name == name)
     }
 
-    /// Starts an assertion over the rule outcomes. Finish it with
+    /// Starts an assertion on the outcomes of the rules. To finish it, call
     /// [`others_hold`](Expectations::others_hold).
     ///
     /// ```ignore
@@ -413,10 +416,10 @@ fn write_example<M: Model>(
     Ok(())
 }
 
-/// An assertion over a [`Report`], built with [`Report::assert`].
+/// An assertion on a [`Report`]. To start one, call [`Report::assert`].
 ///
-/// List the `always` rules that must fail and the `sometimes` rules that must be reached, then
-/// call [`others_hold`](Expectations::others_hold). Every `always` rule not listed in
+/// List the `always` rules that must fail and the `sometimes` rules that must be reached. Then
+/// call [`others_hold`](Expectations::others_hold). Every `always` rule that is not listed in
 /// [`fails`](Expectations::fails) must hold.
 #[must_use = "call `others_hold()` to run the assertion"]
 pub struct Expectations<'report, M: Model> {
@@ -440,13 +443,15 @@ impl<M: Model> Expectations<'_, M> {
         self
     }
 
-    /// Runs the assertion: the rules listed in [`fails`](Expectations::fails) fail, every other
-    /// `always` rule holds, and the rules listed in [`reaches`](Expectations::reaches) are
-    /// reached.
+    /// Runs the assertion. The assertion passes when all of these conditions are true:
     ///
-    /// On success it prints the report, which shows with `cargo test -- --nocapture`. On failure
-    /// it panics with every problem, the decision each failing rule encodes, its shortest path,
-    /// and the full report.
+    /// - The rules listed in [`fails`](Expectations::fails) fail.
+    /// - Every other `always` rule holds.
+    /// - The rules listed in [`reaches`](Expectations::reaches) are reached.
+    ///
+    /// When the assertion passes, it prints the report. To see the report, run
+    /// `cargo test -- --nocapture`. When the assertion fails, it panics with every problem, the
+    /// decision and shortest path of each failing rule, and the full report.
     #[track_caller]
     #[allow(
         clippy::print_stdout,

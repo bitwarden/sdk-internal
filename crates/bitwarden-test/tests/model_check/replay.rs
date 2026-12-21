@@ -1,4 +1,4 @@
-//! Replay of model paths against a toy "real system": a counter in a tokio task.
+//! Replay of model paths against a small "real system": a counter in a tokio task.
 
 use std::time::Duration;
 
@@ -65,8 +65,8 @@ fn paths_up_to_a_depth_are_every_choice_sequence() {
     let model = Counter { bound: 2 };
     let paths = Paths::up_to_depth(&model, 6).list();
 
-    // From 0 the only choice is to count up; from 1 both; from 2 only the reset. The number of
-    // six-step sequences from 0 is 5.
+    // At 0, the only possible choice is to count up. At 1, both choices are possible. At 2, only
+    // the reset is possible. So from 0, there are 5 sequences of six steps.
     assert_eq!(paths.len(), 5);
     assert!(paths.iter().all(|path| path.len() == 6));
     assert_eq!(
@@ -110,7 +110,7 @@ async fn a_real_system_that_matches_the_model_replays_every_path() {
     .await
     .unwrap();
 
-    // The real counter sleeps for every count up; the paused clock skips the waiting.
+    // The real counter sleeps each time that it counts up. The paused clock skips the sleeps.
     assert!(started.elapsed() >= Duration::from_secs(6));
 }
 

@@ -1,20 +1,21 @@
 use std::{fmt, sync::Arc};
 
-/// Whether a rule must hold everywhere or somewhere.
+/// Whether a rule must hold in every reachable state or in at least one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuleKind {
     /// The check must be true in every reachable state.
     Always,
     /// The check must be true in at least one reachable state. A `sometimes` rule shows that the
-    /// search reaches the interesting states, so that the `always` rules are not true only
+    /// search reaches the interesting states. Without such a rule, an `always` rule can hold only
     /// because nothing happens.
     Sometimes,
 }
 
-/// A named check over a snapshot, and the spec decision it encodes.
+/// A named check of a snapshot. Each rule also has the spec decision that it checks.
 ///
-/// Rules depend only on the snapshot type, never on a model, so a component's rules can live
-/// apart from its model. Declare many rules at once with [`rules!`](crate::model_check::rules).
+/// Rules depend only on the snapshot type, never on a model. So the rules of a component can be in
+/// a different place from its model. To declare many rules at the same time, use
+/// [`rules!`](crate::model_check::rules).
 ///
 /// ```
 /// use bitwarden_test::model_check::Rule;
@@ -80,12 +81,12 @@ impl<Snapshot> Rule<Snapshot> {
         &self.name
     }
 
-    /// Whether the rule must hold everywhere or somewhere.
+    /// Whether the rule must hold in every reachable state or in at least one.
     pub fn kind(&self) -> RuleKind {
         self.kind
     }
 
-    /// The spec decision the rule encodes, in plain words.
+    /// The spec decision that the rule checks, in plain words.
     pub fn decision(&self) -> &str {
         &self.decision
     }
@@ -95,8 +96,8 @@ impl<Snapshot> Rule<Snapshot> {
         (self.check)(snapshot)
     }
 
-    /// True when this snapshot settles the rule: it breaks an `always` rule, or it satisfies a
-    /// `sometimes` rule.
+    /// True when this snapshot settles the rule. A snapshot settles an `always` rule when it
+    /// breaks the rule, and a `sometimes` rule when it satisfies the rule.
     pub(super) fn is_settled_by(&self, snapshot: &Snapshot) -> bool {
         match self.kind {
             RuleKind::Always => !self.check(snapshot),
@@ -127,8 +128,8 @@ impl<Snapshot> fmt::Debug for Rule<Snapshot> {
     }
 }
 
-/// Joins the lines of a doc comment into one decision text. Used by
-/// [`rules!`](crate::model_check::rules).
+/// Joins the lines of a doc comment into one decision text, with one space between lines.
+/// [`rules!`](crate::model_check::rules) calls this function.
 #[doc(hidden)]
 pub fn decision_from_doc(doc: &str) -> String {
     doc.lines()
@@ -138,10 +139,10 @@ pub fn decision_from_doc(doc: &str) -> String {
         .join(" ")
 }
 
-/// Declares a list of rules over one snapshot type. Each rule's doc comment becomes the spec
-/// decision it encodes, so a rule cannot exist without one.
+/// Declares a list of rules for one snapshot type. The doc comment of each rule becomes its spec
+/// decision. So you cannot declare a rule without a decision.
 ///
-/// The macro evaluates to a `Vec<Rule<Snapshot>>`.
+/// The result is a `Vec<Rule<Snapshot>>`.
 ///
 /// ```
 /// use bitwarden_test::model_check::{Rule, rules};

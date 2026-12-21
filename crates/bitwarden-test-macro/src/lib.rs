@@ -1,7 +1,7 @@
 //! Proc macros for the test utilities in `bitwarden-test`.
 //!
 //! - `#[play_test]` writes E2E tests with automatic Play instance setup and cleanup.
-//! - `#[derive(Finite)]` lists every value of a finite type for the model-check harness. Use it
+//! - `#[derive(Finite)]` lists every value of a finite type, for the model-check harness. Use it
 //!   through `bitwarden_test::model_check::Finite`.
 
 mod model_check;
@@ -12,8 +12,8 @@ use syn::{DeriveInput, ItemFn, parse_macro_input};
 
 /// Derives `bitwarden_test::model_check::Finite`, which lists every value of a type.
 ///
-/// See the `Finite` trait in `bitwarden_test::model_check` for the order of the values and a
-/// hand-written equivalent.
+/// The `Finite` trait in `bitwarden_test::model_check` gives the order of the values, and shows
+/// the same implementation written by hand.
 #[proc_macro_derive(Finite)]
 pub fn derive_finite(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

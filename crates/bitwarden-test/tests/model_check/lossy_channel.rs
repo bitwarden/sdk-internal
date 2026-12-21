@@ -1,9 +1,9 @@
-//! A sender and a receiver over a channel that may drop frames, written with the macros.
+//! A sender and a receiver on a channel that can drop frames, written with the harness macros.
 
 use bitwarden_test::model_check::{Checker, Finite, Model, Outcome, Rule, rules};
 
 /// The sender sends `messages` numbered messages in order. The channel keeps them in order, and
-/// may drop the frame at its front.
+/// can drop the frame at its front.
 #[derive(Clone)]
 pub struct LossyChannel {
     pub messages: u8,
@@ -107,8 +107,8 @@ fn a_dropped_frame_breaks_delivery_but_not_order() {
         .rules(channel_rules())
         .run();
 
-    // States: for s messages sent, of which the first k left the channel (each delivered or
-    // dropped), there are 2^k states. 1 + (1 + 2) + (1 + 2 + 4) = 11.
+    // When s messages are sent and the first k of them left the channel (delivered or dropped),
+    // there are 2^k states. 1 + (1 + 2) + (1 + 2 + 4) = 11.
     assert_eq!(report.states, 11);
     assert_eq!(report.depth, 4);
     report

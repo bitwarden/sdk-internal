@@ -4,8 +4,8 @@ use serde::Serialize;
 
 use super::{Model, Outcome, Path, Report, RuleKind};
 
-/// A file of traces, for tools that show paths step by step: one JSON file with an id, a title,
-/// a few labelled facts, and numbered step texts per trace.
+/// A file of traces, for tools that show paths step by step. It is one JSON file. Each trace in the
+/// file has an id, a title, some labelled facts, and numbered step texts.
 ///
 /// ```json
 /// {"traces": [{
@@ -48,8 +48,8 @@ pub struct TraceStep {
 const TOOL: &str = "bitwarden-test model check";
 
 impl Trace {
-    /// A trace of `path` with its step descriptions and a `tool` field. Add more facts to
-    /// [`fields`](Trace::fields) as needed.
+    /// A trace of `path` with its step texts and a `tool` field. You can add more facts to
+    /// [`fields`](Trace::fields).
     pub fn from_path<M: Model>(
         id: impl Into<String>,
         title: impl Into<String>,
@@ -85,8 +85,8 @@ impl TraceFile {
 }
 
 impl<M: Model> Report<M> {
-    /// One trace per failing `always` rule and per reached `sometimes` rule, in rule order.
-    /// Each trace's id is the rule's name.
+    /// One trace for each failing `always` rule and for each reached `sometimes` rule, in the
+    /// order of the rules. The id of each trace is the name of its rule.
     pub fn traces(&self) -> TraceFile {
         let traces = self
             .rules

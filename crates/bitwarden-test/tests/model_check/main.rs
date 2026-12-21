@@ -1,4 +1,5 @@
-//! Tests for the model-check harness, written the way a component's tests use it.
+//! Tests for the model-check harness. They use the harness in the same way as the tests of a
+//! component.
 
 mod counter;
 mod determinism;
@@ -11,7 +12,8 @@ mod rules_macro;
 mod symmetric;
 mod trace;
 
-/// The README shows `readme_example.rs` as its complete example. This test keeps the two equal.
+/// The README shows `readme_example.rs` as its complete example. This test makes sure that the two
+/// stay the same.
 #[test]
 fn the_readme_shows_the_example_test_file() {
     let readme = include_str!("../../src/model_check/README.md");

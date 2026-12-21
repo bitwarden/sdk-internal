@@ -4,8 +4,8 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, parse_quote};
 
-/// The path through which generated code names the harness. Change only this function when the
-/// harness moves.
+/// The path that the generated code uses to name the harness. When the harness moves, change
+/// only this function.
 fn harness_path() -> TokenStream {
     quote!(::bitwarden_test::model_check)
 }
@@ -51,8 +51,8 @@ pub(crate) fn derive_finite(input: DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-/// Code that pushes every combination of the fields' values, built with `constructor`, onto
-/// `all`. The first field changes slowest.
+/// Code that pushes every combination of the field values onto `all`. `constructor` makes each
+/// value. The first field changes slowest.
 fn combinations(harness: &TokenStream, constructor: TokenStream, fields: &Fields) -> TokenStream {
     let bindings: Vec<_> = (0..fields.len())
         .map(|index| format_ident!("field_{}", index))

@@ -1,4 +1,4 @@
-//! Two identical actors, where canonical forms count a state and its mirror image as one.
+//! Two identical actors. The canonical form counts a state and its mirror image as one state.
 
 use bitwarden_test::model_check::{Checker, Finite, Model, Outcome, Report, Rule, rules};
 
@@ -94,7 +94,7 @@ fn canonical_forms_count_mirror_images_once() {
     let full = run(false);
     let reduced = run(true);
 
-    // 10 x 10 ordered pairs, against 10 * 11 / 2 unordered ones.
+    // 10 x 10 ordered pairs, and 10 * 11 / 2 unordered pairs.
     assert_eq!(full.states, 100);
     assert_eq!(reduced.states, 55);
     assert_eq!(full.depth, reduced.depth);
@@ -119,7 +119,7 @@ fn paths_found_with_canonical_forms_are_real_executions() {
     };
     assert_eq!(example.path.len(), 18);
 
-    // Replaying the choices in the model without symmetry reduction ends in the same state.
+    // A replay of the choices in the model without symmetry reduction ends in the same state.
     let model = TwoCounters {
         bound: 9,
         symmetry_reduction: false,

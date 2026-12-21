@@ -2,63 +2,65 @@ use std::{fmt::Debug, hash::Hash};
 
 /// A component written as a plain state machine, together with its environment.
 ///
-/// The checker starts from [`initial_states`](Model::initial_states), asks for the
-/// [`choices`](Model::choices) in each state, and calls [`apply`](Model::apply) to get the next
-/// state. A test usually implements this trait on a small configuration struct ("two peers, two
-/// sends each, the network may drop frames") and delegates [`apply`](Model::apply) to the real
-/// component's step function.
+/// The checker starts from [`initial_states`](Model::initial_states). In each state, it gets the
+/// [`choices`](Model::choices) and calls [`apply`](Model::apply) to get the next state.
 ///
-/// The checker runs [`choices`](Model::choices), [`apply`](Model::apply), and
-/// [`snapshot`](Model::snapshot) on several threads at once, so the model must be `Sync`.
+/// A test usually implements this trait on a small configuration struct, for example "two peers,
+/// two sends each, and the network can drop frames". Its [`apply`](Model::apply) calls the step
+/// function of the real component.
+///
+/// The checker calls [`choices`](Model::choices), [`apply`](Model::apply), and
+/// [`snapshot`](Model::snapshot) on many threads at the same time, so the model must be `Sync`.
 pub trait Model: Sync {
-    /// The complete state of the component and its environment. Two states that compare equal
-    /// must behave the same from then on.
+    /// The complete state of the component and its environment. Two states that are equal must
+    /// give the same results for all later choices.
     type State: Clone + Eq + Hash + Debug + Send + Sync;
 
-    /// One thing that can happen next: a call from the app, a frame that arrives, a timer that
-    /// fires, a fault in the environment.
+    /// One thing that can happen next. For example: a call from the app, a frame that arrives, a
+    /// timer that fires, or a fault in the environment.
     type Choice: Clone + Eq + Hash + Debug + Send + Sync;
 
-    /// What the rules read. Rules depend only on this type, so a component's rules can live
-    /// apart from its model and be reused by a replay against the real system.
+    /// The data that the rules read. Rules depend only on this type. So the rules of a component
+    /// can be in a different place from its model, and a replay against the real system can use
+    /// them too.
     type Snapshot: Debug;
 
     /// The states the search starts from.
     fn initial_states(&self) -> Vec<Self::State>;
 
-    /// Pushes every choice that may happen in `state` onto `choices`. The vector is empty when
+    /// Pushes every choice that can happen in `state` onto `choices`. The vector is empty when
     /// the checker calls this method.
     ///
-    /// Listing a choice that turns out to be impossible is fine: [`apply`](Model::apply) returns
-    /// `None` for it.
+    /// You can push a choice that is not possible in `state`. [`apply`](Model::apply) returns
+    /// `None` for that choice.
     fn choices(&self, state: &Self::State, choices: &mut Vec<Self::Choice>);
 
     /// Returns the state after `choice` happens in `state`, or `None` when the choice cannot
     /// happen in that state.
     ///
     /// This function must be pure and deterministic: the same state and choice always give the
-    /// same result. The checker rebuilds paths by calling it again, and it panics when a rebuilt
-    /// path ends in a different state.
+    /// same result. The checker calls this function again to rebuild a path. It panics when the
+    /// rebuilt path ends in a different state.
     fn apply(&self, state: &Self::State, choice: &Self::Choice) -> Option<Self::State>;
 
-    /// Returns what the rules read in `state`.
+    /// Returns the data that the rules read in `state`.
     fn snapshot(&self, state: &Self::State) -> Self::Snapshot;
 
-    /// Returns one fixed representative of every state that is the same as `state` up to a
-    /// symmetry, for example with the two peers swapped. The checker counts two states as one
-    /// when their canonical forms are equal.
+    /// Returns the canonical form of `state`: one fixed representative of all states that are
+    /// the same as `state` up to a symmetry, for example with the two peers swapped. The checker
+    /// counts two states as one when their canonical forms are equal.
     ///
-    /// The rules must give the same result for every state with the same canonical form. The
-    /// checker keeps the real states and uses the canonical form only to detect repeats, so the
-    /// paths it reports are real executions that a replay can follow.
+    /// The rules must give the same result for all states with the same canonical form. The
+    /// checker keeps the real states and uses the canonical form only to find repeats. So the
+    /// paths that it reports are real executions that a replay can follow.
     ///
-    /// The default returns the state as it is, which turns symmetry reduction off.
+    /// The default returns the state as it is. This turns symmetry reduction off.
     fn canonical(&self, state: &Self::State) -> Self::State {
         state.clone()
     }
 
-    /// Returns a short readable text for `choice`, used in reported paths and exported traces.
-    /// The default is the choice's `Debug` output.
+    /// Returns a short readable text for `choice`. Reported paths and exported traces use this
+    /// text. The default is the `Debug` output of the choice.
     fn describe(&self, choice: &Self::Choice) -> String {
         format!("{choice:?}")
     }

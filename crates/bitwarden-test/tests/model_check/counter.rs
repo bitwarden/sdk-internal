@@ -1,9 +1,9 @@
-//! A counter with an upper bound, written without any macro.
+//! A counter with an upper bound, written without the harness macros.
 
 use bitwarden_test::model_check::{Checker, LimitReached, Model, Outcome, Rule, RuleKind};
 
-/// A counter from 0 to `bound`. It can count up while below the bound, and reset to 0 while
-/// above 0.
+/// A counter from 0 to `bound`. It can count up when it is below the bound. It can reset to 0
+/// when it is above 0.
 #[derive(Clone)]
 pub struct Counter {
     pub bound: u32,
@@ -164,7 +164,7 @@ fn the_assertion_panics_with_the_decision_of_an_unexpected_failure() {
 #[test]
 #[should_panic(expected = "`reaches_bound` was expected to be reached")]
 fn the_assertion_panics_when_a_sometimes_rule_is_not_reached() {
-    // With a depth limit of 1, the bound of 2 is out of reach.
+    // With a depth limit of 1, the search cannot reach the bound of 2.
     Checker::new(Counter { bound: 2 })
         .rules(counter_rules(2))
         .max_depth(1)

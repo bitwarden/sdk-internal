@@ -1,8 +1,8 @@
 /// A type with a small, fixed set of values, all listed by [`all`](Finite::all).
 ///
-/// Most models have choices like "peer A or B sends a frame of kind X". Derive this trait on
-/// the choice type and its parts, and the [`Model::choices`](super::Model::choices) function
-/// becomes one line:
+/// Most models have choices like "peer A or B sends a frame of kind X". Derive this trait on the
+/// choice type and on its parts. Then the [`Model::choices`](super::Model::choices) function is
+/// one line:
 ///
 /// ```
 /// use bitwarden_test::model_check::Finite;
@@ -27,8 +27,8 @@
 /// ```
 ///
 /// The derive lists the variants in declaration order. For a variant or struct with fields, it
-/// lists every combination of the fields' values, with the first field changing slowest. The
-/// derived `all` for `Peer` above is the same as this hand-written one:
+/// lists every combination of the field values, and the first field changes slowest. The derived
+/// `all` for `Peer` above is the same as this implementation written by hand:
 ///
 /// ```
 /// # use bitwarden_test::model_check::Finite;

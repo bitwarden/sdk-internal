@@ -8,9 +8,9 @@ Contains test utilities for Bitwarden.
 
 ## Model check
 
-The model-check harness checks components written as plain state machines: it explores every order
-of events within stated limits and checks rules in every state. It is behind the `model-check`
-feature. See [`src/model_check/README.md`](src/model_check/README.md).
+The model-check harness checks components that are written as plain state machines. It tries every
+order of inputs, up to the limits that you set, and it checks rules in every state. The harness is
+behind the `model-check` feature. See [`src/model_check/README.md`](src/model_check/README.md).
 
 ## Play Framework
 

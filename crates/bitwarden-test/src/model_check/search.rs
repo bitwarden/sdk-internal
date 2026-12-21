@@ -34,12 +34,13 @@ struct Successor<Choice, State> {
 pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Snapshot>], limits: Limits) -> Report<M> {
     let started = Instant::now();
 
-    // Every state the search has found, keyed by the 64-bit fingerprint of its canonical form.
-    // Two different states with the same fingerprint count as one, so a collision can hide a
-    // state; with 64-bit fingerprints the chance stays below one in a million up to about six
-    // million states.
+    // Every state that the search found, with the 64-bit fingerprint of its canonical form as
+    // the key. Two different states with the same fingerprint count as one state, so a collision
+    // can hide a state. Below about six million states, the chance of a collision is less than
+    // one in a million.
     let mut seen: FingerprintMap<Origin<M::Choice>> = FingerprintMap::default();
-    // The fingerprint of the first state that settled each rule, in rule order.
+    // For each rule, in the order of the rules: the fingerprint of the first state that settled
+    // the rule.
     let mut settled: Vec<Option<u64>> = vec![None; rules.len()];
     let mut limit_reached = None;
     let state_limit = limits.max_states.unwrap_or(usize::MAX);
@@ -74,13 +75,14 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Snapshot>], limits: Limi
             break;
         }
 
-        // Successors in parallel; `collect` keeps the order of `level`.
+        // Compute the successors in parallel. `collect` keeps the order of `level`.
         let successors: Vec<Vec<Successor<M::Choice, M::State>>> = level
             .par_iter()
             .map(|pending| expand(model, pending))
             .collect();
 
-        // Merge in order, so the first path to each state is the same in every run.
+        // Add the successors in order, so that the first path to each state is the same in every
+        // run.
         let mut next = Vec::new();
         'merge: for successor in successors.into_iter().flatten() {
             if seen.contains_key(&successor.fingerprint) {
@@ -172,8 +174,8 @@ fn has_unseen_successor<M: Model>(
     })
 }
 
-/// Checks the rules that are not settled yet against every state of a new level, and records
-/// the first state in level order that settles each one.
+/// Checks every state of a new level against the rules that are not settled. For each rule, it
+/// records the first state in the level that settles the rule.
 fn check_rules<M: Model>(
     model: &M,
     rules: &[Rule<M::Snapshot>],
@@ -203,8 +205,8 @@ fn check_rules<M: Model>(
     }
 }
 
-/// Rebuilds the path to the state with fingerprint `target` by replaying its choices from the
-/// initial state.
+/// Rebuilds the path to the state with the fingerprint `target`. It replays the choices of the
+/// path from the initial state.
 fn example<M: Model>(
     model: &M,
     seen: &FingerprintMap<Origin<M::Choice>>,
@@ -233,7 +235,7 @@ fn example<M: Model>(
     for choice in choices {
         let next = model
             .apply(path.end_state(), &choice)
-            .expect("Model::apply must be deterministic: a recorded choice is now impossible");
+            .expect("Model::apply must be deterministic: a rebuilt path has an impossible choice");
         path.push(model, choice, next);
     }
     assert_eq!(
