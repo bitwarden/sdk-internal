@@ -45,11 +45,13 @@ required-features = ["model-check"]
 
 [[example]]
 name = "model_check_door"
+path = "examples/model_check_door/main.rs"
 required-features = ["model-check"]
 test = true
 
 [[example]]
 name = "model_check_lossy_channel"
+path = "examples/model_check_lossy_channel/main.rs"
 required-features = ["model-check"]
 test = true
 

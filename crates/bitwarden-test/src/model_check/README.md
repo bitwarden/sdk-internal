@@ -34,10 +34,10 @@ core behave like the model.
 
 Two examples in `crates/bitwarden-test/examples/` show a complete check:
 
-- `model_check_door.rs` checks a door with a lock. It has the four parts of a check: the component,
-  the model, the rules, and the checks. It also replays the paths of the model against a real door.
-- `model_check_lossy_channel.rs` checks a channel that can drop frames. One rule fails, and the
-  example reads the shortest failing path from the report.
+- `model_check_door/` checks a door with a lock. It also replays the paths of the model against a
+  real door.
+- `model_check_lossy_channel/` checks a sender and a receiver on a channel that can drop frames. One
+  rule fails, and the example reads the shortest failing path from the report.
 
 To run an example:
 
@@ -47,46 +47,79 @@ cargo run --example model_check_door -p bitwarden-test --features model-check
 
 `cargo test -p bitwarden-test --features model-check` runs the tests in the examples.
 
+### The parts of a check
+
+Each example puts each part of a check in its own file. The files have the same names in both
+examples:
+
+| File            | Part           | Contents                                                                                                                                                     |
+| --------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `production.rs` | Production     | The component: its state type, its input type, and its step function. In a real crate, this is production code. It does not use the harness.                 |
+| `spec.rs`       | Spec           | The snapshot type and the rules. It uses only the rule types of the harness. It does not use the model or the component.                                     |
+| `harness.rs`    | Test setup     | The [`Model`], which contains only the environment and calls the step function of the component. For replay, also the [`RealSystem`] for the real component. |
+| `tests.rs`      | Tests          | The `#[test]` functions that run the checker and the replay.                                                                                                 |
+| `main.rs`       | Example binary | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                 |
+
+Production code must not derive [`Finite`], because the derive makes it depend on the harness. When
+the choice type of the model is a production type, the model lists its values. The door example does
+this. When the choice type describes only the environment, it belongs to the test setup and can
+derive [`Finite`]. The lossy channel example does this.
+
+### Design the states first
+
+The door is an enum with three states: closed, open, and locked. No value of this type is a door
+that is open and locked. A state that the type makes impossible needs no rule. So design the states
+as an enum first, and then write rules for the states that are still possible. The door example has
+no `always` rule for this reason.
+
 The rules and the check of the door example are short. The model calls the real step function of the
 door, and the checker tries every action in every state:
 
 ```rust
-# use bitwarden_test::model_check::{Checker, Finite, Model, Rule, rules};
+# use bitwarden_test::model_check::{Checker, Model, Rule, rules};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct DoorSnapshot { open: bool, locked: bool }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+# enum Door { Closed, Open, Locked }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum DoorAction { Open, Close, Lock, Unlock }
+# impl Door {
+#     fn step(&self, action: &DoorAction) -> Option<Door> {
+#         match (self, action) {
+#             (Door::Closed, DoorAction::Open) => Some(Door::Open),
+#             (Door::Open, DoorAction::Close) => Some(Door::Closed),
+#             (Door::Closed, DoorAction::Lock) => Some(Door::Locked),
+#             (Door::Locked, DoorAction::Unlock) => Some(Door::Closed),
+#             _ => None,
+#         }
+#     }
+# }
+# #[derive(Debug, PartialEq)]
+# enum DoorSnapshot { Closed, Open, Locked }
 # struct DoorModel;
 # impl Model for DoorModel {
-#     type State = DoorSnapshot;
+#     type State = Door;
 #     type Choice = DoorAction;
 #     type Snapshot = DoorSnapshot;
-#     fn initial_states(&self) -> Vec<DoorSnapshot> {
-#         vec![DoorSnapshot { open: false, locked: false }]
+#     fn initial_states(&self) -> Vec<Door> {
+#         vec![Door::Closed]
 #     }
-#     fn choices(&self, _door: &DoorSnapshot, choices: &mut Vec<DoorAction>) {
-#         choices.extend(DoorAction::all());
+#     fn choices(&self, _door: &Door, choices: &mut Vec<DoorAction>) {
+#         choices.extend([DoorAction::Open, DoorAction::Close, DoorAction::Lock, DoorAction::Unlock]);
 #     }
-#     fn apply(&self, door: &DoorSnapshot, action: &DoorAction) -> Option<DoorSnapshot> {
-#         let (open, locked) = match action {
-#             DoorAction::Open if !door.open && !door.locked => (true, false),
-#             DoorAction::Close if door.open => (false, false),
-#             DoorAction::Lock if !door.open && !door.locked => (false, true),
-#             DoorAction::Unlock if door.locked => (false, false),
-#             _ => return None,
-#         };
-#         Some(DoorSnapshot { open, locked })
+#     fn apply(&self, door: &Door, action: &DoorAction) -> Option<Door> {
+#         door.step(action)
 #     }
-#     fn snapshot(&self, door: &DoorSnapshot) -> DoorSnapshot {
-#         door.clone()
+#     fn snapshot(&self, door: &Door) -> DoorSnapshot {
+#         match door {
+#             Door::Closed => DoorSnapshot::Closed,
+#             Door::Open => DoorSnapshot::Open,
+#             Door::Locked => DoorSnapshot::Locked,
+#         }
 #     }
 # }
 fn door_rules() -> Vec<Rule<DoorSnapshot>> {
     rules! { for DoorSnapshot;
-        /// A locked door is closed.
-        always locked_door_is_closed: |s| !(s.locked && s.open);
         /// Someone can lock the door.
-        sometimes door_locked: |s| s.locked;
+        sometimes door_locked: |s| *s == DoorSnapshot::Locked;
     }
 }
 
@@ -100,13 +133,26 @@ Checker::new(DoorModel)
 
 ## Reading a report
 
-A test that passes prints its report. To see the report, run `cargo test -- --nocapture`:
+A test that passes prints its report. To see the report, run `cargo test -- --nocapture`. This is
+the report of the lossy channel example:
 
 ```text
-Model check: 3 states, depth 1, 527.8µs.
+Model check: 11 states, depth 4, 497.1µs.
 The search found every reachable state.
-  locked_door_is_closed  holds
-  door_locked            reached
+  no_lost_message     FAILS
+    Decision: Every message that left the sender is in flight or delivered.
+    Shortest failing path (2 steps):
+      1. the sender sends the next message
+      2. the channel drops its first frame
+    Snapshot at the end:
+      ChannelSnapshot {
+          messages: 2,
+          sent: 1,
+          in_flight: [],
+          delivered: [],
+      }
+  delivered_in_order  holds
+  all_delivered       reached
 ```
 
 - **states** is the number of distinct states that the search found. **depth** is the number of
