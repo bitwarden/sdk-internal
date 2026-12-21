@@ -42,7 +42,7 @@ mod validate_settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub use bitwarden_api_base::{
     ClientCertSigner, ClientCertSignerError, ClientCertificate, ClientCertificateError,
-    LocalNetworkAccessDenied, LocalNetworkCallback, LocalNetworkCallbackError, TlsSigScheme,
+    LocalNetworkAccessDeniedError, LocalNetworkCallback, LocalNetworkCallbackError, TlsSigScheme,
 };
 pub use builder::ClientBuilder;
 pub(crate) use builder::build_default_headers;

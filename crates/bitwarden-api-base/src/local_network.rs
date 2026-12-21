@@ -18,7 +18,7 @@ use url::Host;
 #[async_trait::async_trait]
 pub trait LocalNetworkCallback: Send + Sync {
     /// Returns `true` to proceed, or `false` to fail the request with
-    /// [`LocalNetworkAccessDenied`]. An error fails the request with that error.
+    /// [`LocalNetworkAccessDeniedError`]. An error fails the request with that error.
     ///
     /// `host` is the hostname or IP address from the request URL.
     ///
@@ -90,7 +90,7 @@ impl LocalNetworkCallback for CachingLocalNetworkCallback {
 /// The host application's [`LocalNetworkCallback`] denied a request to a local-network address.
 #[derive(Debug, thiserror::Error)]
 #[error("Local network access was denied by the client")]
-pub struct LocalNetworkAccessDenied;
+pub struct LocalNetworkAccessDeniedError;
 
 /// DNS resolver that invokes a [`LocalNetworkCallback`] when a hostname resolves to a
 /// local-network address. reqwest calls it only when opening a new connection.
@@ -120,7 +120,7 @@ impl Resolve for LocalNetworkResolver {
                     .on_local_network_request(name.as_str().to_owned())
                     .await?
             {
-                return Err(LocalNetworkAccessDenied.into());
+                return Err(LocalNetworkAccessDeniedError.into());
             }
             Ok(Box::new(addrs.into_iter()) as Addrs)
         })
@@ -161,7 +161,7 @@ impl Middleware for LocalNetworkMiddleware {
                 .map_err(reqwest_middleware::Error::middleware)?;
             if !allowed {
                 return Err(reqwest_middleware::Error::middleware(
-                    LocalNetworkAccessDenied,
+                    LocalNetworkAccessDeniedError,
                 ));
             }
         }
@@ -262,7 +262,7 @@ mod tests {
     }
 
     fn is_denied(error: &reqwest_middleware::Error) -> bool {
-        has_cause::<LocalNetworkAccessDenied>(error)
+        has_cause::<LocalNetworkAccessDeniedError>(error)
     }
 
     fn is_callback_error(error: &reqwest_middleware::Error) -> bool {

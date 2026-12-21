@@ -30,7 +30,7 @@ pub use configuration::Configuration;
 pub use error::{ApiError, Error, ResponseContent};
 #[cfg(not(target_arch = "wasm32"))]
 pub use local_network::{
-    CachingLocalNetworkCallback, LocalNetworkAccessDenied, LocalNetworkCallback,
+    CachingLocalNetworkCallback, LocalNetworkAccessDeniedError, LocalNetworkCallback,
     LocalNetworkCallbackError, LocalNetworkMiddleware, LocalNetworkResolver,
 };
 pub use params::{FormExt, ParamValue, RequestBuilderExt};
