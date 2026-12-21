@@ -292,7 +292,8 @@ mod lock_tests {
     fn make_test_user_crypto() -> (SymmetricCryptoKey, WrappedAccountCryptographicState) {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut ctx = store.context_mut();
-        let (user_key_id, crypto_state) = WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+        let (user_key_id, crypto_state) =
+            WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
         #[allow(deprecated)]
         let user_key = ctx
             .dangerous_get_symmetric_key(user_key_id)

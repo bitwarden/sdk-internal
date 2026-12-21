@@ -24,8 +24,9 @@
 //!
 //! ## Messages
 //!
-//! There is one message, [`SharedUnlockSync`], carrying a user id and that device's
-//! [`TimestampedLockState`]. It is sent in both directions.
+//! There is one message, [`SharedUnlockSync`], carrying a user id, that device's
+//! [`TimestampedLockState`], and the user's latest activity date that device knows of. It is sent
+//! in both directions.
 //!
 //! A peer sends one sync per logged-in user, to its leader and to every active peer:
 //!
@@ -64,7 +65,10 @@
 //!    the tie is broken toward `Locked`: both sides then resolve it identically and converge
 //!    without another round, and the ambiguous case fails closed rather than resurrecting an
 //!    unlock.
-//! 5. Otherwise records the incoming state *and its date*, and calls
+//! 5. Records the incoming activity date if it is later than the one this device holds, capped at
+//!    this device's clock. Each peer runs its vault timeout against this date, so activity on any
+//!    peer keeps the others from timing the session out.
+//! 6. Otherwise records the incoming state *and its date*, and calls
 //!    [`SharedUnlockDriver::lock_user`] or [`SharedUnlockDriver::unlock_user`] if — and only if —
 //!    the state actually differs from what was recorded.
 //!
@@ -83,7 +87,8 @@
 //! A sync received *from this peer's leader* also calls
 //! [`SharedUnlockDriver::suppress_vault_timeout`] for [`SYNC_INTERVAL`] plus
 //! [`VAULT_TIMEOUT_GRACE_PERIOD`], keeping the vault unlocked as long as the shared session is
-//! active. Syncs from peers below do not suppress anything; they only mark the sender active.
+//! active. Syncs from peers below do not suppress anything; they mark the sender active and carry
+//! its activity date (see [Reconciliation](#reconciliation)).
 //!
 //! Peers that have not been heard from in [`PEER_STALE_AFTER`] are pruned and stop being synced to.
 //!
