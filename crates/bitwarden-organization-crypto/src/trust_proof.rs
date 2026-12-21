@@ -12,7 +12,8 @@
 //! fingerprint phrase.
 
 use bitwarden_crypto::{
-    CoseKeyThumbprint, CoseKeyThumbprintExt, KeySlotIds, KeyStoreContext, PublicKey, fingerprint,
+    CoseKeyThumbprint, CoseKeyThumbprintExt, KeySlotIds, KeyStoreContext, PublicKey,
+    SpkiPublicKeyBytes, fingerprint,
 };
 use uuid::Uuid;
 
@@ -68,8 +69,11 @@ impl<Ids: KeySlotIds> TrustProof<Ids> {
     ) -> Result<(), TrustProofError> {
         match self {
             Self::ManuallyTrustedFingerprint(trusted_fingerprint) => {
-                let phrase = public_key.to_der().and_then(|spki| {
-                    fingerprint(&trusted_fingerprint.fingerprint_material.to_string(), &spki)
+                let phrase = public_key.to_encoded().and_then(|encoded| {
+                    fingerprint(
+                        &trusted_fingerprint.fingerprint_material.to_string(),
+                        &SpkiPublicKeyBytes::from(encoded),
+                    )
                 });
                 match phrase {
                     Ok(phrase) if phrase == trusted_fingerprint.phrase => Ok(()),
@@ -145,6 +149,27 @@ mod tests {
         let trust_proof = TrustProof::ManuallyTrustedFingerprint(
             test_vector_v1_organization_fingerprint_phrase(),
         );
+
+        let result = trust_proof.verify(&public_key, &ctx);
+
+        assert!(matches!(result, Ok(())));
+    }
+
+    #[test]
+    fn test_manually_trusted_fingerprint_of_a_composite_public_key_verifies() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+        let public_key = ctx.get_public_key(private_key).unwrap();
+        let encoded = public_key.to_encoded().unwrap();
+        let trust_proof = TrustProof::ManuallyTrustedFingerprint(FingerprintPhrase {
+            fingerprint_material: TEST_VECTOR_V1_ORGANIZATION_ID.parse().unwrap(),
+            phrase: fingerprint(
+                TEST_VECTOR_V1_ORGANIZATION_ID,
+                &SpkiPublicKeyBytes::from(encoded.as_slice()),
+            )
+            .unwrap(),
+        });
 
         let result = trust_proof.verify(&public_key, &ctx);
 
