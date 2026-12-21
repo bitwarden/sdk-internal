@@ -22,7 +22,7 @@ client.
 - API version: v1
 - Package version: 4.0.0
 - Server Git commit:
-  [`174814f0989e23952d96226294e7b3c539c894d5`](https://github.com/bitwarden/server/commit/174814f0989e23952d96226294e7b3c539c894d5)
+  [`416c90ae0a4025ac4ce9b209c9d78beabebfe60c`](https://github.com/bitwarden/server/commit/416c90ae0a4025ac4ce9b209c9d78beabebfe60c)
 - Generator version: 7.15.0
 - Build package: `org.openapitools.codegen.languages.RustClientCodegen`
 

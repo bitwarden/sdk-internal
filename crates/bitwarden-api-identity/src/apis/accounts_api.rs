@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -84,58 +83,32 @@ impl AccountsApi for AccountsApiClient {
     async fn get_web_authn_login_assertion_options(
         &self,
     ) -> Result<models::WebAuthnLoginAssertionOptionsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/webauthn/assertion-options",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/accounts/webauthn/assertion-options")
+            .send_json()
+            .await
     }
 
     async fn post_password_prelogin<'a>(
         &self,
         password_prelogin_request_model: Option<models::PasswordPreloginRequestModel>,
     ) -> Result<models::PasswordPreloginResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/prelogin/password",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.json(&password_prelogin_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/prelogin/password")
+            .json(&password_prelogin_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_register_finish<'a>(
         &self,
         register_finish_request_model: Option<models::RegisterFinishRequestModel>,
     ) -> Result<models::RegisterFinishResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/register/finish",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.json(&register_finish_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/register/finish")
+            .json(&register_finish_request_model)
+            .send_json()
+            .await
     }
 
     async fn post_register_send_verification_email<'a>(
@@ -144,21 +117,11 @@ impl AccountsApi for AccountsApiClient {
             models::RegisterSendVerificationEmailRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/register/send-verification-email",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder =
-            local_var_req_builder.json(&register_send_verification_email_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/register/send-verification-email")
+            .json(&register_send_verification_email_request_model)
+            .send_empty()
+            .await
     }
 
     async fn post_register_verification_email_clicked<'a>(
@@ -167,21 +130,14 @@ impl AccountsApi for AccountsApiClient {
             models::RegisterVerificationEmailClickedRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/register/verification-email-clicked",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder =
-            local_var_req_builder.json(&register_verification_email_clicked_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                "/accounts/register/verification-email-clicked",
+            )
+            .json(&register_verification_email_clicked_request_model)
+            .send_empty()
+            .await
     }
 
     async fn post_trial_initiation_send_verification_email<'a>(
@@ -190,20 +146,10 @@ impl AccountsApi for AccountsApiClient {
             models::TrialSendVerificationEmailRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/trial/send-verification-email",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder =
-            local_var_req_builder.json(&trial_send_verification_email_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/trial/send-verification-email")
+            .json(&trial_send_verification_email_request_model)
+            .send_empty()
+            .await
     }
 }
