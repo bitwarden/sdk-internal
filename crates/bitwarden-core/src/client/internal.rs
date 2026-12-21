@@ -23,6 +23,7 @@ use crate::{
 };
 #[cfg(feature = "internal")]
 use crate::{
+    ProviderId,
     client::{
         encryption_settings::EncryptionSettingsError,
         login_method::UserLoginMethod,
@@ -400,13 +401,16 @@ impl InternalClient {
         EncryptionSettings::new_single_org_key(organization_id, key, &self.key_store);
     }
 
-    #[allow(missing_docs)]
+    /// Decapsulate the organization and provider keys into the key store.
+    ///
+    /// `provider_keys == None` leaves the provider slots untouched, `Some` replaces them.
     #[cfg(feature = "internal")]
     pub fn initialize_org_crypto(
         &self,
         org_keys: Vec<(OrganizationId, UnsignedSharedKey)>,
+        provider_keys: Option<Vec<(ProviderId, UnsignedSharedKey)>>,
     ) -> Result<(), EncryptionSettingsError> {
-        EncryptionSettings::set_org_keys(org_keys, &self.key_store)
+        EncryptionSettings::set_org_crypto(org_keys, provider_keys, &self.key_store)
     }
 
     #[cfg(feature = "internal")]
