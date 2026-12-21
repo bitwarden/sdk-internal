@@ -137,6 +137,7 @@ describe("approval of a member's pending admin device request", () => {
         Buffer.from(request.privateKey, "base64"),
         UnsignedSharedKeyNamespace.AuthRequest,
       ),
+      "base64",
     );
   }
 
