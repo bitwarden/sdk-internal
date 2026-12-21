@@ -63,6 +63,8 @@ struct MemoryStore<'a> {
     /// Keeps a record of what the SDK find_credentials() method is called with
     find_calls: Mutex<Vec<Option<Vec<Vec<u8>>>>>,
     next_id: Mutex<u32>,
+    /// Makes `save_credential` fail with this message.
+    save_error: Option<String>,
 }
 
 impl<'a> MemoryStore<'a> {
@@ -72,6 +74,7 @@ impl<'a> MemoryStore<'a> {
             ciphers: Mutex::new(ciphers),
             find_calls: Mutex::new(vec![]),
             next_id: Mutex::new(100),
+            save_error: None,
         }
     }
 
@@ -123,6 +126,9 @@ impl Fido2CredentialStore for MemoryStore<'_> {
     }
 
     async fn save_credential(&self, cred: EncryptionContext) -> Result<(), Fido2CallbackError> {
+        if let Some(message) = &self.save_error {
+            return Err(Fido2CallbackError::Unknown(message.clone()));
+        }
         let mut view = self
             .client
             .vault()
@@ -161,6 +167,19 @@ enum UiEvent {
     PickedFrom(Vec<String>),
 }
 
+/// How the user interface turns down a check.
+#[derive(Clone, Copy, Debug)]
+enum Decline {
+    /// The user cancelled.
+    Cancel,
+    /// The check failed for another reason.
+    Fail,
+    /// Reports that the user wasn't present.
+    Absent,
+    /// The user interface can't be shown.
+    NeedInterface,
+}
+
 struct RecordingUi {
     /// The item that receives a new passkey, or `None` to create a new item.
     save_to: Option<CipherView>,
@@ -169,6 +188,11 @@ struct RecordingUi {
     /// Whether the user creates a passkey anyway when told that one already exists. Clients must
     /// not offer this yet; see the exclude-list tests.
     override_excluded: bool,
+    /// How the user turns down the request, or `None` to accept it. Also how the user interface
+    /// stops on an excluded credential, which it cancels by default.
+    decline: Option<Decline>,
+    /// Whether the user cancels the credential picker.
+    cancel_pick: bool,
     events: Mutex<Vec<UiEvent>>,
     /// `keyCurve` of every new credential shown to the user.
     new_key_curves: Mutex<Vec<String>>,
@@ -182,6 +206,8 @@ impl RecordingUi {
             save_to: None,
             pick: None,
             override_excluded: false,
+            decline: None,
+            cancel_pick: false,
             events: Mutex::new(vec![]),
             new_key_curves: Mutex::new(vec![]),
             new_key_algorithms: Mutex::new(vec![]),
@@ -198,6 +224,18 @@ impl RecordingUi {
 
     fn new_key_algorithms(&self) -> Vec<String> {
         self.new_key_algorithms.lock().unwrap().clone()
+    }
+
+    fn declined(decline: Decline) -> Result<CheckUserResult, Fido2CallbackError> {
+        match decline {
+            Decline::Cancel => Err(Fido2CallbackError::OperationCancelled),
+            Decline::Fail => Err(Fido2CallbackError::Unknown("check failed".to_string())),
+            Decline::NeedInterface => Err(Fido2CallbackError::UserInterfaceRequired),
+            Decline::Absent => Ok(CheckUserResult {
+                user_present: false,
+                user_verified: false,
+            }),
+        }
     }
 }
 
@@ -220,8 +258,12 @@ impl Fido2UserInterface for RecordingUi {
         };
         let excluded = matches!(event, UiEvent::ExcludedCredentialFound(_));
         self.events.lock().unwrap().push(event);
-        if excluded && !self.override_excluded {
-            return Err(Fido2CallbackError::OperationCancelled);
+        if excluded {
+            if !self.override_excluded {
+                return Self::declined(self.decline.unwrap_or(Decline::Cancel));
+            }
+        } else if let Some(decline) = self.decline {
+            return Self::declined(decline);
         }
         Ok(CheckUserResult {
             user_present: true,
@@ -239,6 +281,9 @@ impl Fido2UserInterface for RecordingUi {
                 .map(|c| c.name.clone())
                 .collect(),
         ));
+        if self.cancel_pick {
+            return Err(Fido2CallbackError::OperationCancelled);
+        }
         available_credentials
             .into_iter()
             .find(|c| self.pick.as_ref().is_none_or(|name| &c.name == name))
@@ -261,6 +306,10 @@ impl Fido2UserInterface for RecordingUi {
             .lock()
             .unwrap()
             .push(new_credential.key_algorithm.clone());
+        if let Some(decline) = self.decline {
+            let check = Self::declined(decline)?;
+            return Ok((login("New item", None, vec![]), check));
+        }
         let cipher = self
             .save_to
             .clone()
@@ -532,10 +581,11 @@ async fn test_new_passkey_saved_to_existing_login_keeps_its_fields() {
 }
 
 /// Current expected behavior: when the exclude list matches a passkey in the vault, clients tell
-/// the user and return an error from `check_user` for `UiHint::InformExcludedCredentialFound`, so
-/// no passkey is created. Android doesn't do this yet (PM-48431).
+/// the user and return `OperationCancelled` from `check_user` for
+/// `UiHint::InformExcludedCredentialFound`, so no passkey is created. Android doesn't do this yet
+/// (PM-48431).
 #[tokio::test]
-async fn test_exclude_list_match_aborts_when_user_interface_returns_error() {
+async fn test_exclude_list_match_aborts_when_user_cancels() {
     let client = test_client().await;
     let existing = saved_login(1, "Has passkey", "carol", 0);
     let ui = RecordingUi::new();
@@ -549,12 +599,266 @@ async fn test_exclude_list_match_aborts_when_user_interface_returns_error() {
     )
     .await;
 
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(crate::MakeCredentialError::CredentialExcluded)
+    ));
     assert_eq!(
         ui.events(),
         vec![UiEvent::ExcludedCredentialFound("Has passkey".to_string())]
     );
     assert_eq!(store.ciphers().len(), 1, "nothing is saved");
+}
+
+/// Whether `error` reports a check declined the way `decline` says.
+fn is_declined_make_credential(error: &crate::MakeCredentialError, decline: Decline) -> bool {
+    use crate::MakeCredentialError::*;
+    match decline {
+        Decline::Cancel => matches!(error, OperationCancelled),
+        Decline::Absent => matches!(error, OperationDenied),
+        Decline::Fail => matches!(error, Other(reason) if reason.contains("check failed")),
+        Decline::NeedInterface => matches!(error, UserInterfaceRequired),
+    }
+}
+
+/// Whether `error` reports a check declined the way `decline` says.
+fn is_declined_get_assertion(error: &crate::GetAssertionError, decline: Decline) -> bool {
+    use crate::GetAssertionError::*;
+    match decline {
+        Decline::Cancel => matches!(error, OperationCancelled),
+        Decline::Absent => matches!(error, OperationDenied),
+        Decline::Fail => matches!(error, Other(reason) if reason.contains("check failed")),
+        Decline::NeedInterface => matches!(error, UserInterfaceRequired),
+    }
+}
+
+/// On an excluded credential, anything but a cancellation follows the usual rules.
+#[tokio::test]
+async fn test_exclude_list_match_without_cancelling_follows_the_usual_rules() {
+    for decline in [Decline::Fail, Decline::Absent, Decline::NeedInterface] {
+        let client = test_client().await;
+        let existing = saved_login(1, "Has passkey", "carol", 0);
+        let ui = RecordingUi {
+            decline: Some(decline),
+            ..RecordingUi::new()
+        };
+        let store = MemoryStore::new(&client, vec![existing.clone()]);
+
+        let result = make_credential(
+            &client,
+            &ui,
+            &store,
+            make_credential_request("carol", Some(vec![credential_id(&existing)])),
+        )
+        .await;
+
+        let error = result.err().expect("make_credential fails");
+        assert!(
+            is_declined_make_credential(&error, decline),
+            "{decline:?}: {error:?}"
+        );
+        assert_eq!(store.ciphers().len(), 1, "{decline:?}: nothing is saved");
+    }
+}
+
+/// The user was told the passkey already exists and chose to create one anyway. Cancelling after
+/// that still reports the excluded credential. Declining any other way follows the usual rules.
+#[tokio::test]
+async fn test_declining_after_overriding_the_exclude_list() {
+    for decline in [
+        Decline::Cancel,
+        Decline::Fail,
+        Decline::Absent,
+        Decline::NeedInterface,
+    ] {
+        let client = test_client().await;
+        let existing = saved_login(1, "Has passkey", "carol", 0);
+        let ui = RecordingUi {
+            override_excluded: true,
+            decline: Some(decline),
+            ..RecordingUi::new()
+        };
+        let store = MemoryStore::new(&client, vec![existing.clone()]);
+
+        let result = make_credential(
+            &client,
+            &ui,
+            &store,
+            make_credential_request("carol", Some(vec![credential_id(&existing)])),
+        )
+        .await;
+
+        let error = result.err().expect("make_credential fails");
+        let expected = match decline {
+            Decline::Cancel => matches!(error, crate::MakeCredentialError::CredentialExcluded),
+            _ => is_declined_make_credential(&error, decline),
+        };
+        assert!(expected, "{decline:?}: {error:?}");
+        assert_eq!(
+            ui.events(),
+            vec![
+                UiEvent::ExcludedCredentialFound("Has passkey".to_string()),
+                UiEvent::NewCredential {
+                    user_name: Some("carol".to_string())
+                },
+            ],
+            "{decline:?}: the user overrode the exclude list"
+        );
+        assert_eq!(store.ciphers().len(), 1, "{decline:?}: nothing is saved");
+    }
+}
+
+/// An excluded credential that stopped one operation doesn't change how the next one fails.
+#[tokio::test]
+async fn test_excluded_credential_does_not_carry_over_to_the_next_operation() {
+    let client = test_client().await;
+    let existing = saved_login(1, "Has passkey", "carol", 0);
+    let ui = RecordingUi {
+        decline: Some(Decline::Cancel),
+        ..RecordingUi::new()
+    };
+    let store = MemoryStore::new(&client, vec![existing.clone()]);
+    let mut authenticator = Fido2Authenticator::new(&client, &ui, &store);
+
+    let excluded = authenticator
+        .make_credential(make_credential_request(
+            "carol",
+            Some(vec![credential_id(&existing)]),
+        ))
+        .await;
+    let declined = authenticator
+        .make_credential(make_credential_request("dana", None))
+        .await;
+
+    assert!(matches!(
+        excluded,
+        Err(crate::MakeCredentialError::CredentialExcluded)
+    ));
+    assert!(matches!(
+        declined,
+        Err(crate::MakeCredentialError::OperationCancelled)
+    ));
+}
+
+#[tokio::test]
+async fn test_declining_to_create_a_passkey_reports_why() {
+    for decline in [
+        Decline::Cancel,
+        Decline::Fail,
+        Decline::Absent,
+        Decline::NeedInterface,
+    ] {
+        let client = test_client().await;
+        let ui = RecordingUi {
+            decline: Some(decline),
+            ..RecordingUi::new()
+        };
+        let store = MemoryStore::new(&client, vec![]);
+
+        let result =
+            make_credential(&client, &ui, &store, make_credential_request("erin", None)).await;
+
+        let error = result.err().expect("make_credential fails");
+        assert!(
+            is_declined_make_credential(&error, decline),
+            "{decline:?}: {error:?}"
+        );
+        assert!(store.ciphers().is_empty(), "{decline:?}: nothing is saved");
+    }
+}
+
+#[tokio::test]
+async fn test_declining_to_sign_in_reports_why() {
+    for decline in [
+        Decline::Cancel,
+        Decline::Fail,
+        Decline::Absent,
+        Decline::NeedInterface,
+    ] {
+        let client = test_client().await;
+        let ui = RecordingUi {
+            decline: Some(decline),
+            ..RecordingUi::new()
+        };
+        let store = MemoryStore::new(&client, vec![saved_login(1, "Has passkey", "fay", 7)]);
+
+        let result = get_assertion(&client, &ui, &store, get_assertion_request(None)).await;
+
+        let error = result.err().expect("get_assertion fails");
+        assert!(
+            is_declined_get_assertion(&error, decline),
+            "{decline:?}: {error:?}"
+        );
+        let counter = &store.by_name("Has passkey").get_fido2_credentials()[0].counter;
+        assert_eq!(counter, "7", "{decline:?}: the counter is unchanged");
+    }
+}
+
+#[tokio::test]
+async fn test_cancelling_the_credential_picker_is_cancelled() {
+    let client = test_client().await;
+    let ui = RecordingUi {
+        cancel_pick: true,
+        ..RecordingUi::new()
+    };
+    let store = MemoryStore::new(
+        &client,
+        vec![
+            saved_login(1, "First", "gail", 3),
+            saved_login(2, "Second", "gail", 5),
+        ],
+    );
+
+    let result = get_assertion(&client, &ui, &store, get_assertion_request(None)).await;
+
+    assert!(matches!(
+        result,
+        Err(crate::GetAssertionError::OperationCancelled)
+    ));
+    assert!(ui.events().contains(&UiEvent::PickedFrom(vec![
+        "First".to_string(),
+        "Second".to_string()
+    ])));
+}
+
+/// After the picker is cancelled, passkey-rs still tells the user interface that no credential was
+/// found. The cancellation stopped the operation, so a failure there doesn't replace it.
+#[tokio::test]
+async fn test_first_failure_is_reported() {
+    let client = test_client().await;
+    let ui = RecordingUi {
+        cancel_pick: true,
+        decline: Some(Decline::Fail),
+        ..RecordingUi::new()
+    };
+    let store = MemoryStore::new(&client, vec![saved_login(1, "First", "ida", 3)]);
+
+    let result = get_assertion(&client, &ui, &store, get_assertion_request(None)).await;
+
+    assert!(matches!(
+        result,
+        Err(crate::GetAssertionError::OperationCancelled)
+    ));
+    assert!(ui.events().contains(&UiEvent::NoCredentialsFound));
+}
+
+/// A failure in the consumer's credential store reaches the caller with the consumer's message.
+#[tokio::test]
+async fn test_failing_to_save_a_passkey_reports_the_cause() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore {
+        save_error: Some("server unavailable".to_string()),
+        ..MemoryStore::new(&client, vec![])
+    };
+
+    let result = make_credential(&client, &ui, &store, make_credential_request("hana", None)).await;
+
+    let error = result.err().expect("make_credential fails");
+    assert!(
+        matches!(&error, crate::MakeCredentialError::Other(reason) if reason.contains("server unavailable")),
+        "{error:?}"
+    );
 }
 
 /// The SDK leaves the decision to the client: if `check_user` returns success for
