@@ -1,9 +1,9 @@
 # Android
 
-Android builds compile on the host with the [Android NDK](https://developer.android.com/ndk).
-Install it through the Android Studio SDK Manager (SDK Tools > NDK). `build-android.sh` uses
-`ANDROID_NDK_HOME` if set, otherwise the newest NDK under `$ANDROID_HOME/ndk` or
-`~/Library/Android/sdk/ndk`.
+Android builds compile on the host with the [Android NDK](https://developer.android.com/ndk), which
+Android Studio doesn't install by default. Install it from Settings > Languages & Frameworks >
+Android SDK > SDK Tools > NDK (Side by side). `build-android.sh` uses `ANDROID_NDK_HOME` if set,
+otherwise the newest NDK under `$ANDROID_HOME/ndk` or `~/Library/Android/sdk/ndk`.
 
 ## Development
 
