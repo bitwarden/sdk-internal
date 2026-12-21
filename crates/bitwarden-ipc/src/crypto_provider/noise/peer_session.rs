@@ -312,6 +312,14 @@ impl<'a> PeerSessionHandle<'a> {
             .expect("session is locked")
             .is_established()
     }
+
+    /// Wipes the session, as a process reload does. Panics if the session is locked.
+    #[cfg(test)]
+    pub(super) fn wipe(&self) {
+        SessionGuard::try_lock(self.session)
+            .expect("session is locked")
+            .set_state(PeerSession::Uninitialized);
+    }
 }
 
 /// Exclusive access to a peer's session. The state changes only through

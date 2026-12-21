@@ -22,7 +22,8 @@ pub struct Flags {
     #[serde(alias = "pm-34429-invite-link-auto-confirm")]
     pub invite_link_auto_confirm: bool,
 
-    /// Generate composite ML-KEM key pairs instead of RSA key pairs for auth requests.
+    /// Generate composite ML-KEM key pairs instead of RSA key pairs for auth requests and new
+    /// accounts.
     pub post_quantum_e2e_crypto_m1: bool,
 
     /// Upgrade V1 user keys to V2 on key rotation. While off, a V1 user key rotates to a new V1
