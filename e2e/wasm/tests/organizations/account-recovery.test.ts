@@ -665,7 +665,9 @@ describe("account recovery", () => {
           .getPasswordManagerClient()
           .account_recovery_administrator()
           .recover_account(organizationId, organizationUserId(organization, userId), {
-            resetMasterPassword: { newMasterPassword: NEW_PASSWORD, email: member.email },
+            type: "resetMasterPassword",
+            newMasterPassword: NEW_PASSWORD,
+            email: member.email,
           });
 
         // 3. Verify the member logs in with the new password and decrypts their vault.
@@ -691,10 +693,9 @@ describe("account recovery", () => {
             organizationId,
             organizationUserId(organization, member.userId as unknown as string),
             {
-              resetMasterPasswordAndTwoFactor: {
-                newMasterPassword: NEW_PASSWORD,
-                email: member.email,
-              },
+              type: "resetMasterPasswordAndTwoFactor",
+              newMasterPassword: NEW_PASSWORD,
+              email: member.email,
             },
           );
 
@@ -742,7 +743,7 @@ describe("account recovery", () => {
           .recover_account(
             organizationId,
             organizationUserId(organization, member.userId as unknown as string),
-            { resetMasterPassword: { newMasterPassword: NEW_PASSWORD, email: member.email } },
+            { type: "resetMasterPassword", newMasterPassword: NEW_PASSWORD, email: member.email },
           );
 
         // 3. Verify the new password unlocks the V2 user key, which the vault is now encrypted
@@ -771,7 +772,7 @@ describe("account recovery", () => {
           .recover_account(
             organizationId,
             organizationUserId(organization, member.userId as unknown as string),
-            "resetTwoFactor",
+            { type: "resetTwoFactor" },
           );
 
         // 2. Verify the request asked for two-step login only. The emulator does not model
@@ -814,7 +815,9 @@ describe("account recovery", () => {
             .getPasswordManagerClient()
             .account_recovery_administrator()
             .recover_account(organizationId, organizationUserId(organization, userId), {
-              resetMasterPassword: { newMasterPassword: NEW_PASSWORD, email: member.email },
+              type: "resetMasterPassword",
+              newMasterPassword: NEW_PASSWORD,
+              email: member.email,
             }),
           isRecoverAccountError,
         );
