@@ -354,6 +354,13 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
             self.relay_user_state(user_id, &remote).await;
 
+            // The relay waits for peers to answer. E.g. an unlock at T1 is relayed, and this
+            // device is locked at T2 meanwhile: the unlock must not be applied anymore.
+            if !remote.supersedes(self.recorded_state(user_id).as_ref()) {
+                tracing::debug!(%user_id, "State changed during the relay, dropping the peer's state");
+                return Ok(());
+            }
+
             match &remote.lock_state {
                 LockState::Locked => self
                     .0
@@ -370,8 +377,35 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             }
         }
 
-        self.record_remote_state(user_id, remote);
-        Ok(())
+        self.record_remote_state(user_id, remote.clone());
+        self.restore_newer_lock(user_id, &remote).await
+    }
+
+    /// Locks the user again if this device was locked while the driver applied a peer's older
+    /// unlock. E.g. the driver starts unlocking for T1, the user locks at T2, and the driver then
+    /// finishes the unlock.
+    async fn restore_newer_lock(
+        &self,
+        user_id: UserId,
+        applied: &TimestampedLockState,
+    ) -> Result<(), ()> {
+        if applied.lock_state == LockState::Locked {
+            return Ok(());
+        }
+
+        let locked_since = self
+            .recorded_state(user_id)
+            .is_some_and(|recorded| recorded.lock_state == LockState::Locked);
+        if !locked_since {
+            return Ok(());
+        }
+
+        tracing::debug!(%user_id, "Locked during a peer's unlock, locking again");
+        self.0
+            .driver
+            .lock_user(user_id)
+            .await
+            .inspect_err(|_| warn!(%user_id, "Failed to lock user"))
     }
 
     /// Sends this peer's state for every logged-in user to every peer it syncs with.

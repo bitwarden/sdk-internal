@@ -72,6 +72,10 @@
 //!    [`SharedUnlockDriver::lock_user`] or [`SharedUnlockDriver::unlock_user`] if — and only if —
 //!    the state actually differs from what was recorded.
 //!
+//! A lock made on this device while step 6 is in progress wins over the incoming unlock: the unlock
+//! is dropped if the driver was not called yet, and [`SharedUnlockDriver::lock_user`] is called
+//! after it otherwise.
+//!
 //! ## Origin scoping
 //!
 //! A web peer is scoped to one origin, in both directions:
