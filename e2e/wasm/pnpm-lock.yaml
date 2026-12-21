@@ -181,6 +181,9 @@ importers:
       '@bitwarden/sdk-internal':
         specifier: file:../../crates/bitwarden-wasm-internal/npm/
         version: file:../../crates/bitwarden-wasm-internal/npm
+      '@bitwarden/sdk-internal-main-1355':
+        specifier: npm:@bitwarden/sdk-internal@0.2.0-main.1355
+        version: '@bitwarden/sdk-internal@0.2.0-main.1355'
     devDependencies:
       '@types/node':
         specifier: ^26.0.0
@@ -196,6 +199,9 @@ packages:
 
   '@bitwarden/commercial-sdk-internal@file:../../crates/bitwarden-wasm-internal/bitwarden_license/npm':
     resolution: {directory: ../../crates/bitwarden-wasm-internal/bitwarden_license/npm, type: directory}
+
+  '@bitwarden/sdk-internal@0.2.0-main.1355':
+    resolution: {integrity: sha512-D7cm6aT6DK25ZCxN/fyIgXMdTQ/Qj7dxijMBX1Om4Tg/2gQQnbBIAB+IzL+XP8yZVWJRH43Taw321HO48FoPog==}
 
   '@bitwarden/sdk-internal@file:../../crates/bitwarden-wasm-internal/npm':
     resolution: {directory: ../../crates/bitwarden-wasm-internal/npm, type: directory}
@@ -603,6 +609,10 @@ packages:
 snapshots:
 
   '@bitwarden/commercial-sdk-internal@file:../../crates/bitwarden-wasm-internal/bitwarden_license/npm':
+    dependencies:
+      type-fest: 6.0.3
+
+  '@bitwarden/sdk-internal@0.2.0-main.1355':
     dependencies:
       type-fest: 6.0.3
 

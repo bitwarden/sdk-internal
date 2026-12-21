@@ -18,7 +18,8 @@ use bitwarden_core::{
     require,
 };
 use bitwarden_crypto::{
-    CoseKeyThumbprintExt, Kdf, KeyStoreContext, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey,
+    CoseKeyThumbprintExt, Kdf, KeyStoreContext, PublicKey, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
 };
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto::{account_recovery::AccountRecovery, trust_proof::TrustProof};
@@ -81,9 +82,9 @@ impl TryFrom<OrganizationPasswordResetKeyDataResponseModel> for V1OrganizationMe
 }
 
 fn parse_public_key(public_key_b64: &str) -> Result<PublicKey, KeyRotationDataParseError> {
-    Ok(PublicKey::from_der(&SpkiPublicKeyBytes::from(
-        B64::from_str(public_key_b64)?.into_bytes(),
-    ))?)
+    Ok(PublicKey::from_encoded(
+        B64::from_str(public_key_b64)?.as_bytes(),
+    )?)
 }
 
 #[derive(Debug)]
@@ -252,7 +253,12 @@ fn reencrypt_emergency_access_keys(
                 debug_span!("reencrypt_emergency_access_key", grantee_id = ?ea.id).entered();
             // Share the key to the organization. Note: No sender authentication
             // and the passed in public-key must be verified/trusted.
-            match UnsignedSharedKey::encapsulate(new_user_key_id, &ea.public_key, ctx) {
+            match UnsignedSharedKey::encapsulate(
+                new_user_key_id,
+                &ea.public_key,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                ctx,
+            ) {
                 Ok(reencrypted_key) => Ok(EmergencyAccessWithIdRequestModel {
                     // Default value that is ignored on the server
                     r#type: models::EmergencyAccessType::Takeover,
@@ -418,11 +424,29 @@ mod tests {
     use bitwarden_core::key_management::KeySlotIds;
     use bitwarden_crypto::{
         Kdf, KeyStore, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm, UnsignedSharedKey,
+        UnsignedSharedKeyNamespace,
     };
     use uuid::Uuid;
 
     use super::*;
     use crate::key_rotation::partial_rotateable_keyset::PartialRotateableKeyset;
+
+    #[test]
+    fn test_parse_composite_grantee_public_key() {
+        let public_key =
+            bitwarden_crypto::PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384)
+                .to_public_key();
+        let model = EmergencyAccessKeyDataResponseModel {
+            id: Some(Uuid::new_v4()),
+            grantee_id: Some(Uuid::new_v4()),
+            grantee_name: Some("grantee".to_string()),
+            public_key: Some(B64::from(public_key.to_encoded().unwrap()).to_string()),
+            ..Default::default()
+        };
+
+        let membership = V1EmergencyAccessMembership::try_from(model).unwrap();
+        assert_eq!(membership.public_key, public_key);
+    }
 
     fn create_test_kdf_pbkdf2() -> Kdf {
         Kdf::PBKDF2 {
@@ -573,8 +597,11 @@ mod tests {
         let current_user_key_id = ctx.generate_symmetric_key();
         let new_user_key_id = ctx.generate_symmetric_key();
 
-        let (device_keyset, device_private_key) =
-            PartialRotateableKeyset::make_test_keyset(current_user_key_id, &mut ctx);
+        let (device_keyset, device_private_key) = PartialRotateableKeyset::make_test_keyset(
+            current_user_key_id,
+            UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+            &mut ctx,
+        );
 
         let result = reencrypt_common_unlock_data(
             ReencryptCommonUnlockDataInput {
@@ -601,7 +628,11 @@ mod tests {
             .encrypted_user_key
             .parse::<UnsignedSharedKey>()
             .expect("should parse")
-            .decapsulate(device_private_key, &mut ctx)
+            .decapsulate(
+                device_private_key,
+                UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }
@@ -614,8 +645,11 @@ mod tests {
         let current_user_key_id = ctx.generate_symmetric_key();
         let new_user_key_id = ctx.generate_symmetric_key();
 
-        let (credential_keyset, credential_private_key) =
-            PartialRotateableKeyset::make_test_keyset(current_user_key_id, &mut ctx);
+        let (credential_keyset, credential_private_key) = PartialRotateableKeyset::make_test_keyset(
+            current_user_key_id,
+            UnsignedSharedKeyNamespace::PasskeyPrf,
+            &mut ctx,
+        );
 
         let result = reencrypt_common_unlock_data(
             ReencryptCommonUnlockDataInput {
@@ -643,7 +677,11 @@ mod tests {
             .encrypted_user_key
             .parse::<UnsignedSharedKey>()
             .expect("should parse")
-            .decapsulate(credential_private_key, &mut ctx)
+            .decapsulate(
+                credential_private_key,
+                UnsignedSharedKeyNamespace::PasskeyPrf,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }
@@ -695,7 +733,11 @@ mod tests {
             .map(|k| k.parse::<UnsignedSharedKey>())
             .expect("should be present")
             .expect("should parse")
-            .decapsulate(organization_private_key, &mut ctx)
+            .decapsulate(
+                organization_private_key,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }
@@ -742,7 +784,11 @@ mod tests {
             .map(|k| k.parse::<UnsignedSharedKey>())
             .expect("should be present")
             .expect("should parse")
-            .decapsulate(org_key, &mut ctx)
+            .decapsulate(
+                org_key,
+                UnsignedSharedKeyNamespace::AccountRecovery,
+                &mut ctx,
+            )
             .expect("unwrap should succeed");
         assert_symmetric_keys_equal(new_user_key_id, decrypted_user_key, &mut ctx);
     }

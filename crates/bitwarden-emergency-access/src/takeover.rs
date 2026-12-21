@@ -11,7 +11,7 @@ use bitwarden_core::{
     },
     require,
 };
-use bitwarden_crypto::{CryptoError, Kdf, UnsignedSharedKey};
+use bitwarden_crypto::{CryptoError, Kdf, UnsignedSharedKey, UnsignedSharedKeyNamespace};
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
 
@@ -103,9 +103,11 @@ impl EmergencyAccessClient {
         // TODO: Move this crypto into a dedicated bitwarden-emergency-access-crypto crate.
         let request = {
             let mut ctx = self.key_store.context();
-            let grantor_key = data
-                .grantor_key
-                .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)?;
+            let grantor_key = data.grantor_key.decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )?;
 
             let authentication_data =
                 MasterPasswordAuthenticationData::derive(&new_password, &data.kdf, &salt)?;
@@ -273,7 +275,11 @@ mod tests {
             .unwrap_to_context(TEST_NEW_PASSWORD, &mut ctx)
             .unwrap();
         let recorded = recorded_key
-            .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )
             .unwrap();
 
         #[allow(deprecated)]

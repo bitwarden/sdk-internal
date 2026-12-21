@@ -17,7 +17,8 @@
   },
   "dependencies": {
     "@bitwarden/commercial-sdk-internal": "file:../../crates/bitwarden-wasm-internal/bitwarden_license/npm/",
-    "@bitwarden/sdk-internal": "file:../../crates/bitwarden-wasm-internal/npm/"
+    "@bitwarden/sdk-internal": "file:../../crates/bitwarden-wasm-internal/npm/",
+    "@bitwarden/sdk-internal-main-1355": "npm:@bitwarden/sdk-internal@0.2.0-main.1355"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

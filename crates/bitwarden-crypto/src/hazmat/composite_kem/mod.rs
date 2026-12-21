@@ -19,16 +19,17 @@
 //! [draft-ietf-lamps-pq-composite-kem-23]: https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23
 //! [§9.2.3]: https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23#section-9.2.3
 
-// Nothing in the SDK consumes the composite KEM yet; its tests are the only caller.
-#![allow(dead_code)]
-
 use zeroize::Zeroizing;
 
 use crate::CryptoError;
 
+// The SDK consumes only MlKem1024EcdhP384; tests cover the other algorithms and components.
+#[allow(dead_code)]
 mod algorithms;
 mod combiner;
+#[allow(dead_code)]
 mod ecdh;
+#[allow(dead_code)]
 mod mlkem;
 
 #[allow(unused_imports)]
@@ -81,9 +82,9 @@ impl From<CompositeKemError> for CryptoError {
 /// [§3]: https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23#section-3
 pub(crate) trait PostQuantumKem {
     /// Encapsulation (public) key.
-    type EncapsulationKey;
+    type EncapsulationKey: Clone + PartialEq;
     /// Decapsulation (private) key.
-    type DecapsulationKey;
+    type DecapsulationKey: Clone + zeroize::ZeroizeOnDrop;
 
     /// Serialized length of the encapsulation key.
     const ENCAPSULATION_KEY_LEN: usize;
@@ -121,9 +122,9 @@ pub(crate) trait PostQuantumKem {
 /// [§2.2]: https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23#section-2.2
 pub(crate) trait ClassicalKem {
     /// Encapsulation (public) key.
-    type EncapsulationKey;
+    type EncapsulationKey: Clone + PartialEq;
     /// Decapsulation (private) key.
-    type DecapsulationKey;
+    type DecapsulationKey: Clone + zeroize::ZeroizeOnDrop;
 
     /// Serialized length of the encapsulation key. Fixed per algorithm.
     const ENCAPSULATION_KEY_LEN: usize;

@@ -172,6 +172,9 @@ jobs:
     name: E2E tests
     runs-on: ubuntu-24.04
     needs: build
+    # Passing runs take about 2 minutes. A wasm panic hangs each test until vitest's per-test
+    # timeout, which stretches the job to about 2 hours.
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
