@@ -136,6 +136,7 @@
         "prost-types",
         "quote",
         "rand_chacha",
+        "rayon",
         "reqwest",
         "reqwest-middleware",
         "rsa",

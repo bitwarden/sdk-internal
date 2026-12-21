@@ -1,0 +1,46 @@
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
+
+/// Hashes a value to 64 bits with a hasher whose keys are fixed, so the same value has the same
+/// fingerprint in every run and on every thread.
+pub(super) fn fingerprint(value: &impl Hash) -> u64 {
+    // `DefaultHasher::new()` uses fixed keys, unlike the `RandomState` of a `HashMap`.
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Hashes a sequence of choices together with a seed. Used to pick a deterministic sample of
+/// paths.
+pub(super) fn fingerprint_with_seed(seed: u64, value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    seed.hash(&mut hasher);
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A map keyed by fingerprints. The keys are already well-mixed hashes, so the map uses them as
+/// they are.
+pub(super) type FingerprintMap<Value> =
+    std::collections::HashMap<u64, Value, BuildHasherDefault<PassThroughHasher>>;
+
+/// A hasher for `u64` keys that are already hashes.
+#[derive(Default)]
+pub(super) struct PassThroughHasher(u64);
+
+impl Hasher for PassThroughHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        // Only `write_u64` is used for fingerprints; mix other input so the hasher stays
+        // correct for any key type.
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
+}
