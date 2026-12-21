@@ -356,10 +356,6 @@ paused clock (`#[tokio::test(start_paused = true)]`) works, and skips the real s
 ```
 
 [`Trace::from_path`] turns any path into a trace. The step texts are the model's `describe` output.
-The page parses step texts with wording rules for a two-peer protocol, so it shows a generic trace
-as a list of steps and warns where the wording does not match its rules. To draw lanes and frames,
-the page would need either step texts in its wording, or a model-specific map from snapshots to its
-structured rows and frames.
 
 ## How the search works
 
