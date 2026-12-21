@@ -30,99 +30,57 @@ A component that keeps its I/O in a thin driver around such a core meets all thr
 checker explores the core. [Replay](#replay-against-the-real-system) checks that the driver and the
 core behave like the model.
 
-## A complete example
+## Examples
 
-The test file below checks a door with a lock. It has four parts:
+Two examples in `crates/bitwarden-test/examples/` show a complete check:
 
-- **The component**: the `step` function of the door. In real code, this function is in the
-  production crate.
-- **The model**: an implementation of [`Model`] that calls the real step function. The model
-  contains only the environment. Here, the environment is a person who tries every action.
-- **The rules**: what must always be true, and what must be reachable. The doc comment of each rule
-  states the spec decision that the rule checks.
-- **The tests**: one test runs the checker. The other test replays the paths of the model against
-  the real system.
+- `model_check_door.rs` checks a door with a lock. It has the four parts of a check: the component,
+  the model, the rules, and the checks. It also replays the paths of the model against a real door.
+- `model_check_lossy_channel.rs` checks a channel that can drop frames. One rule fails, and the
+  example reads the shortest failing path from the report.
 
-The example is also the test file `crates/bitwarden-test/tests/model_check/readme_example.rs`.
-Another test makes sure that the README and the file stay the same.
+To run an example:
 
-```rust,ignore
-use std::time::Duration;
+```sh
+cargo run --example model_check_door -p bitwarden-test --features model-check
+```
 
-use bitwarden_test::model_check::{
-    Checker, Finite, Model, Paths, RealSystem, Rule, replay_all, rules,
-};
+`cargo test -p bitwarden-test --features model-check` runs the tests in the examples.
 
-// The component: a door with a lock, written as a plain state machine.
+The rules and the check of the door example are short. The model calls the real step function of the
+door, and the checker tries every action in every state:
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Door {
-    open: bool,
-    locked: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-pub enum DoorAction {
-    Open,
-    Close,
-    Lock,
-    Unlock,
-}
-
-impl Door {
-    /// The step function of the door. `None` means that the action is not possible in this state.
-    pub fn step(&self, action: &DoorAction) -> Option<Door> {
-        let (open, locked) = match action {
-            DoorAction::Open if !self.open && !self.locked => (true, false),
-            DoorAction::Close if self.open => (false, false),
-            DoorAction::Lock if !self.open && !self.locked => (false, true),
-            DoorAction::Unlock if self.locked => (false, false),
-            _ => return None,
-        };
-        Some(Door { open, locked })
-    }
-}
-
-// The model: the real step function, and an environment that tries every action.
-
-struct DoorModel;
-
-#[derive(Debug, PartialEq)]
-struct DoorSnapshot {
-    open: bool,
-    locked: bool,
-}
-
-impl Model for DoorModel {
-    type State = Door;
-    type Choice = DoorAction;
-    type Snapshot = DoorSnapshot;
-
-    fn initial_states(&self) -> Vec<Door> {
-        vec![Door {
-            open: false,
-            locked: false,
-        }]
-    }
-
-    fn choices(&self, _door: &Door, choices: &mut Vec<DoorAction>) {
-        choices.extend(DoorAction::all());
-    }
-
-    fn apply(&self, door: &Door, action: &DoorAction) -> Option<Door> {
-        door.step(action)
-    }
-
-    fn snapshot(&self, door: &Door) -> DoorSnapshot {
-        DoorSnapshot {
-            open: door.open,
-            locked: door.locked,
-        }
-    }
-}
-
-// The rules: what must always hold, and what must be reachable.
-
+```rust
+# use bitwarden_test::model_check::{Checker, Finite, Model, Rule, rules};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct DoorSnapshot { open: bool, locked: bool }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+# enum DoorAction { Open, Close, Lock, Unlock }
+# struct DoorModel;
+# impl Model for DoorModel {
+#     type State = DoorSnapshot;
+#     type Choice = DoorAction;
+#     type Snapshot = DoorSnapshot;
+#     fn initial_states(&self) -> Vec<DoorSnapshot> {
+#         vec![DoorSnapshot { open: false, locked: false }]
+#     }
+#     fn choices(&self, _door: &DoorSnapshot, choices: &mut Vec<DoorAction>) {
+#         choices.extend(DoorAction::all());
+#     }
+#     fn apply(&self, door: &DoorSnapshot, action: &DoorAction) -> Option<DoorSnapshot> {
+#         let (open, locked) = match action {
+#             DoorAction::Open if !door.open && !door.locked => (true, false),
+#             DoorAction::Close if door.open => (false, false),
+#             DoorAction::Lock if !door.open && !door.locked => (false, true),
+#             DoorAction::Unlock if door.locked => (false, false),
+#             _ => return None,
+#         };
+#         Some(DoorSnapshot { open, locked })
+#     }
+#     fn snapshot(&self, door: &DoorSnapshot) -> DoorSnapshot {
+#         door.clone()
+#     }
+# }
 fn door_rules() -> Vec<Rule<DoorSnapshot>> {
     rules! { for DoorSnapshot;
         /// A locked door is closed.
@@ -132,53 +90,12 @@ fn door_rules() -> Vec<Rule<DoorSnapshot>> {
     }
 }
 
-#[test]
-fn door_rules_hold() {
-    Checker::new(DoorModel)
-        .rules(door_rules())
-        .run()
-        .assert()
-        .reaches(["door_locked"])
-        .others_hold();
-}
-
-// The replay: the real system follows every path of the model.
-
-/// The real door has a motor that takes a second to move.
-struct RealDoor {
-    door: Door,
-}
-
-impl RealSystem<DoorModel> for RealDoor {
-    async fn apply(&mut self, action: &DoorAction) {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        self.door = self
-            .door
-            .step(action)
-            .expect("replay only takes possible actions");
-    }
-
-    async fn snapshot(&mut self) -> DoorSnapshot {
-        DoorSnapshot {
-            open: self.door.open,
-            locked: self.door.locked,
-        }
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_real_door_follows_the_model() {
-    let model = DoorModel;
-    replay_all(
-        &model,
-        Paths::up_to_depth(&model, 6),
-        async |initial: &Door| RealDoor {
-            door: initial.clone(),
-        },
-    )
-    .await
-    .unwrap();
-}
+Checker::new(DoorModel)
+    .rules(door_rules())
+    .run()
+    .assert()
+    .reaches(["door_locked"])
+    .others_hold();
 ```
 
 ## Reading a report
@@ -210,11 +127,58 @@ shortest [`Path`].
 
 ## Assertions
 
-```rust,ignore
+```rust
+# use bitwarden_test::model_check::{Checker, Finite, Model, Rule, rules};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Channel { sent: u8, in_flight: Vec<u8>, delivered: Vec<u8> }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+# enum ChannelChoice { Send, Deliver, Drop }
+# struct LossyChannel { messages: u8 }
+# impl Model for LossyChannel {
+#     type State = Channel;
+#     type Choice = ChannelChoice;
+#     type Snapshot = Channel;
+#     fn initial_states(&self) -> Vec<Channel> {
+#         vec![Channel { sent: 0, in_flight: Vec::new(), delivered: Vec::new() }]
+#     }
+#     fn choices(&self, _state: &Channel, choices: &mut Vec<ChannelChoice>) {
+#         choices.extend(ChannelChoice::all());
+#     }
+#     fn apply(&self, state: &Channel, choice: &ChannelChoice) -> Option<Channel> {
+#         let mut next = state.clone();
+#         match choice {
+#             ChannelChoice::Send if next.sent < self.messages => {
+#                 next.sent += 1;
+#                 next.in_flight.push(next.sent);
+#             }
+#             ChannelChoice::Deliver if !next.in_flight.is_empty() => {
+#                 let message = next.in_flight.remove(0);
+#                 next.delivered.push(message);
+#             }
+#             ChannelChoice::Drop if !next.in_flight.is_empty() => {
+#                 next.in_flight.remove(0);
+#             }
+#             _ => return None,
+#         }
+#         Some(next)
+#     }
+#     fn snapshot(&self, state: &Channel) -> Channel {
+#         state.clone()
+#     }
+# }
+# fn channel_rules() -> Vec<Rule<Channel>> {
+#     rules! { for Channel;
+#         /// Every message that left the sender is in flight or delivered.
+#         always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
+#         /// Every message can reach the receiver.
+#         sometimes all_delivered: |s| s.delivered.len() == 2;
+#     }
+# }
+# let report = Checker::new(LossyChannel { messages: 2 }).rules(channel_rules()).run();
 report
     .assert()
     .fails(["no_lost_message"])
-    .reaches(["session_established"])
+    .reaches(["all_delivered"])
     .others_hold();
 ```
 
@@ -252,7 +216,15 @@ function. Then the checker checks the real code, not a copy of it.
 Most `choices` functions list every combination of peer, frame kind, and fault. Derive [`Finite`] on
 the choice type and on its parts. Then `choices` is one line:
 
-```rust,ignore
+```rust
+# use bitwarden_test::model_check::{Finite, Model};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+# enum Peer { A, B }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+# enum FrameKind { Hello, Data }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct State;
+# struct Network;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 enum Choice {
     Send { from: Peer, frame: FrameKind },
@@ -260,9 +232,26 @@ enum Choice {
     Restart,
 }
 
-fn choices(&self, _state: &State, choices: &mut Vec<Choice>) {
-    choices.extend(Choice::all());
+impl Model for Network {
+#     type State = State;
+#     type Choice = Choice;
+#     type Snapshot = State;
+#     fn initial_states(&self) -> Vec<State> {
+#         vec![State]
+#     }
+#     fn apply(&self, _state: &State, _choice: &Choice) -> Option<State> {
+#         None
+#     }
+#     fn snapshot(&self, state: &State) -> State {
+#         state.clone()
+#     }
+    fn choices(&self, _state: &State, choices: &mut Vec<Choice>) {
+        choices.extend(Choice::all());
+    }
 }
+# let mut choices = Vec::new();
+# Network.choices(&State, &mut choices);
+# assert_eq!(choices.len(), 2 * 2 + 2 + 1);
 ```
 
 The derive lists the variants in declaration order. For each variant, it lists every combination of
@@ -275,13 +264,28 @@ written by hand.
 [`rules!`] declares a list of rules for one snapshot type. The doc comment of each rule becomes its
 decision. So you cannot declare a rule without a decision:
 
-```rust,ignore
-rules! { for SessionSnapshot;
+```rust
+use std::collections::HashSet;
+
+use bitwarden_test::model_check::{Rule, rules};
+# #[derive(Debug)]
+# struct Session { established: bool }
+# impl Session {
+#     fn is_established(&self) -> bool {
+#         self.established
+#     }
+# }
+# #[derive(Debug)]
+# struct SessionSnapshot { delivered: Vec<u32>, sessions: Vec<Session> }
+
+let rules: Vec<Rule<SessionSnapshot>> = rules! { for SessionSnapshot;
     /// A message is never delivered twice.
-    always no_duplicate_delivery: |s| s.delivered.iter().all_unique();
+    always no_duplicate_delivery: |s| s.delivered.iter().collect::<HashSet<_>>().len() == s.delivered.len();
     /// Two peers can establish a session.
-    sometimes session_established: |s| s.sessions.iter().any(|x| x.is_established());
-}
+    sometimes session_established: |s| s.sessions.iter().any(Session::is_established);
+};
+
+assert_eq!(rules[0].decision(), "A message is never delivered twice.");
 ```
 
 The result is a `Vec<Rule<SessionSnapshot>>`. Without the macro, write the same list with
@@ -299,7 +303,57 @@ reported path is a real execution that a replay can follow.
 
 ## Limits
 
-```rust,ignore
+```rust
+use std::time::Duration;
+
+# use bitwarden_test::model_check::{Checker, Finite, Model, Rule, rules};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Channel { sent: u8, in_flight: Vec<u8>, delivered: Vec<u8> }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+# enum ChannelChoice { Send, Deliver, Drop }
+# struct LossyChannel { messages: u8 }
+# impl Model for LossyChannel {
+#     type State = Channel;
+#     type Choice = ChannelChoice;
+#     type Snapshot = Channel;
+#     fn initial_states(&self) -> Vec<Channel> {
+#         vec![Channel { sent: 0, in_flight: Vec::new(), delivered: Vec::new() }]
+#     }
+#     fn choices(&self, _state: &Channel, choices: &mut Vec<ChannelChoice>) {
+#         choices.extend(ChannelChoice::all());
+#     }
+#     fn apply(&self, state: &Channel, choice: &ChannelChoice) -> Option<Channel> {
+#         let mut next = state.clone();
+#         match choice {
+#             ChannelChoice::Send if next.sent < self.messages => {
+#                 next.sent += 1;
+#                 next.in_flight.push(next.sent);
+#             }
+#             ChannelChoice::Deliver if !next.in_flight.is_empty() => {
+#                 let message = next.in_flight.remove(0);
+#                 next.delivered.push(message);
+#             }
+#             ChannelChoice::Drop if !next.in_flight.is_empty() => {
+#                 next.in_flight.remove(0);
+#             }
+#             _ => return None,
+#         }
+#         Some(next)
+#     }
+#     fn snapshot(&self, state: &Channel) -> Channel {
+#         state.clone()
+#     }
+# }
+# fn channel_rules() -> Vec<Rule<Channel>> {
+#     rules! { for Channel;
+#         /// Every message that left the sender is in flight or delivered.
+#         always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
+#         /// Every message can reach the receiver.
+#         sometimes all_delivered: |s| s.delivered.len() == 2;
+#     }
+# }
+# let model = LossyChannel { messages: 2 };
+# let rules = channel_rules();
 Checker::new(model)
     .rules(rules)
     .max_depth(12)                       // steps from an initial state
@@ -344,7 +398,7 @@ Snapshot (- model, + real system):
 
 The replay functions return plain futures and do not depend on an async runtime. A tokio test with a
 paused clock (`#[tokio::test(start_paused = true)]`) works, and it skips the sleeps in the real
-system.
+system. Outside a test, build the runtime with `start_paused(true)`. The door example shows both.
 
 ## Exporting traces
 
@@ -408,10 +462,12 @@ To move the harness:
 1. Create the crate, for example `crates/bitwarden-model-check`, with `rayon`, `serde`, and
    `serde_json` as dependencies. Move `src/model_check/` into its `src/`, and rename `mod.rs` to
    `lib.rs`.
-2. Move the tests from `crates/bitwarden-test/tests/model_check/` and the `tokio` dev-dependency.
+2. Move the tests from `crates/bitwarden-test/tests/model_check/`, the `model_check_*` examples from
+   `crates/bitwarden-test/examples/` with their `[[example]]` entries, and the `tokio`
+   dev-dependency.
 3. Move `crates/bitwarden-test-macro/src/model_check.rs` into a new proc macro crate, or keep it.
    Change `harness_path()` to the path of the new crate.
 4. In `rule.rs`, change `$crate::model_check::` to `$crate::` in the `rules!` macro.
 5. Remove the `model-check` feature and the `rayon` dependency from `bitwarden-test`.
-6. In the tests and in this README, replace `bitwarden_test::model_check` with the name of the new
-   crate.
+6. In the tests, in the examples, and in this README, replace `bitwarden_test::model_check` with the
+   name of the new crate.

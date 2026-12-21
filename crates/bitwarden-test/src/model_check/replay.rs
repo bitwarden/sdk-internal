@@ -59,10 +59,48 @@ where
 /// Replays every path in `paths`. For each path, `start` makes a new real system from the initial
 /// state of the path. Stops at the first mismatch.
 ///
-/// ```ignore
+/// ```
+/// # use bitwarden_test::model_check::{Model, Paths, RealSystem, replay_all};
+/// # struct Counter { bound: u32 }
+/// # #[derive(Debug, PartialEq)]
+/// # struct CounterSnapshot { count: u32 }
+/// # impl Model for Counter {
+/// #     type State = u32;
+/// #     type Choice = ();
+/// #     type Snapshot = CounterSnapshot;
+/// #     fn initial_states(&self) -> Vec<u32> {
+/// #         vec![0]
+/// #     }
+/// #     fn choices(&self, _count: &u32, choices: &mut Vec<()>) {
+/// #         choices.push(());
+/// #     }
+/// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
+/// #         (*count < self.bound).then(|| count + 1)
+/// #     }
+/// #     fn snapshot(&self, count: &u32) -> CounterSnapshot {
+/// #         CounterSnapshot { count: *count }
+/// #     }
+/// # }
+/// # struct RealCounter { count: u32 }
+/// # impl RealCounter {
+/// #     async fn start() -> Self {
+/// #         RealCounter { count: 0 }
+/// #     }
+/// # }
+/// # impl RealSystem<Counter> for RealCounter {
+/// #     async fn apply(&mut self, _up: &()) {
+/// #         self.count += 1;
+/// #     }
+/// #     async fn snapshot(&mut self) -> CounterSnapshot {
+/// #         CounterSnapshot { count: self.count }
+/// #     }
+/// # }
+/// # let model = Counter { bound: 5 };
+/// # futures::executor::block_on(async {
 /// replay_all(&model, Paths::up_to_depth(&model, 4), async |_initial| RealCounter::start().await)
 ///     .await
 ///     .unwrap();
+/// # });
 /// ```
 pub async fn replay_all<M, System, Start>(
     model: &M,
@@ -220,11 +258,49 @@ fn line_diff(expected: &str, actual: &str) -> String {
 /// The number of paths grows fast with the depth. To keep a deterministic sample, use
 /// [`sample`](Paths::sample).
 ///
-/// ```ignore
+/// ```
+/// # use bitwarden_test::model_check::{Model, Paths, RealSystem, replay};
+/// # struct Counter { bound: u32 }
+/// # #[derive(Debug, PartialEq)]
+/// # struct CounterSnapshot { count: u32 }
+/// # impl Model for Counter {
+/// #     type State = u32;
+/// #     type Choice = ();
+/// #     type Snapshot = CounterSnapshot;
+/// #     fn initial_states(&self) -> Vec<u32> {
+/// #         vec![0]
+/// #     }
+/// #     fn choices(&self, _count: &u32, choices: &mut Vec<()>) {
+/// #         choices.push(());
+/// #     }
+/// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
+/// #         (*count < self.bound).then(|| count + 1)
+/// #     }
+/// #     fn snapshot(&self, count: &u32) -> CounterSnapshot {
+/// #         CounterSnapshot { count: *count }
+/// #     }
+/// # }
+/// # struct RealCounter { count: u32 }
+/// # impl RealCounter {
+/// #     async fn start() -> Self {
+/// #         RealCounter { count: 0 }
+/// #     }
+/// # }
+/// # impl RealSystem<Counter> for RealCounter {
+/// #     async fn apply(&mut self, _up: &()) {
+/// #         self.count += 1;
+/// #     }
+/// #     async fn snapshot(&mut self) -> CounterSnapshot {
+/// #         CounterSnapshot { count: self.count }
+/// #     }
+/// # }
+/// # let model = Counter { bound: 5 };
+/// # futures::executor::block_on(async {
 /// for path in Paths::up_to_depth(&model, 4).sample(200) {
 ///     let mut system = RealCounter::start().await;
 ///     replay(&model, &mut system, &path).await.unwrap();
 /// }
+/// # });
 /// ```
 pub struct Paths<'model, M: Model> {
     model: &'model M,

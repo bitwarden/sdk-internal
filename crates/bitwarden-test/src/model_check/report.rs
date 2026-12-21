@@ -325,11 +325,41 @@ impl<M: Model> Report<M> {
     /// Starts an assertion on the outcomes of the rules. To finish it, call
     /// [`others_hold`](Expectations::others_hold).
     ///
-    /// ```ignore
+    /// ```
+    /// # use bitwarden_test::model_check::{Checker, Model, Rule, rules};
+    /// # struct Counter { bound: u32 }
+    /// # #[derive(Debug, PartialEq)]
+    /// # struct CounterSnapshot { count: u32 }
+    /// # impl Model for Counter {
+    /// #     type State = u32;
+    /// #     type Choice = ();
+    /// #     type Snapshot = CounterSnapshot;
+    /// #     fn initial_states(&self) -> Vec<u32> {
+    /// #         vec![0]
+    /// #     }
+    /// #     fn choices(&self, _count: &u32, choices: &mut Vec<()>) {
+    /// #         choices.push(());
+    /// #     }
+    /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
+    /// #         (*count < self.bound).then(|| count + 1)
+    /// #     }
+    /// #     fn snapshot(&self, count: &u32) -> CounterSnapshot {
+    /// #         CounterSnapshot { count: *count }
+    /// #     }
+    /// # }
+    /// # fn counter_rules() -> Vec<Rule<CounterSnapshot>> {
+    /// #     rules! { for CounterSnapshot;
+    /// #         /// The counter stays below 3.
+    /// #         always below_three: |s| s.count < 3;
+    /// #         /// The counter can reach its bound.
+    /// #         sometimes reaches_bound: |s| s.count == 5;
+    /// #     }
+    /// # }
+    /// # let report = Checker::new(Counter { bound: 5 }).rules(counter_rules()).run();
     /// report
     ///     .assert()
-    ///     .fails(["no_lost_message"])
-    ///     .reaches(["session_established"])
+    ///     .fails(["below_three"])
+    ///     .reaches(["reaches_bound"])
     ///     .others_hold();
     /// ```
     pub fn assert(&self) -> Expectations<'_, M> {

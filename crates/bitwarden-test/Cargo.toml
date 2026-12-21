@@ -43,5 +43,15 @@ name = "model_check"
 path = "tests/model_check/main.rs"
 required-features = ["model-check"]
 
+[[example]]
+name = "model_check_door"
+required-features = ["model-check"]
+test = true
+
+[[example]]
+name = "model_check_lossy_channel"
+required-features = ["model-check"]
+test = true
+
 [lints]
 workspace = true
