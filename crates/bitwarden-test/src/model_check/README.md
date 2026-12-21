@@ -332,8 +332,7 @@ paused clock (`#[tokio::test(start_paused = true)]`) works, and skips the real s
 ## Exporting traces
 
 [`Report::traces`] returns one trace per failing `always` rule and per reached `sometimes` rule.
-[`TraceFile::write`] writes them as JSON in the step-text form that the audit page reads from
-`traces.json`:
+[`TraceFile::write`] writes them as one JSON file, for tools that show paths step by step:
 
 ```json
 {

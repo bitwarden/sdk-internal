@@ -4,8 +4,8 @@ use serde::Serialize;
 
 use super::{Model, Outcome, Path, Report, RuleKind};
 
-/// A file of traces in the step-text form of the audit page's trace input: one `traces.json`
-/// with an id, a title, a few labelled facts, and numbered step texts per trace.
+/// A file of traces, for tools that show paths step by step: one JSON file with an id, a title,
+/// a few labelled facts, and numbered step texts per trace.
 ///
 /// ```json
 /// {"traces": [{

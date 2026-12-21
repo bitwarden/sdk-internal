@@ -1,4 +1,4 @@
-//! Paths exported as traces for the audit page.
+//! Paths exported as JSON traces.
 
 use bitwarden_test::model_check::Checker;
 use serde_json::Value;
