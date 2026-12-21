@@ -186,6 +186,7 @@ impl SecretsManagerClient {
         )
         .await?;
 
+        // TODO(PM-42649): Remove this once the SDK decrypts organization keys itself.
         let organization_keys = profile
             .organizations
             .unwrap_or_default()
