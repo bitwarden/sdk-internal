@@ -15,7 +15,7 @@ mod unsigned_shared_key;
 pub use unsigned_shared_key::{UnsignedSharedKey, UnsignedSharedKeyNamespace};
 
 /// Algorithm / public key encryption scheme used for encryption/decryption.
-#[derive(Debug, Serialize_repr, Deserialize_repr)]
+#[derive(Debug, PartialEq, Serialize_repr, Deserialize_repr)]
 #[repr(u8)]
 pub enum PublicKeyEncryptionAlgorithm {
     /// RSA with OAEP padding and SHA-1 hashing.
