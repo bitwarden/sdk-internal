@@ -5,6 +5,7 @@ use bitwarden_vault::{Cipher, EncryptionContext, Folder};
 use crate::{
     Account, ExportError, ExportFormat,
     export::{export_cxf, export_organization_vault, export_vault, import_cxf},
+    repository_export::export_personal_vault,
 };
 
 #[allow(missing_docs)]
@@ -27,6 +28,30 @@ impl ExporterClient {
         format: ExportFormat,
     ) -> Result<String, ExportError> {
         export_vault(&self.client, folders, ciphers, format).await
+    }
+
+    /// Exports the user's personal vault, reading the encrypted ciphers, folders, policies, and
+    /// organizations from the SDK state repositories rather than taking them as arguments.
+    ///
+    /// Unlike [`Self::export_vault`], this applies the personal export filtering rules before
+    /// decrypting: deleted items, organization-owned items, and item types restricted by a
+    /// Restricted Item Types policy that applies to the user are excluded. All folders are kept.
+    /// CSV exports additionally contain only logins and secure notes.
+    ///
+    /// # Required state
+    ///
+    /// The `Cipher`, `Folder`, `Policy`, and `ProfileOrganization` repositories must be
+    /// populated. On clients that do not run the SDK sync, that means registering client-managed
+    /// repositories for them, **including `Folder`**: otherwise the SDK-managed folder store is
+    /// empty. If the folder repository is empty while at least one exported item has a folder,
+    /// the export fails with [`ExportError::MissingFolders`] instead of silently omitting
+    /// folders. Filtered-out items do not count, and a non-empty folder repository never triggers
+    /// this error: an exported item whose folder is not in the repository keeps its folder id in
+    /// JSON and gets an empty folder column in CSV.
+    ///
+    /// Exposed to WASM only; it is intentionally not part of the UniFFI `ExporterClient`.
+    pub async fn export_personal_vault(&self, format: ExportFormat) -> Result<String, ExportError> {
+        export_personal_vault(&self.client, format).await
     }
 
     #[allow(missing_docs)]
