@@ -114,7 +114,7 @@ pub struct MasterPasswordReset {
 /// Deliberately neither `Debug` nor `Serialize`: the master password variants hold the new master
 /// password.
 #[derive(serde::Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "camelCase")]
 #[bitwarden_ffi::wasm_record(input)]
 pub enum AccountRecoveryAction {
     /// Set the member a new master password.
