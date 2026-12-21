@@ -417,6 +417,19 @@ impl SimulatedDevice {
             .await;
     }
 
+    /// Logs the user out while the process keeps running. Reports no event: the peer learns it
+    /// from the next `list_users` call.
+    pub(crate) fn log_out(&self, user_id: UserId) {
+        emit_log(
+            self.0.topology,
+            &self.0.name,
+            kind::NOTE,
+            Some(user_id),
+            "logged out",
+        );
+        self.store().log_out(user_id);
+    }
+
     async fn report_device_event(&self, event: DeviceEvent) {
         let peer = self
             .lock_runtime()
