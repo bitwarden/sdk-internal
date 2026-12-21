@@ -20,13 +20,6 @@
 //!     |<-- TransportFrame (encrypted) -------|
 //!     |              ...                     |
 //!     |                                      |
-//!     | [After REHANDSHAKE_INTERVAL          |
-//!     |  initiator starts a new handshake]   |
-//!     |                                      |
-//!     |--- HandshakeStart ------------------>|
-//!     |<-- HandshakeFinish ------------------|
-//!     |              ...                     |
-//!     |                                      |
 //!     | [If responder has no session for an  |
 //!     |  incoming TransportFrame, it replies |
 //!     |  with CryptoInvalidated so both      |
@@ -37,6 +30,17 @@
 //!     |--- HandshakeStart ------------------>|
 //!     |<-- HandshakeFinish ------------------|
 //!     |              ...                     |
+//!     |                                      |
+//!     | [A TransportFrame that fails to      |
+//!     |  decrypt, or a HandshakeStart while  |
+//!     |  a side's own handshake is pending,  |
+//!     |  makes that side drop its session    |
+//!     |  and reply with CryptoInvalidated]   |
+//!     |                                      |
+//!     |--- HandshakeStart ------------------>|
+//!     |<-- HandshakeStart -------------------|
+//!     |--- CryptoInvalidated --------------->|
+//!     |<-- CryptoInvalidated ----------------|
 //! ```
 //!
 //! ## Frame Types
@@ -63,7 +67,10 @@
 //!     session state of one side at time X
 //! - Security Goal:
 //!   - Attacker should only be able to decrypt messages that were received or sent within the
-//!     re-handshake interval
+//!     session that was active at time X
+//!
+//! Transport keys are per session and are never rotated. A session lasts until either side
+//! loses its state. A compromise of a session's keys exposes all messages of that session.
 
 // Ref: http://noiseprotocol.org/noise.html#message-format
 const NOISE_MAX_MESSAGE_LEN: usize = 65535;
@@ -72,4 +79,13 @@ const NOISE_TAG_LEN: usize = 16;
 
 pub mod crypto_provider;
 pub(super) mod handshake;
+mod peer_crypto_provider;
+mod peer_session;
 mod transport_state;
+
+#[cfg(test)]
+mod interop_tests;
+#[cfg(test)]
+mod order_tests;
+#[cfg(test)]
+mod provider_tests;
