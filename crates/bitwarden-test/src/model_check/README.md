@@ -54,16 +54,18 @@ examples:
 
 | File            | Part           | Contents                                                                                                                                                     |
 | --------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `production.rs` | Production     | The component: its state type, its input type, and its step function. In a real crate, this is production code. It does not use the harness.                 |
+| `production.rs` | Production     | The component: its state type, its input type, and its step function. In a real crate, this is production code. It uses the harness only to derive `Finite`. |
 | `spec.rs`       | Spec           | The snapshot type and the rules. It uses only the rule types of the harness. It does not use the model or the component.                                     |
 | `harness.rs`    | Test setup     | The [`Model`], which contains only the environment and calls the step function of the component. For replay, also the [`RealSystem`] for the real component. |
 | `tests.rs`      | Tests          | The `#[test]` functions that run the checker and the replay.                                                                                                 |
 | `main.rs`       | Example binary | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                 |
 
-Production code must not derive [`Finite`], because the derive makes it depend on the harness. When
-the choice type of the model is a production type, the model lists its values. The door example does
-this. When the choice type describes only the environment, it belongs to the test setup and can
-derive [`Finite`]. The lossy channel example does this.
+Production code must not depend on the harness in a production build. When the choice type of the
+model is a production type, derive [`Finite`] only in test builds:
+`#[cfg_attr(test, derive(Finite))]`. The door example uses a plain derive, because its `main` also
+runs the checker and `cargo run` does not build with `cfg(test)`. When the choice type describes
+only the environment, it belongs to the test setup and derives [`Finite`] directly. The lossy
+channel example does this.
 
 ### Design the states first
 

@@ -6,27 +6,11 @@
 
 use std::time::Duration;
 
-use bitwarden_test::model_check::{Model, RealSystem};
+use bitwarden_test::model_check::{Finite, Model, RealSystem};
 
 use crate::{
     production::{Door, DoorAction},
     spec::DoorSnapshot,
-};
-
-/// Every action that the person tries, in a fixed order.
-///
-/// `DoorAction` is a production type, so it does not derive `Finite`. The model lists the actions.
-const ACTIONS: [DoorAction; 4] = [
-    DoorAction::Open,
-    DoorAction::Close,
-    DoorAction::Lock,
-    DoorAction::Unlock,
-];
-
-/// Stops the build when the door gets a new action. The match has no wildcard arm, so a new action
-/// needs an arm here. Add the new action to `ACTIONS` too.
-const _: fn(&DoorAction) = |action| match action {
-    DoorAction::Open | DoorAction::Close | DoorAction::Lock | DoorAction::Unlock => {}
 };
 
 /// The model of the door and a person who tries every action.
@@ -42,7 +26,7 @@ impl Model for DoorModel {
     }
 
     fn choices(&self, _door: &Door, choices: &mut Vec<DoorAction>) {
-        choices.extend(ACTIONS);
+        choices.extend(DoorAction::all());
     }
 
     fn apply(&self, door: &Door, action: &DoorAction) -> Option<Door> {

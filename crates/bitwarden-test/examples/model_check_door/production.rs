@@ -1,6 +1,9 @@
 //! The door: a plain state machine with one step function.
 //!
-//! In a real crate, this file is production code. It knows nothing about the harness or the tests.
+//! In a real crate, this file is production code. It uses the harness only for the `Finite`
+//! derive on `DoorAction`.
+
+use bitwarden_test::model_check::Finite;
 
 /// A door with a lock. The door is in exactly one of three states. No value of this type is a
 /// door that is open and locked.
@@ -12,7 +15,12 @@ pub enum Door {
 }
 
 /// An action that a person can take on the door.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+///
+/// The model tries every value of this type, so the type derives `Finite`. In a real crate, write
+/// `#[cfg_attr(test, derive(Finite))]`: then only test builds use the harness. This example uses a
+/// plain derive because `main` also runs the checker, and `cargo run` does not build with
+/// `cfg(test)`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 pub enum DoorAction {
     Open,
     Close,
