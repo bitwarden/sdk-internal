@@ -130,6 +130,9 @@ pub struct EveryEvent<Event>(PhantomData<fn() -> Event>);
 /// The name of the component in [`World::single`].
 const SINGLE: ComponentId = "component";
 
+/// The environment parts of a world from [`World::single`].
+type SingleParts<Event> = ((), EveryEvent<Event>);
+
 impl<Event> Environment for EveryEvent<Event>
 where
     Event: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
@@ -342,6 +345,58 @@ fn index_of(ids: &[ComponentId], id: ComponentId) -> usize {
 type ProjectionFn<State, Projection> =
     Box<dyn Fn(&WorldView<'_, State>) -> Projection + Send + Sync>;
 
+/// How a [`World`] makes the projection for the rules from the state of the world.
+///
+/// A world is a [`Model`] only when it has a projector. [`World::project_with`] sets
+/// [`ProjectWith`], and [`World::state_as_projection`] sets [`StateAsProjection`]. A new world has
+/// [`NoProjection`], which is not a projector.
+///
+/// `Parts` is the type of the environment parts of the world. [`StateAsProjection`] uses it to
+/// accept only a world from [`World::single`].
+#[diagnostic::on_unimplemented(
+    message = "the world has no projection",
+    label = "this world needs a projection",
+    note = "call `.project_with(f)` on the world, or `.state_as_projection()` on a world from \
+            `World::single`"
+)]
+pub trait Projector<State, Parts>: Send + Sync {
+    /// The data that the rules read.
+    type Projection: Debug;
+
+    /// Makes the projection from the state of the world.
+    fn project(&self, world: &WorldView<'_, State>) -> Self::Projection;
+}
+
+/// The projector of a new [`World`]. It is not a [`Projector`], so the world is not a [`Model`]
+/// yet.
+pub struct NoProjection;
+
+/// The projector that [`World::project_with`] sets: a function of the state of the world.
+pub struct ProjectWith<State, Projection>(ProjectionFn<State, Projection>);
+
+impl<State, Parts, Projection: Debug> Projector<State, Parts> for ProjectWith<State, Projection> {
+    type Projection = Projection;
+
+    fn project(&self, world: &WorldView<'_, State>) -> Projection {
+        (self.0)(world)
+    }
+}
+
+/// The projector that [`World::state_as_projection`] sets: the projection is the state of the
+/// one component.
+pub struct StateAsProjection;
+
+impl<State, Event> Projector<State, SingleParts<Event>> for StateAsProjection
+where
+    State: Clone + Debug,
+{
+    type Projection = State;
+
+    fn project(&self, world: &WorldView<'_, State>) -> State {
+        world.only().clone()
+    }
+}
+
 /// Components and the environment parts around them. The checker explores a world like any other
 /// [`Model`].
 ///
@@ -363,7 +418,7 @@ type ProjectionFn<State, Projection> =
 ///     })
 /// }
 ///
-/// let world = World::single(Light::Off, step).project_with(|world| world.only().clone());
+/// let world = World::single(Light::Off, step).state_as_projection();
 /// let report = Checker::new(world).run();
 /// assert_eq!(report.states, 2);
 /// ```
@@ -376,15 +431,19 @@ type ProjectionFn<State, Projection> =
 /// 3. Every environment part handles every action, in the order the parts were added.
 ///
 /// When a component cannot handle an event, the choice cannot happen in that state.
+///
+/// The checker can explore a world only after the world has a projection. Call
+/// [`project_with`](World::project_with), or [`state_as_projection`](World::state_as_projection)
+/// for a world from [`World::single`]. A world without a projection is not a [`Model`].
 pub struct World<Part: Component, Parts, Projection> {
     component: Part,
     ids: Vec<ComponentId>,
     initial: Vec<Part::State>,
     environments: Parts,
-    projection: ProjectionFn<Part::State, Projection>,
+    projector: Projection,
 }
 
-impl<Handle, State, Event, Action> World<HandleFn<Handle, State, Event, Action>, (), ()>
+impl<Handle, State, Event, Action> World<HandleFn<Handle, State, Event, Action>, (), NoProjection>
 where
     Handle: Fn(&State, &Event) -> Option<(State, Vec<Action>)> + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
@@ -401,7 +460,7 @@ where
     }
 }
 
-impl<Step, State, Event> World<StepFn<Step, State, Event>, ((), EveryEvent<Event>), ()>
+impl<Step, State, Event> World<StepFn<Step, State, Event>, SingleParts<Event>, NoProjection>
 where
     Step: Fn(&State, &Event) -> Option<State> + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
@@ -410,6 +469,10 @@ where
     /// A world with one component that starts in `initial`, and no other environment. Every
     /// event can happen in every state, so the event type must be [`Finite`]. `step` returns the
     /// next state, or `None` when the event cannot happen.
+    ///
+    /// Before the checker can explore the world, call
+    /// [`state_as_projection`](World::state_as_projection) or
+    /// [`project_with`](World::project_with).
     pub fn single(initial: State, step: Step) -> Self {
         World::of(StepFn {
             step,
@@ -418,9 +481,36 @@ where
         .component(SINGLE, initial)
         .environment(EveryEvent(PhantomData))
     }
+
+    /// Uses the state of the one component as the projection. Then the rules read the state type
+    /// of the component.
+    ///
+    /// Use it when the state of the component is exactly what the spec talks about. Otherwise,
+    /// use [`project_with`](World::project_with), so that the rules do not depend on the
+    /// internals of the component.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the world does not have exactly one component.
+    pub fn state_as_projection(
+        self,
+    ) -> World<StepFn<Step, State, Event>, SingleParts<Event>, StateAsProjection> {
+        assert!(
+            self.ids.len() == 1,
+            "`state_as_projection` needs a world with one component, and this world has {}",
+            self.ids.len()
+        );
+        World {
+            component: self.component,
+            ids: self.ids,
+            initial: self.initial,
+            environments: self.environments,
+            projector: StateAsProjection,
+        }
+    }
 }
 
-impl<Part: Component> World<Part, (), ()> {
+impl<Part: Component> World<Part, (), NoProjection> {
     /// A world with no components and no environment parts, for a [`Component`] that you
     /// implement by hand.
     pub fn of(component: Part) -> Self {
@@ -429,7 +519,7 @@ impl<Part: Component> World<Part, (), ()> {
             ids: Vec::new(),
             initial: Vec::new(),
             environments: (),
-            projection: Box::new(|_| ()),
+            projector: NoProjection,
         }
     }
 }
@@ -460,22 +550,22 @@ impl<Part: Component, Parts, Projection> World<Part, Parts, Projection> {
             ids: self.ids,
             initial: self.initial,
             environments: (self.environments, part),
-            projection: self.projection,
+            projector: self.projector,
         }
     }
 
-    /// Sets the function that makes the projection for the rules. Without it, the projection is
-    /// `()`.
+    /// Sets the function that makes the projection for the rules. The function gets a
+    /// [`WorldView`], and keeps the data that the spec cares about.
     pub fn project_with<New>(
         self,
         projection: impl Fn(&WorldView<'_, Part::State>) -> New + Send + Sync + 'static,
-    ) -> World<Part, Parts, New> {
+    ) -> World<Part, Parts, ProjectWith<Part::State, New>> {
         World {
             component: self.component,
             ids: self.ids,
             initial: self.initial,
             environments: self.environments,
-            projection: Box::new(projection),
+            projector: ProjectWith(Box::new(projection)),
         }
     }
 }
@@ -484,11 +574,11 @@ impl<Part, Parts, Projection> Model for World<Part, Parts, Projection>
 where
     Part: Component,
     Parts: Environments<Part::Event, Part::Action>,
-    Projection: Debug,
+    Projection: Projector<Part::State, Parts>,
 {
     type State = WorldState<Part::State, Parts::State>;
     type Choice = Parts::Choice;
-    type Projection = Projection;
+    type Projection = Projection::Projection;
 
     fn initial_states(&self) -> Vec<Self::State> {
         vec![WorldState {
@@ -518,10 +608,10 @@ where
         Some(next)
     }
 
-    fn project(&self, state: &Self::State) -> Projection {
+    fn project(&self, state: &Self::State) -> Self::Projection {
         let mut parts = Vec::new();
         self.environments.parts(&state.environments, &mut parts);
-        (self.projection)(&WorldView {
+        self.projector.project(&WorldView {
             ids: &self.ids,
             components: &state.components,
             parts,

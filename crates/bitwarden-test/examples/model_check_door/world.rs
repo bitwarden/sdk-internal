@@ -2,18 +2,9 @@
 
 use bitwarden_test::model_check::{Model, World};
 
-use crate::{production::Door, spec::DoorProjection};
+use crate::production::Door;
 
-/// A closed door, and a person who tries every action.
-pub fn door() -> impl Model<Projection = DoorProjection> {
-    World::single(Door::Closed, Door::step).project_with(|world| projection_of(world.only()))
-}
-
-/// What an observer sees of the door.
-fn projection_of(door: &Door) -> DoorProjection {
-    match door {
-        Door::Closed => DoorProjection::Closed,
-        Door::Open => DoorProjection::Open,
-        Door::Locked => DoorProjection::Locked,
-    }
+/// A closed door, and a person who tries every action. The rules read the state of the door.
+pub fn door() -> impl Model<Projection = Door> {
+    World::single(Door::Closed, Door::step).state_as_projection()
 }

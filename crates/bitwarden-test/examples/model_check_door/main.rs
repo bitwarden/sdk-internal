@@ -1,8 +1,8 @@
 //! Checks a door with a lock. Each part of the check is in its own file:
 //!
 //! - `production.rs`: the door. In a real crate, this file is production code.
-//! - `spec.rs`: the projection and the rules. The rules say what must be true and what must be
-//!   reachable.
+//! - `spec.rs`: the rules. The rules say what must be true and what must be reachable. They read
+//!   the state of the door.
 //! - `world.rs`: the world that the checker explores. It has the door and no other parts.
 //! - `tests.rs`: the test. It runs the checker.
 //!

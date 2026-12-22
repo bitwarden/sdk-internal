@@ -24,8 +24,8 @@ pub use trace::{Trace, TraceFile, TraceStep};
 #[doc(hidden)]
 pub use world::Environments;
 pub use world::{
-    Component, ComponentId, Environment, EveryEvent, HandleFn, NoChoice, PartChoice, StepFn, World,
-    WorldState, WorldView,
+    Component, ComponentId, Environment, EveryEvent, HandleFn, NoChoice, NoProjection, PartChoice,
+    ProjectWith, Projector, StateAsProjection, StepFn, World, WorldState, WorldView,
 };
 
 #[doc(inline)]

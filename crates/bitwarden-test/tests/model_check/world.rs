@@ -96,7 +96,8 @@ fn a_choice_is_impossible_when_a_component_refuses_its_event() {
 fn an_event_for_an_unknown_component_panics() {
     let world = World::new(count)
         .component("counter", 0)
-        .environment(Pusher { to: "missing" });
+        .environment(Pusher { to: "missing" })
+        .project_with(|world| *world.only());
     let state = &world.initial_states()[0];
     let choice = world.choices(state).remove(0);
     world.apply(state, &choice);

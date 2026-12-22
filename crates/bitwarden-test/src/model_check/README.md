@@ -54,15 +54,20 @@ Each example puts each part of a check in its own file:
 | File              | Part              | Contents                                                                                                                             |
 | ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `production.rs`   | Production        | The component: its state type, its event type, its action type, and its step function. In a real crate, this is production code.     |
-| `spec.rs`         | Spec              | The projection type and the rules. It uses only the rule types of the harness. It does not use the world or the component.           |
+| `spec.rs`         | Spec              | The rules, and the projection type when the world has one. It does not use the world.                                                |
 | `network.rs`, ... | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them. |
-| `world.rs`        | World             | The [`World`]: the components and the environment parts, and the function that makes the projection from the state of the world.     |
+| `world.rs`        | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                     |
 | `tests.rs`        | Tests             | The `#[test]` functions that run the checker.                                                                                        |
 | `main.rs`         | Example binary    | The module declarations and `main`, which calls the functions in `tests.rs`.                                                         |
 
 A projection is the part of the world state that the rules read and that replay compares. The
 projection function, set with [`World::project_with`], keeps the data that the spec cares about and
 drops the rest.
+
+A world with one component can use the state of the component as the projection, with
+[`World::state_as_projection`]. Use it when the state of the component is exactly what the spec
+talks about. Otherwise, write a projection, so that the rules do not depend on the internals of the
+component.
 
 Production code must not depend on the harness in a production build. When a production type must
 derive [`Finite`], derive it only in test builds: `#[cfg_attr(test, derive(Finite))]`. The door
@@ -77,7 +82,8 @@ as an enum first, and then write rules for the states that are still possible. T
 no `always` rule for this reason.
 
 The world of the door is one line. [`World::single`] makes a world with one component, and every
-event of the component can happen in every state:
+event of the component can happen in every state. [`World::state_as_projection`] makes the state of
+the door the projection, so the rules read `Door`:
 
 ```rust
 # use bitwarden_test::model_check::{Checker, Finite, Rule, World, rules};
@@ -96,23 +102,14 @@ event of the component can happen in every state:
 #         }
 #     }
 # }
-# #[derive(Debug, PartialEq)]
-# enum DoorProjection { Closed, Open, Locked }
-# fn projection_of(door: &Door) -> DoorProjection {
-#     match door {
-#         Door::Closed => DoorProjection::Closed,
-#         Door::Open => DoorProjection::Open,
-#         Door::Locked => DoorProjection::Locked,
-#     }
-# }
-fn door_rules() -> Vec<Rule<DoorProjection>> {
-    rules! { for DoorProjection;
+fn door_rules() -> Vec<Rule<Door>> {
+    rules! { for Door;
         /// Someone can lock the door.
-        sometimes door_locked: |s| *s == DoorProjection::Locked;
+        sometimes door_locked: |s| *s == Door::Locked;
     }
 }
 
-let world = World::single(Door::Closed, Door::step).project_with(|world| projection_of(world.only()));
+let world = World::single(Door::Closed, Door::step).state_as_projection();
 
 Checker::new(world)
     .rules(door_rules())
