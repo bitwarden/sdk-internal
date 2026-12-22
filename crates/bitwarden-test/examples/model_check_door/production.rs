@@ -7,8 +7,9 @@ use bitwarden_test::model_check::Finite;
 
 /// A door with a lock. The door is in exactly one of three states. No value of this type is a
 /// door that is open and locked.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Door {
+    #[default]
     Closed,
     Open,
     Locked,

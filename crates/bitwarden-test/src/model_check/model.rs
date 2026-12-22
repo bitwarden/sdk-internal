@@ -1,5 +1,7 @@
 use std::{fmt::Debug, hash::Hash};
 
+use super::world::EnvironmentChoice;
+
 /// A component written as a plain state machine, together with its environment.
 ///
 /// The checker starts from [`initial_states`](Model::initial_states). In each state, it gets the
@@ -62,5 +64,17 @@ pub trait Model: Sync {
     /// text. The default is the `Debug` output of the choice.
     fn describe(&self, choice: &Self::Choice) -> String {
         format!("{choice:?}")
+    }
+
+    /// The environment part that `choice` belongs to. Only a [`World`](super::World) has
+    /// environment parts. [`RealWorld`](super::RealWorld) uses this to find the real counterpart
+    /// of the part.
+    #[doc(hidden)]
+    fn environment_choice<'choice>(
+        &self,
+        choice: &'choice Self::Choice,
+    ) -> Option<EnvironmentChoice<'choice>> {
+        let _ = choice;
+        None
     }
 }

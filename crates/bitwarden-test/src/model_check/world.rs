@@ -51,7 +51,7 @@ pub trait Environment: Sync + 'static {
     /// The state of the part.
     type State: Clone + Eq + Hash + Debug + Send + Sync + 'static;
     /// One thing the part can do next.
-    type Choice: Clone + Eq + Hash + Debug + Send + Sync;
+    type Choice: Clone + Eq + Hash + Debug + Send + Sync + 'static;
 
     /// The state at the start.
     fn initial_state(&self) -> Self::State;
@@ -169,8 +169,21 @@ pub trait Environments<Event, Action>: Sync {
     ) -> Option<Vec<(ComponentId, Event)>>;
     fn handle_action(&self, state: &mut Self::State, from: ComponentId, action: &Action);
     fn describe(&self, choice: &Self::Choice) -> String;
+    fn environment_choice<'choice>(
+        &self,
+        choice: &'choice Self::Choice,
+    ) -> EnvironmentChoice<'choice>;
     /// Adds the state of each part, with the type of the part, to `parts`.
     fn parts<'state>(&self, state: &'state Self::State, parts: &mut Vec<(TypeId, &'state dyn Any)>);
+}
+
+/// A choice of a [`World`], with the environment part that it belongs to. Replay uses it to find
+/// the real counterpart of the part.
+#[doc(hidden)]
+pub struct EnvironmentChoice<'choice> {
+    pub(super) part: TypeId,
+    pub(super) part_name: &'static str,
+    pub(super) choice: &'choice dyn Any,
 }
 
 /// The choice of a world with no environment parts. No value of this type exists.
@@ -192,6 +205,10 @@ impl<Event, Action> Environments<Event, Action> for () {
     fn handle_action(&self, _state: &mut (), _from: ComponentId, _action: &Action) {}
 
     fn describe(&self, choice: &NoChoice) -> String {
+        match *choice {}
+    }
+
+    fn environment_choice<'choice>(&self, choice: &'choice NoChoice) -> EnvironmentChoice<'choice> {
         match *choice {}
     }
 
@@ -257,6 +274,20 @@ where
         match choice {
             PartChoice::Earlier(choice) => self.0.describe(choice),
             PartChoice::Last(choice) => self.1.describe(choice),
+        }
+    }
+
+    fn environment_choice<'choice>(
+        &self,
+        choice: &'choice Self::Choice,
+    ) -> EnvironmentChoice<'choice> {
+        match choice {
+            PartChoice::Earlier(choice) => self.0.environment_choice(choice),
+            PartChoice::Last(choice) => EnvironmentChoice {
+                part: TypeId::of::<Last>(),
+                part_name: std::any::type_name::<Last>(),
+                choice,
+            },
         }
     }
 
@@ -620,5 +651,12 @@ where
 
     fn describe(&self, choice: &Self::Choice) -> String {
         self.environments.describe(choice)
+    }
+
+    fn environment_choice<'choice>(
+        &self,
+        choice: &'choice Self::Choice,
+    ) -> Option<EnvironmentChoice<'choice>> {
+        Some(self.environments.environment_choice(choice))
     }
 }

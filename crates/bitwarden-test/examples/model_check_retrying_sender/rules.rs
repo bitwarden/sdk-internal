@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use bitwarden_test::model_check::rules;
 
 /// What the app and the receiver see. A test of the real system can read the same data.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct AppProjection {
     /// The messages that the app asks the peers to send, in order.
     pub messages: Vec<u8>,

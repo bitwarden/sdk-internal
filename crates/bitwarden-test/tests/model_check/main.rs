@@ -6,6 +6,7 @@ mod determinism;
 mod finite;
 mod limits;
 mod lossy_channel;
+mod real_world;
 mod replay;
 mod rules_macro;
 mod symmetric;

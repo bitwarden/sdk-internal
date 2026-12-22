@@ -51,14 +51,16 @@ cargo run --example model_check_door -p bitwarden-test --features model-check
 
 Each example puts each part of a check in its own file:
 
-| File              | Part              | Contents                                                                                                                                                               |
-| ----------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `production.rs`   | Production        | The component: its state type, its event type, its action type, and its step function. In a real crate, this is production code.                                       |
-| `rules.rs`        | Rules             | The rules, and the projection type when the world has one. It depends only on the projection type, so the rules stay the same when the component or the world changes. |
-| `network.rs`, ... | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them.                                   |
-| `world.rs`        | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                                                       |
-| `tests.rs`        | Tests             | The `#[test]` functions that run the checker.                                                                                                                          |
-| `main.rs`         | Example binary    | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                           |
+| File              | Part              | Contents                                                                                                                                                                     |
+| ----------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `production.rs`   | Production        | The component: its state type, its event type, its action type, and its step function. In a real crate, this is production code.                                             |
+| `rules.rs`        | Rules             | The rules, and the projection type when the world has one. It depends only on the projection type, so the rules stay the same when the component or the world changes.       |
+| `network.rs`, ... | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them.                                         |
+| `world.rs`        | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                                                             |
+| `driver.rs`       | Production        | The async layer around the component, for example a task per peer. In a real crate, this is production code.                                                                 |
+| `replay.rs`       | Real counterparts | The [`RealWorld`]: the real counterpart of each part of the world, for replay. The retrying sender example keeps its test doubles in `test_network.rs` and `test_timers.rs`. |
+| `tests.rs`        | Tests             | The `#[test]` functions that run the checker and the replay.                                                                                                                 |
+| `main.rs`         | Example binary    | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                                 |
 
 A projection is the part of the world state that the rules read and that replay compares. The
 projection function, set with [`World::project_with`], keeps the data that the spec cares about and
@@ -637,39 +639,156 @@ only when states exist beyond it.
 
 ## Replay against the real system
 
-Replay works with a [`Model`] that you write by hand. It does not support a [`World`] yet.
+The checker proves the rules for the world. Replay checks that the real system behaves like the
+world. The real system is the component with its async layer around it: tasks, channels, timers, and
+I/O. Replay drives the same path through the world and the real system, and compares their
+projections before the first step and after each step. So it shows that the async layer adds no
+behavior of its own.
 
-The checker proves the rules for the model. Replay checks that the real system behaves like the
-model. It drives the same path through both, and compares their projections before the first step
-and after each step.
+### Replaying a world
 
-1. Implement [`RealSystem`] for the real component and its environment, which can be a fake. `apply`
-   makes one choice happen for real. `project` reads the same projection type that the rules read.
-2. List the paths with [`Paths::up_to_depth`]. The number of paths grows fast with the depth. To
-   keep a deterministic sample, use [`Paths::sample`].
-3. Call [`replay_all`] with a function that starts a new real system for each path. For one path,
-   call [`replay()`].
+[`RealWorld`] gives each part of the world a real counterpart:
+
+- The components: the real code, driven through its real API.
+- Each environment part: a function that makes one choice of the part happen in the real system. It
+  usually calls a test double, for example a network that holds frames until the replay delivers or
+  loses one.
+- The projection: a function that reads the projection from the real system.
+
+The real counterpart of the door example is the motor door of `driver.rs`:
+
+```rust
+# use bitwarden_test::model_check::{Finite, Paths, RealWorld, Replay, World};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# enum Door { Closed, Open, Locked }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+# enum DoorAction { Open, Close, Lock, Unlock }
+# impl Door {
+#     fn step(&self, action: &DoorAction) -> Option<Door> {
+#         match (self, action) {
+#             (Door::Closed, DoorAction::Open) => Some(Door::Open),
+#             (Door::Open, DoorAction::Close) => Some(Door::Closed),
+#             (Door::Closed, DoorAction::Lock) => Some(Door::Locked),
+#             (Door::Locked, DoorAction::Unlock) => Some(Door::Closed),
+#             _ => None,
+#         }
+#     }
+# }
+# struct MotorDoor { door: Door }
+# impl MotorDoor {
+#     async fn run(&mut self, action: DoorAction) {
+#         if let Some(next) = self.door.step(&action) { self.door = next; }
+#     }
+#     async fn open(&mut self) { self.run(DoorAction::Open).await }
+#     async fn close(&mut self) { self.run(DoorAction::Close).await }
+#     async fn lock(&mut self) { self.run(DoorAction::Lock).await }
+#     async fn unlock(&mut self) { self.run(DoorAction::Unlock).await }
+#     fn state(&self) -> Door { self.door.clone() }
+# }
+fn real_door() -> impl Replay<Door> {
+    RealWorld::new(async || MotorDoor { door: Door::Closed })
+        .every_event(async |door, action: &DoorAction| match action {
+            DoorAction::Open => door.open().await,
+            DoorAction::Close => door.close().await,
+            DoorAction::Lock => door.lock().await,
+            DoorAction::Unlock => door.unlock().await,
+        })
+        .project_with(async |door| door.state())
+}
+
+let world = World::single(Door::Closed, Door::step).state_as_projection();
+# futures::executor::block_on(async {
+real_door()
+    .replay_all(&world, Paths::up_to_depth(&world, 12))
+    .await
+    .unwrap();
+# });
+```
+
+[`RealWorld::new`] takes a function that starts a new real system. Replay starts one for each path.
+For a world with environment parts, add one counterpart for each part with
+[`RealWorld::environment`]. The function gets the real system and the choice of the part, in the
+type of the part:
+
+```rust
+# use bitwarden_test::model_check::{ComponentId, Environment, RealWorld};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Frame;
+# struct LossyNetwork;
+# impl Environment for LossyNetwork {
+#     type Event = ();
+#     type Action = ();
+#     type State = ();
+#     type Choice = Frame;
+#     fn initial_state(&self) {}
+#     fn choices(&self, _state: &()) -> Vec<Frame> { Vec::new() }
+#     fn apply(&self, _state: &mut (), _frame: &Frame) -> Option<Vec<(ComponentId, ())>> { None }
+# }
+# struct RealPeers;
+# impl RealPeers {
+#     fn start() -> Self { RealPeers }
+#     async fn network(&mut self, _frame: &Frame) {}
+#     fn projection(&self) -> u8 { 0 }
+# }
+# let _real =
+RealWorld::new(async || RealPeers::start())
+    .environment::<LossyNetwork>(async |peers, choice| peers.network(choice).await)
+    .project_with(async |peers| peers.projection())
+# ;
+```
+
+Each counterpart returns when the projection can see all effects of the choice. A replay that finds
+a part with no counterpart panics, and names the part.
+
+The retrying sender example shows a full real system in `replay.rs`: two drivers, a test network,
+test timers, and the app. A paused tokio clock cannot fire the timers of the world: the world can
+fire any running timer next, but real timers fire in the order of their deadlines. So the drivers
+get their timers from outside, and the replay fires a test timer.
+
+### Choosing the paths
+
+[`Paths::up_to_depth`] lists every path up to a depth. The number of paths grows fast with the
+depth. To keep a deterministic sample, use [`Paths::sample`]. Replay a failing path from a report
+too: the real system must show the same failure. The retrying sender example does both.
 
 A mismatch prints the path and a line diff of the two projections:
 
 ```text
-The real system and the model disagree after step 4.
+The real system and the model disagree after step 5.
 Path:
-  1. count up
-  2. count up
-  3. count up
-  4. reset to 0
+  1. the app asks a to send 1 to b
+  2. the network delivers Data(1) from a to b
+  3. the network delivers Ack(1) from b to a
+  4. the app asks a to send 2 to b
+  5. the network delivers Data(2) from a to b
+  6. the network delivers Ack(2) from b to a
 Projection (- model, + real system):
-  CounterProjection {
--     count: 0,
-+     count: 1,
-  }
+    AppProjection {
+        messages: [
+            1,
+            2,
+        ],
+        delivered: [
+            1,
+  -         2,
+        ],
+        copies_received: 0,
+    }
 ```
+
+### Replaying a model written by hand
+
+For a [`Model`] that you write by hand, implement [`RealSystem`]. Its `apply` makes one choice of
+the model happen for real, and its `project` reads the projection. Then call [`replay_all`] with a
+function that starts a new real system for each path. For one path, call [`replay()`]. The tests in
+`crates/bitwarden-test/tests/model_check/replay.rs` show this.
+
+### Async runtimes
 
 The replay functions return plain futures and do not depend on an async runtime. A tokio test with a
 paused clock (`#[tokio::test(start_paused = true)]`) works, and it skips the sleeps in the real
-system. Outside a test, build the runtime with `start_paused(true)`. The tests in
-`crates/bitwarden-test/tests/model_check/replay.rs` show both.
+system. Outside a test, build the runtime with `start_paused(true)`, as `main` of the door example
+does.
 
 ## Exporting traces
 
