@@ -1,7 +1,12 @@
 // Commercial-only: `commercial().device_approvals()` exists only in the build made with `build.sh -b`.
 // No Kotlin or Swift counterpart: `make_device_approval` is only exported to WASM, and these tests
 // need the server and client emulators, which only `e2e/wasm` has.
-import { isDeviceApprovalError, OrganizationUserType, PureCrypto } from "@bitwarden/sdk-internal";
+import {
+  isDeviceApprovalError,
+  OrganizationUserType,
+  PureCrypto,
+  UnsignedSharedKeyNamespace,
+} from "@bitwarden/sdk-internal";
 
 import {
   type AdminApprovalRequest,
@@ -127,7 +132,12 @@ describe("approval of a member's pending admin device request", () => {
   function sharedUserKey(request: AdminApprovalRequest): Buffer {
     const answered = harness.server.db.authRequests.get(request.id)!;
     return Buffer.from(
-      PureCrypto.decapsulate_key_unsigned(answered.key!, Buffer.from(request.privateKey, "base64")),
+      PureCrypto.decapsulate_key_unsigned(
+        answered.key!,
+        Buffer.from(request.privateKey, "base64"),
+        UnsignedSharedKeyNamespace.AuthRequest,
+      ),
+      "base64",
     );
   }
 

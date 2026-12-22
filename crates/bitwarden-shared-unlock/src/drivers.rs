@@ -37,6 +37,12 @@ pub trait SharedUnlockDriver {
     /// The date persisted by [`SharedUnlockDriver::set_last_manual_lock`], if any.
     async fn get_last_manual_lock(&self, user_id: UserId) -> Option<u64>;
 
+    /// The date (milliseconds since the Unix epoch) of the user's latest activity on this device,
+    /// including activity reported by peers, if any.
+    async fn get_last_activity(&self, user_id: UserId) -> Option<u64>;
+    /// Records a later activity date reported by a peer.
+    async fn set_last_activity(&self, user_id: UserId, active_at: u64);
+
     /// Discovers the endpoint of the peer above this one in the device hierarchy or none
     /// if this device is at the top of the hierarchy. The local peer disables vault timeout
     /// if it is not at the top of the hierarchy.

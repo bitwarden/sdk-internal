@@ -55,6 +55,8 @@ const FULL = testVectors.organizations.get(ORGANIZATION).members.length;
 const COLLECTION_NAME = "My Items";
 /** A base64url-encoded, 32-byte invite secret. */
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/** An organization key sealed to a member: an EncString for RSA, a base64 COSE message for composite ML-KEM. */
+const SEALED_ORG_KEY = /^(\d+\.|[A-Za-z0-9+/]+={0,2}$)/;
 
 /** The three parts of a link's `#/join/{org}/{code}?key={secret}` URL fragment an invitee needs. */
 function parseFragment(link: OrganizationInviteLinkView): {
@@ -732,7 +734,7 @@ describe("invite link client", () => {
           //    invitee did not enroll
           const member = inviteeMembership(vector.name);
           expect(member?.status).toBe(OrganizationUserStatusType.Confirmed);
-          expect(member?.organizationKeySealedToMember).toMatch(/^\d+\./);
+          expect(member?.organizationKeySealedToMember).toMatch(SEALED_ORG_KEY);
           expect(member?.accountRecoveryKey).toBeUndefined();
 
           // 3. Verify the default collection name is organization data: it reaches the server

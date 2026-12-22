@@ -112,7 +112,7 @@ mod tests {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut ctx = store.context_mut();
         let (_, wrapped_account_cryptographic_state) =
-            WrappedAccountCryptographicState::make(&mut ctx)
+            WrappedAccountCryptographicState::make(&mut ctx, false)
                 .expect("make wrapped account cryptographic state should succeed");
         SyncedAccountData {
             wrapped_account_cryptographic_state,

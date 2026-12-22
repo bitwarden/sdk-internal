@@ -41,8 +41,11 @@ impl AuthClient {
     ///
     /// The caller posts the public key to the server and keeps the private key to open the user
     /// key an approver shares back.
-    pub fn new_auth_request(&self, email: String) -> Result<AuthRequestResponse, CryptoError> {
-        self.client.auth().new_auth_request(&email)
+    pub async fn new_auth_request(
+        &self,
+        email: String,
+    ) -> Result<AuthRequestResponse, CryptoError> {
+        self.client.auth().new_auth_request(&email).await
     }
 }
 

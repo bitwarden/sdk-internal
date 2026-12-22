@@ -233,10 +233,8 @@ where
             return Err(BroadcastError::OutOfScope(endpoint.clone()));
         }
 
-        // Endpoints are sent to one at a time. The crypto provider may serialize sends anyway (the
-        // Noise provider holds one lock per client for the whole send, handshake included), in
-        // which case concurrent sends would not deliver any sooner. A fatal error stops the client,
-        // so the remaining endpoints are not attempted and are absent from the results.
+        // Endpoints are sent to one at a time. A fatal error stops the client, so the remaining
+        // endpoints are not attempted and are absent from the results.
         let mut results = Vec::with_capacity(endpoints.len());
         for endpoint in endpoints {
             let message = OutgoingMessage {
