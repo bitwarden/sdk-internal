@@ -10,7 +10,9 @@ use bitwarden_api_api::models::{
     OrganizationUserResetPasswordRequestModel,
 };
 use bitwarden_core::{
-    ApiError, MissingFieldError, OrganizationId, key_management::V2UpgradeToken, require,
+    ApiError, MissingFieldError, OrganizationId,
+    key_management::{MasterPasswordError, V2UpgradeToken},
+    require,
 };
 use bitwarden_crypto::{EncString, Kdf};
 use bitwarden_error::bitwarden_error;
@@ -37,8 +39,8 @@ pub enum RecoverAccountError {
     #[error("The V2 upgrade token is malformed")]
     UpgradeTokenMalformed,
     /// The member's KDF settings are malformed.
-    #[error("The KDF settings are malformed")]
-    KdfMalformed,
+    #[error(transparent)]
+    MasterPassword(#[from] MasterPasswordError),
     /// The new master password could not be prepared for the member's account.
     #[error(transparent)]
     AccountRecoveryMasterPassword(#[from] AccountRecoveryMasterPasswordError),
@@ -116,7 +118,7 @@ fn master_password_request(
             memory: kdf_parse_nonzero_u32(require!(details.kdf_memory))?,
             parallelism: kdf_parse_nonzero_u32(require!(details.kdf_parallelism))?,
         },
-        KdfType::__Unknown(_) => return Err(RecoverAccountError::KdfMalformed),
+        KdfType::__Unknown(_) => return Err(MasterPasswordError::KdfMalformed.into()),
     };
 
     // Servers that predate the salt field use the email-derived salt.
@@ -190,11 +192,11 @@ impl AccountRecoveryAdministratorClient {
     }
 }
 
-fn kdf_parse_nonzero_u32(value: i32) -> Result<NonZeroU32, RecoverAccountError> {
+fn kdf_parse_nonzero_u32(value: i32) -> Result<NonZeroU32, MasterPasswordError> {
     u32::try_from(value)
         .ok()
         .and_then(NonZeroU32::new)
-        .ok_or(RecoverAccountError::KdfMalformed)
+        .ok_or(MasterPasswordError::KdfMalformed)
 }
 
 #[cfg(test)]
@@ -300,7 +302,10 @@ mod tests {
 
         let error = master_password_request(details, &reset()).unwrap_err();
 
-        assert!(matches!(error, RecoverAccountError::KdfMalformed));
+        assert!(matches!(
+            error,
+            RecoverAccountError::MasterPassword(MasterPasswordError::KdfMalformed)
+        ));
     }
 
     #[test]
