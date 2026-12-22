@@ -35,6 +35,8 @@ run when the run ends, because a sync can bring data that the run did not see. A
 runs again after the next unlock or sync.
 
 All SDK clients of a user share one schedule, so that the user's runs do not overlap when the host
-has more than one client for the user, for example after it replaces the client.
+has more than one client for the user, for example after it replaces the client. A scheduled run
+uses the client of the last trigger and keeps it in memory, so the run also starts after the host
+frees that client. A run does not start when the user is locked.
 
 `setup_encrypted_migrator` sets up a client, and `bitwarden-pm` calls it for each WASM client.

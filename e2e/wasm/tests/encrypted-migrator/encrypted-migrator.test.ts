@@ -2,6 +2,9 @@
  * The encrypted migrator is only in the WASM bindings, so the Swift and Kotlin suites have no
  * counterpart of these tests.
  */
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+
 import {
   reset_test_encrypted_migrator_scheduler,
   set_test_encrypted_migrator_scheduler,
@@ -58,15 +61,25 @@ class CountingMigration implements TestMigration {
   }
 }
 
+/**
+ * Collects garbage twice, with a turn of the event loop after each, so that the finalizers of
+ * wasm-bindgen free the Rust side of the unused SDK objects.
+ */
+async function collectGarbage(): Promise<void> {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  for (let i = 0; i < 2; i++) {
+    gc();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 describe("encrypted migrator", () => {
   let harness: TestHarness;
   let migration: CountingMigration;
-  /** The scheduler does not run the migrations of a dropped client, so the tests keep theirs. */
-  let clients: ClientEmulator[];
 
   beforeEach(() => {
     harness = testHarness();
-    clients = [];
     harness.server.seedUserTestVector(VECTOR);
 
     migration = new CountingMigration();
@@ -80,7 +93,6 @@ describe("encrypted migrator", () => {
 
   async function login(): Promise<ClientEmulator> {
     const client = harness.newClientEmulator();
-    clients.push(client);
     await client.login(VECTOR.account.email, LoginMethod.Password, VECTOR.account.password);
 
     return client;
@@ -203,6 +215,25 @@ describe("encrypted migrator", () => {
       // 2. Verify no run started
       await waitPastTriggerDelay();
       expect(migration.runs).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  /** The web client frees an SDK client when it replaces it, or when nothing uses it anymore. */
+  it(
+    "runs for an unlocked client that the host frees before the trigger delay ends",
+    async () => {
+      const client = await login();
+
+      // 1. Unlock, then free the SDK client before the trigger delay ends
+      await client.unlock(VECTOR.account.password);
+      client.getPasswordManagerClient().free();
+      await collectGarbage();
+      expect(migration.runs).toBe(0);
+
+      // 2. Verify the run started
+      await waitPastTriggerDelay();
+      expect(migration.runs).toBe(1);
     },
     TIMEOUT,
   );
