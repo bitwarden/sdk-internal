@@ -7,10 +7,16 @@ use crate::{
     world::{two_dedup_endpoints, two_endpoints},
 };
 
-/// Finds every reachable state of the world and checks the rules in each one. The failing
-/// exception says that `no_message_delivered_twice` must fail. The assertion prints the report.
+/// Finds every reachable state of the world and checks the rules in each one. The assertion
+/// prints the report.
 pub fn check_endpoints() -> Report<impl Model> {
     let report = Checker::new(two_endpoints())
+        // This version of the endpoint has a known bug: it does not check for duplicates. When an
+        // acknowledgement is late or lost, the sender sends the message again, and the receiver
+        // gives the copy to the app a second time. The failing exception says that the checker
+        // must find this bug. It also shows that `no_message_delivered_twice` can fail at all: a
+        // rule that never fails, even on code with a bug, proves nothing.
+        // `check_dedup_endpoints` checks the version that fixes the bug, and every rule passes.
         .rules(AppRules::all_rules().with_failing_exception(AppRules::NoMessageDeliveredTwice))
         .run();
     report.assert_all_pass();
