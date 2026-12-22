@@ -157,6 +157,19 @@ export class ApiServer {
           ),
       ),
 
+      "GET /organizations/:orgId/users/keys/pending-v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) => this.pendingV2Upgrades(user, request.params.orgId),
+      ),
+      "POST /organizations/:orgId/users/keys/v2-upgrades": authenticatedRoute(
+        this.db,
+        (user, request) =>
+          this.applyV2Upgrades(
+            user,
+            request.params.orgId,
+            request.json<OrganizationUserV2UpgradesRequest>(),
+          ),
+      ),
       "GET /organizations/:orgId/users/:id/reset-password-details": authenticatedRoute(
         this.db,
         (user, request) => this.resetPasswordDetails(user, request.params.orgId, request.params.id),
@@ -169,20 +182,6 @@ export class ApiServer {
             request.params.orgId,
             request.params.id,
             request.json<OrganizationUserResetPasswordRequest>(),
-          ),
-      ),
-
-      "GET /organizations/:orgId/users/keys/pending-v2-upgrades": authenticatedRoute(
-        this.db,
-        (user, request) => this.pendingV2Upgrades(user, request.params.orgId),
-      ),
-      "POST /organizations/:orgId/users/keys/v2-upgrades": authenticatedRoute(
-        this.db,
-        (user, request) =>
-          this.applyV2Upgrades(
-            user,
-            request.params.orgId,
-            request.json<OrganizationUserV2UpgradesRequest>(),
           ),
       ),
 

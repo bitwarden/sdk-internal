@@ -3,6 +3,7 @@
 import {
   isAccountRecoveryMemberError,
   isRecoverAccountError,
+  type OrganizationId,
   type OrganizationUserId,
   OrganizationUserType,
   PolicyType,
@@ -587,13 +588,13 @@ describe("account recovery", () => {
      * Read from the server rather than learned through the SDK: the admin console reads it from
      * the member list, which the SDK does not wrap and the emulator does not model.
      */
-    function organizationUserId(organizationId: string, userId: string): OrganizationUserId {
-      return memberRecord(organizationId, userId)
+    function organizationUserId(organizationId: OrganizationId, email: string): OrganizationUserId {
+      return harness.server.getOrganizationMember(organizationId, email)
         .organizationUserId as unknown as OrganizationUserId;
     }
 
     /** The recovery requests the server received, for what the emulator does not model. */
-    function postedRecoveries(organizationId: string) {
+    function postedRecoveries(organizationId: OrganizationId) {
       return harness.requests
         .filter(
           (request) =>
@@ -645,26 +646,29 @@ describe("account recovery", () => {
       async () => {
         const seeded = seedWithAdmin();
         const organizationId = seeded.organizationId;
-        const organization = organizationId as unknown as string;
         const member = seeded.members[V1_MEMBER];
-        const userId = member.userId as unknown as string;
 
         // 1. The member enrolls, trusting the fingerprint it was shown.
         const memberClient = await unlocked(member.email, V1_MEMBER_PASSWORD);
-        const memberSdk = memberClient.getPasswordManagerClient().account_recovery_member();
-        const phrase = await memberSdk.get_organization_public_key_fingerprint(organizationId);
-        await memberSdk.enroll_in_account_recovery(
-          organizationId,
-          { masterPassword: V1_MEMBER_PASSWORD },
-          { manuallyTrustedFingerprint: { fingerprintPhrase: phrase } },
-        );
+        const phrase = await memberClient
+          .getPasswordManagerClient()
+          .account_recovery_member()
+          .get_organization_public_key_fingerprint(organizationId);
+        await memberClient
+          .getPasswordManagerClient()
+          .account_recovery_member()
+          .enroll_in_account_recovery(
+            organizationId,
+            { masterPassword: V1_MEMBER_PASSWORD },
+            { manuallyTrustedFingerprint: { fingerprintPhrase: phrase } },
+          );
 
         // 2. The admin sets the member a new master password.
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
         await admin
           .getPasswordManagerClient()
           .account_recovery_administrator()
-          .recover_account(organizationId, organizationUserId(organization, userId), {
+          .recover_account(organizationId, organizationUserId(organizationId, member.email), {
             type: "resetMasterPassword",
             newMasterPassword: NEW_PASSWORD,
             email: member.email,
@@ -681,7 +685,6 @@ describe("account recovery", () => {
       async () => {
         const seeded = seedWithAdmin();
         const organizationId = seeded.organizationId;
-        const organization = organizationId as unknown as string;
         const member = seeded.members[V2_MEMBER];
 
         // 1. The admin recovers a V2 member from the key the organization was seeded with.
@@ -689,19 +692,15 @@ describe("account recovery", () => {
         await admin
           .getPasswordManagerClient()
           .account_recovery_administrator()
-          .recover_account(
-            organizationId,
-            organizationUserId(organization, member.userId as unknown as string),
-            {
-              type: "resetMasterPasswordAndTwoFactor",
-              newMasterPassword: NEW_PASSWORD,
-              email: member.email,
-            },
-          );
+          .recover_account(organizationId, organizationUserId(organizationId, member.email), {
+            type: "resetMasterPasswordAndTwoFactor",
+            newMasterPassword: NEW_PASSWORD,
+            email: member.email,
+          });
 
         // 2. Verify server state. Two-step login is not modelled, so the flag is read off the
         //    request.
-        expect(postedRecoveries(organization)).toEqual([
+        expect(postedRecoveries(organizationId)).toEqual([
           expect.objectContaining({ resetMasterPassword: true, resetTwoFactor: true }),
         ]);
 
@@ -719,7 +718,6 @@ describe("account recovery", () => {
           membersEnrolledInAccountRecovery: [V1_MEMBER],
         });
         const organizationId = seeded.organizationId;
-        const organization = organizationId as unknown as string;
         const member = seeded.members[V1_MEMBER];
 
         // 1. The member upgrades to user encryption V2. The account recovery key still holds the
@@ -733,18 +731,20 @@ describe("account recovery", () => {
         // Without a token the recovery takes the path the other tests cover, and the verify step
         // below would pass on it too. Read from the emulator: no client request returns a
         // membership's upgrade token.
-        expect(memberRecord(organization, String(member.userId)).v2UpgradeToken).toBeDefined();
+        expect(
+          harness.server.getOrganizationMember(organizationId, member.email).v2UpgradeToken,
+        ).toBeDefined();
 
         // 2. The admin sets the member a new master password.
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
         await admin
           .getPasswordManagerClient()
           .account_recovery_administrator()
-          .recover_account(
-            organizationId,
-            organizationUserId(organization, member.userId as unknown as string),
-            { type: "resetMasterPassword", newMasterPassword: NEW_PASSWORD, email: member.email },
-          );
+          .recover_account(organizationId, organizationUserId(organizationId, member.email), {
+            type: "resetMasterPassword",
+            newMasterPassword: NEW_PASSWORD,
+            email: member.email,
+          });
 
         // 3. Verify the new password unlocks the V2 user key, which the vault is now encrypted
         //    with. The rotation re-encrypted the cipher keys.
@@ -761,7 +761,6 @@ describe("account recovery", () => {
       async () => {
         const seeded = seedWithAdmin();
         const organizationId = seeded.organizationId;
-        const organization = organizationId as unknown as string;
         const member = seeded.members[V2_MEMBER];
 
         // 1. The admin resets the member's two-step login.
@@ -769,15 +768,13 @@ describe("account recovery", () => {
         await admin
           .getPasswordManagerClient()
           .account_recovery_administrator()
-          .recover_account(
-            organizationId,
-            organizationUserId(organization, member.userId as unknown as string),
-            { type: "resetTwoFactor" },
-          );
+          .recover_account(organizationId, organizationUserId(organizationId, member.email), {
+            type: "resetTwoFactor",
+          });
 
         // 2. Verify the request asked for two-step login only. The emulator does not model
         //    two-step login, so the flag is read off the request.
-        expect(postedRecoveries(organization)).toEqual([
+        expect(postedRecoveries(organizationId)).toEqual([
           expect.objectContaining({ resetMasterPassword: false, resetTwoFactor: true }),
         ]);
 
@@ -794,19 +791,22 @@ describe("account recovery", () => {
       async () => {
         const seeded = seedWithAdmin();
         const organizationId = seeded.organizationId;
-        const organization = organizationId as unknown as string;
         const member = seeded.members[V1_MEMBER];
-        const userId = member.userId as unknown as string;
 
         // 1. The member enrolls, then withdraws.
         const memberClient = await unlocked(member.email, V1_MEMBER_PASSWORD);
-        const memberSdk = memberClient.getPasswordManagerClient().account_recovery_member();
-        await memberSdk.enroll_in_account_recovery(
-          organizationId,
-          { masterPassword: V1_MEMBER_PASSWORD },
-          "untrusted",
-        );
-        await memberSdk.withdraw_from_account_recovery(organizationId);
+        await memberClient
+          .getPasswordManagerClient()
+          .account_recovery_member()
+          .enroll_in_account_recovery(
+            organizationId,
+            { masterPassword: V1_MEMBER_PASSWORD },
+            "untrusted",
+          );
+        await memberClient
+          .getPasswordManagerClient()
+          .account_recovery_member()
+          .withdraw_from_account_recovery(organizationId);
 
         // 2. The admin tries to set the member a new master password.
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
@@ -814,7 +814,7 @@ describe("account recovery", () => {
           admin
             .getPasswordManagerClient()
             .account_recovery_administrator()
-            .recover_account(organizationId, organizationUserId(organization, userId), {
+            .recover_account(organizationId, organizationUserId(organizationId, member.email), {
               type: "resetMasterPassword",
               newMasterPassword: NEW_PASSWORD,
               email: member.email,
@@ -822,10 +822,10 @@ describe("account recovery", () => {
           isRecoverAccountError,
         );
 
-        // 3. Verify the SDK refused it: the server returned no key to open the member's user
-        //    key with, so no recovery request was sent.
+        // 3. Verify the SDK refused it. The server also refuses to recover a member who is not
+        //    enrolled, so step 4 would pass even if the SDK had sent the request.
         expect(error.variant).toBe("MissingField");
-        expect(postedRecoveries(organization)).toEqual([]);
+        expect(postedRecoveries(organizationId)).toEqual([]);
 
         // 4. Verify server state: a fresh client still logs in with the member's own password
         //    and decrypts their vault.
