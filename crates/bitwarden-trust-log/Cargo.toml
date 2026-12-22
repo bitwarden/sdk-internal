@@ -15,6 +15,19 @@ license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
 keywords.workspace = true
 
 [dependencies]
+bitwarden-crypto = { workspace = true }
+bitwarden-crypto-primitives = { workspace = true }
+chrono = { workspace = true }
+ciborium = { workspace = true }
+serde = { workspace = true }
+serde_bytes = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+hex = { version = ">=0.4.0, <0.5" }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
 
 [lints]
 workspace = true

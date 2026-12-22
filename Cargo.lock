@@ -1753,6 +1753,19 @@ dependencies = [
 [[package]]
 name = "bitwarden-trust-log"
 version = "4.0.0"
+dependencies = [
+ "bitwarden-crypto",
+ "bitwarden-crypto-primitives",
+ "chrono",
+ "ciborium",
+ "hex",
+ "rand 0.10.3",
+ "rand_chacha 0.10.0",
+ "serde",
+ "serde_bytes",
+ "thiserror",
+ "uuid",
+]
 
 [[package]]
 name = "bitwarden-uniffi"
