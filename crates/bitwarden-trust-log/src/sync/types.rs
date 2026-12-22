@@ -108,14 +108,16 @@ pub enum Outbox {
     Published(Message),
     /// The message may or may not reach the log. The next pull tries to send the same link again.
     Pending(Message),
-    /// The message was refused and is no longer stored.
+    /// The message was refused or overtaken, and is no longer stored. The server can still add a
+    /// refused link to the log.
     Dropped(Message),
 }
 
 /// The result of a pull.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Synced {
-    /// The verified log. `None` if the actor has no log.
+    /// The verified log. `None` if the server says that the actor has no log. This is not
+    /// verified.
     pub log: Option<TrustLog>,
     /// What happened to the message left over from an earlier append.
     pub outbox: Outbox,

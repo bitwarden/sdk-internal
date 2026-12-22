@@ -1,15 +1,18 @@
 //! A malicious server, alone or with a stolen signing key.
 
-use bitwarden_crypto::{CoseSerializable, CoseSign1Bytes, KeyStore, SignedObject, SigningKey};
-use bitwarden_trust_log::{EncodedLink, KeyScope, Pin, VerifyErrorReason, Visibility};
+use bitwarden_crypto::{
+    CoseSerializable, CoseSign1Bytes, KeyStore, SignedObject, SigningKey, SigningNamespace,
+};
+use bitwarden_trust_log::{EncodedLink, KeyScope, Pin, TrustLog, VerifyErrorReason, Visibility};
 use ciborium::Value;
 use rand::RngExt;
+use serde_bytes::ByteArray;
 
 use crate::{
     honest::all_requests,
     server::{Request, serve},
     wire::{self, ADD_KEY, Outer, REVOKE_KEY},
-    world::{SET_FLAG, World},
+    world::{SET_FLAG, World, now},
 };
 
 const SEEDS: u64 = 8;
@@ -103,6 +106,56 @@ fn reordering_links_is_detected() {
         links.swap(index, index + 1);
 
         assert_always_rejected(world, &links, index, VerifyErrorReason::SequenceGap);
+    });
+}
+
+/// The server serves an old link again as the newest one.
+#[test]
+fn replayed_link() {
+    for_each_world(|world| {
+        let honest = world.server.links.clone();
+        for link in &honest {
+            let links = [honest.as_slice(), std::slice::from_ref(link)].concat();
+            assert_always_rejected(world, &links, honest.len(), VerifyErrorReason::SequenceGap);
+        }
+    });
+}
+
+/// The same actor and key start two logs. Links of one do not continue the other.
+#[test]
+fn link_of_another_log() {
+    for_each_world(|world| {
+        let signer = world.keys[0].slot;
+        let later = now() + chrono::Duration::seconds(1);
+        let (mut other, _) = TrustLog::create(world.actor, signer, later, &world.ctx).unwrap();
+        let message = world.random_application_message();
+        let link = other
+            .append(message, signer, later, &world.registry, &world.ctx)
+            .unwrap();
+
+        let links = [world.server.links[0].clone(), link];
+        assert_always_rejected(world, &links, 1, VerifyErrorReason::BrokenChain);
+    });
+}
+
+/// A signature the actor made for another purpose is not a signature on a link.
+#[test]
+fn signature_of_other_namespace() {
+    for_each_world(|world| {
+        let key = valid_key(world);
+        let index = world.server.links.len();
+        for namespace in [
+            SigningNamespace::SignedPublicKey,
+            SigningNamespace::SecurityState,
+        ] {
+            let mut links = world.server.links.clone();
+            let mut link = wire::forge(&links, SET_FLAG.0, PUBLIC, vec![], &key);
+            let hash = ByteArray::new(wire::outer_hash(&link.outer));
+            link.signature = Some(key.sign(&hash, &namespace).unwrap());
+            links.push(link);
+
+            assert_always_rejected(world, &links, index, VerifyErrorReason::InvalidSignature);
+        }
     });
 }
 
@@ -328,9 +381,11 @@ fn unknown_version_or_type() {
         assert_always_rejected(world, &links, index, VerifyErrorReason::UnknownType);
 
         let mut outer = Outer::parse(&links[index].outer);
-        outer.version = 2;
-        links[index].outer = outer.encode();
-        assert_always_rejected(world, &links, index, VerifyErrorReason::UnsupportedVersion);
+        for version in [0, 2] {
+            outer.version = version;
+            links[index].outer = outer.encode();
+            assert_always_rejected(world, &links, index, VerifyErrorReason::UnsupportedVersion);
+        }
     });
 }
 

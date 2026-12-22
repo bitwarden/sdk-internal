@@ -12,7 +12,8 @@
 //! attacker, and document what the protocol does not prevent.
 //!
 //! The [`session`] scenarios replay recorded events. The [`sync`] scenarios run several devices
-//! against one server, and fail or lie at every step.
+//! against one server, and fail or lie at every step. The [`sync::hostile`] and
+//! [`sync::byzantine`] scenarios run them against a malicious server.
 
 #![allow(clippy::unwrap_used)]
 

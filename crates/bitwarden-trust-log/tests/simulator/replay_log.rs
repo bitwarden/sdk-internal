@@ -1,14 +1,13 @@
 //! What a replay logs.
 
-use std::{
-    collections::BTreeSet,
-    io::Write,
-    sync::{Arc, Mutex},
-};
+use std::{cell::RefCell, collections::BTreeSet, io::Write, sync::Once};
 
 use bitwarden_crypto::{KeyStore, SignatureAlgorithm, SigningKey};
 use bitwarden_trust_log::{AddKeyBody, KeyScope, Message, Pin, Visibility};
 use tracing::Level;
+use tracing_subscriber::{
+    Layer, filter::dynamic_filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 use crate::{
     common::SimIds,
@@ -16,12 +15,16 @@ use crate::{
     world::{PRIVATE_NOTE, SET_FLAG, World, revoke},
 };
 
-#[derive(Clone, Default)]
-struct Output(Arc<Mutex<Vec<u8>>>);
+thread_local! {
+    /// What the current thread logged. `None` if it is not captured.
+    static OUTPUT: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+}
+
+struct Output;
 
 impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend(bytes);
+        OUTPUT.with_borrow_mut(|output| output.as_mut().unwrap().extend(bytes));
         Ok(bytes.len())
     }
 
@@ -30,21 +33,37 @@ impl Write for Output {
     }
 }
 
+/// Installs one subscriber for all tests. Subscribers of single threads can miss events while other
+/// tests run.
+/// Ref: <https://github.com/tokio-rs/tracing/issues/2874>
+fn install_subscriber() {
+    static INSTALLED: Once = Once::new();
+
+    INSTALLED.call_once(|| {
+        let is_captured = dynamic_filter_fn(|_, _| OUTPUT.with_borrow(Option::is_some));
+        let layer = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .without_time()
+            .with_writer(|| Output)
+            .with_filter(is_captured);
+        tracing_subscriber::registry().with(layer).init();
+    });
+}
+
 /// Returns the lines logged by `run` at `level` and above.
 fn logged(level: Level, run: impl FnOnce()) -> Vec<String> {
-    let output = Output::default();
-    let writer = output.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(level)
-        .with_ansi(false)
-        .without_time()
-        .with_writer(move || writer.clone())
-        .finish();
-    tracing::subscriber::with_default(subscriber, run);
+    install_subscriber();
+    OUTPUT.set(Some(Vec::new()));
+    run();
 
-    let bytes = output.0.lock().unwrap().clone();
-    let text = String::from_utf8(bytes).unwrap();
-    text.lines().map(str::to_owned).collect()
+    let text = String::from_utf8(OUTPUT.take().unwrap()).unwrap();
+    text.lines()
+        .filter(|line| {
+            let logged: Level = line.split_whitespace().next().unwrap().parse().unwrap();
+            logged <= level
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Appends a private note, a second key, and the revocation of the first key.

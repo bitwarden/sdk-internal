@@ -23,6 +23,9 @@ use crate::{
     world::{SET_FLAG, registry},
 };
 
+mod byzantine;
+mod hostile;
+
 const FIRST_KEY: SimSigningKey = SimSigningKey::Account(0);
 const SECOND_KEY: SimSigningKey = SimSigningKey::Account(1);
 const ACTOR: ActorId = ActorId {
@@ -42,6 +45,10 @@ enum Behavior {
     Rejecting,
     /// Stores the link, but refuses it.
     StoreButReject,
+    /// Reports that the link is on the log, but does not store it.
+    FalseAccept,
+    /// Reports a conflict, and hides the last link from then on.
+    HideHead,
 }
 
 /// Whether a failing operation takes effect.
@@ -116,7 +123,7 @@ async fn attempt<T>(faults: &Shared<Faults>, operation: impl FnOnce() -> T) -> R
 struct Backend {
     server: Server,
     behavior: Behavior,
-    submissions: usize,
+    submissions: Vec<Submission>,
 }
 
 impl Backend {
@@ -136,7 +143,7 @@ impl Backend {
     }
 
     fn submit(&mut self, submission: &Submission) -> SubmitOutcome {
-        self.submissions += 1;
+        self.submissions.push(submission.clone());
 
         match self.behavior {
             Behavior::Honest => self.store(submission),
@@ -149,6 +156,11 @@ impl Backend {
             Behavior::StoreButReject => {
                 self.store(submission);
                 SubmitOutcome::Rejected
+            }
+            Behavior::FalseAccept => SubmitOutcome::Accepted,
+            Behavior::HideHead => {
+                self.server.links.pop();
+                SubmitOutcome::Conflict
             }
         }
     }
@@ -720,13 +732,13 @@ async fn storage_failure_stops_sync() {
 async fn nothing_is_sent_to_bad_logs() {
     let account = Account::with_log().await;
     let device = account.device();
-    let sent = account.backend.get().submissions;
+    let sent = account.backend.get().submissions.len();
     let other = SigningKey::make(SignatureAlgorithm::MlDsa44).to_verifying_key();
     account.backend.get().server.keys = vec![other];
 
     let reason = verify_reason(device.append(flag(1)).await);
     assert_eq!(reason, VerifyErrorReason::UnknownKey);
-    assert_eq!(account.backend.get().submissions, sent);
+    assert_eq!(account.backend.get().submissions.len(), sent);
     assert!(device.storage.get().is_none());
 }
 

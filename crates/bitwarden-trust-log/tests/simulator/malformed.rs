@@ -490,3 +490,37 @@ fn types_are_registered_once() {
         );
     }
 }
+
+/// The server serves an Ed25519 key under the id of a valid ML-DSA-44 key.
+#[test]
+fn algorithm_downgrade() {
+    let store = KeyStore::default();
+    let mut world = World::new(&store, 0);
+    let weak = SigningKey::make(SignatureAlgorithm::Ed25519);
+    let weak = with_key_id(&weak, world.keys[0].id.clone().into());
+    let honest = world.server.links.clone();
+    let forged = wire::forge(&honest, SET_FLAG.0, PUBLIC, vec![], &weak);
+    let links = [honest, vec![forged]].concat();
+
+    world.server.keys.push(weak.to_verifying_key());
+    assert_rejected(&world, &links, VerifyErrorReason::InvalidSignature);
+    world.server.keys.remove(0);
+    let error = world
+        .verify_links(&links, &Request::Full, OWNER, None)
+        .unwrap_err();
+    assert_eq!(error.reason, VerifyErrorReason::UnknownKey);
+}
+
+/// The server changes the id of a served public key. The log names the id, so the result is the
+/// same.
+#[test]
+fn renamed_public_key() {
+    let store = KeyStore::default();
+    let mut world = World::new(&store, 0);
+    let honest = world.verify(&Request::Full, OWNER, None).unwrap();
+
+    let renamed = with_key_id(&world.keys[0].key, [7; 16]);
+    world.server.keys = vec![renamed.to_verifying_key()];
+    let read = world.verify(&Request::Full, OWNER, None).unwrap();
+    assert_eq!(read, honest);
+}

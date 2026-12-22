@@ -59,10 +59,18 @@ Bodies of application messages are not logged, only their length. To see an exam
   happened to a message. A replay that includes its type shows whether it is on the log.
 - Two devices that sign the same message for the same position in the same millisecond create the
   same link. The log holds it once and both appends succeed.
-- A server that refuses a link can still add it to the log later, while its position is free.
+- A server that refuses a link can still add it to the log later, while its position is free. If the
+  message is appended again, it is on the log twice. If another message is appended, the device has
+  signed two links for one position, and the server can show each to different readers.
+- Without a pin, a hidden log looks like an actor without a log. A new device that is shown no log
+  or an old log extends what it is shown, and revoked keys are valid there.
+- A device that is served the same log forever does not notice. Nothing says how old a log is.
+- The first log a device reads is pinned even if the device's own key is not on it. The device then
+  refuses the real log.
 - Truncated, forked and fabricated logs are detected only by a reader with a `Pin` on or past the
   affected link.
-- `tests/simulator/limits.rs` demonstrates the attacks the protocol does not prevent.
+- `tests/simulator/limits.rs` and `tests/simulator/sync/hostile.rs` demonstrate the attacks the
+  protocol does not prevent.
 - The _Principal kind_ check of the replay rules is not implemented. A `Registry` cannot restrict a
   message type to some kinds of actor.
 - Sparse replay relies on the signer of the head for skipped links. A link that full replay rejects

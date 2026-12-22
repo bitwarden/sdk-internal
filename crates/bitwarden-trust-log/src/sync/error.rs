@@ -34,10 +34,12 @@ pub enum SessionError {
     /// The served or stored log is invalid.
     #[error(transparent)]
     Verify(#[from] VerifyError),
-    /// Another link took the position. The message was not appended.
+    /// The server showed another link at the position. The link is no longer stored, but the server
+    /// can still show it to other readers.
     #[error("Another link was appended first")]
     Conflict,
-    /// The server refused the link. The message was not appended.
+    /// The server refused the link. It is no longer stored, but the server can still add it to the
+    /// log. Appending the message again can log it twice.
     #[error("The server refused the link")]
     Rejected,
     /// The server did not confirm the link. It stays stored, and the next pull settles it.
