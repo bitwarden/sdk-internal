@@ -8,7 +8,7 @@ use bitwarden_test::model_check::{Finite, Model};
 
 use crate::{
     production::{Receiver, Sender},
-    spec::ChannelSnapshot,
+    spec::ChannelProjection,
 };
 
 /// The model of a sender and a receiver on a channel that can drop frames. The app sends
@@ -40,7 +40,7 @@ pub enum ChannelChoice {
 impl Model for LossyChannel {
     type State = ChannelState;
     type Choice = ChannelChoice;
-    type Snapshot = ChannelSnapshot;
+    type Projection = ChannelProjection;
 
     fn initial_states(&self) -> Vec<ChannelState> {
         vec![ChannelState {
@@ -78,8 +78,8 @@ impl Model for LossyChannel {
         Some(next)
     }
 
-    fn snapshot(&self, state: &ChannelState) -> ChannelSnapshot {
-        ChannelSnapshot {
+    fn project(&self, state: &ChannelState) -> ChannelProjection {
+        ChannelProjection {
             messages: self.messages,
             sent: state.sender.sent(),
             in_flight: state.in_flight.clone(),

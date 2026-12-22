@@ -1,7 +1,7 @@
 //! Checks a door with a lock. Each part of the check is in its own file:
 //!
 //! - `production.rs`: the door. In a real crate, this file is production code.
-//! - `spec.rs`: the snapshot and the rules. The rules say what must be true and what must be
+//! - `spec.rs`: the projection and the rules. The rules say what must be true and what must be
 //!   reachable.
 //! - `harness.rs`: the test setup. It has the model for the checker and the real door for replay.
 //! - `tests.rs`: the tests. They run the checker and replay the paths of the model.

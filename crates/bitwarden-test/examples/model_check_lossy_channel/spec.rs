@@ -1,4 +1,4 @@
-//! The spec of the channel: the snapshot that the rules read, and the rules.
+//! The spec of the channel: the projection that the rules read, and the rules.
 //!
 //! The spec uses only the rule types of the harness. It does not use the model, the sender, or the
 //! receiver.
@@ -7,7 +7,7 @@ use bitwarden_test::model_check::{Rule, rules};
 
 /// What an observer sees of the sender, the channel, and the receiver.
 #[derive(Debug)]
-pub struct ChannelSnapshot {
+pub struct ChannelProjection {
     /// The number of messages that the app sends.
     pub messages: u8,
     /// The number of messages that left the sender.
@@ -19,8 +19,8 @@ pub struct ChannelSnapshot {
 }
 
 /// The rules of the channel. `no_lost_message` fails, because the channel can drop a frame.
-pub fn channel_rules() -> Vec<Rule<ChannelSnapshot>> {
-    rules! { for ChannelSnapshot;
+pub fn channel_rules() -> Vec<Rule<ChannelProjection>> {
+    rules! { for ChannelProjection;
         /// Every message that left the sender is in flight or delivered.
         always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
         /// The receiver gets messages in the order they were sent.

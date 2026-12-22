@@ -10,7 +10,7 @@ use std::{fmt::Debug, hash::Hash};
 /// function of the real component.
 ///
 /// The checker calls [`choices`](Model::choices), [`apply`](Model::apply), and
-/// [`snapshot`](Model::snapshot) on many threads at the same time, so the model must be `Sync`.
+/// [`project`](Model::project) on many threads at the same time, so the model must be `Sync`.
 pub trait Model: Sync {
     /// The complete state of the component and its environment. Two states that are equal must
     /// give the same results for all later choices.
@@ -23,7 +23,7 @@ pub trait Model: Sync {
     /// The data that the rules read. Rules depend only on this type. So the rules of a component
     /// can be in a different place from its model, and a replay against the real system can use
     /// them too.
-    type Snapshot: Debug;
+    type Projection: Debug;
 
     /// The states the search starts from.
     fn initial_states(&self) -> Vec<Self::State>;
@@ -43,7 +43,7 @@ pub trait Model: Sync {
     fn apply(&self, state: &Self::State, choice: &Self::Choice) -> Option<Self::State>;
 
     /// Returns the data that the rules read in `state`.
-    fn snapshot(&self, state: &Self::State) -> Self::Snapshot;
+    fn project(&self, state: &Self::State) -> Self::Projection;
 
     /// Returns the canonical form of `state`: one fixed representative of all states that are
     /// the same as `state` up to a symmetry, for example with the two peers swapped. The checker

@@ -68,7 +68,7 @@ struct BinaryTree;
 impl Model for BinaryTree {
     type State = u64;
     type Choice = bool;
-    type Snapshot = u64;
+    type Projection = u64;
 
     fn initial_states(&self) -> Vec<u64> {
         vec![0]
@@ -82,7 +82,7 @@ impl Model for BinaryTree {
         state.checked_mul(2)?.checked_add(1 + u64::from(*choice))
     }
 
-    fn snapshot(&self, state: &u64) -> u64 {
+    fn project(&self, state: &u64) -> u64 {
         *state
     }
 }

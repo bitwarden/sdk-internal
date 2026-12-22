@@ -21,7 +21,7 @@ pub struct TwoCounters {
 }
 
 #[derive(Debug)]
-pub struct TwoCountersSnapshot {
+pub struct TwoCountersProjection {
     counts: [u8; 2],
     bound: u8,
 }
@@ -29,7 +29,7 @@ pub struct TwoCountersSnapshot {
 impl Model for TwoCounters {
     type State = [u8; 2];
     type Choice = ActorChoice;
-    type Snapshot = TwoCountersSnapshot;
+    type Projection = TwoCountersProjection;
 
     fn initial_states(&self) -> Vec<[u8; 2]> {
         vec![[0, 0]]
@@ -53,8 +53,8 @@ impl Model for TwoCounters {
         Some(next)
     }
 
-    fn snapshot(&self, state: &[u8; 2]) -> TwoCountersSnapshot {
-        TwoCountersSnapshot {
+    fn project(&self, state: &[u8; 2]) -> TwoCountersProjection {
+        TwoCountersProjection {
             counts: *state,
             bound: self.bound,
         }
@@ -71,8 +71,8 @@ impl Model for TwoCounters {
     }
 }
 
-pub fn two_counter_rules() -> Vec<Rule<TwoCountersSnapshot>> {
-    rules! { for TwoCountersSnapshot;
+pub fn two_counter_rules() -> Vec<Rule<TwoCountersProjection>> {
+    rules! { for TwoCountersProjection;
         /// The two actors never both reach the bound.
         always not_both_at_bound: |s| s.counts.iter().any(|count| *count < s.bound);
         /// One actor can reach the bound.

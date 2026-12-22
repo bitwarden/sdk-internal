@@ -24,7 +24,7 @@ pub enum ChannelChoice {
 }
 
 #[derive(Debug)]
-pub struct ChannelSnapshot {
+pub struct ChannelProjection {
     messages: u8,
     sent: u8,
     in_flight: Vec<u8>,
@@ -34,7 +34,7 @@ pub struct ChannelSnapshot {
 impl Model for LossyChannel {
     type State = ChannelState;
     type Choice = ChannelChoice;
-    type Snapshot = ChannelSnapshot;
+    type Projection = ChannelProjection;
 
     fn initial_states(&self) -> Vec<ChannelState> {
         vec![ChannelState {
@@ -71,8 +71,8 @@ impl Model for LossyChannel {
         Some(next)
     }
 
-    fn snapshot(&self, state: &ChannelState) -> ChannelSnapshot {
-        ChannelSnapshot {
+    fn project(&self, state: &ChannelState) -> ChannelProjection {
+        ChannelProjection {
             messages: self.messages,
             sent: state.sent,
             in_flight: state.in_flight.clone(),
@@ -90,8 +90,8 @@ impl Model for LossyChannel {
     }
 }
 
-pub fn channel_rules() -> Vec<Rule<ChannelSnapshot>> {
-    rules! { for ChannelSnapshot;
+pub fn channel_rules() -> Vec<Rule<ChannelProjection>> {
+    rules! { for ChannelProjection;
         /// Every message that left the sender is in flight or delivered.
         always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
         /// The receiver gets messages in the order they were sent.

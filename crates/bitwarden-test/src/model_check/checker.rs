@@ -39,11 +39,11 @@ impl Default for Limits {
 /// # use bitwarden_test::model_check::{Checker, Model, Rule, rules};
 /// # struct Counter { bound: u32 }
 /// # #[derive(Debug, PartialEq)]
-/// # struct CounterSnapshot { count: u32 }
+/// # struct CounterProjection { count: u32 }
 /// # impl Model for Counter {
 /// #     type State = u32;
 /// #     type Choice = ();
-/// #     type Snapshot = CounterSnapshot;
+/// #     type Projection = CounterProjection;
 /// #     fn initial_states(&self) -> Vec<u32> {
 /// #         vec![0]
 /// #     }
@@ -53,12 +53,12 @@ impl Default for Limits {
 /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
 /// #         (*count < self.bound).then(|| count + 1)
 /// #     }
-/// #     fn snapshot(&self, count: &u32) -> CounterSnapshot {
-/// #         CounterSnapshot { count: *count }
+/// #     fn project(&self, count: &u32) -> CounterProjection {
+/// #         CounterProjection { count: *count }
 /// #     }
 /// # }
-/// # fn counter_rules() -> Vec<Rule<CounterSnapshot>> {
-/// #     rules! { for CounterSnapshot;
+/// # fn counter_rules() -> Vec<Rule<CounterProjection>> {
+/// #     rules! { for CounterProjection;
 /// #         /// The counter stays below 3.
 /// #         always below_three: |s| s.count < 3;
 /// #         /// The counter can reach its bound.
@@ -77,7 +77,7 @@ impl Default for Limits {
 /// two runs with the same limits give the same report, unless a time budget stops them.
 pub struct Checker<M: Model> {
     model: M,
-    rules: Vec<Rule<M::Snapshot>>,
+    rules: Vec<Rule<M::Projection>>,
     limits: Limits,
     threads: Option<usize>,
 }
@@ -94,13 +94,13 @@ impl<M: Model> Checker<M> {
     }
 
     /// Adds rules.
-    pub fn rules(mut self, rules: impl IntoIterator<Item = Rule<M::Snapshot>>) -> Self {
+    pub fn rules(mut self, rules: impl IntoIterator<Item = Rule<M::Projection>>) -> Self {
         self.rules.extend(rules);
         self
     }
 
     /// Adds one rule.
-    pub fn rule(mut self, rule: Rule<M::Snapshot>) -> Self {
+    pub fn rule(mut self, rule: Rule<M::Projection>) -> Self {
         self.rules.push(rule);
         self
     }

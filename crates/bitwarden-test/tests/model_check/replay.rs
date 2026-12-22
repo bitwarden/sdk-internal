@@ -5,7 +5,7 @@ use std::time::Duration;
 use bitwarden_test::model_check::{Paths, RealSystem, ReplayErrorKind, replay, replay_all};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::counter::{Counter, CounterChoice, CounterSnapshot};
+use crate::counter::{Counter, CounterChoice, CounterProjection};
 
 enum Command {
     Apply(CounterChoice),
@@ -49,12 +49,12 @@ impl RealSystem<Counter> for RealCounter {
             .expect("the counter task runs");
     }
 
-    async fn snapshot(&mut self) -> CounterSnapshot {
+    async fn project(&mut self) -> CounterProjection {
         let (reply, receive) = oneshot::channel();
         self.commands
             .send(Command::Read(reply))
             .expect("the counter task runs");
-        CounterSnapshot {
+        CounterProjection {
             count: receive.await.expect("the counter task replies"),
         }
     }
@@ -125,12 +125,12 @@ async fn a_planted_bug_fails_with_a_readable_diff() {
         .expect_err("the planted bug shows on the first path");
 
     assert_eq!(mismatch.step, 4);
-    let ReplayErrorKind::Snapshot { diff } = &mismatch.kind else {
-        panic!("expected a snapshot mismatch: {mismatch}");
+    let ReplayErrorKind::Projection { diff } = &mismatch.kind else {
+        panic!("expected a projection mismatch: {mismatch}");
     };
     assert_eq!(
         diff,
-        "  CounterSnapshot {\n-     count: 0,\n+     count: 1,\n  }"
+        "  CounterProjection {\n-     count: 0,\n+     count: 1,\n  }"
     );
     let text = mismatch.to_string();
     assert!(
@@ -142,7 +142,7 @@ async fn a_planted_bug_fails_with_a_readable_diff() {
         "{text}"
     );
     assert!(
-        text.contains("Snapshot (- model, + real system):"),
+        text.contains("Projection (- model, + real system):"),
         "{text}"
     );
 }

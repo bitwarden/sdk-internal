@@ -10,7 +10,7 @@ use bitwarden_test::model_check::{Finite, Model, RealSystem};
 
 use crate::{
     production::{Door, DoorAction},
-    spec::DoorSnapshot,
+    spec::DoorProjection,
 };
 
 /// The model of the door and a person who tries every action.
@@ -19,7 +19,7 @@ pub struct DoorModel;
 impl Model for DoorModel {
     type State = Door;
     type Choice = DoorAction;
-    type Snapshot = DoorSnapshot;
+    type Projection = DoorProjection;
 
     fn initial_states(&self) -> Vec<Door> {
         vec![Door::Closed]
@@ -33,17 +33,17 @@ impl Model for DoorModel {
         door.step(action)
     }
 
-    fn snapshot(&self, door: &Door) -> DoorSnapshot {
-        snapshot_of(door)
+    fn project(&self, door: &Door) -> DoorProjection {
+        projection_of(door)
     }
 }
 
-/// The snapshot of a door. The model and the real door both read the door with this function.
-fn snapshot_of(door: &Door) -> DoorSnapshot {
+/// The projection of a door. The model and the real door both read the door with this function.
+fn projection_of(door: &Door) -> DoorProjection {
     match door {
-        Door::Closed => DoorSnapshot::Closed,
-        Door::Open => DoorSnapshot::Open,
-        Door::Locked => DoorSnapshot::Locked,
+        Door::Closed => DoorProjection::Closed,
+        Door::Open => DoorProjection::Open,
+        Door::Locked => DoorProjection::Locked,
     }
 }
 
@@ -61,7 +61,7 @@ impl RealSystem<DoorModel> for RealDoor {
             .expect("replay only takes possible actions");
     }
 
-    async fn snapshot(&mut self) -> DoorSnapshot {
-        snapshot_of(&self.door)
+    async fn project(&mut self) -> DoorProjection {
+        projection_of(&self.door)
     }
 }

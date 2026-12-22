@@ -11,43 +11,43 @@ pub enum RuleKind {
     Sometimes,
 }
 
-/// A named check of a snapshot. Each rule also has the spec decision that it checks.
+/// A named check of a projection. Each rule also has the spec decision that it checks.
 ///
-/// Rules depend only on the snapshot type, never on a model. So the rules of a component can be in
-/// a different place from its model. To declare many rules at the same time, use
+/// Rules depend only on the projection type, never on a model. So the rules of a component can be
+/// in a different place from its model. To declare many rules at the same time, use
 /// [`rules!`](crate::model_check::rules).
 ///
 /// ```
 /// use bitwarden_test::model_check::Rule;
 ///
-/// struct Snapshot {
+/// struct Projection {
 ///     delivered: Vec<u32>,
 /// }
 ///
 /// let rule = Rule::always(
 ///     "no_duplicate_delivery",
 ///     "A message is never delivered twice.",
-///     |snapshot: &Snapshot| {
-///         let mut delivered = snapshot.delivered.clone();
+///     |projection: &Projection| {
+///         let mut delivered = projection.delivered.clone();
 ///         delivered.sort();
 ///         delivered.windows(2).all(|pair| pair[0] != pair[1])
 ///     },
 /// );
 /// assert_eq!(rule.name(), "no_duplicate_delivery");
 /// ```
-pub struct Rule<Snapshot> {
+pub struct Rule<Projection> {
     name: String,
     kind: RuleKind,
     decision: String,
-    check: Arc<dyn Fn(&Snapshot) -> bool + Send + Sync>,
+    check: Arc<dyn Fn(&Projection) -> bool + Send + Sync>,
 }
 
-impl<Snapshot> Rule<Snapshot> {
+impl<Projection> Rule<Projection> {
     /// A rule whose check must be true in every reachable state.
     pub fn always(
         name: impl Into<String>,
         decision: impl Into<String>,
-        check: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
+        check: impl Fn(&Projection) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self::new(RuleKind::Always, name, decision, check)
     }
@@ -56,7 +56,7 @@ impl<Snapshot> Rule<Snapshot> {
     pub fn sometimes(
         name: impl Into<String>,
         decision: impl Into<String>,
-        check: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
+        check: impl Fn(&Projection) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self::new(RuleKind::Sometimes, name, decision, check)
     }
@@ -66,7 +66,7 @@ impl<Snapshot> Rule<Snapshot> {
         kind: RuleKind,
         name: impl Into<String>,
         decision: impl Into<String>,
-        check: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
+        check: impl Fn(&Projection) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
             name: name.into(),
@@ -91,22 +91,22 @@ impl<Snapshot> Rule<Snapshot> {
         &self.decision
     }
 
-    /// Runs the check on one snapshot.
-    pub fn check(&self, snapshot: &Snapshot) -> bool {
-        (self.check)(snapshot)
+    /// Runs the check on one projection.
+    pub fn check(&self, projection: &Projection) -> bool {
+        (self.check)(projection)
     }
 
-    /// True when this snapshot settles the rule. A snapshot settles an `always` rule when it
+    /// True when this projection settles the rule. A projection settles an `always` rule when it
     /// breaks the rule, and a `sometimes` rule when it satisfies the rule.
-    pub(super) fn is_settled_by(&self, snapshot: &Snapshot) -> bool {
+    pub(super) fn is_settled_by(&self, projection: &Projection) -> bool {
         match self.kind {
-            RuleKind::Always => !self.check(snapshot),
-            RuleKind::Sometimes => self.check(snapshot),
+            RuleKind::Always => !self.check(projection),
+            RuleKind::Sometimes => self.check(projection),
         }
     }
 }
 
-impl<Snapshot> Clone for Rule<Snapshot> {
+impl<Projection> Clone for Rule<Projection> {
     fn clone(&self) -> Self {
         Self {
             name: self.name.clone(),
@@ -117,7 +117,7 @@ impl<Snapshot> Clone for Rule<Snapshot> {
     }
 }
 
-impl<Snapshot> fmt::Debug for Rule<Snapshot> {
+impl<Projection> fmt::Debug for Rule<Projection> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Rule")
@@ -139,21 +139,21 @@ pub fn decision_from_doc(doc: &str) -> String {
         .join(" ")
 }
 
-/// Declares a list of rules for one snapshot type. The doc comment of each rule becomes its spec
+/// Declares a list of rules for one projection type. The doc comment of each rule becomes its spec
 /// decision. So you cannot declare a rule without a decision.
 ///
-/// The result is a `Vec<Rule<Snapshot>>`.
+/// The result is a `Vec<Rule<Projection>>`.
 ///
 /// ```
 /// use bitwarden_test::model_check::{Rule, rules};
 ///
-/// struct Snapshot {
+/// struct Projection {
 ///     delivered: Vec<u32>,
 ///     sessions: usize,
 /// }
 ///
-/// fn session_rules() -> Vec<Rule<Snapshot>> {
-///     rules! { for Snapshot;
+/// fn session_rules() -> Vec<Rule<Projection>> {
+///     rules! { for Projection;
 ///         /// A message is never delivered twice.
 ///         always no_duplicate_delivery: |s| {
 ///             let mut delivered = s.delivered.clone();
@@ -174,13 +174,13 @@ pub fn decision_from_doc(doc: &str) -> String {
 ///
 /// ```
 /// # use bitwarden_test::model_check::Rule;
-/// # struct Snapshot { delivered: Vec<u32>, sessions: usize }
-/// fn session_rules() -> Vec<Rule<Snapshot>> {
+/// # struct Projection { delivered: Vec<u32>, sessions: usize }
+/// fn session_rules() -> Vec<Rule<Projection>> {
 ///     vec![
 ///         Rule::always(
 ///             "no_duplicate_delivery",
 ///             "A message is never delivered twice.",
-///             |s: &Snapshot| {
+///             |s: &Projection| {
 ///                 let mut delivered = s.delivered.clone();
 ///                 delivered.sort();
 ///                 delivered.windows(2).all(|pair| pair[0] != pair[1])
@@ -189,7 +189,7 @@ pub fn decision_from_doc(doc: &str) -> String {
 ///         Rule::sometimes(
 ///             "session_established",
 ///             "Two peers can establish a session.",
-///             |s: &Snapshot| s.sessions > 0,
+///             |s: &Projection| s.sessions > 0,
 ///         ),
 ///     ]
 /// }
@@ -197,28 +197,28 @@ pub fn decision_from_doc(doc: &str) -> String {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __model_check_rules {
-    (for $snapshot:ty; $( $(#[doc = $doc:literal])+ $kind:ident $name:ident : $check:expr; )* ) => {
+    (for $projection:ty; $( $(#[doc = $doc:literal])+ $kind:ident $name:ident : $check:expr; )* ) => {
         ::std::vec![
             $(
-                $crate::__model_check_rules!(@rule $snapshot, $kind, $name, $check, $($doc),+),
+                $crate::__model_check_rules!(@rule $projection, $kind, $name, $check, $($doc),+),
             )*
         ]
     };
-    (@rule $snapshot:ty, always, $name:ident, $check:expr, $($doc:literal),+) => {
-        $crate::model_check::Rule::<$snapshot>::always(
+    (@rule $projection:ty, always, $name:ident, $check:expr, $($doc:literal),+) => {
+        $crate::model_check::Rule::<$projection>::always(
             ::std::stringify!($name),
             $crate::model_check::decision_from_doc(::std::concat!($($doc, "\n"),+)),
             $check,
         )
     };
-    (@rule $snapshot:ty, sometimes, $name:ident, $check:expr, $($doc:literal),+) => {
-        $crate::model_check::Rule::<$snapshot>::sometimes(
+    (@rule $projection:ty, sometimes, $name:ident, $check:expr, $($doc:literal),+) => {
+        $crate::model_check::Rule::<$projection>::sometimes(
             ::std::stringify!($name),
             $crate::model_check::decision_from_doc(::std::concat!($($doc, "\n"),+)),
             $check,
         )
     };
-    (@rule $snapshot:ty, $other:ident, $name:ident, $check:expr, $($doc:literal),+) => {
+    (@rule $projection:ty, $other:ident, $name:ident, $check:expr, $($doc:literal),+) => {
         ::std::compile_error!(::std::concat!(
             "rule `", ::std::stringify!($name), "`: expected `always` or `sometimes`, found `",
             ::std::stringify!($other), "`"

@@ -107,7 +107,7 @@ impl<M: Model> Report<M> {
                     .insert("decision".to_owned(), rule.decision.clone());
                 trace
                     .fields
-                    .insert("end state".to_owned(), example.snapshot.clone());
+                    .insert("end state".to_owned(), example.projection.clone());
                 Some(trace)
             })
             .collect();

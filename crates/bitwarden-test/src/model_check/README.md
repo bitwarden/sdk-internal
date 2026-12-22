@@ -55,10 +55,13 @@ examples:
 | File            | Part           | Contents                                                                                                                                                     |
 | --------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `production.rs` | Production     | The component: its state type, its input type, and its step function. In a real crate, this is production code. It uses the harness only to derive `Finite`. |
-| `spec.rs`       | Spec           | The snapshot type and the rules. It uses only the rule types of the harness. It does not use the model or the component.                                     |
+| `spec.rs`       | Spec           | The projection type and the rules. It uses only the rule types of the harness. It does not use the model or the component.                                   |
 | `harness.rs`    | Test setup     | The [`Model`], which contains only the environment and calls the step function of the component. For replay, also the [`RealSystem`] for the real component. |
 | `tests.rs`      | Tests          | The `#[test]` functions that run the checker and the replay.                                                                                                 |
 | `main.rs`       | Example binary | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                 |
+
+A projection is the part of the state that the rules read and that replay compares. The projection
+function, [`project`](Model::project), keeps the data that the spec cares about and drops the rest.
 
 Production code must not depend on the harness in a production build. When the choice type of the
 model is a production type, derive [`Finite`] only in test builds:
@@ -95,12 +98,12 @@ door, and the checker tries every action in every state:
 #     }
 # }
 # #[derive(Debug, PartialEq)]
-# enum DoorSnapshot { Closed, Open, Locked }
+# enum DoorProjection { Closed, Open, Locked }
 # struct DoorModel;
 # impl Model for DoorModel {
 #     type State = Door;
 #     type Choice = DoorAction;
-#     type Snapshot = DoorSnapshot;
+#     type Projection = DoorProjection;
 #     fn initial_states(&self) -> Vec<Door> {
 #         vec![Door::Closed]
 #     }
@@ -110,18 +113,18 @@ door, and the checker tries every action in every state:
 #     fn apply(&self, door: &Door, action: &DoorAction) -> Option<Door> {
 #         door.step(action)
 #     }
-#     fn snapshot(&self, door: &Door) -> DoorSnapshot {
+#     fn project(&self, door: &Door) -> DoorProjection {
 #         match door {
-#             Door::Closed => DoorSnapshot::Closed,
-#             Door::Open => DoorSnapshot::Open,
-#             Door::Locked => DoorSnapshot::Locked,
+#             Door::Closed => DoorProjection::Closed,
+#             Door::Open => DoorProjection::Open,
+#             Door::Locked => DoorProjection::Locked,
 #         }
 #     }
 # }
-fn door_rules() -> Vec<Rule<DoorSnapshot>> {
-    rules! { for DoorSnapshot;
+fn door_rules() -> Vec<Rule<DoorProjection>> {
+    rules! { for DoorProjection;
         /// Someone can lock the door.
-        sometimes door_locked: |s| *s == DoorSnapshot::Locked;
+        sometimes door_locked: |s| *s == DoorProjection::Locked;
     }
 }
 
@@ -146,8 +149,8 @@ The search found every reachable state.
     Shortest failing path (2 steps):
       1. the sender sends the next message
       2. the channel drops its first frame
-    Snapshot at the end:
-      ChannelSnapshot {
+    Projection at the end:
+      ChannelProjection {
           messages: 2,
           sent: 1,
           in_flight: [],
@@ -163,7 +166,7 @@ The search found every reachable state.
   the search stops at a limit, the report says "The search stopped at the depth limit of 12 steps.
   Results hold only within this limit." Each result then says "within limits".
 - An `always` rule **holds** or **FAILS**. For a failing rule, the report shows the decision of the
-  rule, a shortest path to a state that breaks the rule, and the snapshot at the end of the path.
+  rule, a shortest path to a state that breaks the rule, and the projection at the end of the path.
   The path is a list of numbered steps, with the text from [`describe`](Model::describe).
 - A `sometimes` rule is **reached** or **NOT REACHED**. A `sometimes` rule shows that the search
   gets to the interesting states. If the search never gets there, an `always` rule can hold only
@@ -185,7 +188,7 @@ shortest [`Path`].
 # impl Model for LossyChannel {
 #     type State = Channel;
 #     type Choice = ChannelChoice;
-#     type Snapshot = Channel;
+#     type Projection = Channel;
 #     fn initial_states(&self) -> Vec<Channel> {
 #         vec![Channel { sent: 0, in_flight: Vec::new(), delivered: Vec::new() }]
 #     }
@@ -210,7 +213,7 @@ shortest [`Path`].
 #         }
 #         Some(next)
 #     }
-#     fn snapshot(&self, state: &Channel) -> Channel {
+#     fn project(&self, state: &Channel) -> Channel {
 #         state.clone()
 #     }
 # }
@@ -251,7 +254,7 @@ decision and the shortest path. Then it shows the full report.
 | `initial_states`       | The states where the search starts.                                                                   |
 | `choices`              | Every choice that can happen in a state. A choice that is not possible in the state is allowed.       |
 | `apply`                | The next state, or `None` when the choice is not possible. Must be pure and deterministic.            |
-| `snapshot`             | The data that the rules read.                                                                         |
+| `project`              | The data that the rules read.                                                                         |
 | `canonical` (optional) | One representative for each group of symmetric states, for example two states with the peers swapped. |
 | `describe` (optional)  | Readable text for a choice in paths and traces. The default is the `Debug` output.                    |
 
@@ -283,14 +286,14 @@ enum Choice {
 impl Model for Network {
 #     type State = State;
 #     type Choice = Choice;
-#     type Snapshot = State;
+#     type Projection = State;
 #     fn initial_states(&self) -> Vec<State> {
 #         vec![State]
 #     }
 #     fn apply(&self, _state: &State, _choice: &Choice) -> Option<State> {
 #         None
 #     }
-#     fn snapshot(&self, state: &State) -> State {
+#     fn project(&self, state: &State) -> State {
 #         state.clone()
 #     }
     fn choices(&self, _state: &State) -> Vec<Choice> {
@@ -307,8 +310,8 @@ written by hand.
 
 ### Rules with `rules!`
 
-[`rules!`] declares a list of rules for one snapshot type. The doc comment of each rule becomes its
-decision. So you cannot declare a rule without a decision:
+[`rules!`] declares a list of rules for one projection type. The doc comment of each rule becomes
+its decision. So you cannot declare a rule without a decision:
 
 ```rust
 use std::collections::HashSet;
@@ -322,9 +325,9 @@ use bitwarden_test::model_check::{Rule, rules};
 #     }
 # }
 # #[derive(Debug)]
-# struct SessionSnapshot { delivered: Vec<u32>, sessions: Vec<Session> }
+# struct SessionProjection { delivered: Vec<u32>, sessions: Vec<Session> }
 
-let rules: Vec<Rule<SessionSnapshot>> = rules! { for SessionSnapshot;
+let rules: Vec<Rule<SessionProjection>> = rules! { for SessionProjection;
     /// A message is never delivered twice.
     always no_duplicate_delivery: |s| s.delivered.iter().collect::<HashSet<_>>().len() == s.delivered.len();
     /// Two peers can establish a session.
@@ -334,9 +337,9 @@ let rules: Vec<Rule<SessionSnapshot>> = rules! { for SessionSnapshot;
 assert_eq!(rules[0].decision(), "A message is never delivered twice.");
 ```
 
-The result is a `Vec<Rule<SessionSnapshot>>`. Without the macro, write the same list with
+The result is a `Vec<Rule<SessionProjection>>`. Without the macro, write the same list with
 [`Rule::always`] and [`Rule::sometimes`]. The [`rules!`] docs show both forms. Rules depend only on
-the snapshot type, so the rules of a component can be in a different place from its model.
+the projection type, so the rules of a component can be in a different place from its model.
 
 ### Symmetry
 
@@ -361,7 +364,7 @@ use std::time::Duration;
 # impl Model for LossyChannel {
 #     type State = Channel;
 #     type Choice = ChannelChoice;
-#     type Snapshot = Channel;
+#     type Projection = Channel;
 #     fn initial_states(&self) -> Vec<Channel> {
 #         vec![Channel { sent: 0, in_flight: Vec::new(), delivered: Vec::new() }]
 #     }
@@ -386,7 +389,7 @@ use std::time::Duration;
 #         }
 #         Some(next)
 #     }
-#     fn snapshot(&self, state: &Channel) -> Channel {
+#     fn project(&self, state: &Channel) -> Channel {
 #         state.clone()
 #     }
 # }
@@ -416,17 +419,17 @@ only when states exist beyond it.
 ## Replay against the real system
 
 The checker proves the rules for the model. Replay checks that the real system behaves like the
-model. It drives the same path through both, and compares their snapshots before the first step and
-after each step.
+model. It drives the same path through both, and compares their projections before the first step
+and after each step.
 
 1. Implement [`RealSystem`] for the real component and its environment, which can be a fake. `apply`
-   makes one choice happen for real. `snapshot` reads the same snapshot type that the rules read.
+   makes one choice happen for real. `project` reads the same projection type that the rules read.
 2. List the paths with [`Paths::up_to_depth`]. The number of paths grows fast with the depth. To
    keep a deterministic sample, use [`Paths::sample`].
 3. Call [`replay_all`] with a function that starts a new real system for each path. For one path,
    call [`replay()`].
 
-A mismatch prints the path and a line diff of the two snapshots:
+A mismatch prints the path and a line diff of the two projections:
 
 ```text
 The real system and the model disagree after step 4.
@@ -435,8 +438,8 @@ Path:
   2. count up
   3. count up
   4. reset to 0
-Snapshot (- model, + real system):
-  CounterSnapshot {
+Projection (- model, + real system):
+  CounterProjection {
 -     count: 0,
 +     count: 1,
   }
@@ -460,7 +463,7 @@ path step by step:
       "title": "no_lost_message fails",
       "fields": {
         "decision": "Every message that left the sender is in flight or delivered.",
-        "end state": "ChannelSnapshot { ... }",
+        "end state": "ChannelProjection { ... }",
         "invariant": "`no_lost_message`",
         "tool": "bitwarden-test model check"
       },

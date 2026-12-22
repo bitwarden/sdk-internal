@@ -2,7 +2,7 @@
 //! a rule that fails. Each part of the check is in its own file:
 //!
 //! - `production.rs`: the sender and the receiver. In a real crate, this file is production code.
-//! - `spec.rs`: the snapshot and the rules. One rule fails, because the channel can drop a frame.
+//! - `spec.rs`: the projection and the rules. One rule fails, because the channel can drop a frame.
 //! - `harness.rs`: the test setup. It has the model of the channel for the checker.
 //! - `tests.rs`: the tests. They run the checker and read the shortest failing path from the
 //!   report.
