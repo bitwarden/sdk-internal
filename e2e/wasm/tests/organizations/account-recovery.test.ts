@@ -603,7 +603,7 @@ describe("account recovery", () => {
 
     /**
      * Asserts the member can no longer log in with `oldPassword`, and can log in with the password
-     * the admin set and decrypt its vault, unchanged.
+     * the admin set and decrypt its vault, unchanged. Returns the client logged in with it.
      */
     async function expectRecoveredWithNewPassword(
       seeded: SeededOrganization,
@@ -622,6 +622,8 @@ describe("account recovery", () => {
       // The new password unwraps the same user key, so the vault decrypts unchanged.
       const recovered = await unlocked(email, NEW_PASSWORD);
       await validateVault(recovered, memberVault(seeded, member), ignoredFields);
+
+      return recovered;
     }
 
     it(
@@ -711,12 +713,6 @@ describe("account recovery", () => {
           V1_MEMBER_PASSWORD,
           "CreateIfNeeded",
         );
-        // Without a token the recovery takes the path the other tests cover, and the verify step
-        // below would pass on it too. Read from the emulator: no client request returns a
-        // membership's upgrade token.
-        expect(
-          harness.server.getOrganizationMember(organizationId, member.email).v2UpgradeToken,
-        ).toBeDefined();
 
         // 2. The admin sets the member a new master password.
         const admin = await unlocked(seeded.members[ADMIN].email, ADMIN_PASSWORD);
@@ -731,10 +727,16 @@ describe("account recovery", () => {
 
         // 3. Verify the new password unlocks the V2 user key, which the vault is now encrypted
         //    with. The rotation re-encrypted the cipher keys.
-        await expectRecoveredWithNewPassword(seeded, V1_MEMBER, V1_MEMBER_PASSWORD, [
-          ...IGNORED_FIELDS,
-          "key",
-        ]);
+        const recovered = await expectRecoveredWithNewPassword(
+          seeded,
+          V1_MEMBER,
+          V1_MEMBER_PASSWORD,
+          [...IGNORED_FIELDS, "key"],
+        );
+
+        // 4. Verify the member is still on user encryption V2. Read from the state bridge: no public
+        //    call exposes the encryption version.
+        expect(await recovered.bridge.get_account_cryptographic_state()).toHaveProperty("V2");
       },
       TIMEOUT,
     );
