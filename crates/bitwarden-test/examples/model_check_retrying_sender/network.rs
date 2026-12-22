@@ -78,7 +78,7 @@ impl Environment for LossyNetwork {
         }
     }
 
-    fn observe(&self, in_flight: &mut Vec<InFlight>, from: ComponentId, action: &Action) {
+    fn handle_action(&self, in_flight: &mut Vec<InFlight>, from: ComponentId, action: &Action) {
         if let Action::SendFrame { to, frame } = action
             && in_flight.len() < self.capacity
         {

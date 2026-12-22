@@ -36,7 +36,7 @@ impl Environment for Pusher {
     }
 }
 
-/// Keeps every action that it sees.
+/// Keeps every action that it handles.
 struct Log;
 
 impl Environment for Log {
@@ -61,13 +61,13 @@ impl Environment for Log {
         match *choice {}
     }
 
-    fn observe(&self, log: &mut Self::State, from: ComponentId, Counted(count): &Counted) {
+    fn handle_action(&self, log: &mut Self::State, from: ComponentId, Counted(count): &Counted) {
         log.push((from, *count));
     }
 }
 
 #[test]
-fn every_environment_part_sees_every_action() {
+fn every_environment_part_handles_every_action() {
     let world = World::new(count)
         .component("counter", 0)
         .environment(Pusher { to: "counter" })

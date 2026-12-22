@@ -35,7 +35,12 @@ impl Environment for RetryTimers {
             .then(|| vec![(*endpoint, Event::Timeout)])
     }
 
-    fn observe(&self, running: &mut BTreeSet<ComponentId>, from: ComponentId, action: &Action) {
+    fn handle_action(
+        &self,
+        running: &mut BTreeSet<ComponentId>,
+        from: ComponentId,
+        action: &Action,
+    ) {
         match action {
             Action::StartTimer => {
                 running.insert(from);

@@ -132,7 +132,8 @@ A [`World`] is the thing that the checker explores. It has two kinds of parts:
   next state and a list of actions, or `None` when the component cannot take the event.
 - **Environment parts**: everything around the components, for example a network, timers, and the
   app. You write each part in the test code. An [`Environment`] part has its own state and its own
-  choices. A choice makes events for components. The part also sees the actions of the components.
+  choices. A choice makes events for components. The part also handles the actions of the
+  components.
 
 This is the world of the retrying sender example:
 
@@ -152,9 +153,9 @@ happens:
 1. The environment part applies the choice. It returns events, each with the name of the component
    that gets it.
 2. Each component handles its event, and returns actions.
-3. Every environment part sees every action, in the order the parts were added. Each part keeps the
-   actions it cares about. For example, the network keeps "send frame", and the timers keep "start
-   timer".
+3. Every environment part handles every action, in the order the parts were added. Each part keeps
+   the actions it cares about. For example, the network keeps "send frame", and the timers keep
+   "start timer".
 
 When a component cannot handle its event, the choice cannot happen in that state. For example, the
 app cannot ask an endpoint to send while the endpoint waits for an acknowledgement.
@@ -163,13 +164,13 @@ app cannot ask an endpoint to send while the endpoint waits for an acknowledgeme
 
 [`Environment`] has four required items and two optional items:
 
-| Item                  | Purpose                                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------- |
-| `initial_state`       | The state of the part at the start.                                                         |
-| `choices`             | Every choice that can happen in a state.                                                    |
-| `apply`               | Makes a choice happen, and returns the events for the components. `None` when not possible. |
-| `observe` (optional)  | Sees one action of one component. The default ignores every action.                         |
-| `describe` (optional) | Readable text for a choice in paths. The default is the `Debug` output.                     |
+| Item                       | Purpose                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `initial_state`            | The state of the part at the start.                                                         |
+| `choices`                  | Every choice that can happen in a state.                                                    |
+| `apply`                    | Makes a choice happen, and returns the events for the components. `None` when not possible. |
+| `handle_action` (optional) | Handles one action of one component. The default ignores every action.                      |
+| `describe` (optional)      | Readable text for a choice in paths. The default is the `Debug` output.                     |
 
 Put the data that a path must show into the choice. `describe` gets only the choice, not the state.
 For example, the network choice "deliver" contains the frame and its sender and receiver, so the

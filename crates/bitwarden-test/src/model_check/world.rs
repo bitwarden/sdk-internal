@@ -37,8 +37,10 @@ pub trait Component: Sync {
 /// A part of the environment around the components, for example a network, timers, or the app.
 ///
 /// An environment part has its own state. In each state, it gives its choices. A choice makes
-/// events for components. The part also sees every action of every component, and keeps the
+/// events for components. The part also handles every action of every component, and keeps the
 /// actions it cares about. For example, a network keeps the frames that components send.
+///
+/// A [`Component`] handles events, and an environment part handles actions.
 ///
 /// The state must be plain data, like the state of a component.
 pub trait Environment: Sync + 'static {
@@ -66,8 +68,8 @@ pub trait Environment: Sync + 'static {
         choice: &Self::Choice,
     ) -> Option<Vec<(ComponentId, Self::Event)>>;
 
-    /// Sees `action` from the component `from`. The default ignores every action.
-    fn observe(&self, state: &mut Self::State, from: ComponentId, action: &Self::Action) {
+    /// Handles `action` from the component `from`. The default ignores every action.
+    fn handle_action(&self, state: &mut Self::State, from: ComponentId, action: &Self::Action) {
         let _ = (state, from, action);
     }
 
@@ -162,7 +164,7 @@ pub trait Environments<Event, Action>: Sync {
         state: &mut Self::State,
         choice: &Self::Choice,
     ) -> Option<Vec<(ComponentId, Event)>>;
-    fn observe(&self, state: &mut Self::State, from: ComponentId, action: &Action);
+    fn handle_action(&self, state: &mut Self::State, from: ComponentId, action: &Action);
     fn describe(&self, choice: &Self::Choice) -> String;
     /// Adds the state of each part, with the type of the part, to `parts`.
     fn parts<'state>(&self, state: &'state Self::State, parts: &mut Vec<(TypeId, &'state dyn Any)>);
@@ -184,7 +186,7 @@ impl<Event, Action> Environments<Event, Action> for () {
         match *choice {}
     }
 
-    fn observe(&self, _state: &mut (), _from: ComponentId, _action: &Action) {}
+    fn handle_action(&self, _state: &mut (), _from: ComponentId, _action: &Action) {}
 
     fn describe(&self, choice: &NoChoice) -> String {
         match *choice {}
@@ -243,9 +245,9 @@ where
         }
     }
 
-    fn observe(&self, state: &mut Self::State, from: ComponentId, action: &Action) {
-        self.0.observe(&mut state.0, from, action);
-        self.1.observe(&mut state.1, from, action);
+    fn handle_action(&self, state: &mut Self::State, from: ComponentId, action: &Action) {
+        self.0.handle_action(&mut state.0, from, action);
+        self.1.handle_action(&mut state.1, from, action);
     }
 
     fn describe(&self, choice: &Self::Choice) -> String {
@@ -371,7 +373,7 @@ type ProjectionFn<State, Projection> =
 ///
 /// 1. The environment part applies the choice, and gives events for components.
 /// 2. Each component handles its events, in order, and gives actions.
-/// 3. Every environment part sees every action, in the order the parts were added.
+/// 3. Every environment part handles every action, in the order the parts were added.
 ///
 /// When a component cannot handle an event, the choice cannot happen in that state.
 pub struct World<Part: Component, Parts, Projection> {
@@ -510,7 +512,7 @@ where
             next.components[index] = component;
             for action in &actions {
                 self.environments
-                    .observe(&mut next.environments, id, action);
+                    .handle_action(&mut next.environments, id, action);
             }
         }
         Some(next)

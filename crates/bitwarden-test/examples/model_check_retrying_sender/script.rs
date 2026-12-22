@@ -79,7 +79,7 @@ impl Environment for AppScript {
         )])
     }
 
-    fn observe(&self, app: &mut AppState, from: ComponentId, action: &Action) {
+    fn handle_action(&self, app: &mut AppState, from: ComponentId, action: &Action) {
         if let Action::Deliver(message) = action {
             app.deliveries.push(Delivery {
                 at: from,
