@@ -8,7 +8,7 @@
 //! - The app: calls to the drivers, and the channel where the drivers tell the app.
 //! - The projection: read from the app channel and the test network.
 
-use bitwarden_test::model_check::{RealWorld, Replay};
+use bitwarden_test::model_check::{Model, RealWorld, Replay};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -125,8 +125,11 @@ impl RealPeers {
     }
 }
 
-/// Two real peers of `version`, and the real counterpart of each environment part.
-pub fn real_peers(version: Version) -> impl Replay<AppProjection> {
+/// Two real peers of `version`, and the real counterpart of each environment part. It replays any
+/// world whose projection is `AppProjection`.
+pub fn real_peers<World: Model<Projection = AppProjection>>(
+    version: Version,
+) -> impl Replay<World> {
     RealWorld::new(async move || RealPeers::start(version))
         .environment::<LossyNetwork>(async |peers, choice| peers.network(choice).await)
         .environment::<RetryTimers>(async |peers, peer| peers.timers.fire(peer).await)

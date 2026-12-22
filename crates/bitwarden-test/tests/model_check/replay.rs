@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use bitwarden_test::model_check::{Paths, RealSystem, ReplayErrorKind, replay, replay_all};
+use bitwarden_test::model_check::{Checker, MismatchKind, RealSystem, Replayer};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::counter::{Counter, CounterChoice, CounterProjection};
+use crate::counter::{Counter, CounterChoice, CounterProjection, counter_rules};
 
 enum Command {
     Apply(CounterChoice),
@@ -60,72 +60,64 @@ impl RealSystem<Counter> for RealCounter {
     }
 }
 
-#[test]
-fn paths_up_to_a_depth_are_every_choice_sequence() {
-    let model = Counter { bound: 2 };
-    let paths = Paths::up_to_depth(&model, 6).list();
+#[tokio::test(start_paused = true)]
+async fn the_replayer_replays_every_path_up_to_the_depth() {
+    let started = tokio::time::Instant::now();
+
+    let report = Replayer::new(Counter { bound: 2 }, async || RealCounter::start(false))
+        .max_depth(6)
+        .run()
+        .await;
 
     // At 0, the only possible choice is to count up. At 1, both choices are possible. At 2, only
     // the reset is possible. So from 0, there are 5 sequences of six steps.
-    assert_eq!(paths.len(), 5);
-    assert!(paths.iter().all(|path| path.len() == 6));
-    assert_eq!(
-        paths[0].choices().cloned().collect::<Vec<_>>(),
-        [
-            CounterChoice::Increment,
-            CounterChoice::Increment,
-            CounterChoice::Reset,
-            CounterChoice::Increment,
-            CounterChoice::Increment,
-            CounterChoice::Reset,
-        ]
-    );
-}
-
-#[test]
-fn a_sample_of_paths_is_deterministic() {
-    let model = Counter { bound: 3 };
-    let all = Paths::up_to_depth(&model, 8).list();
-    let sample = Paths::up_to_depth(&model, 8).sample(4).list();
-    let again = Paths::up_to_depth(&model, 8).sample(4).list();
-
-    assert!(all.len() > 4);
-    assert_eq!(sample.len(), 4);
-    assert_eq!(sample, again);
-    assert!(sample.iter().all(|path| all.contains(path)));
-    assert_eq!(
-        Paths::up_to_depth(&model, 8).sample(all.len() + 1).list(),
-        all
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_real_system_that_matches_the_model_replays_every_path() {
-    let model = Counter { bound: 3 };
-    let started = tokio::time::Instant::now();
-
-    replay_all(&model, Paths::up_to_depth(&model, 6), async |_initial| {
-        RealCounter::start(false)
-    })
-    .await
-    .unwrap();
-
+    assert_eq!(report.paths, 5);
+    report.assert_all_match();
     // The real counter sleeps each time that it counts up. The paused clock skips the sleeps.
     assert!(started.elapsed() >= Duration::from_secs(6));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_planted_bug_fails_with_a_readable_diff() {
+async fn a_sample_keeps_a_fixed_number_of_paths() {
+    let replayer = Replayer::new(Counter { bound: 3 }, async || RealCounter::start(false))
+        .max_depth(8)
+        .sample(4);
+
+    assert_eq!(replayer.run().await.paths, 4);
+    assert_eq!(replayer.seed(7).run().await.paths, 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_paths_of_a_report_are_replayed_too() {
     let model = Counter { bound: 3 };
-    let paths = Paths::up_to_depth(&model, 6).list();
+    let report = Checker::new(model.clone()).rules(counter_rules(3)).run();
+    let examples = report
+        .rules
+        .iter()
+        .filter(|rule| rule.outcome.example().is_some())
+        .count();
 
-    let mut system = RealCounter::start(true);
-    let mismatch = replay(&model, &mut system, &paths[0])
-        .await
-        .expect_err("the planted bug shows on the first path");
+    let replay = Replayer::new(model, async || RealCounter::start(false))
+        .max_depth(0)
+        .paths_from(&report)
+        .run()
+        .await;
 
+    // Depth 0 gives one path with no steps.
+    assert_eq!(replay.paths, 1 + examples);
+    replay.assert_all_match();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_planted_bug_fails_with_a_readable_diff() {
+    let report = Replayer::new(Counter { bound: 3 }, async || RealCounter::start(true))
+        .max_depth(6)
+        .run()
+        .await;
+
+    let mismatch = &report.mismatches[0];
     assert_eq!(mismatch.step, 4);
-    let ReplayErrorKind::Projection { diff } = &mismatch.kind else {
+    let MismatchKind::Projection { diff } = &mismatch.kind else {
         panic!("expected a projection mismatch: {mismatch}");
     };
     assert_eq!(
@@ -148,11 +140,11 @@ async fn a_planted_bug_fails_with_a_readable_diff() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn replay_all_stops_at_the_first_mismatch() {
-    let model = Counter { bound: 3 };
-    let result = replay_all(&model, Paths::up_to_depth(&model, 6), async |_initial| {
-        RealCounter::start(true)
-    })
-    .await;
-    assert!(result.is_err());
+#[should_panic(expected = "Replay: the real system and the model disagree on")]
+async fn the_assertion_panics_with_the_first_mismatch() {
+    Replayer::new(Counter { bound: 3 }, async || RealCounter::start(true))
+        .max_depth(6)
+        .run()
+        .await
+        .assert_all_match();
 }

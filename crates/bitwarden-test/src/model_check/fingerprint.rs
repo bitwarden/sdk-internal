@@ -9,7 +9,7 @@ pub(super) fn fingerprint(value: &impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// Hashes a sequence of choices together with a seed. [`Paths::sample`](super::Paths::sample)
+/// Hashes a sequence of choices together with a seed. [`Replayer::sample`](super::Replayer::sample)
 /// uses this hash to pick a deterministic sample of paths.
 pub(super) fn fingerprint_with_seed(seed: u64, value: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();

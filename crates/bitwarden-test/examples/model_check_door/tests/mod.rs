@@ -6,7 +6,7 @@ pub mod replay;
 pub mod rules;
 pub mod world;
 
-use bitwarden_test::model_check::{Checker, Paths, Replay};
+use bitwarden_test::model_check::{Checker, Replayer};
 
 use self::{replay::real_door, rules::DoorRules, world::door};
 
@@ -20,14 +20,14 @@ pub fn check_door() {
 }
 
 /// Replays every path of up to 12 steps against the motor door. After each step, the state of the
-/// motor door must be the state of the door in the world. A failure prints the path and the
-/// difference.
+/// motor door must be the state of the door in the world. The assertion prints the first path
+/// where they disagree, and the difference.
 pub async fn replay_door() {
-    let world = door();
-    real_door()
-        .replay_all(&world, Paths::up_to_depth(&world, 12))
+    Replayer::new(door(), real_door())
+        .max_depth(12)
+        .run()
         .await
-        .expect("the motor door follows the world");
+        .assert_all_match();
 }
 
 #[test]

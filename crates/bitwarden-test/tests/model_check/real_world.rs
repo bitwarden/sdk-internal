@@ -1,7 +1,7 @@
 //! Replay of world paths against a real system with `RealWorld`.
 
 use bitwarden_test::model_check::{
-    ComponentId, Environment, Finite, Model, Paths, RealWorld, Replay, World,
+    ComponentId, Environment, Finite, MismatchKind, Model, RealWorld, Replayer, World,
 };
 
 use crate::counter::Counter;
@@ -39,7 +39,10 @@ fn a_real_system_that_follows_the_world_replays_every_path() {
     .handle_event(async |counter, _up: &Up| counter.up())
     .project_with(async |counter| counter.count);
 
-    futures::executor::block_on(real.replay_all(&world, Paths::up_to_depth(&world, 4))).unwrap();
+    let report = futures::executor::block_on(Replayer::new(world, real).max_depth(4).run());
+
+    assert_eq!(report.paths, 1);
+    report.assert_all_match();
 }
 
 #[test]
@@ -52,10 +55,9 @@ fn a_mismatch_names_the_step_and_shows_the_diff() {
     .handle_event(async |counter, _up: &Up| counter.up())
     .project_with(async |counter| counter.count);
 
-    let mismatch =
-        futures::executor::block_on(real.replay_all(&world, Paths::up_to_depth(&world, 4)))
-            .expect_err("the counter stays at 1");
+    let report = futures::executor::block_on(Replayer::new(world, real).max_depth(4).run());
 
+    let mismatch = &report.mismatches[0];
     assert_eq!(mismatch.step, 2);
     assert_eq!(
         mismatch.to_string(),
@@ -86,8 +88,7 @@ impl Environment for Pusher {
 }
 
 #[test]
-#[should_panic(expected = "the real world has no counterpart for the environment part")]
-fn a_part_with_no_counterpart_panics() {
+fn a_part_with_no_counterpart_is_a_mismatch() {
     let world = World::new(|count: &u8, up: &Up| self::count(count, up).map(|next| (next, vec![])))
         .component("counter", 0)
         .environment(Pusher)
@@ -98,14 +99,24 @@ fn a_part_with_no_counterpart_panics() {
     })
     .project_with(async |counter| counter.count);
 
-    let _ = futures::executor::block_on(real.replay_all(&world, Paths::up_to_depth(&world, 1)));
+    let report = futures::executor::block_on(Replayer::new(world, real).max_depth(1).run());
+
+    let MismatchKind::Panic { message } = &report.mismatches[0].kind else {
+        panic!("expected a panic: {report}");
+    };
+    assert!(message.starts_with("the real world has no counterpart for the environment part"));
 }
 
 #[test]
-#[should_panic(expected = "`RealWorld` replays only a `World`")]
-fn a_model_written_by_hand_panics() {
+fn a_model_written_by_hand_is_a_mismatch() {
     let model = Counter { bound: 2 };
-    let real = RealWorld::new(async || ()).project_with(async |()| model.project(&0));
+    let start = model.project(&0);
+    let real = RealWorld::new(async || ()).project_with(async |()| start.clone());
 
-    let _ = futures::executor::block_on(real.replay_all(&model, Paths::up_to_depth(&model, 1)));
+    let report = futures::executor::block_on(Replayer::new(model, real).max_depth(1).run());
+
+    let MismatchKind::Panic { message } = &report.mismatches[0].kind else {
+        panic!("expected a panic: {report}");
+    };
+    assert!(message.starts_with("`RealWorld` replays only a `World`"));
 }

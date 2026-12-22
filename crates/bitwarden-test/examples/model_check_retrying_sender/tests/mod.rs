@@ -11,9 +11,7 @@ pub mod test_timers;
 pub mod timers;
 pub mod world;
 
-use bitwarden_test::model_check::{
-    Checker, Model, Outcome, Path, Paths, Replay, ReplayError, Report,
-};
+use bitwarden_test::model_check::{Checker, Model, Outcome, Path, ReplayReport, Replayer, Report};
 
 use self::{
     replay::{Version, real_peers},
@@ -60,26 +58,31 @@ pub fn shortest_double_delivery<M: Model>(report: &Report<M>) -> &Path<M> {
 }
 
 /// Replays every path of up to [`REPLAY_DEPTH`] steps of the world of deduplicating peers against
-/// real deduplicating peers.
-pub async fn replay_deduplicating_peers() -> Result<(), ReplayError> {
-    let world = two_deduplicating_peers();
-    real_peers(Version::DeduplicatingPeer)
-        .replay_all(&world, Paths::up_to_depth(&world, REPLAY_DEPTH))
-        .await
+/// real deduplicating peers. The assertion prints the first path where they disagree.
+pub async fn replay_deduplicating_peers() {
+    Replayer::new(
+        two_deduplicating_peers(),
+        real_peers(Version::DeduplicatingPeer),
+    )
+    .max_depth(REPLAY_DEPTH)
+    .run()
+    .await
+    .assert_all_match();
 }
 
 /// Replays every path of up to [`REPLAY_DEPTH`] steps of the world of [`Peer`] against real peers,
-/// and then the shortest path to a double delivery. The real peers give the message to the app
-/// twice too.
+/// and the paths of the check, which include the shortest double delivery. So the real peers give
+/// the message to the app twice too.
 ///
 /// [`Peer`]: crate::peer::Peer
-pub async fn replay_peers() -> Result<(), ReplayError> {
-    let world = two_peers();
-    let real = real_peers(Version::Peer);
-    real.replay_all(&world, Paths::up_to_depth(&world, REPLAY_DEPTH))
-        .await?;
+pub async fn replay_peers() {
     let report = check_peers(two_peers());
-    real.replay(&world, shortest_double_delivery(&report)).await
+    Replayer::new(two_peers(), real_peers(Version::Peer))
+        .max_depth(REPLAY_DEPTH)
+        .paths_from(&report)
+        .run()
+        .await
+        .assert_all_match();
 }
 
 #[test]
@@ -108,31 +111,35 @@ fn a_deduplicating_peer_gives_each_message_to_the_app_once() {
 
 #[tokio::test]
 async fn the_real_peers_follow_the_world() {
-    replay_peers().await.unwrap();
+    replay_peers().await;
 }
 
 #[tokio::test]
 async fn the_real_deduplicating_peers_follow_the_world() {
-    replay_deduplicating_peers().await.unwrap();
+    replay_deduplicating_peers().await;
 }
 
 /// Replays the world of deduplicating peers against drivers with a planted bug: each driver drops
-/// the second frame that it gets. Returns the mismatch that replay finds.
-pub async fn replay_with_planted_bug() -> ReplayError {
-    let world = two_deduplicating_peers();
-    real_peers(Version::DeduplicatingPeerWithBug)
-        .replay_all(&world, Paths::up_to_depth(&world, REPLAY_DEPTH))
-        .await
-        .expect_err("replay finds the planted bug")
+/// the second frame that it gets. Returns the report, which has the mismatches. Five steps are
+/// enough to find the bug.
+pub async fn replay_with_planted_bug() -> ReplayReport {
+    Replayer::new(
+        two_deduplicating_peers(),
+        real_peers(Version::DeduplicatingPeerWithBug),
+    )
+    .max_depth(5)
+    .run()
+    .await
 }
 
 /// On the first path, the second frame that `b` gets is `Data(2)`. So the app at `b` never gets
 /// message 2.
 #[tokio::test]
 async fn replay_finds_a_bug_in_the_driver() {
-    let mismatch = replay_with_planted_bug().await;
+    let report = replay_with_planted_bug().await;
+    assert!(!report.mismatches.is_empty(), "{report}");
     assert_eq!(
-        mismatch.to_string(),
+        report.mismatches[0].to_string(),
         "The real system and the model disagree after step 5.
 Path:
   1. the app asks a to send 1 to b
@@ -140,7 +147,6 @@ Path:
   3. the network delivers Ack(1) from b to a
   4. the app asks a to send 2 to b
   5. the network delivers Data(2) from a to b
-  6. the network delivers Ack(2) from b to a
 Projection (- model, + real system):
     AppProjection {
         messages: [

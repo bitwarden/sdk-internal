@@ -47,12 +47,8 @@ fn main() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("the runtime starts");
-    runtime
-        .block_on(tests::replay_peers())
-        .expect("the real peers follow the world");
-    runtime
-        .block_on(tests::replay_deduplicating_peers())
-        .expect("the real deduplicating peers follow the world");
-    let mismatch = runtime.block_on(tests::replay_with_planted_bug());
-    println!("Replay against a driver with a planted bug fails:\n{mismatch}");
+    runtime.block_on(tests::replay_peers());
+    runtime.block_on(tests::replay_deduplicating_peers());
+    let report = runtime.block_on(tests::replay_with_planted_bug());
+    println!("Replay against a driver with a planted bug:\n{report}");
 }

@@ -660,7 +660,7 @@ behavior of its own.
 The real counterpart of the door example is the motor door of `motor_door.rs`:
 
 ```rust
-# use bitwarden_test::model_check::{Finite, Paths, RealWorld, Replay, World};
+# use bitwarden_test::model_check::{Finite, Model, RealWorld, Replay, Replayer, World};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Door { Closed, Open, Locked }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
@@ -687,7 +687,7 @@ The real counterpart of the door example is the motor door of `motor_door.rs`:
 #     async fn unlock(&mut self) { self.run(DoorAction::Unlock).await }
 #     fn state(&self) -> Door { self.door.clone() }
 # }
-fn real_door() -> impl Replay<Door> {
+fn real_door<M: Model<Projection = Door>>() -> impl Replay<M> {
     RealWorld::new(async || MotorDoor { door: Door::Closed })
         .handle_event(async |door, action: &DoorAction| match action {
             DoorAction::Open => door.open().await,
@@ -700,10 +700,11 @@ fn real_door() -> impl Replay<Door> {
 
 let world = World::single(Door::Closed, Door::step).state_as_projection();
 # futures::executor::block_on(async {
-real_door()
-    .replay_all(&world, Paths::up_to_depth(&world, 12))
+Replayer::new(world, real_door())
+    .max_depth(12)
+    .run()
     .await
-    .unwrap();
+    .assert_all_match();
 # });
 ```
 
@@ -749,9 +750,10 @@ drivers get their timers from outside, and the replay fires a test timer.
 
 ### Choosing the paths
 
-[`Paths::up_to_depth`] lists every path up to a depth. The number of paths grows fast with the
-depth. To keep a deterministic sample, use [`Paths::sample`]. Replay a failing path from a report
-too: the real system must show the same failure. The retrying sender example does both.
+[`Replayer::max_depth`] replays every path up to a depth. The number of paths grows fast with the
+depth. To keep a deterministic sample, use [`Replayer::sample`]. [`Replayer::paths_from`] also
+replays the paths of a checker report: the real system must show the same failures. The retrying
+sender example does both.
 
 A mismatch prints the path and a line diff of the two projections:
 
@@ -763,7 +765,6 @@ Path:
   3. the network delivers Ack(1) from b to a
   4. the app asks a to send 2 to b
   5. the network delivers Data(2) from a to b
-  6. the network delivers Ack(2) from b to a
 Projection (- model, + real system):
     AppProjection {
         messages: [
@@ -781,8 +782,8 @@ Projection (- model, + real system):
 ### Replaying a model written by hand
 
 For a [`Model`] that you write by hand, implement [`RealSystem`]. Its `apply` makes one choice of
-the model happen for real, and its `project` reads the projection. Then call [`replay_all`] with a
-function that starts a new real system for each path. For one path, call [`replay()`]. The tests in
+the model happen for real, and its `project` reads the projection. Then give the replayer a function
+that starts a new real system: `Replayer::new(model, async || RealCounter::start())`. The tests in
 `crates/bitwarden-test/tests/model_check/replay.rs` show this.
 
 ### Async runtimes

@@ -60,8 +60,8 @@ pub use finite::Finite;
 pub use model::Model;
 #[doc(hidden)]
 pub use real_world::Counterparts;
-pub use real_world::{Counterpart, RealWorld, Replay};
-pub use replay::{Paths, RealSystem, ReplayError, ReplayErrorKind, replay, replay_all};
+pub use real_world::{Counterpart, RealWorld};
+pub use replay::{Mismatch, MismatchKind, RealSystem, Replay, ReplayReport, Replayer};
 pub use report::{Example, LimitReached, Outcome, Path, Report, RuleResult, Step};
 pub use rule::{Expectation, Rule, RuleId, RuleKind, RuleSet};
 pub use trace::{Trace, TraceFile, TraceStep};

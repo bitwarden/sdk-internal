@@ -3,30 +3,10 @@
 use std::{any::TypeId, future::Future, marker::PhantomData};
 
 use super::{
-    Environment, Model, NoProjection, Path, RealSystem, ReplayError, replay,
+    Environment, Mismatch, Model, NoProjection, Path, RealSystem, Replay,
+    replay::replay_path,
     world::{AllEvents, EnvironmentChoice},
 };
-
-/// Replays paths of a [`World`](super::World) against a real system.
-///
-/// [`RealWorld`] implements this trait. A test can return `impl Replay<Projection>` from a
-/// function, in the same way that it returns `impl Model<Projection = Projection>` for the world.
-pub trait Replay<Projection> {
-    /// Starts a new real system, and drives `path` through `model` and the real system at the same
-    /// time. Compares their projections before the first step and after each step.
-    fn replay<M>(&self, model: &M, path: &Path<M>) -> impl Future<Output = Result<(), ReplayError>>
-    where
-        M: Model<Projection = Projection>;
-
-    /// Replays every path in `paths`, each one on a new real system. Stops at the first mismatch.
-    fn replay_all<M>(
-        &self,
-        model: &M,
-        paths: impl IntoIterator<Item = Path<M>>,
-    ) -> impl Future<Output = Result<(), ReplayError>>
-    where
-        M: Model<Projection = Projection>;
-}
 
 /// The real system behind a [`World`](super::World): how to start it, the real counterpart of
 /// each environment part, and how to read its projection.
@@ -43,7 +23,7 @@ pub trait Replay<Projection> {
 ///   real system.
 ///
 /// ```
-/// # use bitwarden_test::model_check::{Finite, Paths, RealWorld, Replay, World};
+/// # use bitwarden_test::model_check::{Finite, RealWorld, Replayer, World};
 /// #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 /// enum Light {
 ///     Off,
@@ -71,9 +51,11 @@ pub trait Replay<Projection> {
 ///     .project_with(async |switch| if switch.on { Light::On } else { Light::Off });
 ///
 /// # futures::executor::block_on(async {
-/// real.replay_all(&world, Paths::up_to_depth(&world, 4))
+/// Replayer::new(world, real)
+///     .max_depth(4)
+///     .run()
 ///     .await
-///     .unwrap();
+///     .assert_all_match();
 /// # });
 /// ```
 pub struct RealWorld<System, Start, Parts, Projection> {
@@ -215,38 +197,21 @@ where
     }
 }
 
-impl<System, Start, Parts, Project, Projection> Replay<Projection>
-    for RealWorld<System, Start, Parts, Project>
+impl<M, System, Start, Parts, Project> Replay<M> for RealWorld<System, Start, Parts, Project>
 where
+    M: Model,
+    M::Projection: PartialEq,
     Start: AsyncFn() -> System,
     Parts: Counterparts<System>,
-    Project: AsyncFn(&mut System) -> Projection,
-    Projection: PartialEq,
+    Project: AsyncFn(&mut System) -> M::Projection,
 {
-    async fn replay<M>(&self, model: &M, path: &Path<M>) -> Result<(), ReplayError>
-    where
-        M: Model<Projection = Projection>,
-    {
+    async fn replay(&self, model: &M, path: &Path<M>) -> Result<(), Mismatch> {
         let mut running = Running {
             world: self,
             model,
             system: (self.start)().await,
         };
-        replay(model, &mut running, path).await
-    }
-
-    async fn replay_all<M>(
-        &self,
-        model: &M,
-        paths: impl IntoIterator<Item = Path<M>>,
-    ) -> Result<(), ReplayError>
-    where
-        M: Model<Projection = Projection>,
-    {
-        for path in paths {
-            self.replay(model, &path).await?;
-        }
-        Ok(())
+        replay_path(model, &mut running, path).await
     }
 }
 
@@ -268,7 +233,7 @@ where
         let Some(choice) = self.model.environment_choice(choice) else {
             panic!(
                 "`RealWorld` replays only a `World`. For a model that you write by hand, \
-                 implement `RealSystem` and call `replay_all`."
+                 implement `RealSystem`, and give the replayer a function that starts it."
             );
         };
         if !self.world.parts.apply(&mut self.system, &choice).await {
