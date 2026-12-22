@@ -13,7 +13,9 @@ pub trait SharedUnlockDriver {
     async fn lock_user(&self, user_id: UserId) -> Result<(), ()>;
     /// Unlock the user with the given ID.
     async fn unlock_user(&self, user_id: UserId, user_key: SymmetricCryptoKey) -> Result<(), ()>;
-    /// List all users this device has an account for, locked or unlocked.
+    /// List all users logged in to this device, locked or unlocked. Logged-out users must not be
+    /// included, even if the client still knows their account: the peer forgets the recorded state
+    /// of every user missing from this list, so a later login starts with nothing recorded.
     async fn list_users(&self) -> Vec<UserId>;
     /// Get vault_url for the user with the given ID, if available. This is used to verify IPC
     /// message sources
