@@ -34,6 +34,17 @@ pub struct AppState {
     pub deliveries: Vec<Delivery>,
 }
 
+impl AppState {
+    /// The messages that the endpoints gave to the app, in order, without the endpoint that gave
+    /// each one.
+    pub fn delivered_messages(&self) -> Vec<Message> {
+        self.deliveries
+            .iter()
+            .map(|delivery| delivery.message)
+            .collect()
+    }
+}
+
 /// The app and its fixed list of calls.
 pub struct AppScript {
     calls: Vec<Send>,

@@ -1,13 +1,14 @@
 //! The worlds that the checker explores: two endpoints, the network between them, their retry
 //! timers, and the app.
+//!
+//! In both worlds, the endpoint `a` sends the messages 1 and 2 to the endpoint `b`, and the network
+//! holds up to two frames.
 
-use std::{fmt::Debug, hash::Hash};
-
-use bitwarden_test::model_check::{Model, World, WorldView};
+use bitwarden_test::model_check::{Model, World};
 
 use crate::{
     network::LossyNetwork,
-    production::{Action, DedupEndpoint, Endpoint, Event, Message},
+    production::{DedupEndpoint, Endpoint},
     rules::AppProjection,
     script::{AppScript, send},
     timers::RetryTimers,
@@ -15,43 +16,30 @@ use crate::{
 
 /// Two endpoints of the first version.
 pub fn two_endpoints() -> impl Model<Projection = AppProjection> {
-    endpoints(Endpoint::handle, Endpoint::Idle)
+    World::new(Endpoint::handle)
+        .component("a", Endpoint::Idle)
+        .component("b", Endpoint::Idle)
+        .environment(LossyNetwork::new(2))
+        .environment(RetryTimers)
+        .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
+        .project_with(|world| AppProjection {
+            messages: vec![1, 2],
+            delivered: world.environment::<AppScript>().delivered_messages(),
+            copies_received: world.environment::<LossyNetwork>().copies_received(),
+        })
 }
 
 /// Two endpoints that give each message to the app only once.
 pub fn two_dedup_endpoints() -> impl Model<Projection = AppProjection> {
-    endpoints(DedupEndpoint::handle, DedupEndpoint::default())
-}
-
-/// The step function of an endpoint, in either version.
-type Handle<State> = fn(&State, &Event) -> Option<(State, Vec<Action>)>;
-
-/// The endpoint `a` sends the messages 1 and 2 to the endpoint `b`. The network holds up to two
-/// frames. Both endpoints start in `initial`.
-fn endpoints<State>(handle: Handle<State>, initial: State) -> impl Model<Projection = AppProjection>
-where
-    State: Clone + Eq + Hash + Debug + Send + Sync + 'static,
-{
-    let calls = [send("a", "b", 1), send("a", "b", 2)];
-    let messages: Vec<Message> = calls.iter().map(|call| call.message).collect();
-    World::new(handle)
-        .component("a", initial.clone())
-        .component("b", initial)
+    World::new(DedupEndpoint::handle)
+        .component("a", DedupEndpoint::default())
+        .component("b", DedupEndpoint::default())
         .environment(LossyNetwork::new(2))
         .environment(RetryTimers)
-        .environment(AppScript::new(calls))
-        .project_with(move |world| project(world, &messages))
-}
-
-fn project<State>(world: &WorldView<'_, State>, messages: &[Message]) -> AppProjection {
-    let app = world.environment::<AppScript>();
-    AppProjection {
-        messages: messages.to_vec(),
-        delivered: app
-            .deliveries
-            .iter()
-            .map(|delivery| delivery.message)
-            .collect(),
-        copies_received: world.environment::<LossyNetwork>().copies_received(),
-    }
+        .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
+        .project_with(|world| AppProjection {
+            messages: vec![1, 2],
+            delivered: world.environment::<AppScript>().delivered_messages(),
+            copies_received: world.environment::<LossyNetwork>().copies_received(),
+        })
 }
