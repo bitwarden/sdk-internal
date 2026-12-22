@@ -17,8 +17,7 @@ reserved for V1 flows that can show the member no prompt.
 
 A user who can manage account recovery recovers a member's account with
 `AccountRecoveryAdministratorClient::recover_account`, choosing an `AccountRecoveryAction`: reset
-the master password, reset two-step login, or both. Resetting the master password requires the
-member to be enrolled in account recovery.
+the master password, reset two-step login, or both. The member must be enrolled in account recovery.
 
 Owners and Admins keep the organization's account recovery keys current: a member who upgrades to a
 V2 user key leaves behind an account recovery key that no longer opens their vault, and only an

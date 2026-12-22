@@ -140,8 +140,7 @@ impl AccountRecoveryAdministratorClient {
     /// Recovers a member's account, as a user who can manage account recovery in their
     /// organization.
     ///
-    /// Setting a new master password requires the member to be enrolled in account recovery, and
-    /// the client to hold the organization key.
+    /// The member must be enrolled in account recovery.
     pub async fn recover_account(
         &self,
         organization_id: OrganizationId,
