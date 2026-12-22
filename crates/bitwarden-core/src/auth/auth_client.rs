@@ -15,7 +15,9 @@ use crate::auth::login::{AccessTokenLoginRequest, AccessTokenLoginResponse, logi
 use crate::{
     auth::{
         AuthRequestResponse, AuthValidateError, RegisterKeyResponse,
-        auth_request::{ApproveAuthRequestError, approve_auth_request, new_auth_request},
+        auth_request::{
+            ApproveAuthRequestError, approve_auth_request, auth_request_algorithm, new_auth_request,
+        },
         key_connector::{KeyConnectorResponse, make_key_connector_keys},
         login::{
             ApiKeyLoginRequest, ApiKeyLoginResponse, NewAuthRequestResponse, PasswordLoginRequest,
@@ -170,8 +172,8 @@ impl AuthClient {
     }
 
     #[allow(missing_docs)]
-    pub fn new_auth_request(&self, email: &str) -> Result<AuthRequestResponse, CryptoError> {
-        new_auth_request(email)
+    pub async fn new_auth_request(&self, email: &str) -> Result<AuthRequestResponse, CryptoError> {
+        new_auth_request(email, auth_request_algorithm(&self.client).await)
     }
 
     #[allow(missing_docs)]

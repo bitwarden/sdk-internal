@@ -10,5 +10,7 @@ pub mod models;
 
 pub mod login_via_password;
 
+pub mod login_via_api_key;
+
 // API models should be private to the login module as they are only used internally.
 pub(crate) mod api;

@@ -583,8 +583,8 @@ mod tests {
     fn make_v2_state() -> WrappedAccountCryptographicState {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut ctx = store.context_mut();
-        let (_, state) =
-            WrappedAccountCryptographicState::make(&mut ctx).expect("making a V2 state succeeds");
+        let (_, state) = WrappedAccountCryptographicState::make(&mut ctx, false)
+            .expect("making a V2 state succeeds");
         state
     }
 

@@ -13,7 +13,9 @@ pub trait SharedUnlockDriver {
     async fn lock_user(&self, user_id: UserId) -> Result<(), ()>;
     /// Unlock the user with the given ID.
     async fn unlock_user(&self, user_id: UserId, user_key: SymmetricCryptoKey) -> Result<(), ()>;
-    /// List all users this device has an account for, locked or unlocked.
+    /// List all users logged in to this device, locked or unlocked. Logged-out users must not be
+    /// included, even if the client still knows their account: the peer forgets the recorded state
+    /// of every user missing from this list, so a later login starts with nothing recorded.
     async fn list_users(&self) -> Vec<UserId>;
     /// Get vault_url for the user with the given ID, if available. This is used to verify IPC
     /// message sources
@@ -36,6 +38,12 @@ pub trait SharedUnlockDriver {
     async fn set_last_manual_lock(&self, user_id: UserId, locked_at: u64);
     /// The date persisted by [`SharedUnlockDriver::set_last_manual_lock`], if any.
     async fn get_last_manual_lock(&self, user_id: UserId) -> Option<u64>;
+
+    /// The date (milliseconds since the Unix epoch) of the user's latest activity on this device,
+    /// including activity reported by peers, if any.
+    async fn get_last_activity(&self, user_id: UserId) -> Option<u64>;
+    /// Records a later activity date reported by a peer.
+    async fn set_last_activity(&self, user_id: UserId, active_at: u64);
 
     /// Discovers the endpoint of the peer above this one in the device hierarchy or none
     /// if this device is at the top of the hierarchy. The local peer disables vault timeout

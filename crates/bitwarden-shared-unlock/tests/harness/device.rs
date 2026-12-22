@@ -24,7 +24,7 @@ use super::{
     logs::{
         REPLAYED_MANUAL_LOCK, TEST_MANUAL_LOCK, TEST_MANUAL_UNLOCK, TopologyId, emit_log, kind,
     },
-    store::{LockDelays, LockStateStore, PersistedManualLocks},
+    store::{LockDelays, LockStateStore, PersistedState},
 };
 
 /// The client kinds every simulated device shares its users with. No scenario is about the
@@ -111,7 +111,7 @@ pub(super) struct DeviceInner {
     vault_url: Option<String>,
     quirks: DeviceQuirks,
     /// What the driver persists, kept here so it survives [`SimulatedDevice::process_reload`].
-    last_manual_locks: PersistedManualLocks,
+    persisted: PersistedState,
     /// The endpoint this device's driver reports from `discover_leader`, or `None` at the top of
     /// the hierarchy. Taken from the declared leader rather than computed, so each of two browsers
     /// serves its own web clients.
@@ -160,7 +160,7 @@ impl SimulatedDevice {
             delays: options.delays,
             vault_url: options.vault_url,
             quirks: options.quirks,
-            last_manual_locks: PersistedManualLocks::default(),
+            persisted: PersistedState::default(),
             timing,
             transport,
             topology,
@@ -226,7 +226,7 @@ impl SimulatedDevice {
             &self.0.users,
             self.0.delays,
             self.0.vault_url.clone(),
-            self.0.last_manual_locks.clone(),
+            self.0.persisted.clone(),
             self.0.topology,
         );
 
@@ -397,6 +397,12 @@ impl SimulatedDevice {
         .await;
     }
 
+    /// Records activity for the user locally, as user interaction would. Reports no event: peers
+    /// learn it from the next sync.
+    pub(crate) fn record_activity(&self, user_id: UserId, active_at: u64) {
+        self.store().record_activity(user_id, active_at);
+    }
+
     /// Locks locally (as the UI would) and then reports the event.
     pub(crate) async fn manual_lock(&self, user_id: UserId) {
         emit_log(
@@ -409,6 +415,19 @@ impl SimulatedDevice {
         self.store().apply_local(user_id, None).await;
         self.report_device_event(DeviceEvent::ManualLock { user_id })
             .await;
+    }
+
+    /// Logs the user out while the process keeps running. Reports no event: the peer learns it
+    /// from the next `list_users` call.
+    pub(crate) fn log_out(&self, user_id: UserId) {
+        emit_log(
+            self.0.topology,
+            &self.0.name,
+            kind::NOTE,
+            Some(user_id),
+            "logged out",
+        );
+        self.store().log_out(user_id);
     }
 
     async fn report_device_event(&self, event: DeviceEvent) {

@@ -333,3 +333,30 @@ pub(crate) fn count_unreachable(topology: &SharedUnlockTopology, device: &str) -
         .filter(|event| event.device() == device && event.kind() == Some(kind::IPC_UNREACHABLE))
         .count()
 }
+
+/// Waits until `device` holds `expected` as the user's activity date. Fails after
+/// [`CONVERGE_TIMEOUT`].
+pub(crate) async fn wait_for_activity(
+    topology: &SharedUnlockTopology,
+    device: &SimulatedDevice,
+    user_id: UserId,
+    expected: u64,
+) {
+    let deadline = Instant::now() + CONVERGE_TIMEOUT;
+    while Instant::now() < deadline {
+        if device.store().activity(user_id) == Some(expected) {
+            return;
+        }
+
+        sleep(Duration::from_millis(10)).await;
+    }
+
+    fail(
+        format!(
+            "{} never held activity {expected} for {user_id}, holds {:?}",
+            device.name(),
+            device.store().activity(user_id)
+        ),
+        topology,
+    );
+}

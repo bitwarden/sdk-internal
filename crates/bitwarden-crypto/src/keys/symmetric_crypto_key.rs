@@ -17,10 +17,7 @@ use subtle::{Choice, ConstantTimeEq};
 use typenum::{U32, U64};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use super::{
-    key_encryptable::CryptoKey,
-    key_id::{KEY_ID_SIZE, KeyId},
-};
+use super::{key_encryptable::CryptoKey, key_id::KeyId};
 use crate::{
     BitwardenLegacyKeyBytes, ContentFormat, CoseKeyBytes, CoseKeyThumbprint, CryptoError, cose,
     cose::{
@@ -102,6 +99,13 @@ pub(crate) const AES256_CBC_HMAC_MAC_KEY_SIZE: usize = 32;
 /// The size of the composite `enc_key || mac_key` buffer of an [`Aes256CbcHmacKey`].
 pub(crate) const AES256_CBC_HMAC_KEY_SIZE: usize =
     AES256_CBC_HMAC_ENC_KEY_SIZE + AES256_CBC_HMAC_MAC_KEY_SIZE;
+/// The COSE_Key operations of an [`Aes256CbcHmacKey`]. Same as those of a newly made COSE key.
+pub(crate) const AES256_CBC_HMAC_KEY_OPERATIONS: [KeyOperation; 4] = [
+    KeyOperation::Decrypt,
+    KeyOperation::Encrypt,
+    KeyOperation::WrapKey,
+    KeyOperation::UnwrapKey,
+];
 
 /// [Aes256CbcHmacKey] is a symmetric encryption key consisting
 /// of two 256-bit keys, one for encryption and one for MAC
@@ -173,13 +177,10 @@ impl Aes256CbcHmacKey {
     /// Unlike the other COSE key types, this key has no field to store a key ID in — it is
     /// serialized as a bare 64-byte blob with no `kid`. The ID is therefore *derived*: it is the
     /// key's own [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679) thumbprint truncated to
-    /// [`KEY_ID_SIZE`] bytes. Two keys with identical key material consequently share an ID, and a
-    /// key's ID is stable across serialization round-trips.
+    /// [`KEY_ID_SIZE`](crate::KEY_ID_SIZE) bytes. Two keys with identical key material
+    /// consequently share an ID, and a key's ID is stable across serialization round-trips.
     pub(crate) fn key_id(&self) -> KeyId {
-        let thumbprint = symmetric_key_thumbprint(self.as_slice());
-        let mut key_id = [0u8; KEY_ID_SIZE];
-        key_id.copy_from_slice(&thumbprint.as_bytes()[..KEY_ID_SIZE]);
-        KeyId::from(key_id)
+        symmetric_key_thumbprint(self.as_slice()).to_key_id()
     }
 }
 
@@ -566,6 +567,34 @@ impl SymmetricCryptoKey {
         Ok(key)
     }
 
+    /// Encodes the key as a COSE_Key. Unlike [`SymmetricCryptoKey::to_encoded_raw`], this
+    /// encodes [`SymmetricCryptoKey::Aes256CbcHmacKey`] as a COSE_Key too.
+    ///
+    /// Fails with [`CryptoError::WrongKeyType`] for [`SymmetricCryptoKey::Aes256CbcKey`].
+    pub(crate) fn to_cose_key(&self) -> Result<CoseKeyBytes, CryptoError> {
+        match (self, self.to_encoded_raw()) {
+            (Self::Aes256CbcKey(_), _) => Err(CryptoError::WrongKeyType),
+            (Self::Aes256CbcHmacKey(key), _) => {
+                let mut cose_key =
+                    coset::CoseKeyBuilder::new_symmetric_key(key.as_slice().to_vec())
+                        .key_id((&key.key_id()).into());
+                for op in AES256_CBC_HMAC_KEY_OPERATIONS {
+                    cose_key = cose_key.add_key_op(op);
+                }
+                let mut cose_key = cose_key.build();
+                cose_key.alg = Some(RegisteredLabelWithPrivate::PrivateUse(
+                    cose::AES_256_CBC_HMAC_SHA256_AEAD,
+                ));
+                Ok(cose_key
+                    .to_vec()
+                    .expect("cose key serialization should not fail")
+                    .into())
+            }
+            (_, EncodedSymmetricKey::CoseKey(bytes)) => Ok(bytes),
+            (_, EncodedSymmetricKey::BitwardenLegacyKey(_)) => Err(CryptoError::WrongKeyType),
+        }
+    }
+
     #[allow(missing_docs)]
     pub fn to_base64(&self) -> B64 {
         B64::from(self.to_encoded().as_ref())
@@ -907,17 +936,82 @@ mod tests {
     use typenum::U32;
 
     use super::{
-        AES256_CBC_HMAC_ENC_KEY_SIZE, EncodedSymmetricKey, KEY_ID_SIZE, SymmetricCryptoKey,
-        derive_symmetric_key,
+        AES256_CBC_HMAC_ENC_KEY_SIZE, EncodedSymmetricKey, SymmetricCryptoKey, derive_symmetric_key,
     };
     use crate::{
-        Aes256CbcHmacKey, Aes256CbcKey, BitwardenLegacyKeyBytes, CoseKeyThumbprintExt,
+        Aes256CbcHmacKey, Aes256CbcKey, BitwardenLegacyKeyBytes, CoseKeyThumbprintExt, KEY_ID_SIZE,
         SymmetricKeyAlgorithm, XAes256GcmKey, XChaCha20Poly1305Key,
         keys::{
             KeyId,
             symmetric_crypto_key::{pad_key, unpad_key},
         },
     };
+
+    #[test]
+    fn cbc_hmac_cose_key_round_trips() {
+        let key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
+
+        let encoded = key.to_cose_key().unwrap();
+        let decoded = SymmetricCryptoKey::try_from_cose(encoded.as_ref()).unwrap();
+
+        assert_eq!(decoded, key);
+        assert_eq!(decoded.key_id(), key.key_id());
+    }
+
+    #[test]
+    fn cbc_hmac_cose_key_rejects_wrong_key_id() {
+        let key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
+        let mut cose_key = coset::CoseKey::from_slice(key.to_cose_key().unwrap().as_ref()).unwrap();
+        cose_key.key_id[0] ^= 1;
+
+        let result = SymmetricCryptoKey::try_from_cose(&cose_key.to_vec().unwrap());
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn cbc_hmac_cose_key_has_regular_key_ops() {
+        let key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
+        let regular_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+
+        let cose_key = coset::CoseKey::from_slice(key.to_cose_key().unwrap().as_ref()).unwrap();
+        let regular_cose_key =
+            coset::CoseKey::from_slice(regular_key.to_cose_key().unwrap().as_ref()).unwrap();
+
+        assert_eq!(cose_key.key_ops, regular_cose_key.key_ops);
+    }
+
+    #[test]
+    fn cbc_hmac_cose_key_rejects_other_key_ops() {
+        let key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
+        let mut cose_key = coset::CoseKey::from_slice(key.to_cose_key().unwrap().as_ref()).unwrap();
+        cose_key
+            .key_ops
+            .remove(&coset::KeyOperation::Assigned(KeyOperation::WrapKey));
+
+        let result = SymmetricCryptoKey::try_from_cose(&cose_key.to_vec().unwrap());
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn aes256_cbc_key_has_no_cose_key() {
+        let key = SymmetricCryptoKey::Aes256CbcKey(Aes256CbcKey {
+            enc_key: Box::pin([0u8; 32].into()),
+        });
+
+        assert!(key.to_cose_key().is_err());
+    }
+
+    #[test]
+    fn cose_key_matches_raw_encoding_for_cose_keys() {
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+        let EncodedSymmetricKey::CoseKey(raw) = key.to_encoded_raw() else {
+            panic!("XAES-256-GCM keys are COSE keys");
+        };
+
+        assert_eq!(key.to_cose_key().unwrap().as_ref(), raw.as_ref());
+    }
 
     #[test]
     #[ignore = "Manual test to verify debug format"]

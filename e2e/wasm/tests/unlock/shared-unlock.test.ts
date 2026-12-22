@@ -36,6 +36,10 @@ interface MockDriver {
   /** `undefined` means locked. */
   getUserKey(): SymmetricKey | undefined;
   suppressions: number[];
+  /** Logs the user out while the peer keeps running. */
+  logOut(): void;
+  /** Logs the user in, locked. */
+  logIn(): void;
   /** Resolves with the first peer state reported to `on_peer_state`. */
   nextPeerState(): Promise<PeerLockState>;
 }
@@ -49,7 +53,9 @@ type FollowerName = "browser" | "cli";
  */
 function makeDriver(clientName: ClientName, initialKey: SymmetricKey | undefined): MockDriver {
   let key = initialKey;
+  let loggedInUsers = [USER_A];
   let lastManualLock: number | undefined;
+  let lastActivity: number | undefined;
   const suppressions: number[] = [];
 
   // Settled by the first `on_peer_state` call; later reports are ignored.
@@ -66,7 +72,7 @@ function makeDriver(clientName: ClientName, initialKey: SymmetricKey | undefined
       unlock_user: async (_user_id, user_key) => {
         key = user_key;
       },
-      list_users: async () => [USER_A],
+      list_users: async () => loggedInUsers,
       suppress_vault_timeout: async (_user_id, suppression_duration) => {
         suppressions.push(suppression_duration);
       },
@@ -79,9 +85,20 @@ function makeDriver(clientName: ClientName, initialKey: SymmetricKey | undefined
         lastManualLock = locked_at;
       },
       get_last_manual_lock: async () => lastManualLock,
+      set_last_activity: async (_user_id, active_at) => {
+        lastActivity = active_at;
+      },
+      get_last_activity: async () => lastActivity,
     },
     getUserKey: () => key,
     suppressions,
+    logOut: () => {
+      key = undefined;
+      loggedInUsers = [];
+    },
+    logIn: () => {
+      loggedInUsers = [USER_A];
+    },
     nextPeerState: () => peerState,
   };
 }
@@ -213,6 +230,23 @@ describe("shared unlock wasm bindings", () => {
       expect(typeof suppression).toBe("number");
       expect(suppression).toBeGreaterThan(0);
     }
+  }, 30000);
+
+  // No Swift or Kotlin counterpart: shared unlock is only exported to WASM.
+  it("adopts the leader's unlock after logging out and back in", async () => {
+    // 1. Unlock the leader; the follower adopts the unlock.
+    const pair = await setupPair({ leaderKey: USER_KEY, followerKey: undefined });
+    cleanup = pair.cleanup;
+    await waitForKey(() => pair.followerDriver.getUserKey(), USER_KEY);
+
+    // 2. Log out of the follower, and let it sync without the user.
+    pair.followerDriver.logOut();
+    await delay(SYNC_INTERVAL_MS + 1000);
+    expect(pair.followerDriver.getUserKey()).toBeUndefined();
+
+    // 3. Log in again. The follower adopts the unlock the leader still holds.
+    pair.followerDriver.logIn();
+    await waitForKey(() => pair.followerDriver.getUserKey(), USER_KEY);
   }, 30000);
 });
 

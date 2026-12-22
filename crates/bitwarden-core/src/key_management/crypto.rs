@@ -11,8 +11,9 @@ use std::collections::HashMap;
 use bitwarden_api_api::models::AccountKeysRequestModel;
 use bitwarden_crypto::{
     CryptoError, DeviceKey, EncString, Kdf, KeyConnectorKey, KeyDecryptable, KeyEncryptable,
-    MasterKey, PrimitiveEncryptable, PublicKey, RotateableKeySet, SpkiPublicKeyBytes,
-    SymmetricCryptoKey, TrustDeviceResponse, UnsignedSharedKey, derive_symmetric_key_from_prf,
+    MasterKey, PrimitiveEncryptable, PublicKey, RotateableKeySet, SymmetricCryptoKey,
+    TrustDeviceResponse, UnsignedSharedKey, UnsignedSharedKeyNamespace,
+    derive_symmetric_key_from_prf,
     safe::{
         PasswordProtectedKeyEnvelope, PasswordProtectedKeyEnvelopeError,
         PasswordProtectedKeyEnvelopeNamespace,
@@ -673,17 +674,15 @@ pub(super) fn enroll_admin_password_reset(
 ) -> Result<UnsignedSharedKey, EnrollAdminPasswordResetError> {
     use bitwarden_crypto::PublicKey;
 
-    let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))?;
+    let public_key = PublicKey::from_encoded(public_key.as_bytes())?;
     let key_store = client.internal.get_key_store();
     let ctx = key_store.context();
-    // FIXME: [PM-18110] This should be removed once the key store can handle public key encryption
-    #[allow(deprecated)]
-    let key = ctx.dangerous_get_symmetric_key(SymmetricKeySlotId::User)?;
 
-    #[expect(deprecated)]
-    Ok(UnsignedSharedKey::encapsulate_key_unsigned(
-        key,
+    Ok(UnsignedSharedKey::encapsulate(
+        SymmetricKeySlotId::User,
         &public_key,
+        UnsignedSharedKeyNamespace::AccountRecovery,
+        &ctx,
     )?)
 }
 
@@ -773,25 +772,33 @@ pub enum MakeKeysError {
     Crypto(#[from] CryptoError),
 }
 
+/// Returns whether the `post-quantum-e2e-crypto-m1` flag is enabled.
+pub(crate) async fn is_pq_flag_enabled(client: &Client) -> bool {
+    client.flags().get().await.post_quantum_e2e_crypto_m1
+}
+
 /// Create the data needed to register for TDE (Trusted Device Enrollment)
 pub(crate) fn make_user_tde_registration(
     client: &Client,
     org_public_key: B64,
+    is_pq_flag_enabled: bool,
 ) -> Result<MakeTdeRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make(&mut ctx, is_pq_flag_enabled)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
     // TDE unlock method
     #[expect(deprecated)]
     let device_key = DeviceKey::trust_device(ctx.dangerous_get_symmetric_key(user_key_id)?)?;
 
     // Account recovery enrollment
-    let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&org_public_key))
-        .map_err(MakeKeysError::Crypto)?;
-    #[expect(deprecated)]
-    let admin_reset = UnsignedSharedKey::encapsulate_key_unsigned(
-        ctx.dangerous_get_symmetric_key(user_key_id)?,
+    let public_key =
+        PublicKey::from_encoded(org_public_key.as_bytes()).map_err(MakeKeysError::Crypto)?;
+    let admin_reset = UnsignedSharedKey::encapsulate(
+        user_key_id,
         &public_key,
+        UnsignedSharedKeyNamespace::AccountRecovery,
+        &ctx,
     )
     .map_err(MakeKeysError::Crypto)?;
 
@@ -826,10 +833,12 @@ pub struct MakeKeyConnectorRegistrationResponse {
 /// Create the data needed to register for Key Connector
 pub(crate) fn make_user_key_connector_registration(
     client: &Client,
+    is_pq_flag_enabled: bool,
 ) -> Result<MakeKeyConnectorRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make(&mut ctx, is_pq_flag_enabled)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
     #[expect(deprecated)]
     let user_key = ctx.dangerous_get_symmetric_key(user_key_id)?.to_owned();
 
@@ -922,10 +931,12 @@ pub(crate) fn make_user_jit_master_password_registration(
     master_password: String,
     salt: String,
     org_public_key: B64,
+    is_pq_flag_enabled: bool,
 ) -> Result<MakeJitMasterPasswordRegistrationResponse, MakeKeysError> {
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make(&mut ctx, is_pq_flag_enabled)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
 
     let kdf = ctx.cipher_suite().default_kdf_for_new_account();
 
@@ -945,10 +956,15 @@ pub(crate) fn make_user_jit_master_password_registration(
         .map_err(|_| MakeKeysError::RequestModelCreation)?;
 
     // Account recovery enrollment
-    let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&org_public_key))
-        .map_err(MakeKeysError::Crypto)?;
-    let admin_reset_key = UnsignedSharedKey::encapsulate(user_key_id, &public_key, &ctx)
-        .map_err(MakeKeysError::Crypto)?;
+    let public_key =
+        PublicKey::from_encoded(org_public_key.as_bytes()).map_err(MakeKeysError::Crypto)?;
+    let admin_reset_key = UnsignedSharedKey::encapsulate(
+        user_key_id,
+        &public_key,
+        UnsignedSharedKeyNamespace::AccountRecovery,
+        &ctx,
+    )
+    .map_err(MakeKeysError::Crypto)?;
 
     Ok(MakeJitMasterPasswordRegistrationResponse {
         account_cryptographic_state: wrapped_state,
@@ -979,12 +995,14 @@ pub(crate) fn make_user_password_registration(
     client: &Client,
     master_password: String,
     salt: String,
+    is_pq_flag_enabled: bool,
 ) -> Result<MakeUserMasterPasswordRegistrationResponse, MakeKeysError> {
-    // make_user_v2_crypto_state() - Creates user key (XAES-256-GCM), RSA key pair, ML-DSA
-    // signing key pair, and signed security state
+    // make_user_v2_crypto_state() - Creates user key (XAES-256-GCM), RSA or composite ML-KEM key
+    // pair, ML-DSA signing key pair, and signed security state
     let mut ctx = client.internal.get_key_store().context_mut();
-    let (user_key_id, wrapped_state) = WrappedAccountCryptographicState::make(&mut ctx)
-        .map_err(MakeKeysError::AccountCryptographyInitialization)?;
+    let (user_key_id, wrapped_state) =
+        WrappedAccountCryptographicState::make(&mut ctx, is_pq_flag_enabled)
+            .map_err(MakeKeysError::AccountCryptographyInitialization)?;
 
     let kdf = ctx.cipher_suite().default_kdf_for_new_account();
 
@@ -1696,6 +1714,91 @@ mod tests {
         assert_eq!(decrypted, *expected);
     }
 
+    /// Returns a composite ML-KEM organization key pair and its encoded public key.
+    fn composite_organization_key() -> (PrivateKey, B64) {
+        let private_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+        let public_key = B64::from(private_key.to_public_key().to_encoded().unwrap());
+
+        (private_key, public_key)
+    }
+
+    /// Decapsulates an account recovery key with the organization's private key.
+    fn decapsulate_account_recovery_key(
+        account_recovery_key: &UnsignedSharedKey,
+        organization_key: PrivateKey,
+    ) -> SymmetricCryptoKey {
+        let key_store = KeyStore::<KeySlotIds>::default();
+        let mut ctx = key_store.context_mut();
+        let organization_key = ctx.add_local_private_key(organization_key);
+        let user_key = account_recovery_key
+            .decapsulate(
+                organization_key,
+                UnsignedSharedKeyNamespace::AccountRecovery,
+                &mut ctx,
+            )
+            .unwrap();
+
+        #[expect(deprecated)]
+        ctx.dangerous_get_symmetric_key(user_key).unwrap().clone()
+    }
+
+    #[test]
+    fn test_enroll_admin_password_reset_composite_organization_key() {
+        let client = Client::new_test(None);
+        let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+        #[expect(deprecated)]
+        client
+            .internal
+            .get_key_store()
+            .context_mut()
+            .set_symmetric_key(SymmetricKeySlotId::User, user_key.clone())
+            .unwrap();
+        let (organization_key, public_key) = composite_organization_key();
+
+        let account_recovery_key = enroll_admin_password_reset(&client, public_key).unwrap();
+
+        assert_eq!(
+            decapsulate_account_recovery_key(&account_recovery_key, organization_key),
+            user_key
+        );
+    }
+
+    #[tokio::test]
+    async fn test_make_user_tde_registration_composite_organization_key() {
+        let (organization_key, public_key) = composite_organization_key();
+
+        let response = Client::new_test(None)
+            .crypto()
+            .make_user_tde_registration(public_key)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            decapsulate_account_recovery_key(&response.reset_password_key, organization_key),
+            response.user_key
+        );
+    }
+
+    #[tokio::test]
+    async fn test_make_user_jit_registration_composite_organization_key() {
+        let (organization_key, public_key) = composite_organization_key();
+
+        let response = Client::new_test(None)
+            .crypto()
+            .make_user_jit_master_password_registration(
+                TEST_USER_PASSWORD.to_string(),
+                "test@bitwarden.com".to_string(),
+                public_key,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            decapsulate_account_recovery_key(&response.reset_password_key, organization_key),
+            response.user_key
+        );
+    }
+
     #[test]
     fn test_derive_key_connector() {
         let request = DeriveKeyConnectorRequest {
@@ -1857,6 +1960,7 @@ mod tests {
         let make_keys_response = registration_client
             .crypto()
             .make_user_tde_registration(org_public_key)
+            .await
             .expect("TDE registration should succeed");
 
         // Initialize a new client using the TDE device key
@@ -1915,7 +2019,7 @@ mod tests {
         let email = "test@bitwarden.com";
         let registration_client = Client::new(None);
 
-        let make_keys_response = make_user_key_connector_registration(&registration_client);
+        let make_keys_response = make_user_key_connector_registration(&registration_client, false);
         assert!(make_keys_response.is_ok());
         let make_keys_response = make_keys_response.unwrap();
 
@@ -2369,6 +2473,7 @@ mod tests {
                 TEST_USER_PASSWORD.to_string(),
                 TEST_USER_EMAIL.to_string(),
             )
+            .await
             .expect("user password registration should succeed");
 
         let unlock_client = Client::new_test(None);
@@ -2414,5 +2519,70 @@ mod tests {
             .expect("should decrypt user key");
 
         assert_eq!(retrieved_symmetric_key, decrypted_user_key);
+    }
+
+    #[tokio::test]
+    async fn test_is_pq_flag_enabled_follows_flag() {
+        let client = Client::new(None);
+        assert!(!is_pq_flag_enabled(&client).await);
+
+        let flags = HashMap::from([("post-quantum-e2e-crypto-m1".into(), true)]);
+        client.flags().load(flags).await;
+        assert!(is_pq_flag_enabled(&client).await);
+    }
+
+    #[tokio::test]
+    async fn test_make_user_password_registration_composite() {
+        let registration_client = Client::new(None);
+        let flags = HashMap::from([("post-quantum-e2e-crypto-m1".into(), true)]);
+        registration_client.flags().load(flags).await;
+
+        let make_keys_response = registration_client
+            .crypto()
+            .make_user_password_registration(
+                TEST_USER_PASSWORD.to_string(),
+                TEST_USER_EMAIL.to_string(),
+            )
+            .await
+            .expect("user password registration should succeed");
+
+        // The account public key is a composite ML-KEM COSE_Key.
+        let public_key: B64 = make_keys_response
+            .account_keys_request
+            .account_public_key
+            .expect("account public key present")
+            .parse()
+            .expect("account public key is base64");
+        let public_key =
+            PublicKey::from_encoded(public_key.as_bytes()).expect("account public key parses");
+        assert_eq!(
+            public_key.algorithm(),
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        );
+
+        let unlock_client = Client::new_test(None);
+        unlock_client
+            .crypto()
+            .initialize_user_crypto(InitUserCryptoRequest {
+                user_id: Some(UserId::new_v4()),
+                kdf_params: Kdf::default_argon2(),
+                email: TEST_USER_EMAIL.to_string(),
+                account_cryptographic_state: make_keys_response.account_cryptographic_state,
+                method: InitUserCryptoMethod::MasterPasswordUnlock {
+                    password: TEST_USER_PASSWORD.to_string(),
+                    master_password_unlock: make_keys_response.master_password_unlock_data,
+                },
+                upgrade_token: None,
+            })
+            .await
+            .expect("initializing user crypto with master password should succeed");
+
+        let key_store = unlock_client.internal.get_key_store();
+        let ctx = key_store.context();
+        assert_eq!(
+            ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
+                .expect("user private key is set"),
+            public_key
+        );
     }
 }

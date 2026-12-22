@@ -197,7 +197,11 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
         incoming_message: TypedIncomingMessage<SharedUnlockSync>,
     ) -> Result<(), ()> {
         let source = incoming_message.source;
-        let SharedUnlockSync { user_id, state } = incoming_message.payload;
+        let SharedUnlockSync {
+            user_id,
+            state,
+            last_activity,
+        } = incoming_message.payload;
 
         if !self.is_destination(user_id, &source.to_endpoint()) {
             tracing::debug!(
@@ -223,7 +227,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             }
         }
 
-        if !self.0.driver.list_users().await.contains(&user_id) {
+        if !self.logged_in_users().await.contains(&user_id) {
             tracing::debug!(
                 %user_id,
                 "Ignoring shared unlock sync for a user this device has no account for"
@@ -244,6 +248,10 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
                 )
                 .await;
         }
+
+        // Merged before the state is applied, so a device unlocked by this sync runs its vault
+        // timeout against the unlocking device's activity.
+        self.merge_activity(user_id, last_activity).await;
 
         let first_contact = self.0.active_peers.upsert(&target);
 
@@ -289,6 +297,23 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
         self.sync_user(user_id).await;
         Ok(())
+    }
+
+    /// Records a peer's activity date for a user if it is newer than the one this device holds.
+    async fn merge_activity(&self, user_id: UserId, remote: Option<u64>) {
+        let Some(remote) = remote else {
+            return;
+        };
+
+        // Capped at this device's clock
+        let remote = remote.min(now_millis());
+
+        let local = self.0.driver.get_last_activity(user_id).await;
+        if local.is_some_and(|local| local >= remote) {
+            return;
+        }
+
+        self.0.driver.set_last_activity(user_id, remote).await;
     }
 
     /// Applies a peer's state if it is newer than what this device has recorded.
@@ -351,7 +376,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
     /// Sends this peer's state for every logged-in user to every peer it syncs with.
     async fn sync_all_users(&self) {
-        for user_id in self.0.driver.list_users().await {
+        for user_id in self.logged_in_users().await {
             self.sync_user(user_id).await;
         }
     }
@@ -365,6 +390,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
     /// Sends a state to every peer this peer syncs with, without recording it. Used to pass a
     /// peer's lock on before this device has applied it.
     async fn relay_user_state(&self, user_id: UserId, state: &TimestampedLockState) {
+        let last_activity = self.0.driver.get_last_activity(user_id).await;
         for target in self.sync_targets().await {
             if !self.may_sync_user_to(user_id, &target).await {
                 continue;
@@ -373,6 +399,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             let message = SharedUnlockSync {
                 user_id,
                 state: state.clone(),
+                last_activity,
             };
             self.send_message(message, target.endpoint.clone()).await;
         }
@@ -380,7 +407,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
     /// Sends this peer's state for every logged-in user to one specific peer.
     async fn sync_all_users_to(&self, target: &SyncTarget) {
-        for user_id in self.0.driver.list_users().await {
+        for user_id in self.logged_in_users().await {
             self.sync_user_to(user_id, target).await;
         }
     }
@@ -393,6 +420,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
         let message = SharedUnlockSync {
             user_id,
             state: self.advertised_state(user_id).await,
+            last_activity: self.0.driver.get_last_activity(user_id).await,
         };
         self.send_message(message, target.endpoint.clone()).await;
     }
@@ -485,6 +513,17 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
     }
 
     // --- Lock state -----------------------------------------------------------------------------
+
+    /// The users logged in on this device. Drops all logged out users.
+    async fn logged_in_users(&self) -> Vec<UserId> {
+        let users = self.0.driver.list_users().await;
+        self.0
+            .states
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|user_id, _| users.contains(user_id));
+        users
+    }
 
     /// The date this peer has recorded for a user, for tests that assert two peers converged on one
     /// date and not merely on one state. Compiled only for tests and under `test-support`.
