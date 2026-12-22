@@ -2,18 +2,18 @@
 
 use bitwarden_test::model_check::{Model, World};
 
-use crate::{production::Door, spec::DoorSnapshot};
+use crate::{production::Door, spec::DoorProjection};
 
 /// A closed door, and a person who tries every action.
-pub fn door() -> impl Model<Snapshot = DoorSnapshot> {
-    World::single(Door::Closed, Door::step).snapshot_with(|world| snapshot_of(world.only()))
+pub fn door() -> impl Model<Projection = DoorProjection> {
+    World::single(Door::Closed, Door::step).project_with(|world| projection_of(world.only()))
 }
 
 /// What an observer sees of the door.
-fn snapshot_of(door: &Door) -> DoorSnapshot {
+fn projection_of(door: &Door) -> DoorProjection {
     match door {
-        Door::Closed => DoorSnapshot::Closed,
-        Door::Open => DoorSnapshot::Open,
-        Door::Locked => DoorSnapshot::Locked,
+        Door::Closed => DoorProjection::Closed,
+        Door::Open => DoorProjection::Open,
+        Door::Locked => DoorProjection::Locked,
     }
 }

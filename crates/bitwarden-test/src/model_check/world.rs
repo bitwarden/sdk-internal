@@ -273,7 +273,7 @@ pub struct WorldState<Components, Environments> {
     environments: Environments,
 }
 
-/// What the snapshot function of a [`World`] reads: the state of each component and of each
+/// What the projection function of a [`World`] reads: the state of each component and of each
 /// environment part.
 pub struct WorldView<'world, State> {
     ids: &'world [ComponentId],
@@ -337,7 +337,8 @@ fn index_of(ids: &[ComponentId], id: ComponentId) -> usize {
         .unwrap_or_else(|| panic!("the world has no component named `{id}`"))
 }
 
-type SnapshotFn<State, Snapshot> = Box<dyn Fn(&WorldView<'_, State>) -> Snapshot + Send + Sync>;
+type ProjectionFn<State, Projection> =
+    Box<dyn Fn(&WorldView<'_, State>) -> Projection + Send + Sync>;
 
 /// Components and the environment parts around them. The checker explores a world like any other
 /// [`Model`].
@@ -360,7 +361,7 @@ type SnapshotFn<State, Snapshot> = Box<dyn Fn(&WorldView<'_, State>) -> Snapshot
 ///     })
 /// }
 ///
-/// let world = World::single(Light::Off, step).snapshot_with(|world| world.only().clone());
+/// let world = World::single(Light::Off, step).project_with(|world| world.only().clone());
 /// let report = Checker::new(world).run();
 /// assert_eq!(report.states, 2);
 /// ```
@@ -373,12 +374,12 @@ type SnapshotFn<State, Snapshot> = Box<dyn Fn(&WorldView<'_, State>) -> Snapshot
 /// 3. Every environment part sees every action, in the order the parts were added.
 ///
 /// When a component cannot handle an event, the choice cannot happen in that state.
-pub struct World<Part: Component, Parts, Snapshot> {
+pub struct World<Part: Component, Parts, Projection> {
     component: Part,
     ids: Vec<ComponentId>,
     initial: Vec<Part::State>,
     environments: Parts,
-    snapshot: SnapshotFn<Part::State, Snapshot>,
+    projection: ProjectionFn<Part::State, Projection>,
 }
 
 impl<Handle, State, Event, Action> World<HandleFn<Handle, State, Event, Action>, (), ()>
@@ -426,12 +427,12 @@ impl<Part: Component> World<Part, (), ()> {
             ids: Vec::new(),
             initial: Vec::new(),
             environments: (),
-            snapshot: Box::new(|_| ()),
+            projection: Box::new(|_| ()),
         }
     }
 }
 
-impl<Part: Component, Parts, Snapshot> World<Part, Parts, Snapshot> {
+impl<Part: Component, Parts, Projection> World<Part, Parts, Projection> {
     /// Adds a component named `id` that starts in `initial`.
     ///
     /// # Panics
@@ -448,7 +449,7 @@ impl<Part: Component, Parts, Snapshot> World<Part, Parts, Snapshot> {
     }
 
     /// Adds an environment part.
-    pub fn environment<Last>(self, part: Last) -> World<Part, (Parts, Last), Snapshot>
+    pub fn environment<Last>(self, part: Last) -> World<Part, (Parts, Last), Projection>
     where
         Last: Environment<Event = Part::Event, Action = Part::Action>,
     {
@@ -457,34 +458,35 @@ impl<Part: Component, Parts, Snapshot> World<Part, Parts, Snapshot> {
             ids: self.ids,
             initial: self.initial,
             environments: (self.environments, part),
-            snapshot: self.snapshot,
+            projection: self.projection,
         }
     }
 
-    /// Sets the function that makes the snapshot for the rules. Without it, the snapshot is `()`.
-    pub fn snapshot_with<New>(
+    /// Sets the function that makes the projection for the rules. Without it, the projection is
+    /// `()`.
+    pub fn project_with<New>(
         self,
-        snapshot: impl Fn(&WorldView<'_, Part::State>) -> New + Send + Sync + 'static,
+        projection: impl Fn(&WorldView<'_, Part::State>) -> New + Send + Sync + 'static,
     ) -> World<Part, Parts, New> {
         World {
             component: self.component,
             ids: self.ids,
             initial: self.initial,
             environments: self.environments,
-            snapshot: Box::new(snapshot),
+            projection: Box::new(projection),
         }
     }
 }
 
-impl<Part, Parts, Snapshot> Model for World<Part, Parts, Snapshot>
+impl<Part, Parts, Projection> Model for World<Part, Parts, Projection>
 where
     Part: Component,
     Parts: Environments<Part::Event, Part::Action>,
-    Snapshot: Debug,
+    Projection: Debug,
 {
     type State = WorldState<Part::State, Parts::State>;
     type Choice = Parts::Choice;
-    type Snapshot = Snapshot;
+    type Projection = Projection;
 
     fn initial_states(&self) -> Vec<Self::State> {
         vec![WorldState {
@@ -514,10 +516,10 @@ where
         Some(next)
     }
 
-    fn snapshot(&self, state: &Self::State) -> Snapshot {
+    fn project(&self, state: &Self::State) -> Projection {
         let mut parts = Vec::new();
         self.environments.parts(&state.environments, &mut parts);
-        (self.snapshot)(&WorldView {
+        (self.projection)(&WorldView {
             ids: &self.ids,
             components: &state.components,
             parts,

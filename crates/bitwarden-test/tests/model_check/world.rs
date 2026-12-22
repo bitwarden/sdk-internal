@@ -72,11 +72,11 @@ fn every_environment_part_sees_every_action() {
         .component("counter", 0)
         .environment(Pusher { to: "counter" })
         .environment(Log)
-        .snapshot_with(|world| world.environment::<Log>().clone());
+        .project_with(|world| world.environment::<Log>().clone());
     let state = &world.initial_states()[0];
     let choice = world.choices(state).remove(0);
     let next = world.apply(state, &choice).expect("the counter counts up");
-    assert_eq!(world.snapshot(&next), vec![("counter", 1)]);
+    assert_eq!(world.project(&next), vec![("counter", 1)]);
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn a_choice_is_impossible_when_a_component_refuses_its_event() {
     let world = World::new(count)
         .component("counter", 0)
         .environment(Pusher { to: "counter" })
-        .snapshot_with(|world| *world.only());
+        .project_with(|world| *world.only());
     let report = Checker::new(world).run();
     // The counts 0, 1, and 2. The counter refuses a third `Up`.
     assert_eq!(report.states, 3);

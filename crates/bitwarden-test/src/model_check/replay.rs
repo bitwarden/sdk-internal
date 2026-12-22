@@ -6,21 +6,21 @@ use super::{Model, Path, fingerprint::fingerprint_with_seed};
 ///
 /// An implementation contains the real component and the environment that it runs in. The
 /// environment can be real or fake. [`apply`](RealSystem::apply) makes one choice happen for
-/// real. [`snapshot`](RealSystem::snapshot) reads the same snapshot type that the rules read.
+/// real. [`project`](RealSystem::project) reads the same projection type that the rules read.
 ///
 /// Both methods return plain futures, so any async runtime can drive them. A tokio test with a
 /// paused clock works. The futures can sleep and spawn tasks.
 pub trait RealSystem<M: Model> {
     /// Makes `choice` happen in the real system. Returns when
-    /// [`snapshot`](RealSystem::snapshot) can see all effects of the choice.
+    /// [`project`](RealSystem::project) can see all effects of the choice.
     fn apply(&mut self, choice: &M::Choice) -> impl Future<Output = ()>;
 
-    /// Reads the real system's current snapshot.
-    fn snapshot(&mut self) -> impl Future<Output = M::Snapshot>;
+    /// Reads the real system's current projection.
+    fn project(&mut self) -> impl Future<Output = M::Projection>;
 }
 
 /// Drives `path` through the model and the real system at the same time. Compares their
-/// snapshots before the first step and after each step.
+/// projections before the first step and after each step.
 ///
 /// The model calculates each state again from `path.initial`, so a path made by hand also works.
 /// The real system must start in the state that matches `path.initial`.
@@ -31,11 +31,11 @@ pub async fn replay<M, System>(
 ) -> Result<(), ReplayError>
 where
     M: Model,
-    M::Snapshot: PartialEq,
+    M::Projection: PartialEq,
     System: RealSystem<M>,
 {
     let mut state = path.initial.clone();
-    compare(path, 0, &model.snapshot(&state), system.snapshot().await)?;
+    compare(path, 0, &model.project(&state), system.project().await)?;
     for (index, step) in path.steps.iter().enumerate() {
         let Some(next) = model.apply(&state, &step.choice) else {
             return Err(ReplayError {
@@ -49,8 +49,8 @@ where
         compare(
             path,
             index + 1,
-            &model.snapshot(&state),
-            system.snapshot().await,
+            &model.project(&state),
+            system.project().await,
         )?;
     }
     Ok(())
@@ -63,11 +63,11 @@ where
 /// # use bitwarden_test::model_check::{Model, Paths, RealSystem, replay_all};
 /// # struct Counter { bound: u32 }
 /// # #[derive(Debug, PartialEq)]
-/// # struct CounterSnapshot { count: u32 }
+/// # struct CounterProjection { count: u32 }
 /// # impl Model for Counter {
 /// #     type State = u32;
 /// #     type Choice = ();
-/// #     type Snapshot = CounterSnapshot;
+/// #     type Projection = CounterProjection;
 /// #     fn initial_states(&self) -> Vec<u32> {
 /// #         vec![0]
 /// #     }
@@ -77,8 +77,8 @@ where
 /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
 /// #         (*count < self.bound).then(|| count + 1)
 /// #     }
-/// #     fn snapshot(&self, count: &u32) -> CounterSnapshot {
-/// #         CounterSnapshot { count: *count }
+/// #     fn project(&self, count: &u32) -> CounterProjection {
+/// #         CounterProjection { count: *count }
 /// #     }
 /// # }
 /// # struct RealCounter { count: u32 }
@@ -91,8 +91,8 @@ where
 /// #     async fn apply(&mut self, _up: &()) {
 /// #         self.count += 1;
 /// #     }
-/// #     async fn snapshot(&mut self) -> CounterSnapshot {
-/// #         CounterSnapshot { count: self.count }
+/// #     async fn project(&mut self) -> CounterProjection {
+/// #         CounterProjection { count: self.count }
 /// #     }
 /// # }
 /// # let model = Counter { bound: 5 };
@@ -109,7 +109,7 @@ pub async fn replay_all<M, System, Start>(
 ) -> Result<(), ReplayError>
 where
     M: Model,
-    M::Snapshot: PartialEq,
+    M::Projection: PartialEq,
     System: RealSystem<M>,
     Start: AsyncFnMut(&M::State) -> System,
 {
@@ -123,11 +123,11 @@ where
 fn compare<M: Model>(
     path: &Path<M>,
     step: usize,
-    expected: &M::Snapshot,
-    actual: M::Snapshot,
+    expected: &M::Projection,
+    actual: M::Projection,
 ) -> Result<(), ReplayError>
 where
-    M::Snapshot: PartialEq,
+    M::Projection: PartialEq,
 {
     if *expected == actual {
         return Ok(());
@@ -135,7 +135,7 @@ where
     Err(ReplayError {
         step,
         path: path.to_string(),
-        kind: ReplayErrorKind::Snapshot {
+        kind: ReplayErrorKind::Projection {
             diff: line_diff(&format!("{expected:#?}"), &format!("{actual:#?}")),
         },
     })
@@ -157,10 +157,10 @@ pub struct ReplayError {
 /// The kind of a [`ReplayError`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayErrorKind {
-    /// The snapshots are different. The diff marks lines that only the model has with `-`, and
+    /// The projections are different. The diff marks lines that only the model has with `-`, and
     /// lines that only the real system has with `+`.
-    Snapshot {
-        /// A line diff of the pretty `Debug` text of the two snapshots.
+    Projection {
+        /// A line diff of the pretty `Debug` text of the two projections.
         diff: String,
     },
     /// The model rejects a choice on the path.
@@ -170,7 +170,7 @@ pub enum ReplayErrorKind {
 impl fmt::Display for ReplayError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
-            ReplayErrorKind::Snapshot { diff } => {
+            ReplayErrorKind::Projection { diff } => {
                 let when = if self.step == 0 {
                     "before the first step".to_owned()
                 } else {
@@ -179,7 +179,7 @@ impl fmt::Display for ReplayError {
                 writeln!(formatter, "The real system and the model disagree {when}.")?;
                 writeln!(formatter, "Path:")?;
                 write_indented(formatter, &self.path)?;
-                writeln!(formatter, "Snapshot (- model, + real system):")?;
+                writeln!(formatter, "Projection (- model, + real system):")?;
                 write_indented(formatter, diff)
             }
             ReplayErrorKind::ImpossibleChoice => {
@@ -253,7 +253,7 @@ fn line_diff(expected: &str, actual: &str) -> String {
 ///
 /// A path ends at the depth limit, or earlier in a state where no choice is possible. The list
 /// does not contain the shorter paths that are the start of a longer path. A replay of the long
-/// path compares the snapshot after every step, so it also checks each of these shorter paths.
+/// path compares the projection after every step, so it also checks each of these shorter paths.
 ///
 /// The number of paths grows fast with the depth. To keep a deterministic sample, use
 /// [`sample`](Paths::sample).
@@ -262,11 +262,11 @@ fn line_diff(expected: &str, actual: &str) -> String {
 /// # use bitwarden_test::model_check::{Model, Paths, RealSystem, replay};
 /// # struct Counter { bound: u32 }
 /// # #[derive(Debug, PartialEq)]
-/// # struct CounterSnapshot { count: u32 }
+/// # struct CounterProjection { count: u32 }
 /// # impl Model for Counter {
 /// #     type State = u32;
 /// #     type Choice = ();
-/// #     type Snapshot = CounterSnapshot;
+/// #     type Projection = CounterProjection;
 /// #     fn initial_states(&self) -> Vec<u32> {
 /// #         vec![0]
 /// #     }
@@ -276,8 +276,8 @@ fn line_diff(expected: &str, actual: &str) -> String {
 /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
 /// #         (*count < self.bound).then(|| count + 1)
 /// #     }
-/// #     fn snapshot(&self, count: &u32) -> CounterSnapshot {
-/// #         CounterSnapshot { count: *count }
+/// #     fn project(&self, count: &u32) -> CounterProjection {
+/// #         CounterProjection { count: *count }
 /// #     }
 /// # }
 /// # struct RealCounter { count: u32 }
@@ -290,8 +290,8 @@ fn line_diff(expected: &str, actual: &str) -> String {
 /// #     async fn apply(&mut self, _up: &()) {
 /// #         self.count += 1;
 /// #     }
-/// #     async fn snapshot(&mut self) -> CounterSnapshot {
-/// #         CounterSnapshot { count: self.count }
+/// #     async fn project(&mut self) -> CounterProjection {
+/// #         CounterProjection { count: self.count }
 /// #     }
 /// # }
 /// # let model = Counter { bound: 5 };

@@ -2,13 +2,13 @@
 
 use bitwarden_test::model_check::{RuleKind, rules};
 
-struct Snapshot {
+struct Projection {
     value: u8,
 }
 
 #[test]
 fn each_rule_takes_its_name_kind_and_decision_from_the_declaration() {
-    let rules = rules! { for Snapshot;
+    let rules = rules! { for Projection;
         /// The value stays small.
         always value_is_small: |s| s.value < 10;
         /// The value can be zero. A second line of the doc comment
@@ -25,6 +25,6 @@ fn each_rule_takes_its_name_kind_and_decision_from_the_declaration() {
         rules[1].decision(),
         "The value can be zero. A second line of the doc comment joins the first with a space."
     );
-    assert!(rules[0].check(&Snapshot { value: 3 }));
-    assert!(!rules[1].check(&Snapshot { value: 3 }));
+    assert!(rules[0].check(&Projection { value: 3 }));
+    assert!(!rules[1].check(&Projection { value: 3 }));
 }

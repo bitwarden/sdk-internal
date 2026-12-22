@@ -132,27 +132,27 @@ impl<M: Model> fmt::Display for Path<M> {
     }
 }
 
-/// A path that the search found for a rule, and the snapshot at the end of the path.
+/// A path that the search found for a rule, and the projection at the end of the path.
 pub struct Example<M: Model> {
     /// A shortest path to a state that breaks the `always` rule or satisfies the `sometimes`
     /// rule.
     pub path: Path<M>,
-    /// The `Debug` text of the snapshot at the end of the path.
-    pub snapshot: String,
+    /// The `Debug` text of the projection at the end of the path.
+    pub projection: String,
 }
 
 impl<M: Model> Clone for Example<M> {
     fn clone(&self) -> Self {
         Self {
             path: self.path.clone(),
-            snapshot: self.snapshot.clone(),
+            projection: self.projection.clone(),
         }
     }
 }
 
 impl<M: Model> PartialEq for Example<M> {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.snapshot == other.snapshot
+        self.path == other.path && self.projection == other.projection
     }
 }
 
@@ -161,7 +161,7 @@ impl<M: Model> fmt::Debug for Example<M> {
         formatter
             .debug_struct("Example")
             .field("path", &self.path)
-            .field("snapshot", &self.snapshot)
+            .field("projection", &self.projection)
             .finish()
     }
 }
@@ -329,11 +329,11 @@ impl<M: Model> Report<M> {
     /// # use bitwarden_test::model_check::{Checker, Model, Rule, rules};
     /// # struct Counter { bound: u32 }
     /// # #[derive(Debug, PartialEq)]
-    /// # struct CounterSnapshot { count: u32 }
+    /// # struct CounterProjection { count: u32 }
     /// # impl Model for Counter {
     /// #     type State = u32;
     /// #     type Choice = ();
-    /// #     type Snapshot = CounterSnapshot;
+    /// #     type Projection = CounterProjection;
     /// #     fn initial_states(&self) -> Vec<u32> {
     /// #         vec![0]
     /// #     }
@@ -343,12 +343,12 @@ impl<M: Model> Report<M> {
     /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
     /// #         (*count < self.bound).then(|| count + 1)
     /// #     }
-    /// #     fn snapshot(&self, count: &u32) -> CounterSnapshot {
-    /// #         CounterSnapshot { count: *count }
+    /// #     fn project(&self, count: &u32) -> CounterProjection {
+    /// #         CounterProjection { count: *count }
     /// #     }
     /// # }
-    /// # fn counter_rules() -> Vec<Rule<CounterSnapshot>> {
-    /// #     rules! { for CounterSnapshot;
+    /// # fn counter_rules() -> Vec<Rule<CounterProjection>> {
+    /// #     rules! { for CounterProjection;
     /// #         /// The counter stays below 3.
     /// #         always below_three: |s| s.count < 3;
     /// #         /// The counter can reach its bound.
@@ -439,8 +439,8 @@ fn write_example<M: Model>(
     for line in example.path.to_string().lines() {
         writeln!(formatter, "      {line}")?;
     }
-    writeln!(formatter, "    Snapshot at the end:")?;
-    for line in example.snapshot.lines() {
+    writeln!(formatter, "    Projection at the end:")?;
+    for line in example.projection.lines() {
         writeln!(formatter, "      {line}")?;
     }
     Ok(())

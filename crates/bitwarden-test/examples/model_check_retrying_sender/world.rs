@@ -9,17 +9,17 @@ use crate::{
     network::LossyNetwork,
     production::{Action, DedupEndpoint, Endpoint, Event},
     script::{AppScript, send},
-    spec::AppSnapshot,
+    spec::AppProjection,
     timers::RetryTimers,
 };
 
 /// Two endpoints of the first version.
-pub fn two_endpoints() -> impl Model<Snapshot = AppSnapshot> {
+pub fn two_endpoints() -> impl Model<Projection = AppProjection> {
     endpoints(Endpoint::handle, Endpoint::Idle)
 }
 
 /// Two endpoints that give each message to the app only once.
-pub fn two_dedup_endpoints() -> impl Model<Snapshot = AppSnapshot> {
+pub fn two_dedup_endpoints() -> impl Model<Projection = AppProjection> {
     endpoints(DedupEndpoint::handle, DedupEndpoint::default())
 }
 
@@ -28,7 +28,7 @@ type Handle<State> = fn(&State, &Event) -> Option<(State, Vec<Action>)>;
 
 /// The endpoint `a` sends the messages 1 and 2 to the endpoint `b`. The network holds up to two
 /// frames. Both endpoints start in `initial`.
-fn endpoints<State>(handle: Handle<State>, initial: State) -> impl Model<Snapshot = AppSnapshot>
+fn endpoints<State>(handle: Handle<State>, initial: State) -> impl Model<Projection = AppProjection>
 where
     State: Clone + Eq + Hash + Debug + Send + Sync + 'static,
 {
@@ -38,12 +38,12 @@ where
         .environment(LossyNetwork::new(2))
         .environment(RetryTimers)
         .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
-        .snapshot_with(snapshot)
+        .project_with(project)
 }
 
-fn snapshot<State>(world: &WorldView<'_, State>) -> AppSnapshot {
+fn project<State>(world: &WorldView<'_, State>) -> AppProjection {
     let app = world.environment::<AppScript>();
-    AppSnapshot {
+    AppProjection {
         delivered: app
             .deliveries
             .iter()

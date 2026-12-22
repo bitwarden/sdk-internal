@@ -16,14 +16,14 @@ pub enum CounterChoice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CounterSnapshot {
+pub struct CounterProjection {
     pub count: u32,
 }
 
 impl Model for Counter {
     type State = u32;
     type Choice = CounterChoice;
-    type Snapshot = CounterSnapshot;
+    type Projection = CounterProjection;
 
     fn initial_states(&self) -> Vec<u32> {
         vec![0]
@@ -41,8 +41,8 @@ impl Model for Counter {
         }
     }
 
-    fn snapshot(&self, state: &u32) -> CounterSnapshot {
-        CounterSnapshot { count: *state }
+    fn project(&self, state: &u32) -> CounterProjection {
+        CounterProjection { count: *state }
     }
 
     fn describe(&self, choice: &CounterChoice) -> String {
@@ -53,17 +53,17 @@ impl Model for Counter {
     }
 }
 
-pub fn counter_rules(bound: u32) -> Vec<Rule<CounterSnapshot>> {
+pub fn counter_rules(bound: u32) -> Vec<Rule<CounterProjection>> {
     vec![
         Rule::always(
             "within_bound",
             "The counter never exceeds its bound.",
-            move |snapshot: &CounterSnapshot| snapshot.count <= bound,
+            move |projection: &CounterProjection| projection.count <= bound,
         ),
         Rule::sometimes(
             "reaches_bound",
             "The counter can reach its bound.",
-            move |snapshot: &CounterSnapshot| snapshot.count == bound,
+            move |projection: &CounterProjection| projection.count == bound,
         ),
     ]
 }
@@ -86,7 +86,7 @@ fn a_failing_rule_reports_its_shortest_path() {
         .rule(Rule::always(
             "stays_below_three",
             "The counter stays below 3.",
-            |snapshot: &CounterSnapshot| snapshot.count < 3,
+            |projection: &CounterProjection| projection.count < 3,
         ))
         .run();
 
@@ -114,7 +114,7 @@ fn the_report_prints_results_and_failing_paths() {
         .rule(Rule::always(
             "never_two",
             "The counter never shows 2.",
-            |snapshot: &CounterSnapshot| snapshot.count != 2,
+            |projection: &CounterProjection| projection.count != 2,
         ))
         .run();
 
@@ -153,7 +153,7 @@ fn the_assertion_panics_with_the_decision_of_an_unexpected_failure() {
         .rule(Rule::always(
             "never_two",
             "The counter never shows 2.",
-            |snapshot: &CounterSnapshot| snapshot.count != 2,
+            |projection: &CounterProjection| projection.count != 2,
         ))
         .run()
         .assert()

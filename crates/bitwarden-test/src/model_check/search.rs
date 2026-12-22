@@ -31,7 +31,7 @@ struct Successor<Choice, State> {
     state: State,
 }
 
-pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Snapshot>], limits: Limits) -> Report<M> {
+pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Limits) -> Report<M> {
     let started = Instant::now();
 
     // Every state that the search found, with the 64-bit fingerprint of its canonical form as
@@ -175,7 +175,7 @@ fn has_unseen_successor<M: Model>(
 /// records the first state in the level that settles the rule.
 fn check_rules<M: Model>(
     model: &M,
-    rules: &[Rule<M::Snapshot>],
+    rules: &[Rule<M::Projection>],
     level: &[Pending<M::State>],
     settled: &mut [Option<u64>],
 ) {
@@ -188,10 +188,10 @@ fn check_rules<M: Model>(
     let settled_by_state: Vec<Vec<usize>> = level
         .par_iter()
         .map(|pending| {
-            let snapshot = model.snapshot(&pending.state);
+            let projection = model.project(&pending.state);
             open.iter()
                 .copied()
-                .filter(|&index| rules[index].is_settled_by(&snapshot))
+                .filter(|&index| rules[index].is_settled_by(&projection))
                 .collect()
         })
         .collect();
@@ -240,6 +240,6 @@ fn example<M: Model>(
         target,
         "Model::apply must be deterministic: replaying a recorded path ends in another state"
     );
-    let snapshot = format!("{:#?}", model.snapshot(path.end_state()));
-    Example { path, snapshot }
+    let projection = format!("{:#?}", model.project(path.end_state()));
+    Example { path, projection }
 }
