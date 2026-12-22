@@ -25,8 +25,8 @@ impl Model for DoorModel {
         vec![Door::Closed]
     }
 
-    fn choices(&self, _door: &Door, choices: &mut Vec<DoorAction>) {
-        choices.extend(DoorAction::all());
+    fn choices(&self, _door: &Door) -> Vec<DoorAction> {
+        DoorAction::all()
     }
 
     fn apply(&self, door: &Door, action: &DoorAction) -> Option<Door> {

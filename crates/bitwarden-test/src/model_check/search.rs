@@ -141,9 +141,8 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Snapshot>], limits: Limi
 }
 
 fn expand<M: Model>(model: &M, pending: &Pending<M::State>) -> Vec<Successor<M::Choice, M::State>> {
-    let mut choices = Vec::new();
-    model.choices(&pending.state, &mut choices);
-    choices
+    model
+        .choices(&pending.state)
         .into_iter()
         .filter_map(|choice| {
             let state = model.apply(&pending.state, &choice)?;
@@ -164,9 +163,7 @@ fn has_unseen_successor<M: Model>(
     seen: &FingerprintMap<Origin<M::Choice>>,
 ) -> bool {
     level.par_iter().any(|pending| {
-        let mut choices = Vec::new();
-        model.choices(&pending.state, &mut choices);
-        choices.iter().any(|choice| {
+        model.choices(&pending.state).iter().any(|choice| {
             model
                 .apply(&pending.state, choice)
                 .is_some_and(|state| !seen.contains_key(&fingerprint(&model.canonical(&state))))

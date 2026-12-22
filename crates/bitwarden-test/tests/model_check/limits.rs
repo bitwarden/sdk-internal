@@ -74,8 +74,8 @@ impl Model for BinaryTree {
         vec![0]
     }
 
-    fn choices(&self, _state: &u64, choices: &mut Vec<bool>) {
-        choices.extend(bool::all());
+    fn choices(&self, _state: &u64) -> Vec<bool> {
+        bool::all()
     }
 
     fn apply(&self, state: &u64, choice: &bool) -> Option<u64> {

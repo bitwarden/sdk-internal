@@ -20,8 +20,7 @@
 ///     Tick,
 /// }
 ///
-/// let mut choices = Vec::new();
-/// choices.extend(Choice::all());
+/// let choices = Choice::all();
 /// assert_eq!(choices.len(), 4 + 2 + 1);
 /// assert_eq!(choices[0], Choice::Send { from: Peer::A, urgent: false });
 /// ```

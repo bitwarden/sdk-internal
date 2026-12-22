@@ -337,8 +337,8 @@ impl<M: Model> Report<M> {
     /// #     fn initial_states(&self) -> Vec<u32> {
     /// #         vec![0]
     /// #     }
-    /// #     fn choices(&self, _count: &u32, choices: &mut Vec<()>) {
-    /// #         choices.push(());
+    /// #     fn choices(&self, _count: &u32) -> Vec<()> {
+    /// #         vec![()]
     /// #     }
     /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
     /// #         (*count < self.bound).then(|| count + 1)

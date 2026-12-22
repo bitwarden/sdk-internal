@@ -28,12 +28,11 @@ pub trait Model: Sync {
     /// The states the search starts from.
     fn initial_states(&self) -> Vec<Self::State>;
 
-    /// Pushes every choice that can happen in `state` onto `choices`. The vector is empty when
-    /// the checker calls this method.
+    /// Returns every choice that can happen in `state`.
     ///
-    /// You can push a choice that is not possible in `state`. [`apply`](Model::apply) returns
-    /// `None` for that choice.
-    fn choices(&self, state: &Self::State, choices: &mut Vec<Self::Choice>);
+    /// The list can contain a choice that is not possible in `state`. [`apply`](Model::apply)
+    /// returns `None` for that choice.
+    fn choices(&self, state: &Self::State) -> Vec<Self::Choice>;
 
     /// Returns the state after `choice` happens in `state`, or `None` when the choice cannot
     /// happen in that state.

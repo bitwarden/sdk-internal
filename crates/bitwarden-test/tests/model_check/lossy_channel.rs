@@ -44,8 +44,8 @@ impl Model for LossyChannel {
         }]
     }
 
-    fn choices(&self, _state: &ChannelState, choices: &mut Vec<ChannelChoice>) {
-        choices.extend(ChannelChoice::all());
+    fn choices(&self, _state: &ChannelState) -> Vec<ChannelChoice> {
+        ChannelChoice::all()
     }
 
     fn apply(&self, state: &ChannelState, choice: &ChannelChoice) -> Option<ChannelState> {

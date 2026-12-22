@@ -35,8 +35,8 @@ impl Model for TwoCounters {
         vec![[0, 0]]
     }
 
-    fn choices(&self, _state: &[u8; 2], choices: &mut Vec<ActorChoice>) {
-        choices.extend(ActorChoice::all());
+    fn choices(&self, _state: &[u8; 2]) -> Vec<ActorChoice> {
+        ActorChoice::all()
     }
 
     fn apply(&self, state: &[u8; 2], choice: &ActorChoice) -> Option<[u8; 2]> {

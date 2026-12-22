@@ -71,8 +71,8 @@ where
 /// #     fn initial_states(&self) -> Vec<u32> {
 /// #         vec![0]
 /// #     }
-/// #     fn choices(&self, _count: &u32, choices: &mut Vec<()>) {
-/// #         choices.push(());
+/// #     fn choices(&self, _count: &u32) -> Vec<()> {
+/// #         vec![()]
 /// #     }
 /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
 /// #         (*count < self.bound).then(|| count + 1)
@@ -270,8 +270,8 @@ fn line_diff(expected: &str, actual: &str) -> String {
 /// #     fn initial_states(&self) -> Vec<u32> {
 /// #         vec![0]
 /// #     }
-/// #     fn choices(&self, _count: &u32, choices: &mut Vec<()>) {
-/// #         choices.push(());
+/// #     fn choices(&self, _count: &u32) -> Vec<()> {
+/// #         vec![()]
 /// #     }
 /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
 /// #         (*count < self.bound).then(|| count + 1)
@@ -352,10 +352,8 @@ impl<'model, M: Model> Paths<'model, M> {
 
     fn walk(&self, path: &mut Path<M>, collector: &mut Collector<M>) {
         if path.len() < self.max_depth {
-            let mut choices = Vec::new();
-            self.model.choices(path.end_state(), &mut choices);
             let mut extended = false;
-            for choice in choices {
+            for choice in self.model.choices(path.end_state()) {
                 if let Some(next) = self.model.apply(path.end_state(), &choice) {
                     extended = true;
                     path.push(self.model, choice, next);

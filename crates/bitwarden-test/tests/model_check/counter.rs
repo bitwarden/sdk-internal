@@ -29,9 +29,8 @@ impl Model for Counter {
         vec![0]
     }
 
-    fn choices(&self, _state: &u32, choices: &mut Vec<CounterChoice>) {
-        choices.push(CounterChoice::Increment);
-        choices.push(CounterChoice::Reset);
+    fn choices(&self, _state: &u32) -> Vec<CounterChoice> {
+        vec![CounterChoice::Increment, CounterChoice::Reset]
     }
 
     fn apply(&self, state: &u32, choice: &CounterChoice) -> Option<u32> {

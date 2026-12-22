@@ -104,8 +104,8 @@ door, and the checker tries every action in every state:
 #     fn initial_states(&self) -> Vec<Door> {
 #         vec![Door::Closed]
 #     }
-#     fn choices(&self, _door: &Door, choices: &mut Vec<DoorAction>) {
-#         choices.extend([DoorAction::Open, DoorAction::Close, DoorAction::Lock, DoorAction::Unlock]);
+#     fn choices(&self, _door: &Door) -> Vec<DoorAction> {
+#         vec![DoorAction::Open, DoorAction::Close, DoorAction::Lock, DoorAction::Unlock]
 #     }
 #     fn apply(&self, door: &Door, action: &DoorAction) -> Option<Door> {
 #         door.step(action)
@@ -189,8 +189,8 @@ shortest [`Path`].
 #     fn initial_states(&self) -> Vec<Channel> {
 #         vec![Channel { sent: 0, in_flight: Vec::new(), delivered: Vec::new() }]
 #     }
-#     fn choices(&self, _state: &Channel, choices: &mut Vec<ChannelChoice>) {
-#         choices.extend(ChannelChoice::all());
+#     fn choices(&self, _state: &Channel) -> Vec<ChannelChoice> {
+#         ChannelChoice::all()
 #     }
 #     fn apply(&self, state: &Channel, choice: &ChannelChoice) -> Option<Channel> {
 #         let mut next = state.clone();
@@ -293,13 +293,11 @@ impl Model for Network {
 #     fn snapshot(&self, state: &State) -> State {
 #         state.clone()
 #     }
-    fn choices(&self, _state: &State, choices: &mut Vec<Choice>) {
-        choices.extend(Choice::all());
+    fn choices(&self, _state: &State) -> Vec<Choice> {
+        Choice::all()
     }
 }
-# let mut choices = Vec::new();
-# Network.choices(&State, &mut choices);
-# assert_eq!(choices.len(), 2 * 2 + 2 + 1);
+# assert_eq!(Network.choices(&State).len(), 2 * 2 + 2 + 1);
 ```
 
 The derive lists the variants in declaration order. For each variant, it lists every combination of
@@ -367,8 +365,8 @@ use std::time::Duration;
 #     fn initial_states(&self) -> Vec<Channel> {
 #         vec![Channel { sent: 0, in_flight: Vec::new(), delivered: Vec::new() }]
 #     }
-#     fn choices(&self, _state: &Channel, choices: &mut Vec<ChannelChoice>) {
-#         choices.extend(ChannelChoice::all());
+#     fn choices(&self, _state: &Channel) -> Vec<ChannelChoice> {
+#         ChannelChoice::all()
 #     }
 #     fn apply(&self, state: &Channel, choice: &ChannelChoice) -> Option<Channel> {
 #         let mut next = state.clone();
