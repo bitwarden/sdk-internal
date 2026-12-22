@@ -134,7 +134,56 @@ A [`World`] is the thing that the checker explores. It has two kinds of parts:
 
 This is the world of the retrying sender example:
 
-```rust,ignore
+```rust
+# use bitwarden_test::model_check::{Checker, ComponentId, Environment, World, WorldView};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# enum Endpoint { Idle }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Event;
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Action;
+# impl Endpoint {
+#     fn handle(&self, _event: &Event) -> Option<(Endpoint, Vec<Action>)> { None }
+# }
+# #[derive(Debug)]
+# struct AppProjection { delivered: Vec<u8> }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Delivery { message: u8 }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct AppState { deliveries: Vec<Delivery> }
+# struct Send;
+# fn send(_from: ComponentId, _to: ComponentId, _message: u8) -> Send { Send }
+# struct AppScript;
+# impl AppScript {
+#     fn new(_calls: impl IntoIterator<Item = Send>) -> Self { AppScript }
+# }
+# struct LossyNetwork;
+# impl LossyNetwork {
+#     fn new(_capacity: usize) -> Self { LossyNetwork }
+# }
+# struct RetryTimers;
+# macro_rules! no_choices {
+#     ($part:ty, $state:ty, $initial:expr) => {
+#         impl Environment for $part {
+#             type Event = Event;
+#             type Action = Action;
+#             type State = $state;
+#             type Choice = ();
+#             fn initial_state(&self) -> $state { $initial }
+#             fn choices(&self, _state: &$state) -> Vec<()> { Vec::new() }
+#             fn apply(&self, _state: &mut $state, _choice: &()) -> Option<Vec<(ComponentId, Event)>> {
+#                 None
+#             }
+#         }
+#     };
+# }
+# no_choices!(LossyNetwork, (), ());
+# no_choices!(RetryTimers, (), ());
+# no_choices!(AppScript, AppState, AppState { deliveries: Vec::new() });
+# fn project(_world: &WorldView<'_, Endpoint>) -> AppProjection {
+#     AppProjection { delivered: Vec::new() }
+# }
+# let world =
 World::new(Endpoint::handle)
     .component("a", Endpoint::Idle)
     .component("b", Endpoint::Idle)
@@ -142,6 +191,8 @@ World::new(Endpoint::handle)
     .environment(RetryTimers)
     .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
     .project_with(project)
+# ;
+# assert_eq!(Checker::new(world).run().states, 1);
 ```
 
 In each state, the choices of the world are the choices of all environment parts. When a choice
@@ -183,13 +234,63 @@ sends while the network is full.
 a [`WorldView`]. It reads the state of a component by name, and the state of an environment part by
 the type of the part:
 
-```rust,ignore
+```rust
+# use bitwarden_test::model_check::{Checker, ComponentId, Environment, World, WorldView};
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# enum Endpoint { Idle }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Event;
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Action;
+# impl Endpoint {
+#     fn handle(&self, _event: &Event) -> Option<(Endpoint, Vec<Action>)> { None }
+# }
+# #[derive(Debug)]
+# struct AppProjection { delivered: Vec<u8> }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct Delivery { message: u8 }
+# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# struct AppState { deliveries: Vec<Delivery> }
+# struct Send;
+# fn send(_from: ComponentId, _to: ComponentId, _message: u8) -> Send { Send }
+# struct AppScript;
+# impl AppScript {
+#     fn new(_calls: impl IntoIterator<Item = Send>) -> Self { AppScript }
+# }
+# struct LossyNetwork;
+# impl LossyNetwork {
+#     fn new(_capacity: usize) -> Self { LossyNetwork }
+# }
+# struct RetryTimers;
+# macro_rules! no_choices {
+#     ($part:ty, $state:ty, $initial:expr) => {
+#         impl Environment for $part {
+#             type Event = Event;
+#             type Action = Action;
+#             type State = $state;
+#             type Choice = ();
+#             fn initial_state(&self) -> $state { $initial }
+#             fn choices(&self, _state: &$state) -> Vec<()> { Vec::new() }
+#             fn apply(&self, _state: &mut $state, _choice: &()) -> Option<Vec<(ComponentId, Event)>> {
+#                 None
+#             }
+#         }
+#     };
+# }
+# no_choices!(LossyNetwork, (), ());
+# no_choices!(RetryTimers, (), ());
+# no_choices!(AppScript, AppState, AppState { deliveries: Vec::new() });
 fn project(world: &WorldView<'_, Endpoint>) -> AppProjection {
     let app = world.environment::<AppScript>();
     AppProjection {
         delivered: app.deliveries.iter().map(|delivery| delivery.message).collect(),
     }
 }
+# let world = World::new(Endpoint::handle)
+#     .component("a", Endpoint::Idle)
+#     .environment(AppScript::new([send("a", "b", 1)]))
+#     .project_with(project);
+# assert!(Checker::new(world).run().states == 1);
 ```
 
 A world is a [`Model`], so the checker, the limits, the rules, the report, and the assertions work
