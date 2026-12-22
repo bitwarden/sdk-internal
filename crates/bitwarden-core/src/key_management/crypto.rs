@@ -2555,7 +2555,10 @@ mod tests {
             .expect("account public key is base64");
         let public_key =
             PublicKey::from_encoded(public_key.as_bytes()).expect("account public key parses");
-        assert!(public_key.key_id().is_some());
+        assert_eq!(
+            public_key.algorithm(),
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        );
 
         let unlock_client = Client::new_test(None);
         unlock_client
