@@ -30,6 +30,7 @@ This README uses each word below for one thing only.
 | **Choice**           | One thing that can happen next in a state, for example "the network delivers this frame". Each choice belongs to one environment part. |
 | **Projection**       | The part of a state that the rules read, for example the messages that reached the app.                                                |
 | **Rule**             | A check of the projection. An `always` rule must be true in every state. A `sometimes` rule must be true in at least one state.        |
+| **Decision**         | What the spec says that a rule checks, in plain words. It is the doc comment of the rule.                                              |
 | **Path**             | A list of choices from the first state. A report shows a shortest path to each failure.                                                |
 | **Model**            | Anything that the checker can explore: the [`Model`] trait. A world is a model. You can also write a model by hand.                    |
 | **System**           | The real code that a model describes, with test doubles for its environment. The text calls it the real system.                        |
@@ -146,6 +147,8 @@ acknowledgement. The world has two components and three environment parts:
 #     fn new(_capacity: usize) -> Self { LossyNetwork }
 # }
 # struct RetryTimers;
+# const MESSAGES: [u8; 2] = [1, 2];
+# const NETWORK_CAPACITY: usize = 2;
 # macro_rules! no_choices {
 #     ($part:ty, $state:ty, $initial:expr) => {
 #         impl Environment for $part {
@@ -174,9 +177,9 @@ fn project(world: &WorldView<'_, Peer>) -> AppProjection {
 let world = World::new(Peer::handle)
     .component("a", Peer::Idle)
     .component("b", Peer::Idle)
-    .environment(LossyNetwork::new(2))
+    .environment(LossyNetwork::new(NETWORK_CAPACITY))
     .environment(RetryTimers)
-    .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
+    .environment(AppScript::new(MESSAGES.map(|message| send("a", "b", message))))
     .project_with(project);
 # assert_eq!(Checker::new(world).run().states, 1);
 ```
@@ -205,15 +208,7 @@ shortest path to the failure (see [Reading a report](#reading-a-report)). A seco
 
 ### Writing an environment part
 
-[`Environment`] has four required items and two optional items:
-
-| Item                       | Purpose                                                                                     |
-| -------------------------- | ------------------------------------------------------------------------------------------- |
-| `initial_state`            | The state of the part at the start.                                                         |
-| `choices`                  | Every choice that can happen in a state.                                                    |
-| `apply`                    | Makes a choice happen, and returns the inputs for the components. `None` when not possible. |
-| `handle_output` (optional) | Handles one output of one component. The default ignores every output.                      |
-| `describe` (optional)      | Readable text for a choice in paths. The default is the `Debug` output.                     |
+The [`Environment`] docs list the items of an environment part.
 
 Put the data that a path must show into the choice. `describe` gets only the choice, not the state.
 For example, the choice "deliver" of the network contains the frame, its sender, and its receiver.
@@ -233,9 +228,10 @@ in `tests/`:
 | `door.rs`, `peer.rs`              | The component: its state, input, and output types, and its step function. Production code. |
 | `motor_door.rs`, `peer_driver.rs` | The async layer around the component, for example a task for each peer. Production code.   |
 | `tests/rules.rs`                  | The rules, and the projection type. It depends only on the projection type.                |
-| `tests/network.rs`, ...           | One file for each environment part. Only the retrying sender has them.                     |
 | `tests/world.rs`                  | The world: the components, the environment parts, and the projection function.             |
+| `tests/world/`                    | One file for each environment part. Only the retrying sender has them.                     |
 | `tests/replay.rs`                 | The real system behind the world, for replay.                                              |
+| `tests/replay/`                   | One file for each test double of an environment part. Only the retrying sender has them.   |
 | `tests/mod.rs`                    | The `#[test]` functions, and the functions that `main` calls.                              |
 
 To run an example:
@@ -254,26 +250,19 @@ Use a [`World`] when all of these are true:
 - The components interact only through environment parts.
 - The search starts from one state.
 
+When the step function needs configuration that is not part of the state, implement [`Component`] on
+a struct that holds the configuration, and give it to [`World::of`].
+
 Write a [`Model`] by hand in these cases:
 
 - The components have different types, for example an IPC client and an RPC handler.
 - You need symmetry reduction with [`Model::canonical`]. A world does not support it.
 - The search must start from more than one state.
 
-[`Model`] has four required items and two optional items:
-
-| Item                   | Purpose                                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `initial_states`       | The states where the search starts.                                                             |
-| `choices`              | Every choice that can happen in a state. A choice that is not possible in the state is allowed. |
-| `apply`                | The next state, or `None` when the choice is not possible. Must be pure and deterministic.      |
-| `project`              | The projection of a state.                                                                      |
-| `canonical` (optional) | One state for each group of symmetric states, for example two states with the peers swapped.    |
-| `describe` (optional)  | Readable text for a choice in paths. The default is the `Debug` output.                         |
-
-In `apply`, call the real step function of the component. Then the checker checks the real code, not
-a copy of it. Two states with the same canonical form must give the same rule results. The checker
-keeps the real states, so every reported path is a real execution.
+The [`Model`] docs list its items. In `apply`, call the real step function of the component. Then
+the checker checks the real code, not a copy of it. Two states with the same canonical form must
+give the same rule results. The checker keeps the real states, so every reported path is a real
+execution.
 
 ## Writing rules
 
@@ -289,8 +278,8 @@ its job. The retrying sender has all three:
 | `all_messages_delivered`     | `sometimes` | The job gets done: every message can reach the app.             |
 
 [`rules!`] declares a set of rules for one projection type. The doc comment of each rule is its
-decision: what the spec says, in plain words. You cannot declare a rule without one. The doc comment
-of a `sometimes` rule names the `always` rules that it supports:
+decision, so you cannot declare a rule without one. The doc comment of a `sometimes` rule names the
+`always` rules that it supports:
 
 ```rust
 use std::collections::HashSet;
@@ -431,10 +420,9 @@ tools that show a path step by step.
 ## Replay
 
 The checker proves the rules for the world. Replay checks that the real system behaves like the
-world. The real system is the component with its async layer around it: tasks, channels, timers, and
-I/O. Replay drives the same path through the world and the real system, and compares their
-projections before the first step and after each step. So it shows that the async layer adds no
-behavior of its own.
+world, with the async layer around the component: tasks, channels, timers, and I/O. Replay drives
+the same path through the world and the real system, and compares their projections before the first
+step and after each step. So it shows that the async layer adds no behavior of its own.
 
 The [`Replayer`] has the same shape as the checker:
 
@@ -487,15 +475,15 @@ Replayer::new(world, real_door())
 # });
 ```
 
-### The real counterparts
+### The real system of a world
 
-[`RealWorld`] gives each part of the world a real counterpart:
+[`RealWorld`] builds the real system of a world in the same shape as the world:
 
-| Part of the world | Real counterpart                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Components        | The real code, driven through its real API. [`RealWorld::new`] takes a function that starts a new real system.     |
-| Environment parts | A function for each part that makes one choice of the part happen in the real system ([`RealWorld::environment`]). |
-| Projection        | A function that reads the projection from the real system ([`RealWorld::project_with`]).                           |
+| Part of the world | In the real system                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Components        | The real code, driven through its real API. [`RealWorld::new`] takes a function that starts a new real system.   |
+| Environment parts | One counterpart for each part: a function that makes one choice of the part happen ([`RealWorld::environment`]). |
+| Projection        | A function that reads the projection from the real system ([`RealWorld::project_with`]).                         |
 
 For a world from [`World::single`], [`RealWorld::handle_input`] says how the real system takes one
 input, as in the door above. For a world with environment parts, add one counterpart for each part.
@@ -541,26 +529,21 @@ timer.
 
 ### Choosing the paths
 
-| Method                   | Paths                                                                                  |
-| ------------------------ | -------------------------------------------------------------------------------------- |
-| [`Replayer::max_depth`]  | Every path of up to this many steps. The default is [`Replayer::DEFAULT_MAX_DEPTH`].   |
-| [`Replayer::sample`]     | A deterministic sample of these paths, for a depth with too many paths.                |
-| [`Replayer::seed`]       | Picks a different deterministic sample.                                                |
-| [`Replayer::paths_from`] | Also the path of each failing and each reached rule of a checker report, at any depth. |
-
-The number of paths grows fast with the depth: the retrying sender has 189 paths of up to 6 steps,
-and 14,512 of up to 10 steps. Replay the paths of the checker report too. Then the real system must
+The [`Replayer`] docs list the methods that choose the paths. The number of paths grows fast with
+the depth: the retrying sender has 189 paths of up to 6 steps, and 14,512 of up to 10 steps. So the
+replayer has a depth limit by default, [`Replayer::DEFAULT_MAX_DEPTH`], and the checker does not.
+Replay the paths of the checker report too, with [`Replayer::paths_from`]. Then the real system must
 show each failure that the checker found.
 
 ### Reading a replay report
 
 [`ReplayReport::assert_all_match`] panics when the real system and the model disagree on a path. The
 message shows how many paths disagree, and the first one in full: the step after which they
-disagree, the path, and a line diff of the two projections. This is the report for a driver with a
-planted bug, which drops the second frame that it gets:
+disagree, the path, and a line diff of the two projections. This is the start of the report for a
+test network with a planted fault, which loses the second data frame:
 
 ```text
-Replay: the real system and the model disagree on 1 of 65 paths. The first one:
+Replay: the real system and the model disagree on 15 of 65 paths. The first one:
 The real system and the model disagree after step 5.
 Path:
   1. the app asks a to send 1 to b
@@ -581,6 +564,16 @@ Projection (- model, + real system):
         copies_received: 0,
     }
 ```
+
+Then the report lists up to 10 other paths where the two disagree, one line for each path:
+
+```text
+The other paths where they disagree:
+  - after step 4: 1. the app asks a to send 1 to b; 2. the network delivers Data(1) from a to b; 3. the retry timer of a fires; 4. the network delivers Data(1) from a to b; 5. the network delivers Ack(1) from b to a
+```
+
+When every path matches, the assertion prints one line, for example "Replay: the real system matches
+the model on all 1628 paths."
 
 A panic in the real system is a mismatch too. For example, a test double panics when it cannot make
 a choice of the path happen. The report then shows the step and the panic message. A test can also
@@ -628,18 +621,10 @@ exist beyond it.
 
 ### How the search works
 
-The search is breadth first. It finds every state at one depth before it goes to the next depth. So
-the first path that the search finds to a state is a shortest path.
-
-The search computes the next states of each depth in parallel with rayon. Then it adds them to the
-set of seen states in a fixed order. So two runs give the same report on any number of threads,
-unless a time budget stops them.
-
-For each seen state, the search stores a 64-bit fingerprint of the state, the fingerprint of the
-state before it, and the choice between them. It keeps full states only for the current depth. To
-report a path, it applies the choices again from the first state. Two different states with the same
-fingerprint count as one state. Below about six million states, the chance of this is less than one
-in a million.
+The search is breadth first, so each reported path is a shortest path. It finds the states of each
+depth in parallel, but two runs give the same report, unless a time budget stops them. The search
+keeps a 64-bit fingerprint of each state: below about six million states, the chance that two states
+have the same fingerprint is less than one in a million.
 
 ### `Finite`
 
@@ -668,26 +653,3 @@ Production code must not depend on the harness in a production build. When a pro
 derive [`Finite`], derive it only in test builds: `#[cfg_attr(test, derive(Finite))]`. The door
 example uses a plain derive, because its `main` also runs the checker, and `cargo run` does not
 build with `cfg(test)`.
-
-## Extracting the harness into its own crate
-
-The code is ready for this move:
-
-- Nothing in `src/model_check/` imports from the rest of `bitwarden-test`. Nothing else in
-  `bitwarden-test` imports from `src/model_check/`.
-- The proc macros name the harness through one path: `harness_path()` in
-  `crates/bitwarden-test-macro/src/model_check.rs`.
-
-To move the harness:
-
-1. Create the crate, for example `crates/bitwarden-model-check`, with `rayon`, `serde`, and
-   `serde_json` as dependencies. Move `src/model_check/` into its `src/`, and rename `mod.rs` to
-   `lib.rs`.
-2. Move the tests from `crates/bitwarden-test/tests/model_check/`, the `model_check_*` examples from
-   `crates/bitwarden-test/examples/` with their `[[example]]` entries, and the `tokio`
-   dev-dependency.
-3. Move `crates/bitwarden-test-macro/src/model_check.rs` into a new proc macro crate, or keep it.
-   Change `harness_path()` to the path of the new crate.
-4. Remove the `model-check` feature and the `rayon` dependency from `bitwarden-test`.
-5. In the tests, in the examples, and in this README, replace `bitwarden_test::model_check` with the
-   name of the new crate.

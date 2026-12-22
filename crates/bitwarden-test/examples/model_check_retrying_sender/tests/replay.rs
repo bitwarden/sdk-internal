@@ -1,7 +1,7 @@
 //! The real system behind the worlds in `world.rs`, for replay. The files in `replay/` are the
 //! test doubles of the environment parts.
 //!
-//! Each part of the world has a real counterpart:
+//! The real system has one piece for each part of the world:
 //!
 //! - The peers: two drivers of `peer_driver.rs`, each with a real peer of `peer.rs` in its task.
 //! - The network: the test network of `replay/network.rs`.
