@@ -518,3 +518,26 @@ async fn collision_reset_before_retry() {
     assert!(second.is_ok(), "second send: {second:?}");
     assert_eq!(b.take_delivered(), vec![2], "second payload must arrive");
 }
+
+/// A sends several messages at once with no session.
+///
+/// The first send handshakes while the others wait. All of them arrive in the order they were sent.
+#[tokio::test(start_paused = true)]
+async fn concurrent_first_sends_keep_order() {
+    let (net, a, mut b) = start_peers().await;
+
+    let payloads: Vec<u8> = (1..=8).collect();
+    let sends: Vec<_> = payloads.iter().map(|payload| a.send(*payload)).collect();
+    assert_eq!(net.queued(B).await, 1, "trigger: one handshake pending");
+
+    deliver_in_order(&net, &[(B, "HandshakeStart"), (A, "HandshakeFinish")]).await;
+    for _ in &payloads {
+        deliver_in_order(&net, &[(B, "TransportFrame")]).await;
+    }
+    for send in sends {
+        send.await.unwrap().unwrap();
+    }
+
+    assert_eq!(b.take_delivered(), payloads);
+    assert_nothing_queued(&net).await;
+}
