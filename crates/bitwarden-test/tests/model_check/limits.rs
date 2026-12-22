@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use bitwarden_test::model_check::{Checker, Finite, LimitReached, Limits, Model};
 
-use crate::counter::{Counter, counter_rules};
+use crate::counter::{Counter, CounterRules, counter_rules};
 
 #[test]
 fn a_state_limit_stops_the_search_and_the_report_says_so() {
     let report = Checker::new(Counter { bound: 1000 })
-        .rules(counter_rules(1000))
+        .rules(counter_rules(1000).with_unreachable_exception(CounterRules::ReachesBound))
         .max_states(100)
         .run();
 
@@ -32,7 +32,7 @@ fn a_state_limit_stops_the_search_and_the_report_says_so() {
         "{text}"
     );
     assert!(!text.contains("every reachable state"), "{text}");
-    report.assert().others_hold();
+    report.assert_all_pass();
 }
 
 #[test]

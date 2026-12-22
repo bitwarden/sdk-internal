@@ -4,8 +4,8 @@
 //!
 //! - `production.rs`: the endpoint, and a second version that gives each message to the app only
 //!   once. In a real crate, this file is production code.
-//! - `spec.rs`: the projection and the rules. One rule fails, because an endpoint can send a
-//!   message twice.
+//! - `spec.rs`: the projection and the rules. One rule fails for the first version, because an
+//!   endpoint can send a message twice.
 //! - `network.rs`, `timers.rs`, `script.rs`: the environment parts. Each part has its own state and
 //!   choices, and takes the actions of the endpoints that it cares about.
 //! - `world.rs`: the world that the checker explores. It joins the endpoints and the environment

@@ -3,6 +3,8 @@
 //! - `#[play_test]` writes E2E tests with automatic Play instance setup and cleanup.
 //! - `#[derive(Finite)]` lists every value of a finite type, for the model-check harness. Use it
 //!   through `bitwarden_test::model_check::Finite`.
+//! - `rules!` declares a set of rules for the model-check harness. Use it through
+//!   `bitwarden_test::model_check::rules`.
 
 mod model_check;
 
@@ -18,6 +20,16 @@ use syn::{DeriveInput, ItemFn, parse_macro_input};
 pub fn derive_finite(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     model_check::derive_finite(input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Declares a set of rules for the model-check harness. `bitwarden_test::model_check::rules` has
+/// the docs and the examples.
+#[proc_macro]
+pub fn rules(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as model_check::RulesInput);
+    model_check::rules(input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

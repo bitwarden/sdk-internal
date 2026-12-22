@@ -3,36 +3,32 @@
 use bitwarden_test::model_check::{Checker, Model, Outcome, Report};
 
 use crate::{
-    spec::app_rules,
+    spec::AppRules,
     world::{two_dedup_endpoints, two_endpoints},
 };
 
-/// Finds every reachable state of the world and checks the rules in each one. The assertion names
-/// the rule that must fail, and prints the report.
+/// Finds every reachable state of the world and checks the rules in each one. The failing
+/// exception says that `no_message_delivered_twice` must fail. The assertion prints the report.
 pub fn check_endpoints() -> Report<impl Model> {
-    let report = Checker::new(two_endpoints()).rules(app_rules()).run();
-    report
-        .assert()
-        .fails(["no_message_delivered_twice"])
-        .reaches(["message_delivered"])
-        .others_hold();
+    let report = Checker::new(two_endpoints())
+        .rules(AppRules::all_rules().with_failing_exception(AppRules::NoMessageDeliveredTwice))
+        .run();
+    report.assert_all_pass();
     report
 }
 
-/// Checks the endpoints that give each message to the app only once. Every rule holds.
+/// Checks the endpoints that give each message to the app only once. Every rule passes.
 pub fn check_dedup_endpoints() {
     Checker::new(two_dedup_endpoints())
-        .rules(app_rules())
+        .rules(AppRules::all_rules())
         .run()
-        .assert()
-        .reaches(["message_delivered"])
-        .others_hold();
+        .assert_all_pass();
 }
 
 /// Reads the report as data: the result of a failing rule contains its shortest path.
 pub fn shortest_double_delivery(report: &Report<impl Model>) -> String {
     let result = report
-        .rule("no_message_delivered_twice")
+        .rule(AppRules::NoMessageDeliveredTwice)
         .expect("the rule exists");
     let Outcome::Fails(example) = &result.outcome else {
         panic!("no_message_delivered_twice does not fail:\n{report}");

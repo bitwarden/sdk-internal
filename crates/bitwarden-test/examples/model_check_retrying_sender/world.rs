@@ -7,7 +7,7 @@ use bitwarden_test::model_check::{Model, World, WorldView};
 
 use crate::{
     network::LossyNetwork,
-    production::{Action, DedupEndpoint, Endpoint, Event},
+    production::{Action, DedupEndpoint, Endpoint, Event, Message},
     script::{AppScript, send},
     spec::AppProjection,
     timers::RetryTimers,
@@ -32,22 +32,26 @@ fn endpoints<State>(handle: Handle<State>, initial: State) -> impl Model<Project
 where
     State: Clone + Eq + Hash + Debug + Send + Sync + 'static,
 {
+    let calls = [send("a", "b", 1), send("a", "b", 2)];
+    let messages: Vec<Message> = calls.iter().map(|call| call.message).collect();
     World::new(handle)
         .component("a", initial.clone())
         .component("b", initial)
         .environment(LossyNetwork::new(2))
         .environment(RetryTimers)
-        .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
-        .project_with(project)
+        .environment(AppScript::new(calls))
+        .project_with(move |world| project(world, &messages))
 }
 
-fn project<State>(world: &WorldView<'_, State>) -> AppProjection {
+fn project<State>(world: &WorldView<'_, State>, messages: &[Message]) -> AppProjection {
     let app = world.environment::<AppScript>();
     AppProjection {
+        messages: messages.to_vec(),
         delivered: app
             .deliveries
             .iter()
             .map(|delivery| delivery.message)
             .collect(),
+        copies_received: world.environment::<LossyNetwork>().copies_received(),
     }
 }

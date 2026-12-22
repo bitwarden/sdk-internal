@@ -36,7 +36,7 @@ impl Default for Limits {
 /// Checks rules over every reachable state of a [`Model`].
 ///
 /// ```
-/// # use bitwarden_test::model_check::{Checker, Model, Rule, rules};
+/// # use bitwarden_test::model_check::{Checker, Model, rules};
 /// # struct Counter { bound: u32 }
 /// # #[derive(Debug, PartialEq)]
 /// # struct CounterProjection { count: u32 }
@@ -57,19 +57,17 @@ impl Default for Limits {
 /// #         CounterProjection { count: *count }
 /// #     }
 /// # }
-/// # fn counter_rules() -> Vec<Rule<CounterProjection>> {
-/// #     rules! { for CounterProjection;
-/// #         /// The counter stays below 3.
-/// #         always below_three: |s| s.count < 3;
-/// #         /// The counter can reach its bound.
-/// #         sometimes reaches_bound: |s| s.count == 5;
-/// #     }
+/// # rules! { CounterRules for CounterProjection;
+/// #     /// The counter stays below 3.
+/// #     always below_three: |s| s.count < 3;
+/// #     /// The counter can reach its bound.
+/// #     sometimes reaches_bound: |s| s.count == 5;
 /// # }
-/// let report = Checker::new(Counter { bound: 5 })
-///     .rules(counter_rules())
+/// Checker::new(Counter { bound: 5 })
+///     .rules(CounterRules::all_rules().with_failing_exception(CounterRules::BelowThree))
 ///     .max_depth(12)
-///     .run();
-/// report.assert().fails(["below_three"]).reaches(["reaches_bound"]).others_hold();
+///     .run()
+///     .assert_all_pass();
 /// ```
 ///
 /// The search is breadth first, level by level, so every reported path is a shortest path. The
@@ -93,7 +91,8 @@ impl<M: Model> Checker<M> {
         }
     }
 
-    /// Adds rules.
+    /// Adds rules, for example a [`RuleSet`](super::RuleSet). Call it once for each rule set. All
+    /// rule sets of a run read the same projection type.
     pub fn rules(mut self, rules: impl IntoIterator<Item = Rule<M::Projection>>) -> Self {
         self.rules.extend(rules);
         self

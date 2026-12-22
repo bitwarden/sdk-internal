@@ -1,6 +1,6 @@
 //! A sender and a receiver on a channel that can drop frames, written with the harness macros.
 
-use bitwarden_test::model_check::{Checker, Finite, Model, Outcome, Rule, rules};
+use bitwarden_test::model_check::{Checker, Finite, Model, Outcome, rules};
 
 /// The sender sends `messages` numbered messages in order. The channel keeps them in order, and
 /// can drop the frame at its front.
@@ -90,41 +90,42 @@ impl Model for LossyChannel {
     }
 }
 
-pub fn channel_rules() -> Vec<Rule<ChannelProjection>> {
-    rules! { for ChannelProjection;
-        /// Every message that left the sender is in flight or delivered.
-        always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
-        /// The receiver gets messages in the order they were sent.
-        always delivered_in_order: |s| s.delivered.windows(2).all(|pair| pair[0] < pair[1]);
-        /// Every message can reach the receiver.
-        sometimes all_delivered: |s| s.delivered.len() == usize::from(s.messages);
-    }
+rules! {
+    pub LossyChannelRules for ChannelProjection;
+    /// Every message that left the sender is in flight or delivered.
+    always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
+    /// The receiver gets messages in the order they were sent.
+    always delivered_in_order: |s| s.delivered.windows(2).all(|pair| pair[0] < pair[1]);
+    /// Every message can reach the receiver. Without this, `delivered_in_order` could hold only
+    /// because nothing is delivered.
+    sometimes all_delivered: |s| s.delivered.len() == usize::from(s.messages);
 }
 
 #[test]
 fn a_dropped_frame_breaks_delivery_but_not_order() {
     let report = Checker::new(LossyChannel { messages: 2 })
-        .rules(channel_rules())
+        .rules(
+            LossyChannelRules::all_rules().with_failing_exception(LossyChannelRules::NoLostMessage),
+        )
         .run();
 
     // When s messages are sent and the first k of them left the channel (delivered or dropped),
     // there are 2^k states. 1 + (1 + 2) + (1 + 2 + 4) = 11.
     assert_eq!(report.states, 11);
     assert_eq!(report.depth, 4);
-    report
-        .assert()
-        .fails(["no_lost_message"])
-        .reaches(["all_delivered"])
-        .others_hold();
+    report.assert_all_pass();
 }
 
 #[test]
 fn the_shortest_path_to_a_lost_message_is_send_then_drop() {
     let report = Checker::new(LossyChannel { messages: 2 })
-        .rules(channel_rules())
+        .rules(LossyChannelRules::all_rules())
         .run();
 
-    let Outcome::Fails(example) = &report.rule("no_lost_message").expect("rule exists").outcome
+    let Outcome::Fails(example) = &report
+        .rule(LossyChannelRules::NoLostMessage)
+        .expect("rule exists")
+        .outcome
     else {
         panic!("no_lost_message should fail: {report}");
     };

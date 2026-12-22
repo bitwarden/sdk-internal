@@ -1,6 +1,6 @@
 //! Two identical actors. The canonical form counts a state and its mirror image as one state.
 
-use bitwarden_test::model_check::{Checker, Finite, Model, Outcome, Report, Rule, rules};
+use bitwarden_test::model_check::{Checker, Finite, Model, Outcome, Report, rules};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
 pub enum Actor {
@@ -71,13 +71,13 @@ impl Model for TwoCounters {
     }
 }
 
-pub fn two_counter_rules() -> Vec<Rule<TwoCountersProjection>> {
-    rules! { for TwoCountersProjection;
-        /// The two actors never both reach the bound.
-        always not_both_at_bound: |s| s.counts.iter().any(|count| *count < s.bound);
-        /// One actor can reach the bound.
-        sometimes one_at_bound: |s| s.counts.contains(&s.bound);
-    }
+rules! {
+    pub TwoCountersRules for TwoCountersProjection;
+    /// The two actors never both reach the bound.
+    always not_both_at_bound: |s| s.counts.iter().any(|count| *count < s.bound);
+    /// One actor can reach the bound. Without this, `not_both_at_bound` could hold only because
+    /// no actor counts up.
+    sometimes one_at_bound: |s| s.counts.contains(&s.bound);
 }
 
 pub fn run(symmetry_reduction: bool) -> Report<TwoCounters> {
@@ -85,7 +85,7 @@ pub fn run(symmetry_reduction: bool) -> Report<TwoCounters> {
         bound: 9,
         symmetry_reduction,
     })
-    .rules(two_counter_rules())
+    .rules(TwoCountersRules::all_rules().with_failing_exception(TwoCountersRules::NotBothAtBound))
     .run()
 }
 
@@ -99,11 +99,7 @@ fn canonical_forms_count_mirror_images_once() {
     assert_eq!(reduced.states, 55);
     assert_eq!(full.depth, reduced.depth);
     for report in [&full, &reduced] {
-        report
-            .assert()
-            .fails(["not_both_at_bound"])
-            .reaches(["one_at_bound"])
-            .others_hold();
+        report.assert_all_pass();
     }
 }
 
@@ -111,7 +107,7 @@ fn canonical_forms_count_mirror_images_once() {
 fn paths_found_with_canonical_forms_are_real_executions() {
     let reduced = run(true);
     let Outcome::Fails(example) = &reduced
-        .rule("not_both_at_bound")
+        .rule(TwoCountersRules::NotBothAtBound)
         .expect("rule exists")
         .outcome
     else {

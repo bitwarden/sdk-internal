@@ -119,6 +119,7 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Li
             name: rule.name().to_owned(),
             kind: rule.kind(),
             decision: rule.decision().to_owned(),
+            expectation: rule.expectation(),
             outcome: match (rule.kind(), settled) {
                 (RuleKind::Always, None) => Outcome::Holds,
                 (RuleKind::Always, Some(target)) => Outcome::Fails(example(model, &seen, target)),

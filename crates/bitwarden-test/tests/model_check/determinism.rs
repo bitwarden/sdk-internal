@@ -3,8 +3,8 @@
 use bitwarden_test::model_check::{Checker, Model, Report};
 
 use crate::{
-    lossy_channel::{LossyChannel, channel_rules},
-    symmetric::{TwoCounters, two_counter_rules},
+    lossy_channel::{LossyChannel, LossyChannelRules},
+    symmetric::{TwoCounters, TwoCountersRules},
 };
 
 fn assert_same<M: Model>(left: &Report<M>, right: &Report<M>) {
@@ -16,15 +16,15 @@ fn assert_same<M: Model>(left: &Report<M>, right: &Report<M>) {
 
 #[test]
 fn the_lossy_channel_gives_the_same_report_on_one_or_many_threads() {
-    let checker = Checker::new(LossyChannel { messages: 6 }).rules(channel_rules());
+    let checker = Checker::new(LossyChannel { messages: 6 }).rules(LossyChannelRules::all_rules());
     let default_pool = checker.run();
     let again = checker.run();
     let one_thread = Checker::new(LossyChannel { messages: 6 })
-        .rules(channel_rules())
+        .rules(LossyChannelRules::all_rules())
         .threads(1)
         .run();
     let eight_threads = Checker::new(LossyChannel { messages: 6 })
-        .rules(channel_rules())
+        .rules(LossyChannelRules::all_rules())
         .threads(8)
         .run();
 
@@ -42,7 +42,7 @@ fn a_state_limit_cuts_at_the_same_state_on_one_or_many_threads() {
             bound: 40,
             symmetry_reduction: true,
         })
-        .rules(two_counter_rules())
+        .rules(TwoCountersRules::all_rules())
         .max_states(300)
         .threads(threads)
         .run()

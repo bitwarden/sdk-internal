@@ -1,6 +1,6 @@
 use std::{fmt, time::Duration};
 
-use super::{Limits, Model, RuleKind};
+use super::{Expectation, Limits, Model, RuleId, RuleKind};
 
 /// A sequence of choices from an initial state, with the state after each choice.
 pub struct Path<M: Model> {
@@ -232,6 +232,8 @@ pub struct RuleResult<M: Model> {
     pub kind: RuleKind,
     /// The spec decision that the rule checks.
     pub decision: String,
+    /// What the run must show for the rule.
+    pub expectation: Expectation,
     /// What the search found.
     pub outcome: Outcome<M>,
 }
@@ -242,6 +244,7 @@ impl<M: Model> Clone for RuleResult<M> {
             name: self.name.clone(),
             kind: self.kind,
             decision: self.decision.clone(),
+            expectation: self.expectation,
             outcome: self.outcome.clone(),
         }
     }
@@ -252,6 +255,7 @@ impl<M: Model> PartialEq for RuleResult<M> {
         self.name == other.name
             && self.kind == other.kind
             && self.decision == other.decision
+            && self.expectation == other.expectation
             && self.outcome == other.outcome
     }
 }
@@ -262,6 +266,7 @@ impl<M: Model> fmt::Debug for RuleResult<M> {
             .debug_struct("RuleResult")
             .field("name", &self.name)
             .field("kind", &self.kind)
+            .field("expectation", &self.expectation)
             .field("outcome", &self.outcome)
             .finish_non_exhaustive()
     }
@@ -292,7 +297,8 @@ impl fmt::Display for LimitReached {
 
 /// The result of one [`Checker::run`](super::Checker::run).
 ///
-/// Print it with `{}` for a readable summary. Use [`assert`](Report::assert) in a test.
+/// Print it with `{}` for a readable summary. Use [`assert_all_pass`](Report::assert_all_pass) in a
+/// test.
 #[non_exhaustive]
 pub struct Report<M: Model> {
     /// The number of distinct states that the search found. When the model has canonical forms,
@@ -317,16 +323,25 @@ impl<M: Model> Report<M> {
         self.limit_reached.is_none()
     }
 
-    /// The result of the rule with this name.
-    pub fn rule(&self, name: &str) -> Option<&RuleResult<M>> {
-        self.rules.iter().find(|rule| rule.name == name)
+    /// The result of the rule `rule`, or `None` when the run has no rule with its name.
+    pub fn rule(&self, rule: impl RuleId) -> Option<&RuleResult<M>> {
+        self.rules.iter().find(|result| result.name == rule.name())
     }
 
-    /// Starts an assertion on the outcomes of the rules. To finish it, call
-    /// [`others_hold`](Expectations::others_hold).
+    /// Asserts that every rule passes, except the rules with an exception. A rule passes when it
+    /// is an `always` rule that holds, or a `sometimes` rule that is reached.
+    ///
+    /// An exception is a "must". Add it to a [`RuleSet`](super::RuleSet) before the run:
+    ///
+    /// - A failing exception must fail. When it holds, the assertion fails.
+    /// - An unreachable exception must not be reached. When it is reached, the assertion fails.
+    ///
+    /// When the assertion passes, it prints the report. To see the report, run
+    /// `cargo test -- --nocapture`. When the assertion fails, it panics with every problem, the
+    /// decision and shortest path of each rule that did not do what it must, and the full report.
     ///
     /// ```
-    /// # use bitwarden_test::model_check::{Checker, Model, Rule, rules};
+    /// # use bitwarden_test::model_check::{Checker, Model, rules};
     /// # struct Counter { bound: u32 }
     /// # #[derive(Debug, PartialEq)]
     /// # struct CounterProjection { count: u32 }
@@ -347,27 +362,66 @@ impl<M: Model> Report<M> {
     /// #         CounterProjection { count: *count }
     /// #     }
     /// # }
-    /// # fn counter_rules() -> Vec<Rule<CounterProjection>> {
-    /// #     rules! { for CounterProjection;
-    /// #         /// The counter stays below 3.
-    /// #         always below_three: |s| s.count < 3;
-    /// #         /// The counter can reach its bound.
-    /// #         sometimes reaches_bound: |s| s.count == 5;
-    /// #     }
-    /// # }
-    /// # let report = Checker::new(Counter { bound: 5 }).rules(counter_rules()).run();
-    /// report
-    ///     .assert()
-    ///     .fails(["below_three"])
-    ///     .reaches(["reaches_bound"])
-    ///     .others_hold();
+    /// rules! { CounterRules for CounterProjection;
+    ///     /// The counter stays below 3.
+    ///     always below_three: |s| s.count < 3;
+    ///     /// The counter can reach its bound. Without this, `below_three` could hold only because
+    ///     /// the counter never counts up.
+    ///     sometimes reaches_bound: |s| s.count == 5;
+    /// }
+    ///
+    /// Checker::new(Counter { bound: 5 })
+    ///     .rules(CounterRules::all_rules().with_failing_exception(CounterRules::BelowThree))
+    ///     .run()
+    ///     .assert_all_pass();
     /// ```
-    pub fn assert(&self) -> Expectations<'_, M> {
-        Expectations {
-            report: self,
-            fails: Vec::new(),
-            reaches: Vec::new(),
+    #[track_caller]
+    #[allow(
+        clippy::print_stdout,
+        reason = "the report is test output; the test harness captures it"
+    )]
+    pub fn assert_all_pass(&self) {
+        let problems = self.problems();
+        if problems.is_empty() {
+            println!("{self}");
+            return;
         }
+        let mut message = String::from("Not every rule passes:\n");
+        for problem in &problems {
+            message.push_str("\n- ");
+            message.push_str(problem);
+            message.push('\n');
+        }
+        message.push('\n');
+        message.push_str(&self.to_string());
+        panic!("{message}");
+    }
+
+    fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        for rule in &self.rules {
+            let (name, decision) = (&rule.name, &rule.decision);
+            match (&rule.outcome, rule.expectation) {
+                (Outcome::Fails(example), Expectation::Pass) => problems.push(format!(
+                    "`{name}` fails.\n  Decision: {decision}\n  Shortest failing path:\n{}",
+                    indent(&example.path.to_string(), "    ")
+                )),
+                (Outcome::Holds, Expectation::Fail) => problems.push(format!(
+                    "Expected `{name}` to fail, but it holds.\n  Decision: {decision}"
+                )),
+                (Outcome::NotReached, Expectation::Pass) => problems.push(format!(
+                    "`{name}` is not reached: no state that the search found satisfies it.\n  \
+                     Decision: {decision}"
+                )),
+                (Outcome::Reached(example), Expectation::NotReached) => problems.push(format!(
+                    "Expected `{name}` not to be reached, but it is reached.\n  \
+                     Decision: {decision}\n  Shortest path:\n{}",
+                    indent(&example.path.to_string(), "    ")
+                )),
+                _ => {}
+            }
+        }
+        problems
     }
 }
 
@@ -444,110 +498,6 @@ fn write_example<M: Model>(
         writeln!(formatter, "      {line}")?;
     }
     Ok(())
-}
-
-/// An assertion on a [`Report`]. To start one, call [`Report::assert`].
-///
-/// List the `always` rules that must fail and the `sometimes` rules that must be reached. Then
-/// call [`others_hold`](Expectations::others_hold). Every `always` rule that is not listed in
-/// [`fails`](Expectations::fails) must hold.
-#[must_use = "call `others_hold()` to run the assertion"]
-pub struct Expectations<'report, M: Model> {
-    report: &'report Report<M>,
-    fails: Vec<String>,
-    reaches: Vec<String>,
-}
-
-impl<M: Model> Expectations<'_, M> {
-    /// These `always` rules must fail.
-    pub fn fails<Name: AsRef<str>>(mut self, names: impl IntoIterator<Item = Name>) -> Self {
-        self.fails
-            .extend(names.into_iter().map(|name| name.as_ref().to_owned()));
-        self
-    }
-
-    /// These `sometimes` rules must be reached.
-    pub fn reaches<Name: AsRef<str>>(mut self, names: impl IntoIterator<Item = Name>) -> Self {
-        self.reaches
-            .extend(names.into_iter().map(|name| name.as_ref().to_owned()));
-        self
-    }
-
-    /// Runs the assertion. The assertion passes when all of these conditions are true:
-    ///
-    /// - The rules listed in [`fails`](Expectations::fails) fail.
-    /// - Every other `always` rule holds.
-    /// - The rules listed in [`reaches`](Expectations::reaches) are reached.
-    ///
-    /// When the assertion passes, it prints the report. To see the report, run
-    /// `cargo test -- --nocapture`. When the assertion fails, it panics with every problem, the
-    /// decision and shortest path of each failing rule, and the full report.
-    #[track_caller]
-    #[allow(
-        clippy::print_stdout,
-        reason = "the report is test output; the test harness captures it"
-    )]
-    pub fn others_hold(self) {
-        let problems = self.problems();
-        if problems.is_empty() {
-            println!("{}", self.report);
-            return;
-        }
-        let mut message = String::from("The model check did not match the expectations:\n");
-        for problem in &problems {
-            message.push_str("\n- ");
-            message.push_str(problem);
-            message.push('\n');
-        }
-        message.push('\n');
-        message.push_str(&self.report.to_string());
-        panic!("{message}");
-    }
-
-    fn problems(&self) -> Vec<String> {
-        let mut problems = Vec::new();
-        for (names, kind, word) in [
-            (&self.fails, RuleKind::Always, "fails"),
-            (&self.reaches, RuleKind::Sometimes, "reaches"),
-        ] {
-            for name in names {
-                match self.report.rule(name) {
-                    None => problems.push(format!(
-                        "`{name}` is listed in `{word}`, but no rule has this name."
-                    )),
-                    Some(rule) if rule.kind != kind => problems.push(format!(
-                        "`{name}` is listed in `{word}`, but it is a {:?} rule.",
-                        rule.kind
-                    )),
-                    Some(_) => {}
-                }
-            }
-        }
-        for rule in &self.report.rules {
-            let listed_as_failing = self.fails.contains(&rule.name);
-            match (&rule.outcome, listed_as_failing) {
-                (Outcome::Holds, true) => problems.push(format!(
-                    "`{}` was expected to fail, but it holds.\n  Decision: {}",
-                    rule.name, rule.decision
-                )),
-                (Outcome::Fails(example), false) => problems.push(format!(
-                    "`{}` fails.\n  Decision: {}\n  Shortest failing path:\n{}",
-                    rule.name,
-                    rule.decision,
-                    indent(&example.path.to_string(), "    ")
-                )),
-                (Outcome::NotReached, _) if self.reaches.contains(&rule.name) => {
-                    problems.push(format!(
-                        "`{}` was expected to be reached, but no state satisfies it.\n  \
-                         Decision: {}",
-                        rule.name, rule.decision
-                    ));
-                }
-                _ => {}
-            }
-        }
-        problems
-    }
 }
 
 fn indent(text: &str, prefix: &str) -> String {

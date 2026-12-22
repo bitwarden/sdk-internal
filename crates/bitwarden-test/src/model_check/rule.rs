@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{fmt, marker::PhantomData, sync::Arc};
 
 /// Whether a rule must hold in every reachable state or in at least one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -11,11 +11,28 @@ pub enum RuleKind {
     Sometimes,
 }
 
+/// What a run must show for one rule.
+///
+/// A rule passes when it is an `always` rule that holds, or a `sometimes` rule that is reached.
+/// [`Report::assert_all_pass`](super::Report::assert_all_pass) checks that every rule passes,
+/// except the rules with an exception. An exception is a "must": a failing exception must fail,
+/// and an unreachable exception must not be reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Expectation {
+    /// The rule must pass.
+    Pass,
+    /// A failing exception: the `always` rule must fail. See [`RuleSet::with_failing_exception`].
+    Fail,
+    /// An unreachable exception: the `sometimes` rule must not be reached. See
+    /// [`RuleSet::with_unreachable_exception`].
+    NotReached,
+}
+
 /// A named check of a projection. Each rule also has the spec decision that it checks.
 ///
 /// Rules depend only on the projection type, never on a model. So the rules of a component can be
 /// in a different place from its model. To declare many rules at the same time, use
-/// [`rules!`](crate::model_check::rules).
+/// [`rules!`](crate::model_check::rules), which makes a [`RuleSet`].
 ///
 /// ```
 /// use bitwarden_test::model_check::Rule;
@@ -39,6 +56,7 @@ pub struct Rule<Projection> {
     name: String,
     kind: RuleKind,
     decision: String,
+    expectation: Expectation,
     check: Arc<dyn Fn(&Projection) -> bool + Send + Sync>,
 }
 
@@ -72,6 +90,7 @@ impl<Projection> Rule<Projection> {
             name: name.into(),
             kind,
             decision: decision.into(),
+            expectation: Expectation::Pass,
             check: Arc::new(check),
         }
     }
@@ -89,6 +108,12 @@ impl<Projection> Rule<Projection> {
     /// The spec decision that the rule checks, in plain words.
     pub fn decision(&self) -> &str {
         &self.decision
+    }
+
+    /// What a run must show for the rule. [`Expectation::Pass`] unless a [`RuleSet`] has an
+    /// exception for the rule.
+    pub fn expectation(&self) -> Expectation {
+        self.expectation
     }
 
     /// Runs the check on one projection.
@@ -112,6 +137,7 @@ impl<Projection> Clone for Rule<Projection> {
             name: self.name.clone(),
             kind: self.kind,
             decision: self.decision.clone(),
+            expectation: self.expectation,
             check: Arc::clone(&self.check),
         }
     }
@@ -124,104 +150,162 @@ impl<Projection> fmt::Debug for Rule<Projection> {
             .field("name", &self.name)
             .field("kind", &self.kind)
             .field("decision", &self.decision)
+            .field("expectation", &self.expectation)
             .finish_non_exhaustive()
     }
 }
 
-/// Joins the lines of a doc comment into one decision text, with one space between lines.
-/// [`rules!`](crate::model_check::rules) calls this function.
-#[doc(hidden)]
-pub fn decision_from_doc(doc: &str) -> String {
-    doc.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+/// A value that names one rule, for example a variant of the enum that
+/// [`rules!`](crate::model_check::rules) declares.
+pub trait RuleId {
+    /// The name of the rule, as in [`Rule::name`].
+    fn name(&self) -> &str;
 }
 
-/// Declares a list of rules for one projection type. The doc comment of each rule becomes its spec
-/// decision. So you cannot declare a rule without a decision.
+impl<Projection> RuleId for Rule<Projection> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl<Id: RuleId + ?Sized> RuleId for &Id {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+}
+
+/// The rules of one set, and their exceptions. `Id` is the type that names the rules of the set.
+/// So an exception can name only a rule of its own set.
 ///
-/// The result is a `Vec<Rule<Projection>>`.
+/// [`rules!`](crate::model_check::rules) declares the enum `Id` and its `all_rules` function. This
+/// is the same rule set written by hand:
 ///
 /// ```
-/// use bitwarden_test::model_check::{Rule, rules};
+/// use bitwarden_test::model_check::{Rule, RuleId, RuleSet};
 ///
 /// struct Projection {
 ///     delivered: Vec<u32>,
 ///     sessions: usize,
 /// }
 ///
-/// fn session_rules() -> Vec<Rule<Projection>> {
-///     rules! { for Projection;
-///         /// A message is never delivered twice.
-///         always no_duplicate_delivery: |s| {
-///             let mut delivered = s.delivered.clone();
-///             delivered.sort();
-///             delivered.windows(2).all(|pair| pair[0] != pair[1])
-///         };
-///         /// Two peers can establish a session.
-///         sometimes session_established: |s| s.sessions > 0;
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// enum SessionRules {
+///     /// A message is never delivered twice.
+///     NoDuplicateDelivery,
+///     /// Two peers can establish a session. Without this, `no_duplicate_delivery` could hold
+///     /// only because no session exists.
+///     SessionEstablished,
+/// }
+///
+/// impl SessionRules {
+///     fn all_rules() -> RuleSet<Projection, SessionRules> {
+///         RuleSet::new(vec![
+///             Rule::always(
+///                 "no_duplicate_delivery",
+///                 "A message is never delivered twice.",
+///                 |s: &Projection| {
+///                     let mut delivered = s.delivered.clone();
+///                     delivered.sort();
+///                     delivered.windows(2).all(|pair| pair[0] != pair[1])
+///                 },
+///             ),
+///             Rule::sometimes(
+///                 "session_established",
+///                 "Two peers can establish a session. Without this, `no_duplicate_delivery` \
+///                  could hold only because no session exists.",
+///                 |s: &Projection| s.sessions > 0,
+///             ),
+///         ])
 ///     }
 /// }
 ///
-/// let rules = session_rules();
-/// assert_eq!(rules[1].name(), "session_established");
-/// assert_eq!(rules[1].decision(), "Two peers can establish a session.");
-/// ```
-///
-/// The same list written by hand:
-///
-/// ```
-/// # use bitwarden_test::model_check::Rule;
-/// # struct Projection { delivered: Vec<u32>, sessions: usize }
-/// fn session_rules() -> Vec<Rule<Projection>> {
-///     vec![
-///         Rule::always(
-///             "no_duplicate_delivery",
-///             "A message is never delivered twice.",
-///             |s: &Projection| {
-///                 let mut delivered = s.delivered.clone();
-///                 delivered.sort();
-///                 delivered.windows(2).all(|pair| pair[0] != pair[1])
-///             },
-///         ),
-///         Rule::sometimes(
-///             "session_established",
-///             "Two peers can establish a session.",
-///             |s: &Projection| s.sessions > 0,
-///         ),
-///     ]
+/// impl RuleId for SessionRules {
+///     fn name(&self) -> &str {
+///         match self {
+///             SessionRules::NoDuplicateDelivery => "no_duplicate_delivery",
+///             SessionRules::SessionEstablished => "session_established",
+///         }
+///     }
 /// }
+///
+/// let rules = SessionRules::all_rules().with_failing_exception(SessionRules::NoDuplicateDelivery);
+/// assert_eq!(rules.rules()[1].name(), "session_established");
 /// ```
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __model_check_rules {
-    (for $projection:ty; $( $(#[doc = $doc:literal])+ $kind:ident $name:ident : $check:expr; )* ) => {
-        ::std::vec![
-            $(
-                $crate::__model_check_rules!(@rule $projection, $kind, $name, $check, $($doc),+),
-            )*
-        ]
-    };
-    (@rule $projection:ty, always, $name:ident, $check:expr, $($doc:literal),+) => {
-        $crate::model_check::Rule::<$projection>::always(
-            ::std::stringify!($name),
-            $crate::model_check::decision_from_doc(::std::concat!($($doc, "\n"),+)),
-            $check,
-        )
-    };
-    (@rule $projection:ty, sometimes, $name:ident, $check:expr, $($doc:literal),+) => {
-        $crate::model_check::Rule::<$projection>::sometimes(
-            ::std::stringify!($name),
-            $crate::model_check::decision_from_doc(::std::concat!($($doc, "\n"),+)),
-            $check,
-        )
-    };
-    (@rule $projection:ty, $other:ident, $name:ident, $check:expr, $($doc:literal),+) => {
-        ::std::compile_error!(::std::concat!(
-            "rule `", ::std::stringify!($name), "`: expected `always` or `sometimes`, found `",
-            ::std::stringify!($other), "`"
-        ))
-    };
+pub struct RuleSet<Projection, Id> {
+    rules: Vec<Rule<Projection>>,
+    id: PhantomData<fn(Id)>,
+}
+
+impl<Projection, Id: RuleId> RuleSet<Projection, Id> {
+    /// A rule set with these rules and no exceptions.
+    pub fn new(rules: Vec<Rule<Projection>>) -> Self {
+        Self {
+            rules,
+            id: PhantomData,
+        }
+    }
+
+    /// The rules of the set, in order.
+    pub fn rules(&self) -> &[Rule<Projection>] {
+        &self.rules
+    }
+
+    /// Adds a failing exception: the `always` rule `rule` must fail. When it holds,
+    /// [`Report::assert_all_pass`](super::Report::assert_all_pass) panics.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `rule` is a `sometimes` rule, or when the set has no rule with its name.
+    #[track_caller]
+    pub fn with_failing_exception(self, rule: Id) -> Self {
+        self.with_exception(rule, RuleKind::Always, Expectation::Fail)
+    }
+
+    /// Adds an unreachable exception: the `sometimes` rule `rule` must not be reached. When it is
+    /// reached, [`Report::assert_all_pass`](super::Report::assert_all_pass) panics.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `rule` is an `always` rule, or when the set has no rule with its name.
+    #[track_caller]
+    pub fn with_unreachable_exception(self, rule: Id) -> Self {
+        self.with_exception(rule, RuleKind::Sometimes, Expectation::NotReached)
+    }
+
+    #[track_caller]
+    fn with_exception(mut self, rule: Id, kind: RuleKind, expectation: Expectation) -> Self {
+        let name = rule.name();
+        let Some(found) = self.rules.iter_mut().find(|known| known.name == name) else {
+            panic!("the rule set has no rule named `{name}`");
+        };
+        if found.kind != kind {
+            let (method, wanted, actual) = match kind {
+                RuleKind::Always => ("with_failing_exception", "an `always`", "a `sometimes`"),
+                RuleKind::Sometimes => {
+                    ("with_unreachable_exception", "a `sometimes`", "an `always`")
+                }
+            };
+            panic!("`{method}` needs {wanted} rule, and `{name}` is {actual} rule");
+        }
+        found.expectation = expectation;
+        self
+    }
+}
+
+impl<Projection, Id> IntoIterator for RuleSet<Projection, Id> {
+    type Item = Rule<Projection>;
+    type IntoIter = std::vec::IntoIter<Rule<Projection>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rules.into_iter()
+    }
+}
+
+impl<Projection, Id> fmt::Debug for RuleSet<Projection, Id> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RuleSet")
+            .field("rules", &self.rules)
+            .finish()
+    }
 }

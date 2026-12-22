@@ -86,7 +86,7 @@ event of the component can happen in every state. [`World::state_as_projection`]
 the door the projection, so the rules read `Door`:
 
 ```rust
-# use bitwarden_test::model_check::{Checker, Finite, Rule, World, rules};
+# use bitwarden_test::model_check::{Checker, Finite, World, rules};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Door { Closed, Open, Locked }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
@@ -102,21 +102,18 @@ the door the projection, so the rules read `Door`:
 #         }
 #     }
 # }
-fn door_rules() -> Vec<Rule<Door>> {
-    rules! { for Door;
-        /// Someone can lock the door.
-        sometimes door_locked: |s| *s == Door::Locked;
-    }
+rules! {
+    DoorRules for Door;
+    /// Someone can lock the door.
+    sometimes door_locked: |s| *s == Door::Locked;
 }
 
 let world = World::single(Door::Closed, Door::step).state_as_projection();
 
 Checker::new(world)
-    .rules(door_rules())
+    .rules(DoorRules::all_rules())
     .run()
-    .assert()
-    .reaches(["door_locked"])
-    .others_hold();
+    .assert_all_pass();
 ```
 
 ## Building a world
@@ -296,6 +293,40 @@ fn project(world: &WorldView<'_, Endpoint>) -> AppProjection {
 A world is a [`Model`], so the checker, the limits, the rules, the report, and the assertions work
 the same for a world and for a model that you write by hand.
 
+## Writing rules
+
+An `always` rule says what must be true in every reachable state. It also holds when its situation
+never happens. For example, "no message is delivered twice" holds in a world where no message is
+delivered at all.
+
+So for each `always` rule, add `sometimes` rules for two things: the risky moment where the `always`
+rule could break is reachable, and the component still does its job. The retrying sender example
+shows all three rules:
+
+- The bad outcome must never occur: `no_message_delivered_twice` says that a message never reaches
+  the app twice.
+- The risky moment must occur: `copy_reaches_receiver` says that a resent copy can reach the
+  receiver. So the test really exercises the duplicate check.
+- The job still gets done: `all_messages_delivered` says that every message can reach the app. So
+  the duplicate check does not drop too much.
+
+The doc comment of a `sometimes` rule names the `always` rules that it supports:
+
+```text
+/// A resent copy of a message can reach the receiver. Without this,
+/// `no_message_delivered_twice` could hold only because the receiver never sees a copy.
+sometimes copy_reaches_receiver: |s| s.copies_received > 0;
+```
+
+More guidance:
+
+- The doc comment of a rule states the spec decision in plain words.
+- Name a rule after the property, for example `no_message_delivered_twice`, not after the check.
+- A rule reads only the projection. Put the data that a rule needs into the projection.
+- Keep each rule to one property.
+- To show that a rule can fail, break the component on purpose, and give the rule a failing
+  exception (see [Assertions](#assertions)).
+
 ## Reading a report
 
 A test that passes prints its report. To see the report, run `cargo test -- --nocapture`. This is
@@ -313,12 +344,18 @@ The search found every reachable state.
       4. the network delivers Data(1) from a to b
     Projection at the end:
       AppProjection {
+          messages: [
+              1,
+              2,
+          ],
           delivered: [
               1,
               1,
           ],
+          copies_received: 1,
       }
-  message_delivered           reached
+  copy_reaches_receiver       reached
+  all_messages_delivered      reached
 ```
 
 - **states** is the number of distinct states that the search found. **depth** is the number of
@@ -340,8 +377,26 @@ shortest [`Path`].
 
 ## Assertions
 
+A rule passes when it is an `always` rule that holds, or a `sometimes` rule that is reached.
+[`Report::assert_all_pass`] asserts that every rule passes. It is the only assertion.
+
+When a rule must not pass, give it an exception in its rule set, before the run. An exception is a
+"must":
+
+- [`RuleSet::with_failing_exception`]: the `always` rule must fail. When it holds, the assertion
+  fails.
+- [`RuleSet::with_unreachable_exception`]: the `sometimes` rule must not be reached. When it is
+  reached, the assertion fails.
+
+The exception methods chain, and you can call them more than once. The enum of the rule set names
+the rule, so an exception can name only a rule of its own set. A failing exception on a `sometimes`
+rule, or an unreachable exception on an `always` rule, panics when the rule set is built.
+
+A run can take more than one rule set. Call `rules` once for each set. All sets read the same
+projection type:
+
 ```rust
-# use bitwarden_test::model_check::{Checker, Finite, Model, Rule, rules};
+# use bitwarden_test::model_check::{Checker, Finite, Model, rules};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # struct Channel { sent: u8, in_flight: Vec<u8>, delivered: Vec<u8> }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
@@ -379,33 +434,31 @@ shortest [`Path`].
 #         state.clone()
 #     }
 # }
-# fn channel_rules() -> Vec<Rule<Channel>> {
-#     rules! { for Channel;
-#         /// Every message that left the sender is in flight or delivered.
-#         always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
-#         /// Every message can reach the receiver.
-#         sometimes all_delivered: |s| s.delivered.len() == 2;
-#     }
-# }
-# let report = Checker::new(LossyChannel { messages: 2 }).rules(channel_rules()).run();
-report
-    .assert()
-    .fails(["no_lost_message"])
-    .reaches(["all_delivered"])
-    .others_hold();
+rules! {
+    ChannelRules for Channel;
+    /// Every message that left the sender is in flight or delivered.
+    always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
+    /// Every message can reach the receiver. Without this, `no_lost_message` could hold only
+    /// because nothing is sent.
+    sometimes all_delivered: |s| s.delivered.len() == 2;
+}
+
+rules! {
+    OrderRules for Channel;
+    /// The receiver gets messages in the order they were sent.
+    always delivered_in_order: |s| s.delivered.windows(2).all(|pair| pair[0] < pair[1]);
+}
+
+Checker::new(LossyChannel { messages: 2 })
+    .rules(ChannelRules::all_rules().with_failing_exception(ChannelRules::NoLostMessage))
+    .rules(OrderRules::all_rules())
+    .run()
+    .assert_all_pass();
 ```
 
-The assertion passes when all of these conditions are true:
-
-- The rules listed in `fails` fail.
-- Every other `always` rule holds.
-- The rules listed in `reaches` are reached.
-
-A `sometimes` rule that is not listed in `reaches` can have any result. So one list of rules can
-serve configurations that reach different states. A name that matches no rule fails the assertion.
-
-When the assertion fails, the panic message lists every problem. For each failing rule, it shows the
-decision and the shortest path. Then it shows the full report.
+When the assertion passes, it prints the report. When it fails, the panic message lists every
+problem. For each rule that does not do what it must, it shows the decision and the shortest path.
+Then it shows the full report.
 
 ## Writing a model by hand
 
@@ -473,13 +526,15 @@ written by hand.
 
 ### Rules with `rules!`
 
-[`rules!`] declares a list of rules for one projection type. The doc comment of each rule becomes
-its decision. So you cannot declare a rule without a decision:
+[`rules!`] declares a set of rules for one projection type. It declares an enum with one variant for
+each rule, and the function `all_rules`, which returns a [`RuleSet`]. The variant of a rule is its
+name in camel case. Reports show the snake case name. The doc comment of each rule becomes its
+decision, so you cannot declare a rule without a decision:
 
 ```rust
 use std::collections::HashSet;
 
-use bitwarden_test::model_check::{Rule, rules};
+use bitwarden_test::model_check::{RuleId, rules};
 # #[derive(Debug)]
 # struct Session { established: bool }
 # impl Session {
@@ -490,19 +545,23 @@ use bitwarden_test::model_check::{Rule, rules};
 # #[derive(Debug)]
 # struct SessionProjection { delivered: Vec<u32>, sessions: Vec<Session> }
 
-let rules: Vec<Rule<SessionProjection>> = rules! { for SessionProjection;
+rules! {
+    SessionRules for SessionProjection;
     /// A message is never delivered twice.
     always no_duplicate_delivery: |s| s.delivered.iter().collect::<HashSet<_>>().len() == s.delivered.len();
-    /// Two peers can establish a session.
+    /// Two peers can establish a session. Without this, `no_duplicate_delivery` could hold only
+    /// because no session exists.
     sometimes session_established: |s| s.sessions.iter().any(Session::is_established);
-};
+}
 
-assert_eq!(rules[0].decision(), "A message is never delivered twice.");
+let rules = SessionRules::all_rules();
+assert_eq!(rules.rules()[0].decision(), "A message is never delivered twice.");
+assert_eq!(SessionRules::NoDuplicateDelivery.name(), "no_duplicate_delivery");
 ```
 
-The result is a `Vec<Rule<SessionProjection>>`. Without the macro, write the same list with
-[`Rule::always`] and [`Rule::sometimes`]. The [`rules!`] docs show both forms. Rules depend only on
-the projection type, so the rules of a component can be in a different place from its model.
+Without the macro, write the enum, its [`RuleId`] implementation, and `all_rules` by hand. The
+[`RuleSet`] docs show this form. Rules depend only on the projection type, so the rules of a
+component can be in a different place from its model.
 
 ### Symmetry
 
@@ -518,7 +577,7 @@ reported path is a real execution that a replay can follow.
 ```rust
 use std::time::Duration;
 
-# use bitwarden_test::model_check::{Checker, Finite, Model, Rule, rules};
+# use bitwarden_test::model_check::{Checker, Finite, Model, rules};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # struct Channel { sent: u8, in_flight: Vec<u8>, delivered: Vec<u8> }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
@@ -556,16 +615,13 @@ use std::time::Duration;
 #         state.clone()
 #     }
 # }
-# fn channel_rules() -> Vec<Rule<Channel>> {
-#     rules! { for Channel;
-#         /// Every message that left the sender is in flight or delivered.
-#         always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
-#         /// Every message can reach the receiver.
-#         sometimes all_delivered: |s| s.delivered.len() == 2;
-#     }
+# rules! {
+#     ChannelRules for Channel;
+#     /// Every message that left the sender is in flight or delivered.
+#     always no_lost_message: |s| s.in_flight.len() + s.delivered.len() == usize::from(s.sent);
 # }
 # let model = LossyChannel { messages: 2 };
-# let rules = channel_rules();
+# let rules = ChannelRules::all_rules();
 Checker::new(model)
     .rules(rules)
     .max_depth(12)                       // steps from an initial state
@@ -682,7 +738,6 @@ To move the harness:
    dev-dependency.
 3. Move `crates/bitwarden-test-macro/src/model_check.rs` into a new proc macro crate, or keep it.
    Change `harness_path()` to the path of the new crate.
-4. In `rule.rs`, change `$crate::model_check::` to `$crate::` in the `rules!` macro.
-5. Remove the `model-check` feature and the `rayon` dependency from `bitwarden-test`.
-6. In the tests, in the examples, and in this README, replace `bitwarden_test::model_check` with the
+4. Remove the `model-check` feature and the `rayon` dependency from `bitwarden-test`.
+5. In the tests, in the examples, and in this README, replace `bitwarden_test::model_check` with the
    name of the new crate.

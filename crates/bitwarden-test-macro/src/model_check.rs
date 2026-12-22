@@ -2,7 +2,11 @@
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Data, DeriveInput, Fields, parse_quote};
+use syn::{
+    Attribute, Data, DeriveInput, Expr, ExprLit, Fields, Ident, Lit, Meta, Token, Type, Visibility,
+    parse::{Parse, ParseStream},
+    parse_quote,
+};
 
 /// The path that the generated code uses to name the harness. When the harness moves, change
 /// only this function.
@@ -75,4 +79,210 @@ fn combinations(harness: &TokenStream, constructor: TokenStream, fields: &Fields
         };
     }
     body
+}
+
+/// The input of `rules!`: the rule set, then one declaration for each rule.
+///
+/// ```text
+/// /// Optional docs of the rule set.
+/// pub DoorRules for Door;
+/// /// The decision of the rule.
+/// sometimes door_locked: |s| *s == Door::Locked;
+/// ```
+pub(crate) struct RulesInput {
+    attributes: Vec<Attribute>,
+    visibility: Visibility,
+    name: Ident,
+    projection: Type,
+    rules: Vec<RuleDeclaration>,
+}
+
+/// One rule in `rules!`.
+struct RuleDeclaration {
+    docs: Vec<Attribute>,
+    kind: RuleKind,
+    name: Ident,
+    check: Expr,
+}
+
+/// Whether a rule must hold in every reachable state or in at least one.
+enum RuleKind {
+    Always,
+    Sometimes,
+}
+
+impl Parse for RulesInput {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let attributes = input.call(Attribute::parse_outer)?;
+        let visibility = input.parse()?;
+        let name = input.parse()?;
+        input.parse::<Token![for]>()?;
+        let projection = input.parse()?;
+        input.parse::<Token![;]>()?;
+        let mut rules = Vec::new();
+        while !input.is_empty() {
+            rules.push(input.parse()?);
+        }
+        Ok(Self {
+            attributes,
+            visibility,
+            name,
+            projection,
+            rules,
+        })
+    }
+}
+
+impl Parse for RuleDeclaration {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let docs = input.call(Attribute::parse_outer)?;
+        let kind_name: Ident = input.parse()?;
+        let name: Ident = input.parse()?;
+        let kind = match kind_name.to_string().as_str() {
+            "always" => RuleKind::Always,
+            "sometimes" => RuleKind::Sometimes,
+            other => {
+                return Err(syn::Error::new_spanned(
+                    &kind_name,
+                    format!("rule `{name}`: expected `always` or `sometimes`, found `{other}`"),
+                ));
+            }
+        };
+        input.parse::<Token![:]>()?;
+        let check = input.parse()?;
+        input.parse::<Token![;]>()?;
+        Ok(Self {
+            docs,
+            kind,
+            name,
+            check,
+        })
+    }
+}
+
+/// Expands `rules!`: an enum with one variant for each rule, `all_rules`, and the `RuleId`
+/// implementation.
+pub(crate) fn rules(input: RulesInput) -> syn::Result<TokenStream> {
+    let harness = harness_path();
+    let RulesInput {
+        attributes,
+        visibility,
+        name,
+        projection,
+        rules,
+    } = input;
+
+    let mut variants = Vec::new();
+    let mut names = Vec::new();
+    let mut constructors = Vec::new();
+    let mut variant_docs = Vec::new();
+    for rule in &rules {
+        let decision = decision(rule)?;
+        let rule_name = rule.name.to_string();
+        let constructor = match rule.kind {
+            RuleKind::Always => quote!(always),
+            RuleKind::Sometimes => quote!(sometimes),
+        };
+        let check = &rule.check;
+        constructors.push(quote! {
+            #harness::Rule::<#projection>::#constructor(#rule_name, #decision, #check)
+        });
+        variants.push(Ident::new(&camel_case(&rule_name), rule.name.span()));
+        names.push(rule_name);
+        variant_docs.push(&rule.docs);
+    }
+
+    let match_body = if variants.is_empty() {
+        quote!(match *self {})
+    } else {
+        quote!(match *self { #(Self::#variants => #names,)* })
+    };
+
+    Ok(quote! {
+        #(#attributes)*
+        #[allow(
+            dead_code,
+            reason = "a test names only the rules that have an exception or that it reads"
+        )]
+        #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug,
+                 ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+        #visibility enum #name {
+            #(
+                #(#variant_docs)*
+                #variants,
+            )*
+        }
+
+        impl #name {
+            /// Every rule of the set, in the order of the declaration.
+            #visibility fn all_rules() -> #harness::RuleSet<#projection, #name> {
+                #harness::RuleSet::new(::std::vec![#(#constructors),*])
+            }
+        }
+
+        impl #harness::RuleId for #name {
+            fn name(&self) -> &str {
+                #match_body
+            }
+        }
+    })
+}
+
+/// The decision of a rule: its doc comment, with the lines joined by one space.
+fn decision(rule: &RuleDeclaration) -> syn::Result<String> {
+    let mut lines = Vec::new();
+    for attribute in &rule.docs {
+        let doc = match &attribute.meta {
+            Meta::NameValue(pair) if pair.path.is_ident("doc") => match &pair.value {
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(text),
+                    ..
+                }) => text.value(),
+                _ => {
+                    return Err(syn::Error::new_spanned(
+                        attribute,
+                        "`rules!` reads the decision from a plain doc comment",
+                    ));
+                }
+            },
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    attribute,
+                    "`rules!` takes only doc comments on a rule",
+                ));
+            }
+        };
+        lines.extend(
+            doc.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    if lines.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &rule.name,
+            format!(
+                "rule `{}` needs a doc comment: the doc comment is the decision that the rule \
+                 checks",
+                rule.name
+            ),
+        ));
+    }
+    Ok(lines.join(" "))
+}
+
+/// `door_locked` becomes `DoorLocked`.
+fn camel_case(snake_case: &str) -> String {
+    snake_case
+        .split('_')
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut characters = word.chars();
+            characters
+                .next()
+                .map(|first| first.to_uppercase().chain(characters).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect()
 }

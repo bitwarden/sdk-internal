@@ -3,12 +3,12 @@
 use bitwarden_test::model_check::Checker;
 use serde_json::Value;
 
-use crate::lossy_channel::{LossyChannel, channel_rules};
+use crate::lossy_channel::{LossyChannel, LossyChannelRules};
 
 #[test]
 fn failing_and_reached_rules_export_as_traces() {
     let report = Checker::new(LossyChannel { messages: 2 })
-        .rules(channel_rules())
+        .rules(LossyChannelRules::all_rules())
         .run();
     let json: Value = serde_json::from_str(&report.traces().to_json()).expect("valid JSON");
 

@@ -12,14 +12,54 @@ mod trace;
 mod world;
 
 pub use bitwarden_test_macro::Finite;
+/// Declares a set of rules for one projection type: an enum with one variant for each rule,
+/// and the function `all_rules`, which returns a [`RuleSet`].
+///
+/// The first line names the enum and the projection type. Each rule has a kind (`always` or
+/// `sometimes`), a snake case name, and a check. The doc comment of each rule becomes its
+/// decision. So you cannot declare a rule without a decision. The variant of a rule is its
+/// name in camel case, and reports show the snake case name.
+///
+/// ```
+/// use bitwarden_test::model_check::{RuleId, rules};
+///
+/// pub struct Projection {
+///     delivered: Vec<u32>,
+///     sessions: usize,
+/// }
+///
+/// rules! { pub SessionRules for Projection;
+///     /// A message is never delivered twice.
+///     always no_duplicate_delivery: |s| {
+///         let mut delivered = s.delivered.clone();
+///         delivered.sort();
+///         delivered.windows(2).all(|pair| pair[0] != pair[1])
+///     };
+///     /// Two peers can establish a session. Without this, `no_duplicate_delivery` could hold
+///     /// only because no session exists.
+///     sometimes session_established: |s| s.sessions > 0;
+/// }
+///
+/// let rules = SessionRules::all_rules();
+/// assert_eq!(rules.rules()[1].name(), "session_established");
+/// assert_eq!(rules.rules()[0].decision(), "A message is never delivered twice.");
+/// assert_eq!(SessionRules::SessionEstablished.name(), "session_established");
+/// ```
+///
+/// Give each `always` rule a `sometimes` rule that shows that its situation happens. An
+/// `always` rule also holds when its situation never happens. The doc comment of the
+/// `sometimes` rule names the `always` rules that it supports. "Writing rules" in the module
+/// docs has more guidance.
+///
+/// [`RuleSet`] shows the same rule set written by hand.
+#[doc(inline)]
+pub use bitwarden_test_macro::rules;
 pub use checker::{Checker, Limits};
 pub use finite::Finite;
 pub use model::Model;
 pub use replay::{Paths, RealSystem, ReplayError, ReplayErrorKind, replay, replay_all};
-pub use report::{Example, Expectations, LimitReached, Outcome, Path, Report, RuleResult, Step};
-#[doc(hidden)]
-pub use rule::decision_from_doc;
-pub use rule::{Rule, RuleKind};
+pub use report::{Example, LimitReached, Outcome, Path, Report, RuleResult, Step};
+pub use rule::{Expectation, Rule, RuleId, RuleKind, RuleSet};
 pub use trace::{Trace, TraceFile, TraceStep};
 #[doc(hidden)]
 pub use world::Environments;
@@ -27,6 +67,3 @@ pub use world::{
     Component, ComponentId, Environment, EveryEvent, HandleFn, NoChoice, NoProjection, PartChoice,
     ProjectWith, Projector, StateAsProjection, StepFn, World, WorldState, WorldView,
 };
-
-#[doc(inline)]
-pub use crate::__model_check_rules as rules;

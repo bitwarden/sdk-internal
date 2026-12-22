@@ -1,8 +1,10 @@
 //! The network between the endpoints. It delivers or loses any frame in flight, in any order.
 
+use std::collections::BTreeMap;
+
 use bitwarden_test::model_check::{ComponentId, Environment};
 
-use crate::production::{Action, Event, Frame};
+use crate::production::{Action, Event, Frame, Message};
 
 /// A frame on the network, with the endpoint that sent it and the endpoint that gets it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -10,6 +12,27 @@ pub struct InFlight {
     pub from: ComponentId,
     pub to: ComponentId,
     pub frame: Frame,
+}
+
+/// The state of the network.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NetworkState {
+    /// The frames in flight, sorted. Two networks with the same frames are the same state, in
+    /// any order of the sends.
+    pub in_flight: Vec<InFlight>,
+    /// For each endpoint and message, the number of data frames with the message that the
+    /// network delivered to the endpoint.
+    pub data_delivered: BTreeMap<(ComponentId, Message), u8>,
+}
+
+impl NetworkState {
+    /// The number of data frames that an endpoint got for a message that it got before.
+    pub fn copies_received(&self) -> u8 {
+        self.data_delivered
+            .values()
+            .map(|count| count.saturating_sub(1))
+            .sum()
+    }
 }
 
 /// What the network does next with a frame in flight. The choice contains the frame, so that a
@@ -35,17 +58,15 @@ impl LossyNetwork {
 impl Environment for LossyNetwork {
     type Event = Event;
     type Action = Action;
-    /// The frames in flight, sorted. Two networks with the same frames are the same state, in
-    /// any order of the sends.
-    type State = Vec<InFlight>;
+    type State = NetworkState;
     type Choice = NetworkChoice;
 
-    fn initial_state(&self) -> Vec<InFlight> {
-        Vec::new()
+    fn initial_state(&self) -> NetworkState {
+        NetworkState::default()
     }
 
-    fn choices(&self, in_flight: &Vec<InFlight>) -> Vec<NetworkChoice> {
-        let mut frames = in_flight.clone();
+    fn choices(&self, network: &NetworkState) -> Vec<NetworkChoice> {
+        let mut frames = network.in_flight.clone();
         frames.dedup();
         frames
             .into_iter()
@@ -60,35 +81,43 @@ impl Environment for LossyNetwork {
 
     fn apply(
         &self,
-        in_flight: &mut Vec<InFlight>,
+        network: &mut NetworkState,
         choice: &NetworkChoice,
     ) -> Option<Vec<(ComponentId, Event)>> {
         let (NetworkChoice::Deliver(frame) | NetworkChoice::Lose(frame)) = choice;
-        let index = in_flight.iter().position(|known| known == frame)?;
-        in_flight.remove(index);
+        let index = network.in_flight.iter().position(|known| known == frame)?;
+        network.in_flight.remove(index);
         match choice {
-            NetworkChoice::Deliver(frame) => Some(vec![(
-                frame.to,
-                Event::Receive {
-                    from: frame.from,
-                    frame: frame.frame.clone(),
-                },
-            )]),
+            NetworkChoice::Deliver(frame) => {
+                if let Frame::Data(message) = frame.frame {
+                    *network
+                        .data_delivered
+                        .entry((frame.to, message))
+                        .or_default() += 1;
+                }
+                Some(vec![(
+                    frame.to,
+                    Event::Receive {
+                        from: frame.from,
+                        frame: frame.frame.clone(),
+                    },
+                )])
+            }
             NetworkChoice::Lose(_) => Some(Vec::new()),
         }
     }
 
-    fn handle_action(&self, in_flight: &mut Vec<InFlight>, from: ComponentId, action: &Action) {
+    fn handle_action(&self, network: &mut NetworkState, from: ComponentId, action: &Action) {
         if let Action::SendFrame { to, frame } = action
-            && in_flight.len() < self.capacity
+            && network.in_flight.len() < self.capacity
         {
             let frame = InFlight {
                 from,
                 to,
                 frame: frame.clone(),
             };
-            let index = in_flight.partition_point(|known| *known < frame);
-            in_flight.insert(index, frame);
+            let index = network.in_flight.partition_point(|known| *known < frame);
+            network.in_flight.insert(index, frame);
         }
     }
 
