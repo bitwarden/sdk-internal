@@ -3,18 +3,15 @@
 //! A user who can manage account recovery can set a member a new master password, turn off their
 //! two-step login, or both.
 
-use std::num::NonZeroU32;
-
 use bitwarden_api_api::models::{
-    KdfType, OrganizationUserResetPasswordDetailsResponseModel,
-    OrganizationUserResetPasswordRequestModel,
+    OrganizationUserResetPasswordDetailsResponseModel, OrganizationUserResetPasswordRequestModel,
 };
 use bitwarden_core::{
     ApiError, MissingFieldError, OrganizationId,
-    key_management::{MasterPasswordError, V2UpgradeToken},
+    key_management::{MasterPasswordError, V2UpgradeToken, kdf_from_api_parts},
     require,
 };
-use bitwarden_crypto::{EncString, Kdf};
+use bitwarden_crypto::EncString;
 use bitwarden_error::bitwarden_error;
 use bitwarden_organizations::OrganizationUserId;
 use thiserror::Error;
@@ -38,7 +35,7 @@ pub enum RecoverAccountError {
     /// The member's V2 upgrade token is malformed.
     #[error("The V2 upgrade token is malformed")]
     UpgradeTokenMalformed,
-    /// The member's KDF settings are malformed.
+    /// The member's KDF settings are malformed or incomplete.
     #[error(transparent)]
     MasterPassword(#[from] MasterPasswordError),
     /// The new master password could not be prepared for the member's account.
@@ -108,18 +105,12 @@ fn master_password_request(
     // Parsing never fails: a corrupt value fails to unwrap with the organization key instead.
     let wrapped_organization_private_key = EncString::from(require!(details.encrypted_private_key));
 
-    let iterations = require!(details.kdf_iterations);
-    let kdf = match require!(details.kdf) {
-        KdfType::PBKDF2_SHA256 => Kdf::PBKDF2 {
-            iterations: kdf_parse_nonzero_u32(iterations)?,
-        },
-        KdfType::Argon2id => Kdf::Argon2id {
-            iterations: kdf_parse_nonzero_u32(iterations)?,
-            memory: kdf_parse_nonzero_u32(require!(details.kdf_memory))?,
-            parallelism: kdf_parse_nonzero_u32(require!(details.kdf_parallelism))?,
-        },
-        KdfType::__Unknown(_) => return Err(MasterPasswordError::KdfMalformed.into()),
-    };
+    let kdf = kdf_from_api_parts(
+        require!(details.kdf),
+        require!(details.kdf_iterations),
+        details.kdf_memory,
+        details.kdf_parallelism,
+    )?;
 
     // Servers that predate the salt field use the email-derived salt.
     // TODO: PM-32059 - drop the fallback once the salt is decoupled from the email.
@@ -192,20 +183,19 @@ impl AccountRecoveryAdministratorClient {
     }
 }
 
-fn kdf_parse_nonzero_u32(value: i32) -> Result<NonZeroU32, MasterPasswordError> {
-    u32::try_from(value)
-        .ok()
-        .and_then(NonZeroU32::new)
-        .ok_or(MasterPasswordError::KdfMalformed)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        num::NonZeroU32,
+        sync::{Arc, Mutex},
+    };
 
-    use bitwarden_api_api::{apis::ApiClient, models::V2UpgradeTokenResponseModel};
+    use bitwarden_api_api::{
+        apis::ApiClient,
+        models::{KdfType, V2UpgradeTokenResponseModel},
+    };
     use bitwarden_core::client::ApiConfigurations;
-    use bitwarden_crypto::KeyStore;
+    use bitwarden_crypto::{Kdf, KeyStore};
     use uuid::Uuid;
 
     use super::*;

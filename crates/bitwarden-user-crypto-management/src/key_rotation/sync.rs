@@ -1,6 +1,8 @@
 //! Functionality for syncing the latest account data from the server
 use bitwarden_api_api::apis::ApiClient;
-use bitwarden_core::key_management::account_cryptographic_state::WrappedAccountCryptographicState;
+use bitwarden_core::key_management::{
+    account_cryptographic_state::WrappedAccountCryptographicState, kdf_from_api_parts,
+};
 use bitwarden_crypto::Kdf;
 use bitwarden_error::bitwarden_error;
 use bitwarden_vault::{Cipher, Folder};
@@ -171,29 +173,6 @@ fn parse_sends(
     Ok(sends)
 }
 
-fn from_kdf(
-    kdf: &bitwarden_api_api::models::MasterPasswordUnlockKdfResponseModel,
-) -> Result<Kdf, ()> {
-    Ok(match kdf.kdf_type {
-        bitwarden_api_api::models::KdfType::PBKDF2_SHA256 => Kdf::PBKDF2 {
-            iterations: std::num::NonZeroU32::new(kdf.iterations.try_into().debug_map_err(())?)
-                .ok_or(())?,
-        },
-        bitwarden_api_api::models::KdfType::Argon2id => {
-            let memory = kdf.memory.ok_or(())?;
-            let parallelism = kdf.parallelism.ok_or(())?;
-            Kdf::Argon2id {
-                iterations: std::num::NonZeroU32::new(kdf.iterations.try_into().debug_map_err(())?)
-                    .ok_or(())?,
-                memory: std::num::NonZeroU32::new(memory.try_into().debug_map_err(())?).ok_or(())?,
-                parallelism: std::num::NonZeroU32::new(parallelism.try_into().debug_map_err(())?)
-                    .ok_or(())?,
-            }
-        }
-        bitwarden_api_api::models::KdfType::__Unknown(_) => return Err(()),
-    })
-}
-
 /// Parses the user's KDF and salt from the sync response. If the user is not a master-password
 /// user, returns Ok(None)
 fn parse_kdf_and_salt(
@@ -201,7 +180,13 @@ fn parse_kdf_and_salt(
 ) -> Result<Option<(Kdf, String)>, SyncError> {
     let user_decryption_options = user_decryption.as_ref().ok_or(SyncError::Data)?;
     if let Some(master_password_unlock) = &user_decryption_options.master_password_unlock {
-        let kdf = from_kdf(&master_password_unlock.clone().kdf).debug_map_err(SyncError::Data)?;
+        let kdf = kdf_from_api_parts(
+            master_password_unlock.kdf.kdf_type,
+            master_password_unlock.kdf.iterations,
+            master_password_unlock.kdf.memory,
+            master_password_unlock.kdf.parallelism,
+        )
+        .debug_map_err(SyncError::Data)?;
         let salt = master_password_unlock.clone().salt.ok_or(SyncError::Data)?;
         debug!("Parsed password KDF and salt from sync response");
         Ok(Some((kdf, salt)))

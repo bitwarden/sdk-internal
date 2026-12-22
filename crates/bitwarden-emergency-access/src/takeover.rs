@@ -1,13 +1,11 @@
-use std::num::NonZeroU32;
-
 use bitwarden_api_api::models::{
-    EmergencyAccessPasswordRequestModel, EmergencyAccessTakeoverResponseModel, KdfType,
+    EmergencyAccessPasswordRequestModel, EmergencyAccessTakeoverResponseModel,
 };
 use bitwarden_core::{
     ApiError, MissingFieldError,
     key_management::{
         MasterPasswordAuthenticationData, MasterPasswordError, MasterPasswordUnlockData,
-        PrivateKeySlotId,
+        PrivateKeySlotId, kdf_from_api_parts,
     },
     require,
 };
@@ -31,7 +29,8 @@ pub enum EmergencyAccessTakeoverError {
     /// key.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
-    /// The grantor's KDF is malformed, or the new master password data could not be derived.
+    /// The grantor's KDF is malformed or incomplete, or the new master password data could not be
+    /// derived.
     #[error(transparent)]
     MasterPassword(#[from] MasterPasswordError),
 }
@@ -50,18 +49,12 @@ impl TryFrom<EmergencyAccessTakeoverResponseModel> for EmergencyAccessTakeoverDa
     fn try_from(response: EmergencyAccessTakeoverResponseModel) -> Result<Self, Self::Error> {
         let grantor_key = require!(response.key_encrypted).parse()?;
 
-        let iterations = require!(response.kdf_iterations);
-        let kdf = match require!(response.kdf) {
-            KdfType::PBKDF2_SHA256 => Kdf::PBKDF2 {
-                iterations: kdf_parse_nonzero_u32(iterations)?,
-            },
-            KdfType::Argon2id => Kdf::Argon2id {
-                iterations: kdf_parse_nonzero_u32(iterations)?,
-                memory: kdf_parse_nonzero_u32(require!(response.kdf_memory))?,
-                parallelism: kdf_parse_nonzero_u32(require!(response.kdf_parallelism))?,
-            },
-            KdfType::__Unknown(_) => return Err(MasterPasswordError::KdfMalformed.into()),
-        };
+        let kdf = kdf_from_api_parts(
+            require!(response.kdf),
+            require!(response.kdf_iterations),
+            response.kdf_memory,
+            response.kdf_parallelism,
+        )?;
 
         Ok(Self {
             grantor_key,
@@ -134,18 +127,14 @@ impl EmergencyAccessClient {
     }
 }
 
-fn kdf_parse_nonzero_u32(value: i32) -> Result<NonZeroU32, MasterPasswordError> {
-    u32::try_from(value)
-        .ok()
-        .and_then(NonZeroU32::new)
-        .ok_or(MasterPasswordError::KdfMalformed)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        num::NonZeroU32,
+        sync::{Arc, Mutex},
+    };
 
-    use bitwarden_api_api::models::KdfRequestModel;
+    use bitwarden_api_api::models::{KdfRequestModel, KdfType};
     use bitwarden_core::{Client, client::test_accounts::test_bitwarden_com_account_v2};
     use bitwarden_crypto::EncString;
 
@@ -463,7 +452,9 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(EmergencyAccessTakeoverError::MissingField(_))
+            Err(EmergencyAccessTakeoverError::MasterPassword(
+                MasterPasswordError::MissingField(_)
+            ))
         ));
     }
 
