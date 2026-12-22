@@ -1,10 +1,12 @@
 use std::{collections::BTreeSet, mem, sync::Arc};
 
+use bitwarden_central_log::EpochProof;
 use bitwarden_crypto::{CoseSerializable, VerifyingKey};
+use chrono::{DateTime, Utc};
 
 use super::{
-    Draft, FetchRequest, Outbox, Reader, ServedLog, SessionError, StoredLog, Submission,
-    SubmitOutcome, Synced,
+    Assurance, CentralLogError, CentralPolicy, CentralState, Draft, FetchRequest, Fetched, Outbox,
+    Reader, ServedLog, SessionError, StoredLog, Submission, SubmitOutcome, Synced,
 };
 use crate::{
     ActorId, EncodedLink, Message, Pin, Registry, Replay, TrustLog, Verifier, VerifyError,
@@ -13,6 +15,7 @@ use crate::{
 
 /// What the driver of a [`Session`] does next.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     /// Load the stored log. Answer with [`Event::Loaded`].
     Load,
@@ -35,11 +38,17 @@ pub enum Command {
 
 /// The result of a [`Command`].
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     /// The stored log. `None` if nothing is stored.
     Loaded(Option<StoredLog>),
     /// The log as served.
-    Fetched(ServedLog),
+    Fetched {
+        /// What the server answered.
+        fetched: Fetched,
+        /// The current time.
+        now: DateTime<Utc>,
+    },
     /// The signed link.
     Signed(Submission),
     /// The log was saved.
@@ -74,6 +83,12 @@ pub struct Session {
     log: Option<TrustLog>,
     /// The log as it will be once the server accepts the pending link.
     extended: Option<(ServedLog, TrustLog)>,
+    policy: Option<CentralPolicy>,
+    assurance: Assurance,
+    /// How the stored log was read, until this session saves another one.
+    stored_reader: Option<Reader>,
+    /// The time of the last fetch.
+    now: DateTime<Utc>,
 }
 
 #[derive(Debug)]
@@ -153,6 +168,14 @@ impl Session {
         Ok(Self::start(actor, reader, registry, operation))
     }
 
+    /// Compares the log with a central log.
+    pub fn with_central_log(self, policy: CentralPolicy) -> Self {
+        Self {
+            policy: Some(policy),
+            ..self
+        }
+    }
+
     fn start(
         actor: ActorId,
         reader: Reader,
@@ -169,9 +192,14 @@ impl Session {
                 served: ServedLog::default(),
                 reader,
                 pending: None,
+                central: None,
             },
             log: None,
             extended: None,
+            policy: None,
+            assurance: Assurance::NotChecked,
+            stored_reader: None,
+            now: DateTime::UNIX_EPOCH,
         };
         (session, Command::Load)
     }
@@ -185,7 +213,10 @@ impl Session {
                 self.restore(stored);
                 Ok(self.fetch(Attempt::First))
             }
-            (Stage::Fetching(attempt), Event::Fetched(served)) => self.receive(served, attempt),
+            (Stage::Fetching(attempt), Event::Fetched { fetched, now }) => {
+                self.now = now;
+                self.receive(fetched, attempt)
+            }
             (Stage::Saving(next), Event::Saved) => self.proceed(next),
             (Stage::Signing, Event::Signed(submission)) => self.hold(submission),
             (Stage::Submitting, Event::Submitted(outcome)) => self.conclude(outcome),
@@ -203,26 +234,35 @@ impl Session {
             Operation::Pull => self.stored.reader.clone(),
             Operation::Append(_) => stored.reader.clone(),
         };
+        self.stored_reader = Some(stored.reader.clone());
         self.stored = StoredLog { reader, ..stored };
     }
 
     fn fetch(&mut self, attempt: Attempt) -> Command {
         self.stage = Stage::Fetching(attempt);
+        let stored = self.stored.central.as_ref();
+        let policy = self.policy.as_ref();
 
         Command::Fetch(FetchRequest {
             actor: self.actor,
             replay: self.stored.reader.replay.clone(),
+            prove_from: policy.map(|policy| policy.state(stored).proven),
         })
     }
 
     fn save(&mut self, next: Next) -> Command {
+        self.stored_reader = None;
         self.stage = Stage::Saving(next);
         Command::Save(self.stored.clone())
     }
 
     /// Verifies the served log, and saves it before anything else happens.
-    fn receive(&mut self, served: ServedLog, attempt: Attempt) -> Result<Command, SessionError> {
+    fn receive(&mut self, fetched: Fetched, attempt: Attempt) -> Result<Command, SessionError> {
+        let Fetched { log: served, proof } = fetched;
         let log = self.verify(&served)?;
+        if let Err(error) = self.compare(&served, proof.as_ref()) {
+            return Ok(self.refuse(error));
+        }
         self.set_log(served, log);
 
         let pending = self.compare_pending()?;
@@ -232,6 +272,56 @@ impl Session {
             (_, Attempt::After(refusal)) => self.after_refusal(pending, refusal),
         };
         Ok(self.save(next))
+    }
+
+    /// Compares the served log with the central log.
+    fn compare(
+        &mut self,
+        served: &ServedLog,
+        proof: Option<&EpochProof>,
+    ) -> Result<(), CentralLogError> {
+        let Some(policy) = &self.policy else {
+            return Ok(());
+        };
+
+        let mut state = policy.state(self.stored.central.as_ref());
+        let result = policy.check(self.actor, &served.links, proof, self.now, &mut state);
+        if result.is_err() {
+            // The links of a refused log do not count as seen.
+            state = CentralState {
+                epoch: state.epoch,
+                ..policy.state(self.stored.central.as_ref())
+            };
+        }
+        self.stored.central = Some(state);
+        match &result {
+            Ok(Assurance::Unproven(reason)) => {
+                tracing::warn!(actor = ?self.actor, ?reason, "Trust log is not proven");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(actor = ?self.actor, %error, "Trust log contradicts the central log");
+            }
+        }
+
+        self.assurance = result?;
+        Ok(())
+    }
+
+    /// Returns why the log is refused, while that is saved.
+    pub(super) fn refusal(&self) -> Option<CentralLogError> {
+        match self.stage {
+            Stage::Saving(Next::Finish(Err(SessionError::CentralLog(error)))) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// Keeps the stored log, but remembers the epoch that contradicts the served one.
+    fn refuse(&mut self, error: CentralLogError) -> Command {
+        if let Some(reader) = self.stored_reader.take() {
+            self.stored.reader = reader;
+        }
+        self.save(Next::Finish(Err(error.into())))
     }
 
     fn before_signing(&self, pending: Pending) -> Next {
@@ -332,6 +422,7 @@ impl Session {
             Next::Finish(result) => Ok(Command::Done(Synced {
                 outbox: result?,
                 log: self.log.take(),
+                assurance: self.assurance,
             })),
         }
     }
@@ -348,6 +439,9 @@ impl Session {
             SubmitOutcome::Accepted => {
                 let message = self.pending_message()?;
                 let (served, log) = self.extended.take().ok_or(SessionError::UnexpectedEvent)?;
+                if let Some(state) = &mut self.stored.central {
+                    state.note_links(&served.links, self.now);
+                }
                 self.set_log(served, Some(log));
 
                 let next = self.settle(Outbox::Published(message));

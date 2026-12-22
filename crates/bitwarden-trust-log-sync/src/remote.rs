@@ -4,14 +4,15 @@ use bitwarden_api_base::{AuthRequired, process_with_json_response};
 use bitwarden_core::client::ApiConfigurations;
 use bitwarden_trust_log::{
     ActorId, ActorKind, Replay,
-    sync::{FetchRequest, RemoteError, ServedLog, Submission, SubmitOutcome, SyncRemote},
+    sync::{FetchRequest, Fetched, RemoteError, Submission, SubmitOutcome, SyncRemote},
 };
 use reqwest::StatusCode;
 use thiserror::Error;
 
-use crate::wire::{LogModel, SubmissionModel};
+use crate::wire::{FetchedModel, SubmissionModel};
 
 const TYPES_PARAMETER: &str = "types";
+const PROVE_FROM_PARAMETER: &str = "proveFrom";
 
 /// The server gave an answer that is not part of the API.
 #[derive(Debug, Error)]
@@ -42,7 +43,7 @@ impl HttpRemote {
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 impl SyncRemote for HttpRemote {
-    async fn fetch(&self, request: &FetchRequest) -> Result<ServedLog, RemoteError> {
+    async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError> {
         let mut http_request = self
             .configurations
             .api_config
@@ -54,10 +55,14 @@ impl SyncRemote for HttpRemote {
             http_request = http_request.query(&[(TYPES_PARAMETER, types.join(","))]);
         }
 
-        let log: LogModel = process_with_json_response(http_request)
+        if let Some(sequence) = request.prove_from {
+            http_request = http_request.query(&[(PROVE_FROM_PARAMETER, sequence)]);
+        }
+
+        let fetched: FetchedModel = process_with_json_response(http_request)
             .await
             .map_err(RemoteError::new)?;
-        log.try_into().map_err(RemoteError::new)
+        fetched.try_into().map_err(RemoteError::new)
     }
 
     async fn submit(

@@ -91,8 +91,11 @@ struct LiarRemote {
 
 #[async_trait::async_trait]
 impl SyncRemote for LiarRemote {
-    async fn fetch(&self, request: &FetchRequest) -> Result<ServedLog, RemoteError> {
-        Ok(self.liar.get().serve(&request.replay))
+    async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError> {
+        Ok(Fetched {
+            log: self.liar.get().serve(&request.replay),
+            proof: None,
+        })
     }
 
     async fn submit(

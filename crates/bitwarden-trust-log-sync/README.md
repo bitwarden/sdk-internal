@@ -24,15 +24,20 @@ let synced = engine.pull(actor, reader).await?;
 
 `{kind}` is `user`, `organization` or `provider`. Binary values are base64.
 
-| Request                               | Body                                         | Response                                                        |
-| ------------------------------------- | -------------------------------------------- | --------------------------------------------------------------- |
-| `GET /trust-logs/{kind}/{id}?types=…` |                                              | `{ links: [{ outer, signature?, inner? }], verifyingKeys: [] }` |
-| `POST /trust-logs/{kind}/{id}/links`  | `{ outer, signature, inner, verifyingKey? }` | Status only                                                     |
+| Request                                           | Body                                         | Response                                                                |
+| ------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------- |
+| `GET /trust-logs/{kind}/{id}?types=…&proveFrom=…` |                                              | `{ links: [{ outer, signature?, inner? }], verifyingKeys: [], proof? }` |
+| `POST /trust-logs/{kind}/{id}/links`              | `{ outer, signature, inner, verifyingKey? }` | Status only                                                             |
 
 - `types` is a comma-separated list of message types for sparse replay. It is absent for full
   replay, and empty if only key events are replayed.
 - Every outer link is served. Sparse replay also needs the signature and inner message of all
   `add_key` and `revoke_key` links, and the signature of the last link.
+- `proveFrom` is a sequence number. It is present if the client compares logs with a
+  [central log](../bitwarden-central-log/central-log.md).
+- `proof` is `{ epoch, signatures: [], tree }`. It belongs to the last published epoch, and covers
+  the sequence numbers from `proveFrom` up to and including the one after the last link. A proof
+  that cannot be read counts as missing.
 - An actor without a log has an empty list of links.
 - `verifyingKeys` includes the keys of revoked signature keys.
 - `verifyingKey` is the signature key the link adds.

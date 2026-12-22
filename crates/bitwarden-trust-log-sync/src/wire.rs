@@ -1,12 +1,14 @@
 //! The JSON form of a log, shared by the API and local storage.
 
+use bitwarden_central_log::{Epoch, EpochProof, PrunedTree, SignedEpoch};
 use bitwarden_crypto::{CoseKeyBytes, CoseSerializable, CoseSign1Bytes, SignedObject};
 use bitwarden_encoding::B64;
 use bitwarden_trust_log::{
     EncodedLink,
-    sync::{ServedLog, Submission},
+    sync::{Fetched, ServedLog, Submission},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use thiserror::Error;
 
 /// A signature is not a valid COSE_Sign1 structure.
@@ -82,6 +84,47 @@ impl TryFrom<LogModel> for ServedLog {
                 .collect(),
         })
     }
+}
+
+/// A log with its proof, as served.
+#[derive(Debug, Deserialize)]
+pub(crate) struct FetchedModel {
+    #[serde(flatten)]
+    log: LogModel,
+    #[serde(default)]
+    proof: Option<Value>,
+}
+
+impl TryFrom<FetchedModel> for Fetched {
+    type Error = MalformedSignatureError;
+
+    fn try_from(model: FetchedModel) -> Result<Self, Self::Error> {
+        Ok(Self {
+            log: model.log.try_into()?,
+            // A proof in an unknown format counts as missing.
+            proof: model.proof.and_then(decode_proof),
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ProofModel {
+    epoch: B64,
+    signatures: Vec<B64>,
+    tree: B64,
+}
+
+fn decode_proof(proof: Value) -> Option<EpochProof> {
+    let model: ProofModel = serde_json::from_value(proof).ok()?;
+    let signatures = model.signatures.into_iter().map(decode_signature);
+
+    Some(EpochProof {
+        epoch: SignedEpoch {
+            epoch: Epoch::from_bytes(model.epoch.as_bytes())?,
+            signatures: signatures.collect::<Result<_, _>>().ok()?,
+        },
+        tree: PrunedTree::from_bytes(model.tree.as_bytes()).ok()?,
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

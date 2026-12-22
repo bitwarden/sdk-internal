@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
 use bitwarden_crypto::{CoseSerializable, KeySlotIds, KeyStore};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use tokio::sync::Mutex;
 
 use super::{
-    Command, Draft, Event, Reader, Session, SessionError, StorageRepository, Submission, SyncError,
-    SyncRemote, Synced, session::verify_served,
+    Appended, CentralPolicy, Command, Draft, Event, Reader, Session, SessionError,
+    StorageRepository, Submission, SyncError, SyncRemote, Synced, session::verify_served,
 };
 use crate::{ActorId, AppendError, Registry, TrustLog};
 
+type Clock = Box<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 type Sign<'a> =
     dyn Fn(Option<TrustLog>, Draft) -> Result<Submission, AppendError> + Send + Sync + 'a;
 
@@ -21,6 +22,8 @@ pub struct SyncEngine<R, S> {
     remote: R,
     storage: S,
     registry: Arc<Registry>,
+    policy: Option<CentralPolicy>,
+    clock: Clock,
     lock: Mutex<()>,
 }
 
@@ -31,7 +34,25 @@ impl<R: SyncRemote, S: StorageRepository> SyncEngine<R, S> {
             remote,
             storage,
             registry: Arc::new(registry),
+            policy: None,
+            clock: Box::new(Utc::now),
             lock: Mutex::new(()),
+        }
+    }
+
+    /// Compares every log with a central log.
+    pub fn with_central_log(self, policy: CentralPolicy) -> Self {
+        Self {
+            policy: Some(policy),
+            ..self
+        }
+    }
+
+    /// Replaces the system clock.
+    pub fn with_clock(self, clock: impl Fn() -> DateTime<Utc> + Send + Sync + 'static) -> Self {
+        Self {
+            clock: Box::new(clock),
+            ..self
         }
     }
 
@@ -55,14 +76,20 @@ impl<R: SyncRemote, S: StorageRepository> SyncEngine<R, S> {
         draft: Draft,
         key: Ids::Signing,
         store: &KeyStore<Ids>,
-    ) -> Result<TrustLog, SyncError> {
+    ) -> Result<Appended, SyncError> {
         let _guard = self.lock.lock().await;
 
-        let sign = |log, draft| sign(actor, log, draft, key, &self.registry, store);
+        let sign = |log, draft| {
+            let now = (self.clock)();
+            sign(actor, log, draft, key, now, &self.registry, store)
+        };
         let (session, command) = Session::append(actor, draft, self.registry.clone())?;
         let synced = self.run(actor, session, command, Some(&sign)).await?;
 
-        Ok(synced.log.ok_or(SessionError::LogMissing)?)
+        Ok(Appended {
+            log: synced.log.ok_or(SessionError::LogMissing)?,
+            assurance: synced.assurance,
+        })
     }
 
     /// Returns the log as of the last sync, without contacting the server. `None` if the log was
@@ -90,16 +117,27 @@ impl<R: SyncRemote, S: StorageRepository> SyncEngine<R, S> {
         mut command: Command,
         sign: Option<&Sign<'_>>,
     ) -> Result<Synced, SyncError> {
+        if let Some(policy) = &self.policy {
+            session = session.with_central_log(policy.clone());
+        }
+
         loop {
             let event = match command {
                 Command::Load => Event::Loaded(self.storage.load(actor).await?),
-                Command::Fetch(request) => Event::Fetched(self.remote.fetch(&request).await?),
+                Command::Fetch(request) => Event::Fetched {
+                    fetched: self.remote.fetch(&request).await?,
+                    now: (self.clock)(),
+                },
                 Command::Sign { log, draft } => {
                     let sign = sign.ok_or(SessionError::UnexpectedEvent)?;
                     Event::Signed(sign(log, draft)?)
                 }
                 Command::Save(log) => {
-                    self.storage.save(actor, &log).await?;
+                    if let Err(error) = self.storage.save(actor, &log).await {
+                        // A lie of the server matters more than a failed save.
+                        let refusal = session.refusal().map(SessionError::from);
+                        return Err(refusal.map_or(error.into(), SyncError::from));
+                    }
                     Event::Saved
                 }
                 Command::Submit(submission) => self.submit(actor, &submission).await,
@@ -126,11 +164,11 @@ fn sign<Ids: KeySlotIds>(
     log: Option<TrustLog>,
     draft: Draft,
     key: Ids::Signing,
+    now: DateTime<Utc>,
     registry: &Registry,
     store: &KeyStore<Ids>,
 ) -> Result<Submission, AppendError> {
     let ctx = store.context();
-    let now = Utc::now();
 
     match (log, draft) {
         (Some(mut log), Draft::Message { message, new_key }) => Ok(Submission {

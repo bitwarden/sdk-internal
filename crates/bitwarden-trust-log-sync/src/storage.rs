@@ -1,16 +1,28 @@
 use std::sync::Arc;
 
+use bitwarden_central_log::{EpochHash, LogId};
+use bitwarden_encoding::B64;
 use bitwarden_state::{register_repository_item, repository::Repository};
 use bitwarden_trust_log::{
     ActorId, LinkHash, MessageType, Pin, Replay, Visibility,
-    sync::{Reader, StorageError, StorageRepository, StoredLog},
+    sync::{CentralState, Reader, SeenEpoch, StorageError, StorageRepository, StoredLog},
 };
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::{
     remote::kind_name,
     wire::{LogModel, MalformedSignatureError, SubmissionModel},
 };
+
+/// A stored trust log cannot be read.
+#[derive(Debug, Error)]
+enum MalformedRecordError {
+    #[error(transparent)]
+    Signature(#[from] MalformedSignatureError),
+    #[error("The stored central log state is malformed")]
+    Central,
+}
 
 /// A stored trust log. The key is the kind and id of the actor, such as `user:<uuid>`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,6 +34,7 @@ pub struct TrustLogRecord {
     types: Option<Vec<u16>>,
     entitlement: Visibility,
     pending: Option<SubmissionModel>,
+    central: Option<CentralModel>,
 }
 
 register_repository_item!(String => TrustLogRecord, "TrustLogRecord");
@@ -30,6 +43,65 @@ register_repository_item!(String => TrustLogRecord, "TrustLogRecord");
 struct PinModel {
     sequence: u64,
     hash: LinkHash,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CentralModel {
+    log_id: B64,
+    epoch: Option<EpochModel>,
+    /// How many links are proven.
+    proven: u64,
+    /// When each later link was first seen, in milliseconds since the Unix epoch.
+    waiting: Vec<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct EpochModel {
+    number: u64,
+    hash: B64,
+}
+
+impl From<&CentralState> for CentralModel {
+    fn from(state: &CentralState) -> Self {
+        Self {
+            log_id: B64::from(state.log_id.as_bytes().as_slice()),
+            epoch: state.epoch.map(|epoch| EpochModel {
+                number: epoch.number,
+                hash: B64::from(epoch.hash.as_bytes().as_slice()),
+            }),
+            proven: state.proven,
+            waiting: state.waiting.clone(),
+        }
+    }
+}
+
+impl TryFrom<CentralModel> for CentralState {
+    type Error = MalformedRecordError;
+
+    fn try_from(model: CentralModel) -> Result<Self, Self::Error> {
+        let log_id = model.log_id.as_bytes().try_into();
+
+        Ok(Self {
+            log_id: LogId::from_bytes(log_id.map_err(|_| MalformedRecordError::Central)?),
+            epoch: model.epoch.map(TryInto::try_into).transpose()?,
+            proven: model.proven,
+            waiting: model.waiting,
+        })
+    }
+}
+
+impl TryFrom<EpochModel> for SeenEpoch {
+    type Error = MalformedRecordError;
+
+    fn try_from(model: EpochModel) -> Result<Self, Self::Error> {
+        let hash = model.hash.as_bytes().try_into();
+
+        Ok(Self {
+            number: model.number,
+            hash: EpochHash::from_bytes(hash.map_err(|_| MalformedRecordError::Central)?),
+        })
+    }
 }
 
 impl From<&StoredLog> for TrustLogRecord {
@@ -48,12 +120,13 @@ impl From<&StoredLog> for TrustLogRecord {
             types,
             entitlement: log.reader.entitlement,
             pending: log.pending.as_ref().map(SubmissionModel::from),
+            central: log.central.as_ref().map(CentralModel::from),
         }
     }
 }
 
 impl TrustLogRecord {
-    fn into_log(self, actor: ActorId) -> Result<StoredLog, MalformedSignatureError> {
+    fn into_log(self, actor: ActorId) -> Result<StoredLog, MalformedRecordError> {
         let replay = match self.types {
             None => Replay::Full,
             Some(types) => Replay::Sparse {
@@ -73,6 +146,7 @@ impl TrustLogRecord {
                 entitlement: self.entitlement,
             },
             pending: self.pending.map(TryInto::try_into).transpose()?,
+            central: self.central.map(TryInto::try_into).transpose()?,
         })
     }
 }

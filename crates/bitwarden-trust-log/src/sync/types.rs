@@ -1,5 +1,7 @@
+use bitwarden_central_log::EpochProof;
 use bitwarden_crypto::{CoseKeyBytes, VerifyingKey};
 
+use super::{Assurance, CentralState};
 use crate::{ActorId, EncodedLink, KeyType, Message, Pin, Replay, TrustLog, Visibility};
 
 /// How a log is read.
@@ -19,6 +21,18 @@ pub struct FetchRequest {
     /// The links to serve with signature and inner message. Sparse replay also needs those of all
     /// key events, and the signature of the last link.
     pub replay: Replay,
+    /// Prove the entries of the log in the central log, from this sequence number up to and
+    /// including the one after the last link. `None` if no proof is needed.
+    pub prove_from: Option<u64>,
+}
+
+/// What the server answers to a [`FetchRequest`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fetched {
+    /// The log.
+    pub log: ServedLog,
+    /// The proof that everyone is shown the same log. `None` if there is none.
+    pub proof: Option<EpochProof>,
 }
 
 /// A log as served. It has no links if the actor has no log.
@@ -61,6 +75,8 @@ pub struct StoredLog {
     pub reader: Reader,
     /// A signed link the server has not confirmed.
     pub pending: Option<Submission>,
+    /// What the central log said about the log. `None` if it was never compared.
+    pub central: Option<CentralState>,
 }
 
 /// What to append.
@@ -116,9 +132,20 @@ pub enum Outbox {
 /// The result of a pull.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Synced {
-    /// The verified log. `None` if the server says that the actor has no log. This is not
-    /// verified.
+    /// The verified log. `None` if the server says that the actor has no log. This is
+    /// verified only if [`Synced::assurance`] is [`Assurance::Proven`].
     pub log: Option<TrustLog>,
     /// What happened to the message left over from an earlier append.
     pub outbox: Outbox,
+    /// Whether everyone is shown the same log.
+    pub assurance: Assurance,
+}
+
+/// The result of an append.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Appended {
+    /// The log with the new message.
+    pub log: TrustLog,
+    /// Whether everyone was shown the same log before the append.
+    pub assurance: Assurance,
 }

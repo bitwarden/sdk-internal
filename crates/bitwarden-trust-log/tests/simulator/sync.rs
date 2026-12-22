@@ -7,9 +7,9 @@ use bitwarden_trust_log::{
     ActorId, ActorKind, AddKeyBody, EncodedLink, KeyScope, Message, Registry, Replay, TrustLog,
     VerifyErrorReason, Visibility,
     sync::{
-        Draft, FetchRequest, Outbox, Reader, RemoteError, ServedLog, SessionError, StorageError,
-        StorageRepository, StoredLog, Submission, SubmitOutcome, SyncEngine, SyncError, SyncRemote,
-        Synced,
+        Draft, FetchRequest, Fetched, Outbox, Reader, RemoteError, ServedLog, SessionError,
+        StorageError, StorageRepository, StoredLog, Submission, SubmitOutcome, SyncEngine,
+        SyncError, SyncRemote, Synced,
     },
 };
 use rand::{RngExt, SeedableRng};
@@ -194,11 +194,14 @@ struct SimRemote {
 
 #[async_trait::async_trait]
 impl SyncRemote for SimRemote {
-    async fn fetch(&self, request: &FetchRequest) -> Result<ServedLog, RemoteError> {
+    async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError> {
         assert_eq!(request.actor, ACTOR);
-        attempt(&self.faults, || self.backend.get().serve(&request.replay))
-            .await
-            .map_err(RemoteError::new)
+        attempt(&self.faults, || Fetched {
+            log: self.backend.get().serve(&request.replay),
+            proof: None,
+        })
+        .await
+        .map_err(RemoteError::new)
     }
 
     async fn submit(
@@ -245,6 +248,7 @@ impl Device {
         self.engine
             .append(ACTOR, Draft::Genesis, FIRST_KEY, &self.keys)
             .await
+            .map(|appended| appended.log)
     }
 
     async fn append(&self, message: Message) -> Result<TrustLog, SyncError> {
@@ -255,6 +259,7 @@ impl Device {
         self.engine
             .append(ACTOR, draft, FIRST_KEY, &self.keys)
             .await
+            .map(|appended| appended.log)
     }
 
     async fn pull(&self) -> Result<Synced, SyncError> {

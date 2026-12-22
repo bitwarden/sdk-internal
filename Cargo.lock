@@ -1773,6 +1773,7 @@ name = "bitwarden-trust-log"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "bitwarden-central-log",
  "bitwarden-crypto",
  "bitwarden-crypto-primitives",
  "chrono",
@@ -1795,12 +1796,14 @@ version = "4.0.0"
 dependencies = [
  "async-trait",
  "bitwarden-api-base",
+ "bitwarden-central-log",
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-encoding",
  "bitwarden-state",
  "bitwarden-test",
  "bitwarden-trust-log",
+ "chrono",
  "reqwest",
  "serde",
  "serde_json",

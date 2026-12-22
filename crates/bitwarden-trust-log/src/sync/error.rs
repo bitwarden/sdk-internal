@@ -1,5 +1,6 @@
 use thiserror::Error;
 
+use super::CentralLogError;
 use crate::{AppendError, VerifyError};
 
 type Source = Box<dyn std::error::Error + Send + Sync>;
@@ -34,6 +35,9 @@ pub enum SessionError {
     /// The served or stored log is invalid.
     #[error(transparent)]
     Verify(#[from] VerifyError),
+    /// The served log contradicts the central log.
+    #[error(transparent)]
+    CentralLog(#[from] CentralLogError),
     /// The server showed another link at the position. The link is no longer stored, but the server
     /// can still show it to other readers.
     #[error("Another link was appended first")]

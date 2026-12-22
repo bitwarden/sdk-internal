@@ -6,8 +6,8 @@ use bitwarden_crypto::{CoseSerializable, KeyStore, SignatureAlgorithm, SigningKe
 use bitwarden_trust_log::{
     AddKeyBody, KeyScope, Message, Replay, TrustLog, Visibility,
     sync::{
-        Command, Draft, Event, Outbox, Reader, ServedLog, Session, SessionError, StoredLog,
-        Submission, SubmitOutcome, Synced,
+        Command, Draft, Event, Fetched, Outbox, Reader, ServedLog, Session, SessionError,
+        StoredLog, Submission, SubmitOutcome, Synced,
     },
 };
 
@@ -82,7 +82,13 @@ impl<'a, 'b> Driver<'a, 'b> {
                     Replay::Full => Request::Full,
                     Replay::Sparse { types } => Request::Sparse(types),
                 };
-                Event::Fetched(self.served(&request))
+                Event::Fetched {
+                    fetched: Fetched {
+                        log: self.served(&request),
+                        proof: None,
+                    },
+                    now: now(),
+                }
             }
             Command::Sign { log, draft } => Event::Signed(self.sign(log.unwrap(), draft)),
             Command::Save(log) => {
@@ -280,6 +286,7 @@ fn unreadable_pending_link() {
             link,
             new_key: None,
         }),
+        central: None,
     });
     let start = Session::pull(actor, full_reader(), Arc::new(registry()));
     assert_eq!(driver.run(start), Err(SessionError::InvalidPending));

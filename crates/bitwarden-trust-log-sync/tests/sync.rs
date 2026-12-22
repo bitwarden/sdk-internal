@@ -7,15 +7,23 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use bitwarden_central_log::{
+    AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EpochProof, LogId, Quorum,
+};
 use bitwarden_core::{Client, ClientSettings, client::FromClientPart};
-use bitwarden_crypto::{KeyStore, SignatureAlgorithm, key_slot_ids};
+use bitwarden_crypto::{CoseSerializable, KeyStore, SignatureAlgorithm, key_slot_ids};
+use bitwarden_encoding::B64;
 use bitwarden_state::repository::Repository;
 use bitwarden_test::MemoryRepository;
 use bitwarden_trust_log::{
     ActorId, ActorKind, Message, MessageType, Registry, Replay, Visibility,
-    sync::{Draft, Outbox, Reader, SessionError, SyncEngine, SyncError},
+    sync::{
+        Assurance, CentralPolicy, Draft, Outbox, Reader, SessionError, SyncEngine, SyncError,
+        UnprovenReason, entry_key, entry_value,
+    },
 };
 use bitwarden_trust_log_sync::{HttpRemote, SdkStorage, TrustLogRecord};
+use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::any};
@@ -23,6 +31,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::a
 const LOG_PATH: &str = "/trust-logs/organization/00000000-0000-0000-0000-000000000001";
 const RECORD_KEY: &str = "organization:00000000-0000-0000-0000-000000000001";
 const SET_FLAG: MessageType = MessageType(1000);
+const LOG_ID: LogId = LogId::from_bytes([1; 16]);
 const ACTOR: ActorId = ActorId {
     kind: ActorKind::Organization,
     id: Uuid::from_u128(1),
@@ -44,6 +53,7 @@ key_slot_ids! {
     #[signing]
     pub enum TestSigningKey {
         Account,
+        Auditor,
         #[local]
         Local(LocalId),
     }
@@ -55,6 +65,7 @@ key_slot_ids! {
 struct Api {
     links: Vec<Value>,
     keys: Vec<Value>,
+    proof: Option<Value>,
     /// The status of the next uploads. The link is stored if there is none.
     refusal: Option<u16>,
     requests: Vec<String>,
@@ -77,7 +88,10 @@ impl Respond for MockApi {
         ));
 
         if request.method == "GET" {
-            let body = json!({ "links": api.links, "verifyingKeys": api.keys });
+            let mut body = json!({ "links": api.links, "verifyingKeys": api.keys });
+            if let Some(proof) = &api.proof {
+                body["proof"] = proof.clone();
+            }
             return ResponseTemplate::new(200).set_body_json(body);
         }
 
@@ -319,5 +333,129 @@ async fn redirected_upload_is_unconfirmed() {
 
         setup.refuse(None);
         assert_eq!(setup.pull(Replay::Full).await, Outbox::Published(message()));
+    }
+}
+
+#[derive(Default)]
+struct AuditorMemory(Mutex<Option<AuditorState>>);
+
+#[async_trait::async_trait]
+impl AuditorStorage for AuditorMemory {
+    async fn load(&self) -> Result<Option<AuditorState>, AuditStorageError> {
+        Ok(*self.0.lock().unwrap())
+    }
+
+    async fn replace(
+        &self,
+        previous: Option<&AuditorState>,
+        state: &AuditorState,
+    ) -> Result<(), AuditStorageError> {
+        let mut stored = self.0.lock().unwrap();
+        if stored.as_ref() != previous {
+            return Err(AuditStorageError::new("changed"));
+        }
+
+        *stored = Some(*state);
+        Ok(())
+    }
+}
+
+fn encode_proof(proof: &EpochProof) -> Value {
+    let signatures = proof.epoch.signatures.iter();
+    json!({
+        "epoch": B64::from(proof.epoch.epoch.to_bytes()),
+        "signatures": signatures
+            .map(|signature| B64::from(signature.to_cose().as_ref()))
+            .collect::<Vec<_>>(),
+        "tree": B64::from(proof.tree.to_bytes()),
+    })
+}
+
+#[tokio::test]
+async fn proofs() {
+    let mut setup = Setup::new().await;
+    let key = {
+        let mut ctx = setup.keys.context_mut();
+        let key = ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
+        ctx.persist_signing_key(key, TestSigningKey::Auditor)
+            .unwrap();
+        ctx.get_verifying_key(TestSigningKey::Auditor).unwrap()
+    };
+    let quorum = Quorum::new(vec![key], 0).unwrap();
+    setup.engine = setup.engine.with_central_log(CentralPolicy {
+        log_id: LOG_ID,
+        quorum: quorum.clone(),
+        max_age: TimeDelta::hours(1),
+        max_delay: TimeDelta::hours(1),
+    });
+    setup.append(Draft::Genesis).await.unwrap();
+    let head = setup.engine.stored(ACTOR).await.unwrap().unwrap().head();
+
+    let mut log = CentralLog::new(LOG_ID, quorum);
+    log.insert(entry_key(ACTOR, 0), entry_value(head.hash))
+        .unwrap();
+    let proposal = log.propose(Utc::now()).clone();
+    let signature = Auditor::new(LOG_ID, AuditorMemory::default())
+        .audit(
+            &[proposal],
+            Utc::now(),
+            TestSigningKey::Auditor,
+            &setup.keys,
+        )
+        .await
+        .unwrap();
+    log.add_signature(signature).unwrap();
+    let proof = log.prove(&[entry_key(ACTOR, 0), entry_key(ACTOR, 1)]);
+    let proof = encode_proof(&proof.unwrap());
+
+    let pull = async || {
+        let reader = Reader {
+            replay: Replay::Full,
+            entitlement: Visibility::Private,
+        };
+        setup.engine.pull(ACTOR, reader).await.unwrap().assurance
+    };
+    setup.take_requests();
+    assert_eq!(pull().await, Assurance::Unproven(UnprovenReason::Missing));
+    assert_eq!(setup.record().await["central"]["epoch"], Value::Null);
+
+    setup.api.0.lock().unwrap().proof = Some(proof.clone());
+    assert!(matches!(pull().await, Assurance::Proven { links: 1, .. }));
+    let central = setup.record().await["central"].clone();
+    assert_eq!(central["proven"], json!(1));
+    assert_eq!(central["waiting"], json!([]));
+    assert_eq!(central["epoch"]["number"], json!(0));
+    assert!(matches!(pull().await, Assurance::Proven { links: 1, .. }));
+    assert_eq!(
+        setup.take_requests(),
+        [
+            format!("GET {LOG_PATH}?proveFrom=0"),
+            format!("GET {LOG_PATH}?proveFrom=0"),
+            format!("GET {LOG_PATH}?proveFrom=1"),
+        ]
+    );
+
+    // A proof that cannot be read counts as missing.
+    for field in ["epoch", "tree"] {
+        let mut unreadable = proof.clone();
+        unreadable[field] = json!("AAAA");
+        setup.api.0.lock().unwrap().proof = Some(unreadable);
+        assert_eq!(pull().await, Assurance::Unproven(UnprovenReason::Missing));
+    }
+}
+
+/// A later version can change the format of proofs. This does not stop clients that ignore them.
+#[tokio::test]
+async fn unknown_proof_format() {
+    let setup = Setup::new().await;
+    setup.append(Draft::Genesis).await.unwrap();
+
+    for proof in [
+        json!({ "epoch": "not base64!", "signatures": [], "tree": "" }),
+        json!({ "epoch": "AAAA" }),
+        json!("AAAA"),
+    ] {
+        setup.api.0.lock().unwrap().proof = Some(proof);
+        assert_eq!(setup.pull(Replay::Full).await, Outbox::Empty);
     }
 }

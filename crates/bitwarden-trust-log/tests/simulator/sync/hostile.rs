@@ -30,7 +30,8 @@ async fn with_two_keys() -> Account {
 }
 
 async fn append(device: &Device, draft: Draft, key: SimSigningKey) -> Result<TrustLog, SyncError> {
-    device.engine.append(ACTOR, draft, key, &device.keys).await
+    let result = device.engine.append(ACTOR, draft, key, &device.keys).await;
+    result.map(|appended| appended.log)
 }
 
 fn revoke(account: &Account, key: SimSigningKey) -> Draft {

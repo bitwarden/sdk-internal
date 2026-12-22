@@ -21,7 +21,7 @@ use bitwarden_crypto::{
 use bitwarden_trust_log::{
     ActorId, ActorKind, AddKeyBody, EncodedLink, KeyScope, Message, MessageType, Registry, Replay,
     RevocationReason, RevokeKeyBody, TrustLog, Verifier, VerifyError, VerifyErrorReason,
-    Visibility,
+    Visibility, sync::entry_key,
 };
 use chrono::DateTime;
 use common::SimIds;
@@ -304,4 +304,18 @@ fn generate() {
     for (name, link) in invalid {
         println!("{name}={}", format_link(&link));
     }
+}
+
+/// The input is encoded by hand, and hashed with Python's hashlib.
+#[test]
+fn central_log_entry_key() {
+    let actor = ActorId {
+        kind: ActorKind::Organization,
+        id: Uuid::from_u128(1),
+    };
+
+    assert_eq!(
+        hex::encode(entry_key(actor, 5).as_bytes()),
+        "94c699088cb9553d5d7c8bf2481927dc3b892e0fa98470335e279f57824411bf"
+    );
 }

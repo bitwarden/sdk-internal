@@ -1,5 +1,5 @@
 use super::{
-    FetchRequest, RemoteError, ServedLog, StorageError, StoredLog, Submission, SubmitOutcome,
+    FetchRequest, Fetched, RemoteError, StorageError, StoredLog, Submission, SubmitOutcome,
 };
 use crate::ActorId;
 
@@ -7,8 +7,8 @@ use crate::ActorId;
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 pub trait SyncRemote: Send + Sync {
-    /// Returns every link of a log and the public keys of its actor.
-    async fn fetch(&self, request: &FetchRequest) -> Result<ServedLog, RemoteError>;
+    /// Returns every link of a log, the public keys of its actor, and the requested proof.
+    async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError>;
 
     /// Uploads a link. Returns an error if it is unknown whether the server stored it.
     async fn submit(

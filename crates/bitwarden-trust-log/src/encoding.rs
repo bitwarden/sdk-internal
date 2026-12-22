@@ -42,6 +42,7 @@ pub(crate) use int_enum;
 pub(crate) enum HashDomain {
     OuterLink,
     InnerMessage,
+    CentralLogEntry,
 }
 
 impl HashDomain {
@@ -50,6 +51,7 @@ impl HashDomain {
         match self {
             HashDomain::OuterLink => b"bitwarden-trust-log-v1-outer-link\0",
             HashDomain::InnerMessage => b"bitwarden-trust-log-v1-inner-message\0",
+            HashDomain::CentralLogEntry => b"bitwarden-trust-log-v1-central-log-entry\0",
         }
     }
 }
