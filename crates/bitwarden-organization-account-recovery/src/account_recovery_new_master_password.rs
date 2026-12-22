@@ -10,7 +10,7 @@ use bitwarden_core::{
     OrganizationId,
     key_management::{
         MasterPasswordAuthenticationData, MasterPasswordError, MasterPasswordUnlockData,
-        SymmetricKeySlotId, V2UpgradeToken,
+        OrganizationKeyLookup, V2UpgradeToken,
     },
 };
 use bitwarden_crypto::{EncString, Kdf};
@@ -102,11 +102,10 @@ impl AccountRecoveryAdministratorClient {
         organization_id: OrganizationId,
         request: AccountRecoveryMasterPasswordRequest,
     ) -> Result<AccountRecoveryMasterPasswordResponse, AccountRecoveryMasterPasswordError> {
-        let organization_key = SymmetricKeySlotId::Organization(organization_id);
         let mut ctx = self.key_store.context();
-        if !ctx.has_symmetric_key(organization_key) {
+        let Some(organization_key) = ctx.organization_key(organization_id) else {
             return Err(AccountRecoveryMasterPasswordError::OrganizationKeyMissing);
-        }
+        };
 
         let organization_private_key = OrganizationPrivateKey::unwrap_with_organization_key(
             organization_key,
@@ -164,7 +163,9 @@ mod tests {
     use bitwarden_api_api::apis::ApiClient;
     use bitwarden_core::{
         client::ApiConfigurations,
-        key_management::{KeySlotIds, create_test_crypto_with_user_and_org_key},
+        key_management::{
+            KeySlotIds, SymmetricKeySlotId, create_test_crypto_with_user_and_org_key,
+        },
     };
     use bitwarden_crypto::{
         KeyStoreContext, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,

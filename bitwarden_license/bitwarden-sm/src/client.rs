@@ -5,7 +5,9 @@ use std::sync::Arc;
 use bitwarden_auth::token_management::SecretsManagerTokenHandler;
 pub use bitwarden_core::ClientSettings;
 use bitwarden_core::{
-    DeviceType, OrganizationId, auth::auth_client::AuthClient, key_management::SymmetricKeySlotId,
+    DeviceType, OrganizationId,
+    auth::auth_client::AuthClient,
+    key_management::{OrganizationKeyLookup, SymmetricKeySlotId},
 };
 use bitwarden_generators::GeneratorClientsExt;
 
@@ -78,18 +80,11 @@ impl SecretsManagerClient {
         &self,
         organization_id: OrganizationId,
     ) -> Result<SymmetricKeySlotId, SecretsManagerError> {
-        let slot = SymmetricKeySlotId::Organization(organization_id);
-        if self
-            .client
+        self.client
             .internal
             .get_key_store()
-            .context()
-            .has_symmetric_key(slot)
-        {
-            Ok(slot)
-        } else {
-            Err(SecretsManagerError::MissingOrganizationKey(organization_id))
-        }
+            .organization_key(organization_id)
+            .ok_or(SecretsManagerError::MissingOrganizationKey(organization_id))
     }
 
     pub(crate) fn client(&self) -> &bitwarden_core::Client {
