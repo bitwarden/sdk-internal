@@ -3,7 +3,7 @@
 use bitwarden_test::model_check::{Checker, Model, Outcome, Report};
 
 use crate::{
-    spec::AppRules,
+    rules::AppRules,
     world::{two_dedup_endpoints, two_endpoints},
 };
 

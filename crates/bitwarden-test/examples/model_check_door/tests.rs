@@ -2,7 +2,7 @@
 
 use bitwarden_test::model_check::Checker;
 
-use crate::{spec::DoorRules, world::door};
+use crate::{rules::DoorRules, world::door};
 
 /// Finds every reachable state of the door and checks that every rule passes. The assertion
 /// prints the report.

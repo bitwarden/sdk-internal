@@ -1,7 +1,8 @@
-//! The spec of the endpoints: the projection that the rules read, and the rules.
+//! The rules of the endpoints, and the projection that they read.
 //!
-//! The spec uses only the rule types of the harness. It does not use the world, the environment
-//! parts, or the endpoint.
+//! This file depends only on the projection type. So the rules stay the same when the endpoint,
+//! the environment parts, or the world change, and both endpoint versions are checked against the
+//! same rules.
 
 use std::collections::HashSet;
 

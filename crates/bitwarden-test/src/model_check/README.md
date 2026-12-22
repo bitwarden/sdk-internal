@@ -51,14 +51,14 @@ cargo run --example model_check_door -p bitwarden-test --features model-check
 
 Each example puts each part of a check in its own file:
 
-| File              | Part              | Contents                                                                                                                             |
-| ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `production.rs`   | Production        | The component: its state type, its event type, its action type, and its step function. In a real crate, this is production code.     |
-| `spec.rs`         | Spec              | The rules, and the projection type when the world has one. It does not use the world.                                                |
-| `network.rs`, ... | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them. |
-| `world.rs`        | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                     |
-| `tests.rs`        | Tests             | The `#[test]` functions that run the checker.                                                                                        |
-| `main.rs`         | Example binary    | The module declarations and `main`, which calls the functions in `tests.rs`.                                                         |
+| File              | Part              | Contents                                                                                                                                                               |
+| ----------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `production.rs`   | Production        | The component: its state type, its event type, its action type, and its step function. In a real crate, this is production code.                                       |
+| `rules.rs`        | Rules             | The rules, and the projection type when the world has one. It depends only on the projection type, so the rules stay the same when the component or the world changes. |
+| `network.rs`, ... | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them.                                   |
+| `world.rs`        | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                                                       |
+| `tests.rs`        | Tests             | The `#[test]` functions that run the checker.                                                                                                                          |
+| `main.rs`         | Example binary    | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                           |
 
 A projection is the part of the world state that the rules read and that replay compares. The
 projection function, set with [`World::project_with`], keeps the data that the spec cares about and

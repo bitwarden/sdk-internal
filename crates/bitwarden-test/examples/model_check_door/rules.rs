@@ -1,7 +1,6 @@
-//! The spec of the door: the rules.
+//! The rules of the door.
 //!
-//! The world uses the state of the door as the projection, so the rules read `Door` directly. The
-//! spec does not use the world.
+//! The world uses the state of the door as its projection, so these rules read `Door` directly.
 
 use bitwarden_test::model_check::rules;
 

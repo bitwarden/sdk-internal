@@ -8,8 +8,8 @@ use bitwarden_test::model_check::{Model, World, WorldView};
 use crate::{
     network::LossyNetwork,
     production::{Action, DedupEndpoint, Endpoint, Event, Message},
+    rules::AppProjection,
     script::{AppScript, send},
-    spec::AppProjection,
     timers::RetryTimers,
 };
 
