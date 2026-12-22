@@ -450,7 +450,7 @@ mod tests {
                         .unwrap()
                         .parse()
                         .unwrap();
-                    reset_password_key.encrypted_by_key_id().unwrap() == public_key.key_id()
+                    reset_password_key.encrypted_by_key_id().unwrap() == Some(public_key.key_id())
                 })
                 .returning(|_, _, _| Ok(()));
         })
