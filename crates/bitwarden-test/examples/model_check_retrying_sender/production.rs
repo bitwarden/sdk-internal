@@ -1,22 +1,22 @@
-//! The endpoint: a plain state machine with one step function. It sends one message at a time,
-//! and sends it again until the other endpoint acknowledges it.
+//! The peer: a plain state machine with one step function. It sends one message at a time,
+//! and sends it again until the other peer acknowledges it.
 //!
-//! `DedupEndpoint` is a second version. It gives each message to the app only once.
+//! `DeduplicatingPeer` is a second version. It gives each message to the app only once.
 //!
 //! In a real crate, this file is production code. It knows nothing about the harness or the tests.
 
 use std::collections::BTreeSet;
 
-/// The address of an endpoint.
+/// The address of a peer.
 pub type Address = &'static str;
 
 /// The content of a message.
 pub type Message = u8;
 
-/// The number of times an endpoint sends a message before it gives up.
+/// The number of times a peer sends a message before it gives up.
 pub const MAX_ATTEMPTS: u8 = 3;
 
-/// A frame between two endpoints.
+/// A frame between two peers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Frame {
     /// A message.
@@ -25,21 +25,21 @@ pub enum Frame {
     Ack(Message),
 }
 
-/// An input to an endpoint.
+/// An input to a peer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Event {
-    /// The app asks the endpoint to send `message` to the endpoint `to`.
+    /// The app asks the peer to send `message` to the peer `to`.
     Send { to: Address, message: Message },
-    /// A frame from the endpoint `from` arrives.
+    /// A frame from the peer `from` arrives.
     Receive { from: Address, frame: Frame },
     /// The retry timer fires.
     Timeout,
 }
 
-/// An output of an endpoint.
+/// An output of a peer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
-    /// Send `frame` to the endpoint `to`.
+    /// Send `frame` to the peer `to`.
     SendFrame { to: Address, frame: Frame },
     /// Start the retry timer.
     StartTimer,
@@ -51,13 +51,13 @@ pub enum Action {
     GiveUp(Message),
 }
 
-/// An endpoint. It always takes frames from other endpoints. It sends one message at a time.
+/// A peer. It always takes frames from other peers. It sends one message at a time.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Endpoint {
-    /// The endpoint sends nothing.
+pub enum Peer {
+    /// The peer sends nothing.
     #[default]
     Idle,
-    /// The endpoint sent `message` to `to` `attempts` times, and waits for the acknowledgement.
+    /// The peer sent `message` to `to` `attempts` times, and waits for the acknowledgement.
     Waiting {
         to: Address,
         message: Message,
@@ -65,21 +65,21 @@ pub enum Endpoint {
     },
 }
 
-impl Endpoint {
-    /// The step function of the endpoint. Returns the next state and the actions, or `None` when
-    /// the endpoint cannot take `event` in this state.
-    pub fn handle(&self, event: &Event) -> Option<(Endpoint, Vec<Action>)> {
+impl Peer {
+    /// The step function of the peer. Returns the next state and the actions, or `None` when
+    /// the peer cannot take `event` in this state.
+    pub fn handle(&self, event: &Event) -> Option<(Peer, Vec<Action>)> {
         match (self, event) {
-            (Endpoint::Idle, Event::Send { to, message }) => Some((
-                Endpoint::Waiting {
+            (Peer::Idle, Event::Send { to, message }) => Some((
+                Peer::Waiting {
                     to,
                     message: *message,
                     attempts: 1,
                 },
                 vec![send_data(to, *message), Action::StartTimer],
             )),
-            // The endpoint sends one message at a time.
-            (Endpoint::Waiting { .. }, Event::Send { .. }) => None,
+            // The peer sends one message at a time.
+            (Peer::Waiting { .. }, Event::Send { .. }) => None,
             (
                 _,
                 Event::Receive {
@@ -97,13 +97,13 @@ impl Endpoint {
                 ],
             )),
             (
-                Endpoint::Waiting { message, .. },
+                Peer::Waiting { message, .. },
                 Event::Receive {
                     frame: Frame::Ack(acknowledged),
                     ..
                 },
-            ) if acknowledged == message => Some((Endpoint::Idle, vec![Action::StopTimer])),
-            // An acknowledgement of a message that the endpoint does not wait for.
+            ) if acknowledged == message => Some((Peer::Idle, vec![Action::StopTimer])),
+            // An acknowledgement of a message that the peer does not wait for.
             (
                 _,
                 Event::Receive {
@@ -112,24 +112,24 @@ impl Endpoint {
                 },
             ) => Some((self.clone(), Vec::new())),
             (
-                Endpoint::Waiting {
+                Peer::Waiting {
                     to,
                     message,
                     attempts,
                 },
                 Event::Timeout,
             ) if *attempts < MAX_ATTEMPTS => Some((
-                Endpoint::Waiting {
+                Peer::Waiting {
                     to,
                     message: *message,
                     attempts: attempts + 1,
                 },
                 vec![send_data(to, *message), Action::StartTimer],
             )),
-            (Endpoint::Waiting { message, .. }, Event::Timeout) => {
-                Some((Endpoint::Idle, vec![Action::GiveUp(*message)]))
+            (Peer::Waiting { message, .. }, Event::Timeout) => {
+                Some((Peer::Idle, vec![Action::GiveUp(*message)]))
             }
-            (Endpoint::Idle, Event::Timeout) => None,
+            (Peer::Idle, Event::Timeout) => None,
         }
     }
 }
@@ -141,18 +141,18 @@ fn send_data(to: Address, message: Message) -> Action {
     }
 }
 
-/// An endpoint that gives each message to the app only once. It sends like [`Endpoint`], and it
-/// keeps each message that it gave to the app, with the endpoint that sent it.
+/// A peer that gives each message to the app only once. It sends like [`Peer`], and it
+/// keeps each message that it gave to the app, with the peer that sent it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct DedupEndpoint {
-    sender: Endpoint,
+pub struct DeduplicatingPeer {
+    sender: Peer,
     delivered: BTreeSet<(Address, Message)>,
 }
 
-impl DedupEndpoint {
-    /// The step function of the endpoint. It acknowledges every message that arrives, also a
+impl DeduplicatingPeer {
+    /// The step function of the peer. It acknowledges every message that arrives, also a
     /// message that it got before, because the earlier acknowledgement can be lost.
-    pub fn handle(&self, event: &Event) -> Option<(DedupEndpoint, Vec<Action>)> {
+    pub fn handle(&self, event: &Event) -> Option<(DeduplicatingPeer, Vec<Action>)> {
         if let Event::Receive {
             from,
             frame: Frame::Data(message),
@@ -170,7 +170,7 @@ impl DedupEndpoint {
         }
         let (sender, actions) = self.sender.handle(event)?;
         Some((
-            DedupEndpoint {
+            DeduplicatingPeer {
                 sender,
                 delivered: self.delivered.clone(),
             },

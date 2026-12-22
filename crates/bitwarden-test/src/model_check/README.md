@@ -35,9 +35,9 @@ core behave like the model.
 Two examples in `crates/bitwarden-test/examples/` show a complete check:
 
 - `model_check_door/` checks a door with a lock. The world has the door and no other parts.
-- `model_check_retrying_sender/` checks two endpoints that send messages over a network that can
-  lose frames. The world has three environment parts: the network, the retry timers, and the app.
-  One rule fails, and the example reads the shortest failing path from the report.
+- `model_check_retrying_sender/` checks two peers that send messages over a network that can lose
+  frames. The world has three environment parts: the network, the retry timers, and the app. One
+  rule fails, and the example reads the shortest failing path from the report.
 
 To run an example:
 
@@ -121,7 +121,7 @@ Checker::new(world)
 A [`World`] is the thing that the checker explores. It has two kinds of parts:
 
 - **Components**: the production code under test. All components of one world have the same type,
-  for example two endpoints of the same protocol. A component is a plain state machine with one pure
+  for example two peers of the same protocol. A component is a plain state machine with one pure
   step function (see [`Component`]). The step function takes a state and an event. It returns the
   next state and a list of actions, or `None` when the component cannot take the event.
 - **Environment parts**: everything around the components, for example a network, timers, and the
@@ -134,13 +134,13 @@ This is the world of the retrying sender example:
 ```rust
 # use bitwarden_test::model_check::{Checker, ComponentId, Environment, World, WorldView};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Endpoint { Idle }
+# enum Peer { Idle }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # struct Event;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # struct Action;
-# impl Endpoint {
-#     fn handle(&self, _event: &Event) -> Option<(Endpoint, Vec<Action>)> { None }
+# impl Peer {
+#     fn handle(&self, _event: &Event) -> Option<(Peer, Vec<Action>)> { None }
 # }
 # #[derive(Debug)]
 # struct AppProjection { delivered: Vec<u8> }
@@ -177,13 +177,13 @@ This is the world of the retrying sender example:
 # no_choices!(LossyNetwork, (), ());
 # no_choices!(RetryTimers, (), ());
 # no_choices!(AppScript, AppState, AppState { deliveries: Vec::new() });
-# fn project(_world: &WorldView<'_, Endpoint>) -> AppProjection {
+# fn project(_world: &WorldView<'_, Peer>) -> AppProjection {
 #     AppProjection { delivered: Vec::new() }
 # }
 # let world =
-World::new(Endpoint::handle)
-    .component("a", Endpoint::Idle)
-    .component("b", Endpoint::Idle)
+World::new(Peer::handle)
+    .component("a", Peer::Idle)
+    .component("b", Peer::Idle)
     .environment(LossyNetwork::new(2))
     .environment(RetryTimers)
     .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
@@ -203,7 +203,7 @@ happens:
    "start timer".
 
 When a component cannot handle its event, the choice cannot happen in that state. For example, the
-app cannot ask an endpoint to send while the endpoint waits for an acknowledgement.
+app cannot ask a peer to send while the peer waits for an acknowledgement.
 
 ### Writing an environment part
 
@@ -222,7 +222,7 @@ For example, the network choice "deliver" contains the frame and its sender and 
 path says "the network delivers Data(1) from a to b".
 
 Keep the state of each part bounded, so that the search can find every reachable state. For example,
-the network of the retrying sender example holds up to two frames. It loses a frame that an endpoint
+the network of the retrying sender example holds up to two frames. It loses a frame that a peer
 sends while the network is full.
 
 ### The projection
@@ -234,13 +234,13 @@ the type of the part:
 ```rust
 # use bitwarden_test::model_check::{Checker, ComponentId, Environment, World, WorldView};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Endpoint { Idle }
+# enum Peer { Idle }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # struct Event;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # struct Action;
-# impl Endpoint {
-#     fn handle(&self, _event: &Event) -> Option<(Endpoint, Vec<Action>)> { None }
+# impl Peer {
+#     fn handle(&self, _event: &Event) -> Option<(Peer, Vec<Action>)> { None }
 # }
 # #[derive(Debug)]
 # struct AppProjection { delivered: Vec<u8> }
@@ -277,14 +277,14 @@ the type of the part:
 # no_choices!(LossyNetwork, (), ());
 # no_choices!(RetryTimers, (), ());
 # no_choices!(AppScript, AppState, AppState { deliveries: Vec::new() });
-fn project(world: &WorldView<'_, Endpoint>) -> AppProjection {
+fn project(world: &WorldView<'_, Peer>) -> AppProjection {
     let app = world.environment::<AppScript>();
     AppProjection {
         delivered: app.deliveries.iter().map(|delivery| delivery.message).collect(),
     }
 }
-# let world = World::new(Endpoint::handle)
-#     .component("a", Endpoint::Idle)
+# let world = World::new(Peer::handle)
+#     .component("a", Peer::Idle)
 #     .environment(AppScript::new([send("a", "b", 1)]))
 #     .project_with(project);
 # assert!(Checker::new(world).run().states == 1);

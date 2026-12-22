@@ -1,11 +1,11 @@
 //! The app: a fixed list of sends, in order. The app makes each send at any point between the
-//! other steps. The app also keeps the messages that the endpoints deliver to it.
+//! other steps. The app also keeps the messages that the peers deliver to it.
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
 use crate::production::{Action, Event, Message};
 
-/// One call of the app: the endpoint `from` must send `message` to the endpoint `to`.
+/// One call of the app: the peer `from` must send `message` to the peer `to`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Send {
     pub from: ComponentId,
@@ -18,7 +18,7 @@ pub fn send(from: ComponentId, to: ComponentId, message: Message) -> Send {
     Send { from, to, message }
 }
 
-/// A message that an endpoint gave to the app.
+/// A message that a peer gave to the app.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Delivery {
     pub at: ComponentId,
@@ -30,12 +30,12 @@ pub struct Delivery {
 pub struct AppState {
     /// The number of calls that the app made.
     pub calls_made: usize,
-    /// The messages that the endpoints gave to the app, in order.
+    /// The messages that the peers gave to the app, in order.
     pub deliveries: Vec<Delivery>,
 }
 
 impl AppState {
-    /// The messages that the endpoints gave to the app, in order, without the endpoint that gave
+    /// The messages that the peers gave to the app, in order, without the peer that gave
     /// each one.
     pub fn delivered_messages(&self) -> Vec<Message> {
         self.deliveries

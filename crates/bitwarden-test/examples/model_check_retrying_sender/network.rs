@@ -1,4 +1,4 @@
-//! The network between the endpoints. It delivers or loses any frame in flight, in any order.
+//! The network between the peers. It delivers or loses any frame in flight, in any order.
 
 use std::collections::BTreeMap;
 
@@ -6,7 +6,7 @@ use bitwarden_test::model_check::{ComponentId, Environment};
 
 use crate::production::{Action, Event, Frame, Message};
 
-/// A frame on the network, with the endpoint that sent it and the endpoint that gets it.
+/// A frame on the network, with the peer that sent it and the peer that gets it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InFlight {
     pub from: ComponentId,
@@ -20,13 +20,13 @@ pub struct NetworkState {
     /// The frames in flight, sorted. Two networks with the same frames are the same state, in
     /// any order of the sends.
     pub in_flight: Vec<InFlight>,
-    /// For each endpoint and message, the number of data frames with the message that the
-    /// network delivered to the endpoint.
+    /// For each peer and message, the number of data frames with the message that the
+    /// network delivered to the peer.
     pub data_delivered: BTreeMap<(ComponentId, Message), u8>,
 }
 
 impl NetworkState {
-    /// The number of data frames that an endpoint got for a message that it got before.
+    /// The number of data frames that a peer got for a message that it got before.
     pub fn copies_received(&self) -> u8 {
         self.data_delivered
             .values()
@@ -43,7 +43,7 @@ pub enum NetworkChoice {
     Lose(InFlight),
 }
 
-/// A network that holds up to `capacity` frames. It loses a frame that an endpoint sends while
+/// A network that holds up to `capacity` frames. It loses a frame that a peer sends while
 /// the network is full. So the number of states has an upper bound.
 pub struct LossyNetwork {
     capacity: usize,

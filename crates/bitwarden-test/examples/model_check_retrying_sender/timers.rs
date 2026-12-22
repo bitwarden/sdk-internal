@@ -1,4 +1,4 @@
-//! The retry timers of the endpoints. A timer that runs can fire at any time.
+//! The retry timers of the peers. A timer that runs can fire at any time.
 
 use std::collections::BTreeSet;
 
@@ -6,15 +6,15 @@ use bitwarden_test::model_check::{ComponentId, Environment};
 
 use crate::production::{Action, Event};
 
-/// One retry timer for each endpoint.
+/// One retry timer for each peer.
 pub struct RetryTimers;
 
 impl Environment for RetryTimers {
     type Event = Event;
     type Action = Action;
-    /// The endpoints with a timer that runs.
+    /// The peers with a timer that runs.
     type State = BTreeSet<ComponentId>;
-    /// The endpoint whose timer fires.
+    /// The peer whose timer fires.
     type Choice = ComponentId;
 
     fn initial_state(&self) -> BTreeSet<ComponentId> {
@@ -28,11 +28,9 @@ impl Environment for RetryTimers {
     fn apply(
         &self,
         running: &mut BTreeSet<ComponentId>,
-        endpoint: &ComponentId,
+        peer: &ComponentId,
     ) -> Option<Vec<(ComponentId, Event)>> {
-        running
-            .remove(endpoint)
-            .then(|| vec![(*endpoint, Event::Timeout)])
+        running.remove(peer).then(|| vec![(*peer, Event::Timeout)])
     }
 
     fn handle_action(
@@ -52,7 +50,7 @@ impl Environment for RetryTimers {
         }
     }
 
-    fn describe(&self, endpoint: &ComponentId) -> String {
-        format!("the retry timer of {endpoint} fires")
+    fn describe(&self, peer: &ComponentId) -> String {
+        format!("the retry timer of {peer} fires")
     }
 }
