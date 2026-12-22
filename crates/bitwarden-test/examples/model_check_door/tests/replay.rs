@@ -1,13 +1,13 @@
 //! The real counterpart of the world in `world.rs`, for replay.
 //!
 //! The world has the door and a person who tries every action. In the real world, the door is the
-//! motor door of `driver.rs`, and the person calls its methods.
+//! motor door of `motor_door.rs`, and the person calls its methods.
 
 use bitwarden_test::model_check::{RealWorld, Replay};
 
 use crate::{
-    driver::MotorDoor,
-    production::{Door, DoorAction},
+    door::{Door, DoorAction},
+    motor_door::MotorDoor,
 };
 
 /// A new motor door for each path. Each action of the path is a call to the motor door, and the

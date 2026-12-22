@@ -4,7 +4,7 @@
 
 use bitwarden_test::model_check::rules;
 
-use crate::production::Door;
+use crate::door::Door;
 
 rules! {
     /// The rules of the door.

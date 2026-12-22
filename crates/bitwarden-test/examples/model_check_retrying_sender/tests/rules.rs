@@ -24,7 +24,7 @@ rules! {
     /// a peer sends a message again when the acknowledgement is late or lost, and the other
     /// peer gives it to the app again.
     ///
-    /// [`Peer`]: crate::production::Peer
+    /// [`Peer`]: crate::peer::Peer
     pub AppRules for AppProjection;
     /// The app gets no message twice.
     always no_message_delivered_twice: |s| s.delivered.iter().collect::<HashSet<_>>().len() == s.delivered.len();

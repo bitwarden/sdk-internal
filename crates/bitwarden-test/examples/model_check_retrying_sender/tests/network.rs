@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
-use crate::production::{Action, Event, Frame, Message};
+use crate::peer::{Action, Event, Frame, Message};
 
 /// A frame on the network, with the peer that sent it and the peer that gets it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

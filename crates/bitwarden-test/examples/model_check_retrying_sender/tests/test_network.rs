@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
 use crate::{
-    driver::Outgoing,
-    network::InFlight,
-    production::{Frame, Message},
+    peer::{Frame, Message},
+    peer_driver::Outgoing,
+    tests::network::InFlight,
 };
 
 /// A network that the test controls.

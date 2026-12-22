@@ -1,9 +1,9 @@
 //! The driver: the async layer around a peer. Each peer runs in its own task. The task takes the
-//! events of the peer from a channel, calls the step function of `production.rs`, and performs
+//! events of the peer from a channel, calls the step function of `peer.rs`, and performs
 //! the actions: it sends frames to the network, starts and stops the retry timer, and tells the
 //! app.
 //!
-//! In a real crate, this file is production code, like `production.rs`. The one exception is
+//! In a real crate, this file is production code, like `peer.rs`. The one exception is
 //! `PlantedBug`, which a test uses to show that replay finds a bug in the driver.
 
 use std::time::Duration;
@@ -13,7 +13,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use crate::production::{Action, Address, Event, Frame, Message};
+use crate::peer::{Action, Address, Event, Frame, Message};
 
 /// The time after which a peer sends a message again.
 #[cfg_attr(

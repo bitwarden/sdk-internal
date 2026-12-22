@@ -3,7 +3,7 @@
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
-use crate::production::{Action, Event, Message};
+use crate::peer::{Action, Event, Message};
 
 /// One call of the app: the peer `from` must send `message` to the peer `to`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

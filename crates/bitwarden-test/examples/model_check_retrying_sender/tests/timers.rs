@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
-use crate::production::{Action, Event};
+use crate::peer::{Action, Event};
 
 /// One retry timer for each peer.
 pub struct RetryTimers;

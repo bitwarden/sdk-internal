@@ -1,12 +1,12 @@
 //! The motor door: the real door. A motor moves the door and the bolt, and each move takes a
-//! second. The motor door runs the step function of `production.rs`, so the logic of the door is
+//! second. The motor door runs the step function of `door.rs`, so the logic of the door is
 //! in one place.
 //!
-//! In a real crate, this file is production code, like `production.rs`.
+//! In a real crate, this file is production code, like `door.rs`.
 
 use std::time::Duration;
 
-use crate::production::{Door, DoorAction};
+use crate::door::{Door, DoorAction};
 
 /// The time that the motor takes for one move.
 pub const MOVE_TIME: Duration = Duration::from_secs(1);

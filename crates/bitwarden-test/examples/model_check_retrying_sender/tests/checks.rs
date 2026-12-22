@@ -1,10 +1,10 @@
-//! The tests of the peers. `main` calls the same functions.
+//! The checks of the peers: the `#[test]` functions, and the functions that `main` calls.
 
 use bitwarden_test::model_check::{
     Checker, Model, Outcome, Path, Paths, Replay, ReplayError, Report,
 };
 
-use crate::{
+use crate::tests::{
     replay::{Version, real_peers},
     rules::{AppProjection, AppRules},
     world::{two_deduplicating_peers, two_peers},
@@ -61,7 +61,7 @@ pub async fn replay_deduplicating_peers() -> Result<(), ReplayError> {
 /// and then the shortest path to a double delivery. The real peers give the message to the app
 /// twice too.
 ///
-/// [`Peer`]: crate::production::Peer
+/// [`Peer`]: crate::peer::Peer
 pub async fn replay_peers() -> Result<(), ReplayError> {
     let world = two_peers();
     let real = real_peers(Version::Peer);
@@ -153,8 +153,8 @@ async fn a_real_timer_sends_the_message_again() {
     use tokio::sync::mpsc;
 
     use crate::{
-        driver::{Outputs, PeerDriver, RETRY_AFTER, TokioTimer},
-        production::{Frame, Peer},
+        peer::{Frame, Peer},
+        peer_driver::{Outputs, PeerDriver, RETRY_AFTER, TokioTimer},
     };
 
     let (network, mut frames) = mpsc::unbounded_channel();

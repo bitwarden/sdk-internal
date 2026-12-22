@@ -7,11 +7,13 @@
 use bitwarden_test::model_check::{Model, World};
 
 use crate::{
-    network::LossyNetwork,
-    production::{DeduplicatingPeer, Peer},
-    rules::AppProjection,
-    script::{AppScript, send},
-    timers::RetryTimers,
+    peer::{DeduplicatingPeer, Peer},
+    tests::{
+        network::LossyNetwork,
+        rules::AppProjection,
+        script::{AppScript, send},
+        timers::RetryTimers,
+    },
 };
 
 /// Two peers of the first version.

@@ -2,7 +2,7 @@
 //!
 //! Each part of the world has a real counterpart:
 //!
-//! - The peers: two drivers of `driver.rs`, each with a real peer of `production.rs` in its task.
+//! - The peers: two drivers of `peer_driver.rs`, each with a real peer of `peer.rs` in its task.
 //! - The network: the test network of `test_network.rs`.
 //! - The retry timers: the test timers of `test_timers.rs`.
 //! - The app: calls to the drivers, and the channel where the drivers tell the app.
@@ -12,14 +12,16 @@ use bitwarden_test::model_check::{RealWorld, Replay};
 use tokio::sync::mpsc;
 
 use crate::{
-    driver::{AppEvent, Outputs, PeerDriver, PlantedBug},
-    network::{LossyNetwork, NetworkChoice},
-    production::{Address, DeduplicatingPeer, Message, Peer},
-    rules::AppProjection,
-    script::{AppScript, Send},
-    test_network::TestNetwork,
-    test_timers::TestTimers,
-    timers::RetryTimers,
+    peer::{Address, DeduplicatingPeer, Message, Peer},
+    peer_driver::{AppEvent, Outputs, PeerDriver, PlantedBug},
+    tests::{
+        network::{LossyNetwork, NetworkChoice},
+        rules::AppProjection,
+        script::{AppScript, Send},
+        test_network::TestNetwork,
+        test_timers::TestTimers,
+        timers::RetryTimers,
+    },
 };
 
 /// The version of the peer that the drivers run.

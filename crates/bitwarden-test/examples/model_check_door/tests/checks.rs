@@ -1,8 +1,8 @@
-//! The tests of the door. `main` calls the same functions.
+//! The checks of the door: the `#[test]` functions, and the functions that `main` calls.
 
 use bitwarden_test::model_check::{Checker, Paths, Replay};
 
-use crate::{replay::real_door, rules::DoorRules, world::door};
+use crate::tests::{replay::real_door, rules::DoorRules, world::door};
 
 /// Finds every reachable state of the door and checks that every rule passes. The assertion
 /// prints the report.

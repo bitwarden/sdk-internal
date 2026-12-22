@@ -49,18 +49,20 @@ cargo run --example model_check_door -p bitwarden-test --features model-check
 
 ### The parts of a check
 
-Each example puts each part of a check in its own file:
+Each example puts each part of a check in its own file. Production code is at the top of each
+example folder, and each file is named after what it contains. Everything that exists only for the
+check is in `tests/`:
 
-| File              | Part              | Contents                                                                                                                                                                     |
-| ----------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `production.rs`   | Production        | The component: its state type, its event type, its action type, and its step function. In a real crate, this is production code.                                             |
-| `rules.rs`        | Rules             | The rules, and the projection type when the world has one. It depends only on the projection type, so the rules stay the same when the component or the world changes.       |
-| `network.rs`, ... | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them.                                         |
-| `world.rs`        | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                                                             |
-| `driver.rs`       | Production        | The async layer around the component, for example a task per peer. In a real crate, this is production code.                                                                 |
-| `replay.rs`       | Real counterparts | The [`RealWorld`]: the real counterpart of each part of the world, for replay. The retrying sender example keeps its test doubles in `test_network.rs` and `test_timers.rs`. |
-| `tests.rs`        | Tests             | The `#[test]` functions that run the checker and the replay.                                                                                                                 |
-| `main.rs`         | Example binary    | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                                 |
+| File                              | Part              | Contents                                                                                                                             |
+| --------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `door.rs`, `peer.rs`              | Production        | The component: its state type, its event type, its action type, and its step function.                                               |
+| `motor_door.rs`, `peer_driver.rs` | Production        | The async layer around the component, for example a task for each peer.                                                              |
+| `tests/rules.rs`                  | Rules             | The rules, and the projection type when the world has one. It depends only on the projection type.                                   |
+| `tests/network.rs`, ...           | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them. |
+| `tests/world.rs`                  | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                     |
+| `tests/replay.rs`                 | Real counterparts | The [`RealWorld`]: the real counterpart of each part of the world. The retrying sender keeps its test doubles in `tests/test_*.rs`.  |
+| `tests/checks.rs`                 | Checks            | The `#[test]` functions that run the checker and the replay, and the functions that `main` calls.                                    |
+| `main.rs`                         | Example binary    | The module declarations and `main`.                                                                                                  |
 
 A projection is the part of the world state that the rules read and that replay compares. The
 projection function, set with [`World::project_with`], keeps the data that the spec cares about and
@@ -655,7 +657,7 @@ behavior of its own.
   loses one.
 - The projection: a function that reads the projection from the real system.
 
-The real counterpart of the door example is the motor door of `driver.rs`:
+The real counterpart of the door example is the motor door of `motor_door.rs`:
 
 ```rust
 # use bitwarden_test::model_check::{Finite, Paths, RealWorld, Replay, World};
@@ -740,10 +742,10 @@ RealWorld::new(async || RealPeers::start())
 Each counterpart returns when the projection can see all effects of the choice. A replay that finds
 a part with no counterpart panics, and names the part.
 
-The retrying sender example shows a full real system in `replay.rs`: two drivers, a test network,
-test timers, and the app. A paused tokio clock cannot fire the timers of the world: the world can
-fire any running timer next, but real timers fire in the order of their deadlines. So the drivers
-get their timers from outside, and the replay fires a test timer.
+The retrying sender example shows a full real system in `tests/replay.rs`: two drivers, a test
+network, test timers, and the app. A paused tokio clock cannot fire the timers of the world: the
+world can fire any running timer next, but real timers fire in the order of their deadlines. So the
+drivers get their timers from outside, and the replay fires a test timer.
 
 ### Choosing the paths
 

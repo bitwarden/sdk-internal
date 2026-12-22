@@ -11,8 +11,8 @@ use std::{
 };
 
 use crate::{
-    driver::{Fire, RetryTimer},
-    production::Address,
+    peer::Address,
+    peer_driver::{Fire, RetryTimer},
 };
 
 /// The retry timers of all peers. A clone shares the timers.
