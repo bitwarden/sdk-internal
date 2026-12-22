@@ -13,23 +13,21 @@
 //!   the state of the door.
 //! - `world.rs`: the world that the checker explores. It has the door and no other parts.
 //! - `replay.rs`: the real counterpart of the world, for replay. It drives the motor door.
-//! - `checks.rs`: the `#[test]` functions, and the functions that `main` calls. They run the
-//!   checker and the replay.
+//! - `mod.rs`: the `#[test]` functions, and the functions that `main` calls. They run the checker
+//!   and the replay.
 //!
 //! Run with:
 //! `cargo run --example model_check_door -p bitwarden-test --features model-check`
 //!
-//! `cargo test -p bitwarden-test --features model-check` runs the tests in `tests/checks.rs`.
+//! `cargo test -p bitwarden-test --features model-check` runs the tests in `tests/mod.rs`.
 
 mod door;
 mod motor_door;
 mod tests;
 
-use tests::checks;
-
 fn main() {
     // The assertion in `check_door` prints the report.
-    checks::check_door();
+    tests::check_door();
 
     // A paused clock skips the time that the motor takes.
     tokio::runtime::Builder::new_current_thread()
@@ -37,5 +35,5 @@ fn main() {
         .start_paused(true)
         .build()
         .expect("the runtime starts")
-        .block_on(checks::replay_door());
+        .block_on(tests::replay_door());
 }

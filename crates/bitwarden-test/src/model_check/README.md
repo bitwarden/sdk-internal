@@ -61,7 +61,7 @@ check is in `tests/`:
 | `tests/network.rs`, ...           | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them. |
 | `tests/world.rs`                  | World             | The [`World`]: the components and the environment parts, and how the world makes the projection.                                     |
 | `tests/replay.rs`                 | Real counterparts | The [`RealWorld`]: the real counterpart of each part of the world. The retrying sender keeps its test doubles in `tests/test_*.rs`.  |
-| `tests/checks.rs`                 | Checks            | The `#[test]` functions that run the checker and the replay, and the functions that `main` calls.                                    |
+| `tests/mod.rs`                    | Checks            | The module declarations of the parts, the `#[test]` functions, and the functions that `main` calls.                                  |
 | `main.rs`                         | Example binary    | The module declarations and `main`.                                                                                                  |
 
 A projection is the part of the world state that the rules read and that replay compares. The

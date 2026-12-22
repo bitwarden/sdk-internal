@@ -21,14 +21,14 @@
 //!   uses them to make each choice of the network and the timers happen in the real system.
 //! - `replay.rs`: the real counterpart of the worlds, for replay. It starts the drivers with the
 //!   test doubles, and gives each environment part of the world its real counterpart.
-//! - `checks.rs`: the `#[test]` functions, and the functions that `main` calls. They run the
-//!   checker on both versions, read the shortest failing path from the report, and replay paths of
-//!   the worlds against the drivers.
+//! - `mod.rs`: the `#[test]` functions, and the functions that `main` calls. They run the checker
+//!   on both versions, read the shortest failing path from the report, and replay paths of the
+//!   worlds against the drivers.
 //!
 //! Run with:
 //! `cargo run --example model_check_retrying_sender -p bitwarden-test --features model-check`
 //!
-//! `cargo test -p bitwarden-test --features model-check` runs the tests in `tests/checks.rs`.
+//! `cargo test -p bitwarden-test --features model-check` runs the tests in `tests/mod.rs`.
 
 #![allow(clippy::print_stdout)]
 
@@ -36,25 +36,23 @@ mod peer;
 mod peer_driver;
 mod tests;
 
-use tests::checks;
-
 fn main() {
     // The assertion in `check_peers` prints the report.
-    let report = checks::check_peers(tests::world::two_peers());
-    let path = checks::shortest_double_delivery(&report);
+    let report = tests::check_peers(tests::world::two_peers());
+    let path = tests::shortest_double_delivery(&report);
     println!("A shortest path to a message that reaches the app twice:\n{path}");
 
-    checks::check_deduplicating_peers();
+    tests::check_deduplicating_peers();
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("the runtime starts");
     runtime
-        .block_on(checks::replay_peers())
+        .block_on(tests::replay_peers())
         .expect("the real peers follow the world");
     runtime
-        .block_on(checks::replay_deduplicating_peers())
+        .block_on(tests::replay_deduplicating_peers())
         .expect("the real deduplicating peers follow the world");
-    let mismatch = runtime.block_on(checks::replay_with_planted_bug());
+    let mismatch = runtime.block_on(tests::replay_with_planted_bug());
     println!("Replay against a driver with a planted bug fails:\n{mismatch}");
 }
