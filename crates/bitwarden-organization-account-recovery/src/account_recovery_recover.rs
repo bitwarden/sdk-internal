@@ -1,30 +1,7 @@
-//! Recovering a member's account as an admin of their organization.
+//! Recovering an organization member's account.
 //!
-//! A member enrolled in account recovery left the organization a copy of their user key,
-//! encapsulated to the organization's public key (see
-//! [`AccountRecoveryMemberClient::enroll_in_account_recovery`](crate::AccountRecoveryMemberClient::enroll_in_account_recovery)). An owner or admin opens it
-//! to set the member a new master password:
-//!
-//! ```text
-//! Organization key         -> wrapped organization private key -> OrganizationPrivateKey
-//! OrganizationPrivateKey   -> AccountRecovery                  -> member's user key
-//! Member's V1 user key     -> V2UpgradeToken (if returned)     -> member's V2 user key
-//! New master password      +  member's KDF settings and salt   -> new unlock and authentication data
-//! ```
-//!
-//! The account recovery key does not always hold the member's current user key. A member who
-//! upgraded to user encryption V2 after enrolling still has their V1 user key in it, and the server
-//! returns the membership's V2 upgrade token alongside it. The token opens the V2 user key, which
-//! is the one the new master password must wrap: wrapping the V1 user key would leave the member
-//! unable to unlock their vault (see [`crate::unseal_member_user_key`]).
-//!
-//! Every key in that chain is unwrapped into a local slot of a key store context that is dropped
-//! before the request is sent. The member's user key never leaves the SDK: only the new master
-//! password unlock data, which wraps it with a key derived from the new password, reaches the
-//! server.
-//!
-//! Resetting two-step login alone needs none of this. The server clears the member's two-step
-//! login providers on its own, so the request carries only the reset flags.
+//! A user who can manage account recovery can set a member a new master password, turn off their
+//! two-step login, or both.
 
 use std::num::NonZeroU32;
 
@@ -66,37 +43,31 @@ pub enum RecoverAccountError {
     /// of a member who is not enrolled.
     #[error(transparent)]
     MissingField(#[from] MissingFieldError),
-    /// The organization key is not in the key store, so the organization's private key cannot be
-    /// unwrapped.
+    /// The client does not hold the organization key.
     #[error("The organization key is not available")]
     OrganizationKeyMissing,
-    /// The organization's private key from the server could not be unwrapped with the
-    /// organization key, because it is corrupt or was wrapped with a different organization key.
+    /// The organization's private key could not be decrypted.
     #[error(transparent)]
     OrganizationPrivateKeyUnwrap(#[from] OrganizationPrivateKeyUnwrapError),
-    /// The member's account recovery key from the server is in no known format.
+    /// The member's account recovery key is malformed.
     #[error(transparent)]
     AccountRecoveryParse(#[from] AccountRecoveryParseError),
-    /// The member's account recovery key could not be opened with the organization's private key,
-    /// because it is corrupt or was encapsulated to a different organization key pair.
+    /// The member's account recovery key could not be decrypted.
     #[error(transparent)]
     AccountRecoveryUnseal(#[from] AccountRecoveryUnsealError),
-    /// The membership's V2 upgrade token from the server is missing a wrapped key, or holds one in
-    /// no known format.
+    /// The member's V2 upgrade token is malformed.
     #[error("The V2 upgrade token is malformed")]
     UpgradeTokenMalformed,
-    /// The membership's V2 upgrade token could not be unwrapped with the V1 user key in the
-    /// account recovery key, because it was made with another V1 user key or was tampered with.
+    /// The member's V2 upgrade token could not be decrypted.
     #[error("The upgrade token could not be unwrapped with the member's V1 user key")]
     UpgradeTokenUnwrapFailed,
-    /// The member's KDF settings are malformed, or deriving the new master password data failed.
+    /// The new master password could not be prepared for the member's account.
     #[error(transparent)]
     MasterPassword(#[from] MasterPasswordError),
 }
 
-/// The new master password an admin sets on a member's account.
-///
-/// Deliberately neither `Debug` nor `Serialize`: it holds the new master password.
+/// The new master password to set on a member's account.
+// Deliberately neither `Debug` nor `Serialize`: it holds the new master password.
 #[derive(serde::Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 #[bitwarden_ffi::wasm_record(input)]
@@ -104,15 +75,12 @@ pub struct MasterPasswordReset {
     /// The member's new master password.
     pub new_master_password: String,
     /// The email for the member's account being recovered.
-    ///
-    /// Used as the salt only when the server does not return the member's salt.
     pub email: String,
 }
 
-/// What an admin resets when recovering a member's account.
-///
-/// Deliberately neither `Debug` nor `Serialize`: the master password variants hold the new master
-/// password.
+/// What to reset when recovering a member's account.
+// Deliberately neither `Debug` nor `Serialize`: the master password variants hold the new master
+// password.
 #[derive(serde::Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[bitwarden_ffi::wasm_record(input)]
@@ -201,16 +169,11 @@ impl TryFrom<OrganizationUserResetPasswordDetailsResponseModel> for AccountRecov
 
 #[bitwarden_ffi::wasm_export]
 impl AccountRecoveryAdministratorClient {
-    /// Recovers a member's account, as an owner or admin of their organization.
+    /// Recovers a member's account, as a user who can manage account recovery in their
+    /// organization.
     ///
-    /// When `action` sets a new master password, the member's user key is opened from their
-    /// account recovery key with the organization's private key, and from the membership's V2
-    /// upgrade token when the server returns one, and wrapped with a key derived
-    /// from the new password and the member's KDF settings and salt. The key store must hold the
-    /// organization key, which unwraps the organization's private key. The member's user key is
-    /// never returned, and only the new unlock and authentication data are sent to the server.
-    ///
-    /// When `action` only resets two-step login, the key store is not used.
+    /// Setting a new master password requires the member to be enrolled in account recovery, and
+    /// the client to hold the organization key.
     pub async fn recover_account(
         &self,
         organization_id: OrganizationId,
