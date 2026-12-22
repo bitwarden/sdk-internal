@@ -3,8 +3,7 @@
 //! the outputs: it sends frames to the network, starts and stops the retry timer, and tells the
 //! app.
 //!
-//! In a real crate, this file is production code, like `peer.rs`. The one exception is
-//! `PlantedBug`, which a test uses to show that replay finds a bug in the driver.
+//! In a real crate, this file is production code, like `peer.rs`.
 
 use std::time::Duration;
 
@@ -91,13 +90,6 @@ pub struct Outputs {
     pub timer: Box<dyn RetryTimer>,
 }
 
-/// A bug that a test can plant in the driver.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlantedBug {
-    /// The driver drops the second frame that the network gives it.
-    DropSecondFrame,
-}
-
 /// One input for the peer, and the channel that tells the caller the result.
 struct Request {
     input: Input,
@@ -140,27 +132,6 @@ impl PeerDriver {
         initial: State,
         outputs: Outputs,
     ) -> PeerDriver {
-        Self::spawn(address, handle, initial, outputs, None)
-    }
-
-    /// Starts the peer like [`start`](PeerDriver::start), with `bug` in the driver.
-    pub fn start_with_bug<State: Send + 'static>(
-        address: Address,
-        handle: HandleFn<State>,
-        initial: State,
-        outputs: Outputs,
-        bug: PlantedBug,
-    ) -> PeerDriver {
-        Self::spawn(address, handle, initial, outputs, Some(bug))
-    }
-
-    fn spawn<State: Send + 'static>(
-        address: Address,
-        handle: HandleFn<State>,
-        initial: State,
-        outputs: Outputs,
-        bug: Option<PlantedBug>,
-    ) -> PeerDriver {
         let (requests, receiver) = mpsc::unbounded_channel();
         let task = Task {
             address,
@@ -168,8 +139,6 @@ impl PeerDriver {
             state: initial,
             outputs,
             fire: requests.downgrade(),
-            bug,
-            frames_received: 0,
         };
         tokio::spawn(task.run(receiver));
         PeerDriver { requests }
@@ -207,8 +176,6 @@ struct Task<State> {
     state: State,
     outputs: Outputs,
     fire: mpsc::WeakUnboundedSender<Request>,
-    bug: Option<PlantedBug>,
-    frames_received: usize,
 }
 
 impl<State> Task<State> {
@@ -220,12 +187,6 @@ impl<State> Task<State> {
     }
 
     fn take(&mut self, input: &Input) -> Handled {
-        if let Input::Receive { .. } = input {
-            self.frames_received += 1;
-            if self.bug == Some(PlantedBug::DropSecondFrame) && self.frames_received == 2 {
-                return Handled::Taken;
-            }
-        }
         let Some((next, outputs)) = (self.handle)(&self.state, input) else {
             return Handled::Refused;
         };

@@ -1,6 +1,4 @@
-//! The check of the door. This file holds the `#[test]` functions, and the functions that `main`
-//! calls. The other files in `tests/` are the parts that they use. The production code is at the
-//! top of the example: the door itself is in `door.rs` and `motor_door.rs`.
+//! The check of the door: the tests, and the functions that `main` calls.
 
 pub mod replay;
 pub mod rules;

@@ -17,7 +17,16 @@ pub enum ActorChoice {
 #[derive(Clone)]
 pub struct TwoCounters {
     pub bound: u8,
-    pub symmetry_reduction: bool,
+    pub symmetry: Symmetry,
+}
+
+/// Whether the canonical form of a state reduces the symmetry of the two actors.
+#[derive(Clone, Copy)]
+pub enum Symmetry {
+    /// Every state is its own canonical form.
+    Kept,
+    /// A state and its mirror image have the same canonical form.
+    Reduced,
 }
 
 #[derive(Debug)]
@@ -61,12 +70,13 @@ impl Model for TwoCounters {
     }
 
     fn canonical(&self, state: &[u8; 2]) -> [u8; 2] {
-        if self.symmetry_reduction {
-            let mut sorted = *state;
-            sorted.sort();
-            sorted
-        } else {
-            *state
+        match self.symmetry {
+            Symmetry::Kept => *state,
+            Symmetry::Reduced => {
+                let mut sorted = *state;
+                sorted.sort();
+                sorted
+            }
         }
     }
 }
@@ -80,19 +90,18 @@ rules! {
     sometimes one_at_bound: |s| s.counts.contains(&s.bound);
 }
 
-pub fn run(symmetry_reduction: bool) -> CheckReport<TwoCounters> {
-    Checker::new(TwoCounters {
-        bound: 9,
-        symmetry_reduction,
-    })
-    .rules(TwoCountersRules::all_rules().with_failing_exception(TwoCountersRules::NotBothAtBound))
-    .run()
+pub fn run(symmetry: Symmetry) -> CheckReport<TwoCounters> {
+    Checker::new(TwoCounters { bound: 9, symmetry })
+        .rules(
+            TwoCountersRules::all_rules().with_failing_exception(TwoCountersRules::NotBothAtBound),
+        )
+        .run()
 }
 
 #[test]
 fn canonical_forms_count_mirror_images_once() {
-    let full = run(false);
-    let reduced = run(true);
+    let full = run(Symmetry::Kept);
+    let reduced = run(Symmetry::Reduced);
 
     // 10 x 10 ordered pairs, and 10 * 11 / 2 unordered pairs.
     assert_eq!(full.states, 100);
@@ -105,7 +114,7 @@ fn canonical_forms_count_mirror_images_once() {
 
 #[test]
 fn paths_found_with_canonical_forms_are_real_executions() {
-    let reduced = run(true);
+    let reduced = run(Symmetry::Reduced);
     let Outcome::Fails(shortest) = &reduced
         .rule(TwoCountersRules::NotBothAtBound)
         .expect("rule exists")
@@ -118,7 +127,7 @@ fn paths_found_with_canonical_forms_are_real_executions() {
     // A replay of the choices in the model without symmetry reduction ends in the same state.
     let model = TwoCounters {
         bound: 9,
-        symmetry_reduction: false,
+        symmetry: Symmetry::Kept,
     };
     let mut state = [0, 0];
     for choice in shortest.path.choices() {

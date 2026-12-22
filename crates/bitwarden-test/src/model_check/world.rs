@@ -80,6 +80,33 @@ pub trait Environment: Sync + 'static {
     fn describe(&self, choice: &Self::Choice) -> String {
         format!("{choice:?}")
     }
+
+    /// What kind of part this is. Replay names it when the real world has no counterpart for it.
+    #[doc(hidden)]
+    fn kind() -> PartKind
+    where
+        Self: Sized,
+    {
+        PartKind::Environment {
+            type_name: std::any::type_name::<Self>(),
+        }
+    }
+}
+
+/// What kind of environment part a choice belongs to. Replay names it when the real world has no
+/// counterpart for it.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    /// The hidden part of a world from [`World::single`]. Its counterpart is
+    /// [`RealWorld::handle_input`](super::RealWorld::handle_input).
+    AllInputs,
+    /// An environment part that the test added. Its counterpart is
+    /// [`RealWorld::environment`](super::RealWorld::environment).
+    Environment {
+        /// The full type name of the part.
+        type_name: &'static str,
+    },
 }
 
 /// A [`Component`] made from a step function, the function that [`World::new`] takes.
@@ -158,6 +185,10 @@ where
     fn apply(&self, _state: &mut (), input: &Input) -> Option<Vec<(ComponentId, Input)>> {
         Some(vec![(SINGLE, input.clone())])
     }
+
+    fn kind() -> PartKind {
+        PartKind::AllInputs
+    }
 }
 
 /// The environment parts of a world, as a list: `()` for no parts, and `(earlier, last)` for a
@@ -189,7 +220,7 @@ pub trait EnvironmentList<Input, Output>: Sync {
 #[doc(hidden)]
 pub struct EnvironmentChoice<'choice> {
     pub(super) part: TypeId,
-    pub(super) part_name: &'static str,
+    pub(super) kind: PartKind,
     pub(super) choice: &'choice dyn Any,
 }
 
@@ -292,7 +323,7 @@ where
             PartChoice::Earlier(choice) => self.0.environment_choice(choice),
             PartChoice::Last(choice) => EnvironmentChoice {
                 part: TypeId::of::<Last>(),
-                part_name: std::any::type_name::<Last>(),
+                kind: Last::kind(),
                 choice,
             },
         }
@@ -475,6 +506,9 @@ where
 /// The checker can explore a world only after the world has a projection. Call
 /// [`project_with`](World::project_with), or [`state_as_projection`](World::state_as_projection)
 /// for a world from [`World::single`]. A world without a projection is not a [`Model`].
+///
+/// The type of a world lists its component, its environment parts, and its projector. It can show
+/// in a compiler error. You never write this type: return `impl Model<Projection = ...>`.
 pub struct World<Components: Component, Environments, Projector> {
     component: Components,
     ids: Vec<ComponentId>,

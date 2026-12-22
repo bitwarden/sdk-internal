@@ -1,7 +1,7 @@
 //! Replay of world paths against a real system with `RealWorld`.
 
 use bitwarden_test::model_check::{
-    ComponentId, Environment, Finite, MismatchKind, Model, RealWorld, Replayer, World,
+    ComponentId, Environment, Finite, MismatchKind, Model, RealWorld, ReplayReport, Replayer, World,
 };
 
 use crate::counter::Counter;
@@ -17,27 +17,45 @@ struct Up;
 /// The real counter.
 struct RealCounter {
     count: u8,
-    /// The value at which the counter stays. `u8::MAX` for a counter with no bug.
-    stays_at: u8,
+    variant: Variant,
+}
+
+/// Which real counter a test starts.
+#[derive(Clone, Copy)]
+enum Variant {
+    /// The counter counts like the model.
+    Correct,
+    /// The counter stops counting at this value.
+    StuckAt(u8),
 }
 
 impl RealCounter {
+    fn start(variant: Variant) -> Self {
+        Self { count: 0, variant }
+    }
+
     fn up(&mut self) {
-        if self.count < self.stays_at {
-            self.count += 1;
+        match self.variant {
+            Variant::StuckAt(stuck) if self.count >= stuck => {}
+            _ => self.count += 1,
         }
     }
+}
+
+/// The panic message of the first mismatch of `report`.
+fn panic_message(report: &ReplayReport) -> &str {
+    let MismatchKind::Panic { message } = &report.mismatches[0].kind else {
+        panic!("expected a panic: {report}");
+    };
+    message
 }
 
 #[test]
 fn a_real_system_that_follows_the_world_replays_every_path() {
     let world = World::single(0, count).state_as_projection();
-    let real = RealWorld::new(async || RealCounter {
-        count: 0,
-        stays_at: u8::MAX,
-    })
-    .handle_input(async |counter, _up: &Up| counter.up())
-    .project_with(async |counter| counter.count);
+    let real = RealWorld::new(async || RealCounter::start(Variant::Correct))
+        .handle_input(async |counter, _up: &Up| counter.up())
+        .project_with(async |counter| counter.count);
 
     let report = futures::executor::block_on(Replayer::new(world, real).max_depth(4).run());
 
@@ -48,12 +66,9 @@ fn a_real_system_that_follows_the_world_replays_every_path() {
 #[test]
 fn a_mismatch_names_the_step_and_shows_the_diff() {
     let world = World::single(0, count).state_as_projection();
-    let real = RealWorld::new(async || RealCounter {
-        count: 0,
-        stays_at: 1,
-    })
-    .handle_input(async |counter, _up: &Up| counter.up())
-    .project_with(async |counter| counter.count);
+    let real = RealWorld::new(async || RealCounter::start(Variant::StuckAt(1)))
+        .handle_input(async |counter, _up: &Up| counter.up())
+        .project_with(async |counter| counter.count);
 
     let report = futures::executor::block_on(Replayer::new(world, real).max_depth(4).run());
 
@@ -88,23 +103,37 @@ impl Environment for Pusher {
 }
 
 #[test]
-fn a_part_with_no_counterpart_is_a_mismatch() {
+fn a_single_world_without_handle_input_names_the_missing_call() {
+    let world = World::single(0, count).state_as_projection();
+    let real = RealWorld::new(async || RealCounter::start(Variant::Correct))
+        .project_with(async |counter| counter.count);
+
+    let report = futures::executor::block_on(Replayer::new(world, real).max_depth(1).run());
+
+    assert_eq!(
+        panic_message(&report),
+        "The real world does not say how to give an input to the real system. Define it with \
+         `.handle_input(..)` on the `RealWorld`."
+    );
+}
+
+#[test]
+fn a_part_with_no_counterpart_names_the_part() {
     let world = World::new(|count: &u8, up: &Up| self::count(count, up).map(|next| (next, vec![])))
         .component("counter", 0)
         .environment(Pusher)
         .project_with(|world| *world.component("counter"));
-    let real = RealWorld::new(async || RealCounter {
-        count: 0,
-        stays_at: u8::MAX,
-    })
-    .project_with(async |counter| counter.count);
+    let real = RealWorld::new(async || RealCounter::start(Variant::Correct))
+        .project_with(async |counter| counter.count);
 
     let report = futures::executor::block_on(Replayer::new(world, real).max_depth(1).run());
 
-    let MismatchKind::Panic { message } = &report.mismatches[0].kind else {
-        panic!("expected a panic: {report}");
-    };
-    assert!(message.starts_with("the real world has no counterpart for the environment part"));
+    assert_eq!(
+        panic_message(&report),
+        "The real world does not say how to make a choice of the environment part `Pusher` \
+         happen on the real system. Define it with `.environment::<Pusher>(..)` on the \
+         `RealWorld`."
+    );
 }
 
 #[test]
@@ -115,8 +144,5 @@ fn a_model_written_by_hand_is_a_mismatch() {
 
     let report = futures::executor::block_on(Replayer::new(model, real).max_depth(1).run());
 
-    let MismatchKind::Panic { message } = &report.mismatches[0].kind else {
-        panic!("expected a panic: {report}");
-    };
-    assert!(message.starts_with("`RealWorld` replays only a `World`"));
+    assert!(panic_message(&report).starts_with("`RealWorld` replays only a `World`"));
 }

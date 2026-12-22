@@ -5,7 +5,7 @@ use std::{any::TypeId, future::Future, marker::PhantomData};
 use super::{
     Environment, Mismatch, Model, NoProjection, Path, System,
     replay::{RunningSystem, replay_path},
-    world::{AllInputs, EnvironmentChoice},
+    world::{AllInputs, EnvironmentChoice, PartKind},
 };
 
 /// The real system behind a [`World`](super::World): how to start it, the real counterpart of
@@ -231,16 +231,66 @@ where
             );
         };
         if !self.world.parts.apply(&mut self.system, &choice).await {
-            let part = choice.part_name;
-            let short = part.rsplit("::").next().unwrap_or(part);
-            panic!(
-                "the real world has no counterpart for the environment part `{part}`. \
-                 Add one with `.environment::<{short}>(..)`."
-            );
+            panic!("{}", missing_counterpart(choice.kind));
         }
     }
 
     async fn project(&mut self) -> M::Projection {
         (self.world.projection)(&mut self.system).await
+    }
+}
+
+/// The message when the real world has no counterpart for the part of a choice.
+fn missing_counterpart(kind: PartKind) -> String {
+    match kind {
+        PartKind::AllInputs => {
+            "The real world does not say how to give an input to the real system. \
+                                Define it with `.handle_input(..)` on the `RealWorld`."
+                .to_owned()
+        }
+        PartKind::Environment { type_name } => {
+            let part = short_type_name(type_name);
+            format!(
+                "The real world does not say how to make a choice of the environment part \
+                 `{part}` happen on the real system. Define it with `.environment::<{part}>(..)` \
+                 on the `RealWorld`."
+            )
+        }
+    }
+}
+
+/// Removes the module path from each type in `type_name`, including the type arguments. For
+/// example, `a::Network<b::Frame>` becomes `Network<Frame>`.
+fn short_type_name(type_name: &str) -> String {
+    let mut short = String::new();
+    let mut path = String::new();
+    for character in type_name.chars() {
+        if character.is_alphanumeric() || character == '_' || character == ':' {
+            path.push(character);
+        } else {
+            short.push_str(last_segment(&path));
+            path.clear();
+            short.push(character);
+        }
+    }
+    short.push_str(last_segment(&path));
+    short
+}
+
+fn last_segment(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_type_name;
+
+    #[test]
+    fn a_short_type_name_keeps_the_type_arguments() {
+        assert_eq!(short_type_name("a::b::Network"), "Network");
+        assert_eq!(
+            short_type_name("a::Network<b::Frame, (c::Peer, u8)>"),
+            "Network<Frame, (Peer, u8)>"
+        );
     }
 }

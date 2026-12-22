@@ -1,26 +1,35 @@
-//! The real system behind the worlds in `world.rs`, for replay.
+//! The real system behind the worlds in `world.rs`, for replay. The files in `replay/` are the
+//! test doubles of the environment parts.
 //!
 //! Each part of the world has a real counterpart:
 //!
 //! - The peers: two drivers of `peer_driver.rs`, each with a real peer of `peer.rs` in its task.
-//! - The network: the test network of `test_network.rs`.
-//! - The retry timers: the test timers of `test_timers.rs`.
+//! - The network: the test network of `replay/network.rs`.
+//! - The retry timers: the test timers of `replay/timers.rs`.
 //! - The app: calls to the drivers, and the channel where the drivers tell the app.
 //! - The projection: read from the app channel and the test network.
+
+pub mod network;
+pub mod timers;
 
 use bitwarden_test::model_check::{Model, RealWorld, System};
 use tokio::sync::mpsc;
 
+use self::{
+    network::{Fault, TestNetwork},
+    timers::TestTimers,
+};
 use crate::{
     peer::{Address, DeduplicatingPeer, Message, Peer},
-    peer_driver::{AppEvent, Outputs, PeerDriver, PlantedBug},
+    peer_driver::{AppEvent, Outputs, PeerDriver},
     tests::{
-        app::{AppCall, AppScript},
-        network::{LossyNetwork, NetworkChoice},
         rules::AppProjection,
-        test_network::TestNetwork,
-        test_timers::TestTimers,
-        timers::RetryTimers,
+        world::{
+            MESSAGES, NETWORK_CAPACITY,
+            app::{AppCall, AppScript},
+            network::{LossyNetwork, NetworkChoice},
+            timers::RetryTimers,
+        },
     },
 };
 
@@ -31,8 +40,6 @@ pub enum Version {
     Peer,
     /// [`DeduplicatingPeer`].
     DeduplicatingPeer,
-    /// [`DeduplicatingPeer`], in a driver with [`PlantedBug::DropSecondFrame`].
-    DeduplicatingPeerWithBug,
 }
 
 /// The real peers `a` and `b`, and the test doubles around them.
@@ -46,10 +53,10 @@ pub struct RealPeers {
 }
 
 impl RealPeers {
-    /// Starts two idle peers of `version`, with a network that holds up to two frames, like the
-    /// worlds in `world.rs`.
-    pub fn start(version: Version) -> RealPeers {
-        let (network, network_sender) = TestNetwork::new(2);
+    /// Starts two idle peers of `version`, with a test network that has the capacity of the
+    /// network of the worlds, and `fault`.
+    pub fn start(version: Version, fault: Fault) -> RealPeers {
+        let (network, network_sender) = TestNetwork::new(NETWORK_CAPACITY, fault);
         let (app_sender, app) = mpsc::unbounded_channel();
         let timers = TestTimers::default();
         let outputs = |peer| Outputs {
@@ -64,13 +71,6 @@ impl RealPeers {
                 DeduplicatingPeer::handle,
                 DeduplicatingPeer::default(),
                 outputs(peer),
-            ),
-            Version::DeduplicatingPeerWithBug => PeerDriver::start_with_bug(
-                peer,
-                DeduplicatingPeer::handle,
-                DeduplicatingPeer::default(),
-                outputs(peer),
-                PlantedBug::DropSecondFrame,
             ),
         };
         RealPeers {
@@ -95,8 +95,9 @@ impl RealPeers {
     async fn network(&mut self, choice: &NetworkChoice) {
         match choice {
             NetworkChoice::Deliver(frame) => {
-                let frame = self.network.deliver(frame);
-                self.driver(frame.to).receive(frame.from, frame.frame).await;
+                if let Some(frame) = self.network.deliver(frame) {
+                    self.driver(frame.to).receive(frame.from, frame.frame).await;
+                }
             }
             NetworkChoice::Lose(frame) => self.network.lose(frame),
         }
@@ -117,20 +118,20 @@ impl RealPeers {
             }
         }
         AppProjection {
-            // The calls of the app script in `world.rs`.
-            messages: vec![1, 2],
+            messages: MESSAGES.to_vec(),
             delivered: self.delivered.clone(),
             copies_received: self.network.copies_received(),
         }
     }
 }
 
-/// Two real peers of `version`, and the real counterpart of each environment part. It replays any
-/// world whose projection is `AppProjection`.
+/// Two real peers of `version`, and the real counterpart of each environment part, with `fault` in
+/// the test network. It replays any world whose projection is `AppProjection`.
 pub fn real_peers<Checked: Model<Projection = AppProjection>>(
     version: Version,
+    fault: Fault,
 ) -> impl System<Checked> {
-    RealWorld::new(async move || RealPeers::start(version))
+    RealWorld::new(async move || RealPeers::start(version, fault))
         .environment::<LossyNetwork>(async |peers, choice| peers.network(choice).await)
         .environment::<RetryTimers>(async |peers, peer| peers.timers.fire(peer).await)
         .environment::<AppScript>(async |peers, call| peers.app(call).await)

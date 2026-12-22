@@ -1,34 +1,18 @@
-//! Checks two peers that send messages over a network that can lose frames. A peer sends a
-//! message again until it gets an acknowledgement. The example shows how to read a rule that
-//! fails, and replays the paths of the check against async drivers.
-//!
-//! The production code is at the top of the example. In a real crate, these files are production
-//! code:
+//! Checks two peers that send messages over a network that can lose frames, and replays the paths
+//! of the check against async drivers. The model-check README explains the layout of an example.
 //!
 //! - `peer.rs`: the peer, and a second version that gives each message to the app only once.
-//! - `peer_driver.rs`: the async layer around a peer. Each peer runs in a task that takes inputs
-//!   from a channel, calls the handle function, and performs the outputs.
-//!
-//! Everything that exists only for the check is in `tests/`:
-//!
-//! - `rules.rs`: the projection and the rules. One rule fails for the first version, because a peer
-//!   can send a message twice.
-//! - `network.rs`, `timers.rs`, `app.rs`: the environment parts. Each part has its own state and
-//!   choices, and takes the outputs of the peers that it cares about.
-//! - `world.rs`: the worlds that the checker explores. They join the peers and the environment
-//!   parts.
-//! - `test_network.rs`, `test_timers.rs`: the test doubles of the network and the timers. Replay
-//!   uses them to make each choice of the network and the timers happen in the real system.
-//! - `replay.rs`: the real system behind the worlds, for replay. It starts the drivers with the
-//!   test doubles, and gives each environment part of the world its real counterpart.
-//! - `mod.rs`: the `#[test]` functions, and the functions that `main` calls. They run the checker
-//!   on both versions, read the shortest failing path from the report, and replay paths of the
-//!   worlds against the drivers.
+//!   Production code.
+//! - `peer_driver.rs`: the async layer around a peer. Production code.
+//! - `tests/rules.rs`: the projection and the rules of the peers.
+//! - `tests/world.rs`: the worlds that the checker explores.
+//! - `tests/world/`: the environment parts of the worlds: the network, the timers, and the app.
+//! - `tests/replay.rs`: the real system behind the worlds, for replay.
+//! - `tests/replay/`: the test doubles of the network and the timers.
+//! - `tests/mod.rs`: the tests, and the functions that `main` calls.
 //!
 //! Run with:
 //! `cargo run --example model_check_retrying_sender -p bitwarden-test --features model-check`
-//!
-//! `cargo test -p bitwarden-test --features model-check` runs the tests in `tests/mod.rs`.
 
 #![allow(clippy::print_stdout)]
 
@@ -49,6 +33,6 @@ fn main() {
         .expect("the runtime starts");
     runtime.block_on(tests::replay_peers());
     runtime.block_on(tests::replay_deduplicating_peers());
-    let report = runtime.block_on(tests::replay_with_planted_bug());
-    println!("Replay against a driver with a planted bug:\n{report}");
+    let report = runtime.block_on(tests::replay_with_planted_fault());
+    println!("Replay against a test network with a planted fault:\n{report}");
 }

@@ -1,25 +1,15 @@
-//! Checks a door with a lock, and replays the paths of the check against a real door.
+//! Checks a door with a lock, and replays the paths of the check against a real door. The
+//! model-check README explains the layout of an example.
 //!
-//! The production code is at the top of the example. In a real crate, these files are production
-//! code:
-//!
-//! - `door.rs`: the door, a plain state machine.
-//! - `motor_door.rs`: the motor door, the real door around the state machine. Each move takes a
-//!   second.
-//!
-//! Everything that exists only for the check is in `tests/`:
-//!
-//! - `rules.rs`: the rules. The rules say what must be true and what must be reachable. They read
-//!   the state of the door.
-//! - `world.rs`: the world that the checker explores. It has the door and no other parts.
-//! - `replay.rs`: the real system behind the world, for replay. It drives the motor door.
-//! - `mod.rs`: the `#[test]` functions, and the functions that `main` calls. They run the checker
-//!   and the replay.
+//! - `door.rs`: the door, a plain state machine. Production code.
+//! - `motor_door.rs`: the motor door, the real door around the state machine. Production code.
+//! - `tests/rules.rs`: the rules of the door.
+//! - `tests/world.rs`: the world that the checker explores.
+//! - `tests/replay.rs`: the real system behind the world, for replay.
+//! - `tests/mod.rs`: the tests, and the functions that `main` calls.
 //!
 //! Run with:
 //! `cargo run --example model_check_door -p bitwarden-test --features model-check`
-//!
-//! `cargo test -p bitwarden-test --features model-check` runs the tests in `tests/mod.rs`.
 
 mod door;
 mod motor_door;

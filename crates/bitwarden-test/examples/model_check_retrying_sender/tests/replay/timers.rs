@@ -1,5 +1,5 @@
-//! The test timers: the real counterpart of the timers in `timers.rs`. A test timer runs like a
-//! real retry timer, but it fires only when the replay fires it.
+//! The test timers: the real counterpart of the timers in `world/timers.rs`. A test timer runs like
+//! a real retry timer, but it fires only when the replay fires it.
 //!
 //! A paused tokio clock cannot replace them. The timers of the world can fire in any order, but
 //! two real timers fire in the order of their deadlines. To fire the timer of `b` first, the clock

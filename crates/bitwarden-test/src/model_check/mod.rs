@@ -60,16 +60,16 @@ pub use checker::{Checker, Limits};
 pub use finite::Finite;
 pub use model::Model;
 pub use real_model::RealModel;
+pub use real_world::RealWorld;
 #[doc(hidden)]
-pub use real_world::Counterparts;
-pub use real_world::{Counterpart, RealWorld};
+pub use real_world::{Counterpart, Counterparts};
 pub use replay::{Mismatch, MismatchKind, ReplayReport, Replayer, System};
 pub use report::{CheckReport, LimitReached, Outcome, Path, RuleResult, ShortestPath, Step};
 pub use rule::{Expectation, Rule, RuleId, RuleKind, RuleSet};
 pub use trace::{Trace, TraceFile, TraceStep};
-pub use world::{
-    Component, ComponentId, Environment, NoChoice, NoProjection, PartChoice, ProjectWith,
-    Projector, StateAsProjection, World, WorldState, WorldView,
-};
+pub use world::{Component, ComponentId, Environment, World, WorldView};
 #[doc(hidden)]
-pub use world::{EnvironmentChoice, EnvironmentList, StepFn, StepFnWithoutOutputs};
+pub use world::{
+    EnvironmentChoice, EnvironmentList, NoChoice, NoProjection, PartChoice, PartKind, ProjectWith,
+    Projector, StateAsProjection, StepFn, StepFnWithoutOutputs, WorldState,
+};

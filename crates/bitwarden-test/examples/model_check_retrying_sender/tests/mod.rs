@@ -1,14 +1,7 @@
-//! The check of the peers. This file holds the `#[test]` functions, and the functions that `main`
-//! calls. The other files in `tests/` are the parts that they use. The production code is at the
-//! top of the example: the peers themselves are in `peer.rs` and `peer_driver.rs`.
+//! The check of the peers: the tests, and the functions that `main` calls.
 
-pub mod app;
-pub mod network;
 pub mod replay;
 pub mod rules;
-pub mod test_network;
-pub mod test_timers;
-pub mod timers;
 pub mod world;
 
 use bitwarden_test::model_check::{
@@ -16,7 +9,7 @@ use bitwarden_test::model_check::{
 };
 
 use self::{
-    replay::{Version, real_peers},
+    replay::{Version, network::Fault, real_peers},
     rules::{AppProjection, AppRules},
     world::{two_deduplicating_peers, two_peers},
 };
@@ -64,7 +57,7 @@ pub fn shortest_double_delivery<M: Model>(report: &CheckReport<M>) -> &Path<M> {
 pub async fn replay_deduplicating_peers() {
     Replayer::new(
         two_deduplicating_peers(),
-        real_peers(Version::DeduplicatingPeer),
+        real_peers(Version::DeduplicatingPeer, Fault::None),
     )
     .max_depth(REPLAY_DEPTH)
     .run()
@@ -79,7 +72,7 @@ pub async fn replay_deduplicating_peers() {
 /// [`Peer`]: crate::peer::Peer
 pub async fn replay_peers() {
     let report = check_peers(two_peers());
-    Replayer::new(two_peers(), real_peers(Version::Peer))
+    Replayer::new(two_peers(), real_peers(Version::Peer, Fault::None))
         .max_depth(REPLAY_DEPTH)
         .paths_from(&report)
         .run()
@@ -121,24 +114,31 @@ async fn the_real_deduplicating_peers_follow_the_world() {
     replay_deduplicating_peers().await;
 }
 
-/// Replays the world of deduplicating peers against drivers with a planted bug: each driver drops
-/// the second frame that it gets. Returns the report, which has the mismatches. Five steps are
-/// enough to find the bug.
-pub async fn replay_with_planted_bug() -> ReplayReport {
+/// Replays the world of deduplicating peers against a real system with a planted fault: the test
+/// network loses the second data frame that the world delivers. Returns the report, which has the
+/// mismatches. Five steps are enough to find the fault.
+pub async fn replay_with_planted_fault() -> ReplayReport {
     Replayer::new(
         two_deduplicating_peers(),
-        real_peers(Version::DeduplicatingPeerWithBug),
+        real_peers(Version::DeduplicatingPeer, Fault::LoseSecondDataFrame),
     )
     .max_depth(5)
     .run()
     .await
 }
 
-/// On the first path, the second frame that `b` gets is `Data(2)`. So the app at `b` never gets
-/// message 2.
+/// A replay finds a real system that does not do what the world does. The fault here is planted in
+/// the test network, so the production driver stays as it is. In real use, replay finds bugs in
+/// the driver like these:
+///
+/// - The driver performs only the first output of a step.
+/// - The driver handles two inputs at the same time, and finishes them in a different order.
+/// - The driver acknowledges a frame before it gives the message to the app.
+///
+/// On the first path, the second data frame is `Data(2)`. So the app at `b` never gets message 2.
 #[tokio::test]
-async fn replay_finds_a_bug_in_the_driver() {
-    let report = replay_with_planted_bug().await;
+async fn replay_finds_a_real_system_that_does_not_follow_the_world() {
+    let report = replay_with_planted_fault().await;
     assert!(!report.mismatches.is_empty(), "{report}");
     assert_eq!(
         report.mismatches[0].to_string(),

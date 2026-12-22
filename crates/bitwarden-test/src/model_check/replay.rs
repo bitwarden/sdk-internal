@@ -88,6 +88,10 @@ pub struct Replayer<M: Model, Real> {
 
 impl<M: Model, Real: System<M>> Replayer<M, Real> {
     /// The depth when the test sets none.
+    ///
+    /// The [`Checker`](super::Checker) has no depth limit by default: it visits each state once,
+    /// and its state limit bounds the search. The replayer replays paths, and the number of paths
+    /// grows exponentially with the depth. So the replayer needs a depth limit by default.
     pub const DEFAULT_MAX_DEPTH: usize = 8;
 
     /// A replayer for `model` and the real system `real`, with every path of up to
@@ -173,16 +177,32 @@ pub struct ReplayReport {
 }
 
 impl ReplayReport {
-    /// Panics when the real system and the model disagree on a path. The panic message shows the
-    /// first mismatch in full.
+    /// The number of other mismatches that the report lists, one line each, after the first one.
+    const MAX_OTHER_MISMATCHES: usize = 10;
+
+    /// Asserts that the real system and the model agree on every path.
+    ///
+    /// When the assertion passes, it prints the report: one line. To see it, run
+    /// `cargo test -- --nocapture`. When the assertion fails, it panics with the report: the first
+    /// mismatch in full, and one line for each of up to 10 other mismatches. One mismatch in full
+    /// is often enough to find the cause, and the other lines show how far it reaches.
+    #[track_caller]
+    #[allow(
+        clippy::print_stdout,
+        reason = "the report is test output; the test harness captures it"
+    )]
     pub fn assert_all_match(&self) {
-        assert!(self.mismatches.is_empty(), "\n{self}");
+        if self.mismatches.is_empty() {
+            print!("{self}");
+            return;
+        }
+        panic!("\n{self}");
     }
 }
 
 impl fmt::Display for ReplayReport {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(first) = self.mismatches.first() else {
+        let Some((first, others)) = self.mismatches.split_first() else {
             return writeln!(
                 formatter,
                 "Replay: the real system matches the model on all {} paths.",
@@ -195,7 +215,22 @@ impl fmt::Display for ReplayReport {
             self.mismatches.len(),
             self.paths
         )?;
-        fmt::Display::fmt(first, formatter)
+        fmt::Display::fmt(first, formatter)?;
+        if others.is_empty() {
+            return Ok(());
+        }
+        writeln!(formatter, "The other paths where they disagree:")?;
+        for mismatch in others.iter().take(Self::MAX_OTHER_MISMATCHES) {
+            writeln!(formatter, "  - {}", mismatch.summary())?;
+        }
+        if others.len() > Self::MAX_OTHER_MISMATCHES {
+            writeln!(
+                formatter,
+                "  - and {} more.",
+                others.len() - Self::MAX_OTHER_MISMATCHES
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -318,6 +353,24 @@ pub enum MismatchKind {
     },
     /// The model rejects a choice on the path.
     ImpossibleChoice,
+}
+
+impl Mismatch {
+    /// The step and the path in one line. For example:
+    /// `after step 2: 1. count up; 2. reset to 0; 3. count up`.
+    fn summary(&self) -> String {
+        let when = match self.kind {
+            MismatchKind::Projection { .. } if self.step == 0 => "before the first step".to_owned(),
+            MismatchKind::Projection { .. } => format!("after step {}", self.step),
+            MismatchKind::Panic { .. } if self.step == 0 => {
+                "a panic before the first step".to_owned()
+            }
+            MismatchKind::Panic { .. } => format!("a panic at step {}", self.step),
+            MismatchKind::ImpossibleChoice => format!("the model rejects step {}", self.step),
+        };
+        let steps: Vec<&str> = self.path.lines().map(str::trim).collect();
+        format!("{when}: {}", steps.join("; "))
+    }
 }
 
 impl fmt::Display for Mismatch {

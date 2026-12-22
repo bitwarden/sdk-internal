@@ -1,31 +1,40 @@
 //! The worlds that the checker explores: two peers, the network between them, their retry
-//! timers, and the app.
-//!
-//! In both worlds, the peer `a` sends the messages 1 and 2 to the peer `b`, and the network
-//! holds up to two frames.
+//! timers, and the app. The files in `world/` are the environment parts.
+
+pub mod app;
+pub mod network;
+pub mod timers;
 
 use bitwarden_test::model_check::{Model, World};
 
-use crate::{
-    peer::{DeduplicatingPeer, Peer},
-    tests::{
-        app::{AppScript, send},
-        network::LossyNetwork,
-        rules::AppProjection,
-        timers::RetryTimers,
-    },
+use self::{
+    app::{AppScript, send},
+    network::LossyNetwork,
+    timers::RetryTimers,
 };
+use crate::{
+    peer::{DeduplicatingPeer, Message, Peer},
+    tests::rules::AppProjection,
+};
+
+/// The messages that the app at `a` sends to `b`, in order.
+pub const MESSAGES: [Message; 2] = [1, 2];
+
+/// The number of frames that the network holds.
+pub const NETWORK_CAPACITY: usize = 2;
 
 /// Two peers of the first version.
 pub fn two_peers() -> impl Model<Projection = AppProjection> {
     World::new(Peer::handle)
         .component("a", Peer::Idle)
         .component("b", Peer::Idle)
-        .environment(LossyNetwork::new(2))
+        .environment(LossyNetwork::new(NETWORK_CAPACITY))
         .environment(RetryTimers)
-        .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
+        .environment(AppScript::new(
+            MESSAGES.map(|message| send("a", "b", message)),
+        ))
         .project_with(|world| AppProjection {
-            messages: vec![1, 2],
+            messages: MESSAGES.to_vec(),
             delivered: world.environment::<AppScript>().delivered_messages(),
             copies_received: world.environment::<LossyNetwork>().copies_received(),
         })
@@ -36,11 +45,13 @@ pub fn two_deduplicating_peers() -> impl Model<Projection = AppProjection> {
     World::new(DeduplicatingPeer::handle)
         .component("a", DeduplicatingPeer::default())
         .component("b", DeduplicatingPeer::default())
-        .environment(LossyNetwork::new(2))
+        .environment(LossyNetwork::new(NETWORK_CAPACITY))
         .environment(RetryTimers)
-        .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
+        .environment(AppScript::new(
+            MESSAGES.map(|message| send("a", "b", message)),
+        ))
         .project_with(|world| AppProjection {
-            messages: vec![1, 2],
+            messages: MESSAGES.to_vec(),
             delivered: world.environment::<AppScript>().delivered_messages(),
             copies_received: world.environment::<LossyNetwork>().copies_received(),
         })

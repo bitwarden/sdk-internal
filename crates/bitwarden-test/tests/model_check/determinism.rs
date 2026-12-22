@@ -4,7 +4,7 @@ use bitwarden_test::model_check::{CheckReport, Checker, Model};
 
 use crate::{
     lossy_channel::{LossyChannel, LossyChannelRules},
-    symmetric::{TwoCounters, TwoCountersRules},
+    symmetric::{Symmetry, TwoCounters, TwoCountersRules},
 };
 
 fn assert_same<M: Model>(left: &CheckReport<M>, right: &CheckReport<M>) {
@@ -40,7 +40,7 @@ fn a_state_limit_cuts_at_the_same_state_on_one_or_many_threads() {
     let checker = |threads| {
         Checker::new(TwoCounters {
             bound: 40,
-            symmetry_reduction: true,
+            symmetry: Symmetry::Reduced,
         })
         .rules(TwoCountersRules::all_rules())
         .max_states(300)
