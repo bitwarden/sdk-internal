@@ -509,7 +509,7 @@ mod tests {
         let org_public_key = PublicKey::from_encoded(org_public_key.as_bytes()).unwrap();
         assert_eq!(
             posted_key.encrypted_by_key_id().unwrap(),
-            org_public_key.key_id()
+            Some(org_public_key.key_id())
         );
     }
 
