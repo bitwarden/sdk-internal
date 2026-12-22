@@ -21,6 +21,12 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
 - `Registry` declares the message types of the application. Their bodies are opaque to this crate,
   so the application validates them.
 
+## Logging
+
+`Verifier::verify` logs every event it replays at debug level, and skipped links at trace level.
+Bodies of application messages are not logged, only their length. To see an example, run
+`cargo run -p bitwarden-trust-log --example replay`.
+
 ## Choices the specification leaves open
 
 - **Encoding.** Structures are deterministic CBOR arrays, in the field order of the specification.

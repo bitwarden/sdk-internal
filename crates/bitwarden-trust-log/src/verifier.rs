@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bitwarden_crypto::{
     CoseKeyThumbprintExt, KeyId, SignatureAlgorithm, SignedObject, SigningNamespace, VerifyingKey,
 };
+use chrono::{DateTime, Utc};
 use serde_bytes::ByteArray;
 
 use crate::{
@@ -60,7 +61,40 @@ pub struct Verifier<'a> {
 
 impl Verifier<'_> {
     /// Verifies the complete outer chain in `links` and returns the resulting state.
+    ///
+    /// Logs replayed links at debug level, and skipped links at trace level.
     pub fn verify(&self, links: &[EncodedLink], replay: Replay) -> Result<TrustLog, VerifyError> {
+        tracing::debug!(
+            actor = ?self.actor,
+            links = links.len(),
+            ?replay,
+            entitlement = ?self.entitlement,
+            pin = ?self.pin,
+            "Replaying trust log"
+        );
+
+        let result = self.replay(links, replay);
+        match &result {
+            Ok(log) => {
+                let head = log.head();
+                tracing::debug!(
+                    sequence = head.sequence,
+                    hash = ?head.hash,
+                    "Verified trust log"
+                );
+            }
+            Err(error) => {
+                tracing::debug!(
+                    sequence = error.sequence,
+                    reason = ?error.reason,
+                    "Rejected trust log"
+                );
+            }
+        }
+        result
+    }
+
+    fn replay(&self, links: &[EncodedLink], replay: Replay) -> Result<TrustLog, VerifyError> {
         let mut verification = Verification {
             verifier: self,
             verifying_keys: self.verifying_keys(),
@@ -136,10 +170,17 @@ impl Verification<'_> {
             if place == Place::Head {
                 self.check_signature(link, hash)?;
             }
+            tracing::trace!(
+                sequence,
+                message_type = ?outer.message_type,
+                visibility = ?outer.visibility,
+                "Skipped link"
+            );
             self.advance(sequence, hash);
             return Ok(());
         }
 
+        let creation_time = inner.as_ref().map(|inner| inner.creation_time);
         let body = match inner {
             Some(inner) => Some(
                 Body::decode(inner.message_type, inner.body)
@@ -161,7 +202,23 @@ impl Verification<'_> {
             if sequence > GENESIS_SEQUENCE {
                 self.apply_body(sequence, &body, &signer)?;
             }
+            tracing::debug!(
+                sequence,
+                claimed_time = ?creation_time.and_then(to_date_time),
+                ?signer,
+                visibility = ?outer.visibility,
+                event = ?body.message,
+                "Replayed link"
+            );
             self.messages.push((sequence, body.message));
+        } else {
+            tracing::debug!(
+                sequence,
+                ?signer,
+                visibility = ?outer.visibility,
+                message_type = ?outer.message_type,
+                "Replayed link with withheld message"
+            );
         }
 
         self.advance(sequence, hash);
@@ -305,6 +362,11 @@ impl Verification<'_> {
 
         Ok(TrustLog::from_verified(head, self.keys, self.messages))
     }
+}
+
+/// Converts Unix time in milliseconds. Returns `None` if it is out of range.
+fn to_date_time(milliseconds: u64) -> Option<DateTime<Utc>> {
+    DateTime::from_timestamp_millis(i64::try_from(milliseconds).ok()?)
 }
 
 /// Checks the version, which is the first element in every version of the structures.

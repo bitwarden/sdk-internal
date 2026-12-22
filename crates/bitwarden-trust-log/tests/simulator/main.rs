@@ -24,6 +24,7 @@ mod honest;
 mod limits;
 mod malformed;
 mod model;
+mod replay_log;
 mod server;
 mod session;
 mod sync;

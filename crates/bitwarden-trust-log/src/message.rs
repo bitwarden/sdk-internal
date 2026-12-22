@@ -99,7 +99,7 @@ pub struct RevokeKeyBody {
 }
 
 /// An action recorded on a trust log.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Message {
     /// The actor added a key it controls.
     AddKey(AddKeyBody),
@@ -112,6 +112,32 @@ pub enum Message {
         /// The content of the action, encoded by the application.
         body: Vec<u8>,
     },
+}
+
+/// Shows the length of an application body, which can be private, instead of its content.
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Message::AddKey(add) => f
+                .debug_struct("AddKey")
+                .field("key_id", &add.key_id)
+                .field("thumbprint", &add.thumbprint)
+                .field("key_type", &add.key_type)
+                .field("algorithm", &add.algorithm)
+                .field("scope", &add.scope)
+                .finish(),
+            Message::RevokeKey(revoke) => f
+                .debug_struct("RevokeKey")
+                .field("key_id", &revoke.key_id)
+                .field("reason", &revoke.reason)
+                .finish(),
+            Message::Application { message_type, body } => f
+                .debug_struct("Application")
+                .field("message_type", message_type)
+                .field("body_length", &body.len())
+                .finish(),
+        }
+    }
 }
 
 impl Message {
