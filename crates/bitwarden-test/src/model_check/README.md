@@ -34,10 +34,10 @@ core behave like the model.
 
 Two examples in `crates/bitwarden-test/examples/` show a complete check:
 
-- `model_check_door/` checks a door with a lock. It also replays the paths of the model against a
-  real door.
-- `model_check_lossy_channel/` checks a sender and a receiver on a channel that can drop frames. One
-  rule fails, and the example reads the shortest failing path from the report.
+- `model_check_door/` checks a door with a lock. The world has the door and no other parts.
+- `model_check_retrying_sender/` checks two endpoints that send messages over a network that can
+  lose frames. The world has three environment parts: the network, the retry timers, and the app.
+  One rule fails, and the example reads the shortest failing path from the report.
 
 To run an example:
 
@@ -49,23 +49,21 @@ cargo run --example model_check_door -p bitwarden-test --features model-check
 
 ### The parts of a check
 
-Each example puts each part of a check in its own file. The files have the same names in both
-examples:
+Each example puts each part of a check in its own file:
 
-| File            | Part           | Contents                                                                                                                                                     |
-| --------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `production.rs` | Production     | The component: its state type, its input type, and its step function. In a real crate, this is production code. It uses the harness only to derive `Finite`. |
-| `spec.rs`       | Spec           | The snapshot type and the rules. It uses only the rule types of the harness. It does not use the model or the component.                                     |
-| `harness.rs`    | Test setup     | The [`Model`], which contains only the environment and calls the step function of the component. For replay, also the [`RealSystem`] for the real component. |
-| `tests.rs`      | Tests          | The `#[test]` functions that run the checker and the replay.                                                                                                 |
-| `main.rs`       | Example binary | The module declarations and `main`, which calls the functions in `tests.rs`.                                                                                 |
+| File              | Part              | Contents                                                                                                                             |
+| ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `production.rs`   | Production        | The component: its state type, its event type, its action type, and its step function. In a real crate, this is production code.     |
+| `spec.rs`         | Spec              | The snapshot type and the rules. It uses only the rule types of the harness. It does not use the world or the component.             |
+| `network.rs`, ... | Environment parts | One file for each [`Environment`] part, for example the network, the timers, and the app. Only the retrying sender example has them. |
+| `world.rs`        | World             | The [`World`]: the components and the environment parts, and the function that makes the snapshot from the state of the world.       |
+| `tests.rs`        | Tests             | The `#[test]` functions that run the checker.                                                                                        |
+| `main.rs`         | Example binary    | The module declarations and `main`, which calls the functions in `tests.rs`.                                                         |
 
-Production code must not depend on the harness in a production build. When the choice type of the
-model is a production type, derive [`Finite`] only in test builds:
-`#[cfg_attr(test, derive(Finite))]`. The door example uses a plain derive, because its `main` also
-runs the checker and `cargo run` does not build with `cfg(test)`. When the choice type describes
-only the environment, it belongs to the test setup and derives [`Finite`] directly. The lossy
-channel example does this.
+Production code must not depend on the harness in a production build. When a production type must
+derive [`Finite`], derive it only in test builds: `#[cfg_attr(test, derive(Finite))]`. The door
+example uses a plain derive, because its `main` also runs the checker and `cargo run` does not build
+with `cfg(test)`.
 
 ### Design the states first
 
@@ -74,14 +72,14 @@ that is open and locked. A state that the type makes impossible needs no rule. S
 as an enum first, and then write rules for the states that are still possible. The door example has
 no `always` rule for this reason.
 
-The rules and the check of the door example are short. The model calls the real step function of the
-door, and the checker tries every action in every state:
+The world of the door is one line. [`World::single`] makes a world with one component, and every
+event of the component can happen in every state:
 
 ```rust
-# use bitwarden_test::model_check::{Checker, Model, Rule, rules};
+# use bitwarden_test::model_check::{Checker, Finite, Rule, World, rules};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Door { Closed, Open, Locked }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 # enum DoorAction { Open, Close, Lock, Unlock }
 # impl Door {
 #     fn step(&self, action: &DoorAction) -> Option<Door> {
@@ -96,26 +94,11 @@ door, and the checker tries every action in every state:
 # }
 # #[derive(Debug, PartialEq)]
 # enum DoorSnapshot { Closed, Open, Locked }
-# struct DoorModel;
-# impl Model for DoorModel {
-#     type State = Door;
-#     type Choice = DoorAction;
-#     type Snapshot = DoorSnapshot;
-#     fn initial_states(&self) -> Vec<Door> {
-#         vec![Door::Closed]
-#     }
-#     fn choices(&self, _door: &Door) -> Vec<DoorAction> {
-#         vec![DoorAction::Open, DoorAction::Close, DoorAction::Lock, DoorAction::Unlock]
-#     }
-#     fn apply(&self, door: &Door, action: &DoorAction) -> Option<Door> {
-#         door.step(action)
-#     }
-#     fn snapshot(&self, door: &Door) -> DoorSnapshot {
-#         match door {
-#             Door::Closed => DoorSnapshot::Closed,
-#             Door::Open => DoorSnapshot::Open,
-#             Door::Locked => DoorSnapshot::Locked,
-#         }
+# fn snapshot_of(door: &Door) -> DoorSnapshot {
+#     match door {
+#         Door::Closed => DoorSnapshot::Closed,
+#         Door::Open => DoorSnapshot::Open,
+#         Door::Locked => DoorSnapshot::Locked,
 #     }
 # }
 fn door_rules() -> Vec<Rule<DoorSnapshot>> {
@@ -125,7 +108,9 @@ fn door_rules() -> Vec<Rule<DoorSnapshot>> {
     }
 }
 
-Checker::new(DoorModel)
+let world = World::single(Door::Closed, Door::step).snapshot_with(|world| snapshot_of(world.only()));
+
+Checker::new(world)
     .rules(door_rules())
     .run()
     .assert()
@@ -133,28 +118,104 @@ Checker::new(DoorModel)
     .others_hold();
 ```
 
+## Building a world
+
+A [`World`] is the thing that the checker explores. It has two kinds of parts:
+
+- **Components**: the production code under test. All components of one world have the same type,
+  for example two endpoints of the same protocol. A component is a plain state machine with one pure
+  step function (see [`Component`]). The step function takes a state and an event. It returns the
+  next state and a list of actions, or `None` when the component cannot take the event.
+- **Environment parts**: everything around the components, for example a network, timers, and the
+  app. You write each part in the test code. An [`Environment`] part has its own state and its own
+  choices. A choice makes events for components. The part also sees the actions of the components.
+
+This is the world of the retrying sender example:
+
+```rust,ignore
+World::new(Endpoint::handle)
+    .component("a", Endpoint::Idle)
+    .component("b", Endpoint::Idle)
+    .environment(LossyNetwork::new(2))
+    .environment(RetryTimers)
+    .environment(AppScript::new([send("a", "b", 1), send("a", "b", 2)]))
+    .snapshot_with(snapshot)
+```
+
+In each state, the choices of the world are the choices of all environment parts. When a choice
+happens:
+
+1. The environment part applies the choice. It returns events, each with the name of the component
+   that gets it.
+2. Each component handles its event, and returns actions.
+3. Every environment part sees every action, in the order the parts were added. Each part keeps the
+   actions it cares about. For example, the network keeps "send frame", and the timers keep "start
+   timer".
+
+When a component cannot handle its event, the choice cannot happen in that state. For example, the
+app cannot ask an endpoint to send while the endpoint waits for an acknowledgement.
+
+### Writing an environment part
+
+[`Environment`] has four required items and two optional items:
+
+| Item                  | Purpose                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------- |
+| `initial_state`       | The state of the part at the start.                                                         |
+| `choices`             | Every choice that can happen in a state.                                                    |
+| `apply`               | Makes a choice happen, and returns the events for the components. `None` when not possible. |
+| `observe` (optional)  | Sees one action of one component. The default ignores every action.                         |
+| `describe` (optional) | Readable text for a choice in paths. The default is the `Debug` output.                     |
+
+Put the data that a path must show into the choice. `describe` gets only the choice, not the state.
+For example, the network choice "deliver" contains the frame and its sender and receiver, so the
+path says "the network delivers Data(1) from a to b".
+
+Keep the state of each part bounded, so that the search can find every reachable state. For example,
+the network of the retrying sender example holds up to two frames. It loses a frame that an endpoint
+sends while the network is full.
+
+### The snapshot
+
+[`World::snapshot_with`] sets the function that makes the snapshot for the rules. The function gets
+a [`WorldView`]. It reads the state of a component by name, and the state of an environment part by
+the type of the part:
+
+```rust,ignore
+fn snapshot(world: &WorldView<'_, Endpoint>) -> AppSnapshot {
+    let app = world.environment::<AppScript>();
+    AppSnapshot {
+        delivered: app.deliveries.iter().map(|delivery| delivery.message).collect(),
+    }
+}
+```
+
+A world is a [`Model`], so the checker, the limits, the rules, the report, and the assertions work
+the same for a world and for a model that you write by hand.
+
 ## Reading a report
 
 A test that passes prints its report. To see the report, run `cargo test -- --nocapture`. This is
-the report of the lossy channel example:
+the report of the first check in the retrying sender example:
 
 ```text
-Model check: 11 states, depth 4, 497.1µs.
+Model check: 723 states, depth 18, 3.1ms.
 The search found every reachable state.
-  no_lost_message     FAILS
-    Decision: Every message that left the sender is in flight or delivered.
-    Shortest failing path (2 steps):
-      1. the sender sends the next message
-      2. the channel drops its first frame
+  no_message_delivered_twice  FAILS
+    Decision: The app gets no message twice.
+    Shortest failing path (4 steps):
+      1. the app asks a to send 1 to b
+      2. the network delivers Data(1) from a to b
+      3. the retry timer of a fires
+      4. the network delivers Data(1) from a to b
     Snapshot at the end:
-      ChannelSnapshot {
-          messages: 2,
-          sent: 1,
-          in_flight: [],
-          delivered: [],
+      AppSnapshot {
+          delivered: [
+              1,
+              1,
+          ],
       }
-  delivered_in_order  holds
-  all_delivered       reached
+  message_delivered           reached
 ```
 
 - **states** is the number of distinct states that the search found. **depth** is the number of
@@ -164,7 +225,8 @@ The search found every reachable state.
   Results hold only within this limit." Each result then says "within limits".
 - An `always` rule **holds** or **FAILS**. For a failing rule, the report shows the decision of the
   rule, a shortest path to a state that breaks the rule, and the snapshot at the end of the path.
-  The path is a list of numbered steps, with the text from [`describe`](Model::describe).
+  The path is a list of numbered steps, with the text from [`Environment::describe`] or
+  [`Model::describe`].
 - A `sometimes` rule is **reached** or **NOT REACHED**. A `sometimes` rule shows that the search
   gets to the interesting states. If the search never gets there, an `always` rule can hold only
   because nothing happens.
@@ -242,9 +304,10 @@ serve configurations that reach different states. A name that matches no rule fa
 When the assertion fails, the panic message lists every problem. For each failing rule, it shows the
 decision and the shortest path. Then it shows the full report.
 
-## Writing the model
+## Writing a model by hand
 
-[`Model`] has four required items and two optional items:
+A world covers components that talk through their environment. For other cases, implement [`Model`]
+directly. It has four required items and two optional items:
 
 | Item                   | Purpose                                                                                               |
 | ---------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -255,9 +318,9 @@ decision and the shortest path. Then it shows the full report.
 | `canonical` (optional) | One representative for each group of symmetric states, for example two states with the peers swapped. |
 | `describe` (optional)  | Readable text for a choice in paths and traces. The default is the `Debug` output.                    |
 
-Put only the environment in the logic of the model: the network and its faults, the timer that
-fires, and the calls that the app makes. For the logic of the component, call the real step
-function. Then the checker checks the real code, not a copy of it.
+In a model, put only the environment in the logic of the model: the network and its faults, the
+timer that fires, and the calls that the app makes. For the logic of the component, call the real
+step function. Then the checker checks the real code, not a copy of it.
 
 ### Finite choices with `#[derive(Finite)]`
 
@@ -415,6 +478,8 @@ only when states exist beyond it.
 
 ## Replay against the real system
 
+Replay works with a [`Model`] that you write by hand. It does not support a [`World`] yet.
+
 The checker proves the rules for the model. Replay checks that the real system behaves like the
 model. It drives the same path through both, and compares their snapshots before the first step and
 after each step.
@@ -444,7 +509,8 @@ Snapshot (- model, + real system):
 
 The replay functions return plain futures and do not depend on an async runtime. A tokio test with a
 paused clock (`#[tokio::test(start_paused = true)]`) works, and it skips the sleeps in the real
-system. Outside a test, build the runtime with `start_paused(true)`. The door example shows both.
+system. Outside a test, build the runtime with `start_paused(true)`. The tests in
+`crates/bitwarden-test/tests/model_check/replay.rs` show both.
 
 ## Exporting traces
 

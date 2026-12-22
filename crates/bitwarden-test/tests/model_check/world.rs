@@ -1,0 +1,103 @@
+//! Tests of `World`: how events reach components, and how actions reach environment parts.
+
+use bitwarden_test::model_check::{Checker, ComponentId, Environment, Model, World};
+
+/// A counter that counts up on `Up` and reports each new count with an action. It refuses to count
+/// past 2.
+fn count(count: &u8, _up: &Up) -> Option<(u8, Vec<Counted>)> {
+    (*count < 2).then(|| (count + 1, vec![Counted(count + 1)]))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Up;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Counted(u8);
+
+/// Sends `Up` to the component `to`, at any time.
+struct Pusher {
+    to: ComponentId,
+}
+
+impl Environment for Pusher {
+    type Event = Up;
+    type Action = Counted;
+    type State = ();
+    type Choice = ();
+
+    fn initial_state(&self) {}
+
+    fn choices(&self, _state: &()) -> Vec<()> {
+        vec![()]
+    }
+
+    fn apply(&self, _state: &mut (), _choice: &()) -> Option<Vec<(ComponentId, Up)>> {
+        Some(vec![(self.to, Up)])
+    }
+}
+
+/// Keeps every action that it sees.
+struct Log;
+
+impl Environment for Log {
+    type Event = Up;
+    type Action = Counted;
+    type State = Vec<(ComponentId, u8)>;
+    type Choice = std::convert::Infallible;
+
+    fn initial_state(&self) -> Self::State {
+        Vec::new()
+    }
+
+    fn choices(&self, _state: &Self::State) -> Vec<Self::Choice> {
+        Vec::new()
+    }
+
+    fn apply(
+        &self,
+        _state: &mut Self::State,
+        choice: &Self::Choice,
+    ) -> Option<Vec<(ComponentId, Up)>> {
+        match *choice {}
+    }
+
+    fn observe(&self, log: &mut Self::State, from: ComponentId, Counted(count): &Counted) {
+        log.push((from, *count));
+    }
+}
+
+#[test]
+fn every_environment_part_sees_every_action() {
+    let world = World::new(count)
+        .component("counter", 0)
+        .environment(Pusher { to: "counter" })
+        .environment(Log)
+        .snapshot_with(|world| world.environment::<Log>().clone());
+    let state = &world.initial_states()[0];
+    let choice = world.choices(state).remove(0);
+    let next = world.apply(state, &choice).expect("the counter counts up");
+    assert_eq!(world.snapshot(&next), vec![("counter", 1)]);
+}
+
+#[test]
+fn a_choice_is_impossible_when_a_component_refuses_its_event() {
+    let world = World::new(count)
+        .component("counter", 0)
+        .environment(Pusher { to: "counter" })
+        .snapshot_with(|world| *world.only());
+    let report = Checker::new(world).run();
+    // The counts 0, 1, and 2. The counter refuses a third `Up`.
+    assert_eq!(report.states, 3);
+    assert!(report.is_complete());
+}
+
+#[test]
+#[should_panic(expected = "the world has no component named `missing`")]
+fn an_event_for_an_unknown_component_panics() {
+    let world = World::new(count)
+        .component("counter", 0)
+        .environment(Pusher { to: "missing" });
+    let state = &world.initial_states()[0];
+    let choice = world.choices(state).remove(0);
+    world.apply(state, &choice);
+}

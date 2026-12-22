@@ -50,8 +50,8 @@ required-features = ["model-check"]
 test = true
 
 [[example]]
-name = "model_check_lossy_channel"
-path = "examples/model_check_lossy_channel/main.rs"
+name = "model_check_retrying_sender"
+path = "examples/model_check_retrying_sender/main.rs"
 required-features = ["model-check"]
 test = true
 

@@ -1,17 +1,13 @@
-//! The tests of the door. `main` calls the same functions.
+//! The tests of the door. `main` calls the same function.
 
-use bitwarden_test::model_check::{Checker, Paths, replay_all};
+use bitwarden_test::model_check::Checker;
 
-use crate::{
-    harness::{DoorModel, RealDoor},
-    production::Door,
-    spec::door_rules,
-};
+use crate::{spec::door_rules, world::door};
 
-/// Finds every reachable state of the door model and checks the rules in each one. The assertion
-/// prints the report.
+/// Finds every reachable state of the door and checks the rules in each one. The assertion prints
+/// the report.
 pub fn check_door() {
-    Checker::new(DoorModel)
+    Checker::new(door())
         .rules(door_rules())
         .run()
         .assert()
@@ -19,26 +15,7 @@ pub fn check_door() {
         .others_hold();
 }
 
-/// Makes the real door follow every path of the model of up to 6 steps.
-pub async fn replay_door() {
-    let model = DoorModel;
-    replay_all(
-        &model,
-        Paths::up_to_depth(&model, 6),
-        async |initial: &Door| RealDoor {
-            door: initial.clone(),
-        },
-    )
-    .await
-    .expect("the real door follows the model");
-}
-
 #[test]
 fn door_rules_hold() {
     check_door();
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_real_door_follows_the_model() {
-    replay_door().await;
 }

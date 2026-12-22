@@ -1,6 +1,6 @@
 //! The spec of the door: the snapshot that the rules read, and the rules.
 //!
-//! The spec uses only the rule types of the harness. It does not use the model or the door.
+//! The spec uses only the rule types of the harness. It does not use the world or the door.
 
 use bitwarden_test::model_check::{Rule, rules};
 

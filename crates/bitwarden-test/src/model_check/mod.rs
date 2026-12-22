@@ -9,6 +9,7 @@ mod report;
 mod rule;
 mod search;
 mod trace;
+mod world;
 
 pub use bitwarden_test_macro::Finite;
 pub use checker::{Checker, Limits};
@@ -20,6 +21,12 @@ pub use report::{Example, Expectations, LimitReached, Outcome, Path, Report, Rul
 pub use rule::decision_from_doc;
 pub use rule::{Rule, RuleKind};
 pub use trace::{Trace, TraceFile, TraceStep};
+#[doc(hidden)]
+pub use world::Environments;
+pub use world::{
+    Component, ComponentId, Environment, EveryEvent, HandleFn, NoChoice, PartChoice, StepFn, World,
+    WorldState, WorldView,
+};
 
 #[doc(inline)]
 pub use crate::__model_check_rules as rules;

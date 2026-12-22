@@ -41,6 +41,11 @@
 /// ```
 ///
 /// Every field type must implement `Finite` and `Clone`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `Finite`, so the checker cannot list all its values",
+    label = "not `Finite`",
+    note = "derive `Finite` on `{Self}`, or implement `Finite::all` by hand"
+)]
 pub trait Finite: Sized {
     /// Every value of the type, in a fixed order.
     fn all() -> Vec<Self>;

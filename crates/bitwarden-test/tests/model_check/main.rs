@@ -10,3 +10,4 @@ mod replay;
 mod rules_macro;
 mod symmetric;
 mod trace;
+mod world;
