@@ -1,4 +1,4 @@
-//! The real counterpart of the worlds in `world.rs`, for replay.
+//! The real system behind the worlds in `world.rs`, for replay.
 //!
 //! Each part of the world has a real counterpart:
 //!
@@ -8,16 +8,16 @@
 //! - The app: calls to the drivers, and the channel where the drivers tell the app.
 //! - The projection: read from the app channel and the test network.
 
-use bitwarden_test::model_check::{Model, RealWorld, Replay};
+use bitwarden_test::model_check::{Model, RealWorld, System};
 use tokio::sync::mpsc;
 
 use crate::{
     peer::{Address, DeduplicatingPeer, Message, Peer},
     peer_driver::{AppEvent, Outputs, PeerDriver, PlantedBug},
     tests::{
+        app::{AppCall, AppScript},
         network::{LossyNetwork, NetworkChoice},
         rules::AppProjection,
-        script::{AppScript, Send},
         test_network::TestNetwork,
         test_timers::TestTimers,
         timers::RetryTimers,
@@ -103,7 +103,7 @@ impl RealPeers {
     }
 
     /// Makes the next call of the app.
-    async fn app(&mut self, call: &Send) {
+    async fn app(&mut self, call: &AppCall) {
         self.driver(call.from)
             .send(call.to, call.message)
             .await
@@ -127,9 +127,9 @@ impl RealPeers {
 
 /// Two real peers of `version`, and the real counterpart of each environment part. It replays any
 /// world whose projection is `AppProjection`.
-pub fn real_peers<World: Model<Projection = AppProjection>>(
+pub fn real_peers<Checked: Model<Projection = AppProjection>>(
     version: Version,
-) -> impl Replay<World> {
+) -> impl System<Checked> {
     RealWorld::new(async move || RealPeers::start(version))
         .environment::<LossyNetwork>(async |peers, choice| peers.network(choice).await)
         .environment::<RetryTimers>(async |peers, peer| peers.timers.fire(peer).await)

@@ -6,20 +6,20 @@
 //! code:
 //!
 //! - `peer.rs`: the peer, and a second version that gives each message to the app only once.
-//! - `peer_driver.rs`: the async layer around a peer. Each peer runs in a task that takes events
-//!   from a channel, calls the step function, and performs the actions.
+//! - `peer_driver.rs`: the async layer around a peer. Each peer runs in a task that takes inputs
+//!   from a channel, calls the handle function, and performs the outputs.
 //!
 //! Everything that exists only for the check is in `tests/`:
 //!
 //! - `rules.rs`: the projection and the rules. One rule fails for the first version, because a peer
 //!   can send a message twice.
-//! - `network.rs`, `timers.rs`, `script.rs`: the environment parts. Each part has its own state and
-//!   choices, and takes the actions of the peers that it cares about.
+//! - `network.rs`, `timers.rs`, `app.rs`: the environment parts. Each part has its own state and
+//!   choices, and takes the outputs of the peers that it cares about.
 //! - `world.rs`: the worlds that the checker explores. They join the peers and the environment
 //!   parts.
 //! - `test_network.rs`, `test_timers.rs`: the test doubles of the network and the timers. Replay
 //!   uses them to make each choice of the network and the timers happen in the real system.
-//! - `replay.rs`: the real counterpart of the worlds, for replay. It starts the drivers with the
+//! - `replay.rs`: the real system behind the worlds, for replay. It starts the drivers with the
 //!   test doubles, and gives each environment part of the world its real counterpart.
 //! - `mod.rs`: the `#[test]` functions, and the functions that `main` calls. They run the checker
 //!   on both versions, read the shortest failing path from the report, and replay paths of the

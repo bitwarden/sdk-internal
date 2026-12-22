@@ -4,6 +4,7 @@ mod checker;
 mod fingerprint;
 mod finite;
 mod model;
+mod real_model;
 mod real_world;
 mod replay;
 mod report;
@@ -58,16 +59,17 @@ pub use bitwarden_test_macro::rules;
 pub use checker::{Checker, Limits};
 pub use finite::Finite;
 pub use model::Model;
+pub use real_model::RealModel;
 #[doc(hidden)]
 pub use real_world::Counterparts;
 pub use real_world::{Counterpart, RealWorld};
-pub use replay::{Mismatch, MismatchKind, RealSystem, Replay, ReplayReport, Replayer};
-pub use report::{Example, LimitReached, Outcome, Path, Report, RuleResult, Step};
+pub use replay::{Mismatch, MismatchKind, ReplayReport, Replayer, System};
+pub use report::{CheckReport, LimitReached, Outcome, Path, RuleResult, ShortestPath, Step};
 pub use rule::{Expectation, Rule, RuleId, RuleKind, RuleSet};
 pub use trace::{Trace, TraceFile, TraceStep};
 pub use world::{
-    Component, ComponentId, Environment, HandleFn, NoChoice, NoProjection, PartChoice, ProjectWith,
-    Projector, StateAsProjection, StepFn, World, WorldState, WorldView,
+    Component, ComponentId, Environment, NoChoice, NoProjection, PartChoice, ProjectWith,
+    Projector, StateAsProjection, World, WorldState, WorldView,
 };
 #[doc(hidden)]
-pub use world::{EnvironmentChoice, Environments};
+pub use world::{EnvironmentChoice, EnvironmentList, StepFn, StepFnWithoutOutputs};

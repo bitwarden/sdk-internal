@@ -2,7 +2,7 @@
 
 The model checker tests a component that is written as a pure step function. It starts from the
 first state, and tries every choice in every state that it reaches, up to the limits that you set.
-In each state, it checks your rules. So it finds bugs that need a rare order of events, for example
+In each state, it checks your rules. So it finds bugs that need a rare order of inputs, for example
 a timer that fires while an acknowledgement is still on the network. A unit test tries only the
 orders that you think of.
 
@@ -21,18 +21,19 @@ This README uses each word below for one thing only.
 
 | Word                 | Meaning                                                                                                                                |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Component**        | The production code under test. It has a state and one pure step function, which takes the state and an event.                         |
-| **Event**            | An input to a component, for example a call, a frame that arrives, or a timer that fires.                                              |
-| **Action**           | An output of a component, for example a frame to send or a timer to start.                                                             |
-| **Environment part** | A part of everything around the components, for example a network, timers, or the app. It makes events, and it handles actions.        |
+| **Component**        | The production code under test. It has a state and one pure step function, which takes the state and an input.                         |
+| **Input**            | What arrives at a component, for example a call, a frame, or a timer that fires.                                                       |
+| **Output**           | What a component gives back, for example a frame to send or a timer to start.                                                          |
+| **Environment part** | A part of everything around the components, for example a network, timers, or the app. It makes inputs, and it handles outputs.        |
 | **World**            | The components and the environment parts together.                                                                                     |
 | **State**            | The data of the whole world at one moment: the state of each component and of each environment part.                                   |
 | **Choice**           | One thing that can happen next in a state, for example "the network delivers this frame". Each choice belongs to one environment part. |
 | **Projection**       | The part of a state that the rules read, for example the messages that reached the app.                                                |
 | **Rule**             | A check of the projection. An `always` rule must be true in every state. A `sometimes` rule must be true in at least one state.        |
 | **Path**             | A list of choices from the first state. A report shows a shortest path to each failure.                                                |
-| **Replay**           | Drives a path through the world and through the real system at the same time, and compares their projections after each step.          |
 | **Model**            | Anything that the checker can explore: the [`Model`] trait. A world is a model. You can also write a model by hand.                    |
+| **System**           | The real code that a model describes, with test doubles for its environment. The text calls it the real system.                        |
+| **Replay**           | Drives a path through the model and through the real system at the same time, and compares their projections after each step.          |
 
 ## A first check: the door
 
@@ -49,7 +50,7 @@ enum Door {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-enum DoorAction {
+enum DoorInput {
     Open,
     Close,
     Lock,
@@ -57,21 +58,22 @@ enum DoorAction {
 }
 
 impl Door {
-    fn step(&self, action: &DoorAction) -> Option<Door> {
-        match (self, action) {
-            (Door::Closed, DoorAction::Open) => Some(Door::Open),
-            (Door::Open, DoorAction::Close) => Some(Door::Closed),
-            (Door::Closed, DoorAction::Lock) => Some(Door::Locked),
-            (Door::Locked, DoorAction::Unlock) => Some(Door::Closed),
+    fn handle(&self, input: &DoorInput) -> Option<Door> {
+        match (self, input) {
+            (Door::Closed, DoorInput::Open) => Some(Door::Open),
+            (Door::Open, DoorInput::Close) => Some(Door::Closed),
+            (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
+            (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
             _ => None,
         }
     }
 }
 ```
 
-The step function returns `None` when the door cannot take the event. No value of `Door` is a door
-that is open and locked. A state that the type makes impossible needs no rule. So design the state
-as an enum first, and then write rules for the states that are still possible.
+`Door::handle` is the step function of the door. The harness calls it the step function. In your
+code, it can have any name. It returns `None` when the door cannot take the input. No value of
+`Door` is a door that is open and locked. A state that the type makes impossible needs no rule. So
+design the state as an enum first, and then write rules for the states that are still possible.
 
 The world, the rules, and the check:
 
@@ -80,14 +82,14 @@ The world, the rules, and the check:
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Door { Closed, Open, Locked }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorAction { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock }
 # impl Door {
-#     fn step(&self, action: &DoorAction) -> Option<Door> {
-#         match (self, action) {
-#             (Door::Closed, DoorAction::Open) => Some(Door::Open),
-#             (Door::Open, DoorAction::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorAction::Lock) => Some(Door::Locked),
-#             (Door::Locked, DoorAction::Unlock) => Some(Door::Closed),
+#     fn handle(&self, input: &DoorInput) -> Option<Door> {
+#         match (self, input) {
+#             (Door::Closed, DoorInput::Open) => Some(Door::Open),
+#             (Door::Open, DoorInput::Close) => Some(Door::Closed),
+#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
+#             (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
 #             _ => None,
 #         }
 #     }
@@ -98,7 +100,7 @@ rules! {
     sometimes door_locked: |s| *s == Door::Locked;
 }
 
-let world = World::single(Door::Closed, Door::step).state_as_projection();
+let world = World::single(Door::Closed, Door::handle).state_as_projection();
 
 Checker::new(world)
     .rules(DoorRules::all_rules())
@@ -106,9 +108,9 @@ Checker::new(world)
     .assert_all_pass();
 ```
 
-[`World::single`] makes a world with one component and no environment parts. Every event can happen
-in every state, so the event type must derive [`Finite`]. [`World::state_as_projection`] makes the
-state of the door the projection, so the rules read `Door`.
+[`World::single`] makes a world with one component. Every input can arrive in every state, so the
+input type must derive [`Finite`]. [`World::state_as_projection`] makes the state of the door the
+projection, so the rules read `Door`.
 
 ## A world with environment parts: the retrying sender
 
@@ -121,11 +123,11 @@ acknowledgement. The world has two components and three environment parts:
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Peer { Idle }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct Event;
+# struct Input;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct Action;
+# struct Output;
 # impl Peer {
-#     fn handle(&self, _event: &Event) -> Option<(Peer, Vec<Action>)> { None }
+#     fn handle(&self, _input: &Input) -> Option<(Peer, Vec<Output>)> { None }
 # }
 # #[derive(Debug)]
 # struct AppProjection { delivered: Vec<u8> }
@@ -133,11 +135,11 @@ acknowledgement. The world has two components and three environment parts:
 # struct Delivery { message: u8 }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # struct AppState { deliveries: Vec<Delivery> }
-# struct Send;
-# fn send(_from: ComponentId, _to: ComponentId, _message: u8) -> Send { Send }
+# struct AppCall;
+# fn send(_from: ComponentId, _to: ComponentId, _message: u8) -> AppCall { AppCall }
 # struct AppScript;
 # impl AppScript {
-#     fn new(_calls: impl IntoIterator<Item = Send>) -> Self { AppScript }
+#     fn new(_calls: impl IntoIterator<Item = AppCall>) -> Self { AppScript }
 # }
 # struct LossyNetwork;
 # impl LossyNetwork {
@@ -147,13 +149,13 @@ acknowledgement. The world has two components and three environment parts:
 # macro_rules! no_choices {
 #     ($part:ty, $state:ty, $initial:expr) => {
 #         impl Environment for $part {
-#             type Event = Event;
-#             type Action = Action;
+#             type Input = Input;
+#             type Output = Output;
 #             type State = $state;
 #             type Choice = ();
 #             fn initial_state(&self) -> $state { $initial }
 #             fn choices(&self, _state: &$state) -> Vec<()> { Vec::new() }
-#             fn apply(&self, _state: &mut $state, _choice: &()) -> Option<Vec<(ComponentId, Event)>> {
+#             fn apply(&self, _state: &mut $state, _choice: &()) -> Option<Vec<(ComponentId, Input)>> {
 #                 None
 #             }
 #         }
@@ -180,16 +182,16 @@ let world = World::new(Peer::handle)
 ```
 
 [`World::new`] takes the step function of the components. It returns the next state and a list of
-actions. In each state, the choices of the world are the choices of all environment parts. When a
+outputs. In each state, the choices of the world are the choices of all environment parts. When a
 choice happens:
 
-1. Its environment part applies it, and returns events. Each event has the name of the component
+1. Its environment part applies it, and returns inputs. Each input has the name of the component
    that gets it.
-2. Each component takes its event, and returns actions.
-3. Every environment part handles every action, in the order the parts were added. Each part keeps
-   the actions that it cares about. For example, the network keeps "send frame".
+2. Each component takes its input, and returns outputs.
+3. Every environment part handles every output, in the order the parts were added. Each part keeps
+   the outputs that it cares about. For example, the network keeps "send frame".
 
-When a component cannot take its event, the choice cannot happen in that state. For example, the app
+When a component cannot take its input, the choice cannot happen in that state. For example, the app
 cannot ask a peer to send while the peer waits for an acknowledgement.
 
 The projection function gets a [`WorldView`]. It reads the state of a component by name, and the
@@ -209,8 +211,8 @@ shortest path to the failure (see [Reading a report](#reading-a-report)). A seco
 | -------------------------- | ------------------------------------------------------------------------------------------- |
 | `initial_state`            | The state of the part at the start.                                                         |
 | `choices`                  | Every choice that can happen in a state.                                                    |
-| `apply`                    | Makes a choice happen, and returns the events for the components. `None` when not possible. |
-| `handle_action` (optional) | Handles one action of one component. The default ignores every action.                      |
+| `apply`                    | Makes a choice happen, and returns the inputs for the components. `None` when not possible. |
+| `handle_output` (optional) | Handles one output of one component. The default ignores every output.                      |
 | `describe` (optional)      | Readable text for a choice in paths. The default is the `Debug` output.                     |
 
 Put the data that a path must show into the choice. `describe` gets only the choice, not the state.
@@ -228,12 +230,12 @@ in `tests/`:
 
 | File                              | Contents                                                                                   |
 | --------------------------------- | ------------------------------------------------------------------------------------------ |
-| `door.rs`, `peer.rs`              | The component: its state, event, and action types, and its step function. Production code. |
+| `door.rs`, `peer.rs`              | The component: its state, input, and output types, and its step function. Production code. |
 | `motor_door.rs`, `peer_driver.rs` | The async layer around the component, for example a task for each peer. Production code.   |
 | `tests/rules.rs`                  | The rules, and the projection type. It depends only on the projection type.                |
 | `tests/network.rs`, ...           | One file for each environment part. Only the retrying sender has them.                     |
 | `tests/world.rs`                  | The world: the components, the environment parts, and the projection function.             |
-| `tests/replay.rs`                 | The real counterpart of each part of the world, for replay.                                |
+| `tests/replay.rs`                 | The real system behind the world, for replay.                                              |
 | `tests/mod.rs`                    | The `#[test]` functions, and the functions that `main` calls.                              |
 
 To run an example:
@@ -287,7 +289,7 @@ its job. The retrying sender has all three:
 | `all_messages_delivered`     | `sometimes` | The job gets done: every message can reach the app.             |
 
 [`rules!`] declares a set of rules for one projection type. The doc comment of each rule is its
-decision: the spec statement in plain words. You cannot declare a rule without one. The doc comment
+decision: what the spec says, in plain words. You cannot declare a rule without one. The doc comment
 of a `sometimes` rule names the `always` rules that it supports:
 
 ```rust
@@ -320,9 +322,9 @@ More guidance:
 
 ### Assertions and exceptions
 
-[`Report::assert_all_pass`] asserts that every `always` rule holds and every `sometimes` rule is
-reached. When it fails, the panic message shows the decision and the shortest path of each problem,
-and then the full report.
+[`CheckReport::assert_all_pass`] asserts that every `always` rule holds and every `sometimes` rule
+is reached. When it fails, the panic message shows the decision and the shortest path of each
+problem, and then the full report.
 
 When a rule must not pass, give it an exception in its rule set, before the run:
 
@@ -345,14 +347,14 @@ type:
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Door { Closed, Open, Locked }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorAction { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock }
 # impl Door {
-#     fn step(&self, action: &DoorAction) -> Option<Door> {
-#         match (self, action) {
-#             (Door::Closed, DoorAction::Open) => Some(Door::Open),
-#             (Door::Open, DoorAction::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorAction::Lock) => Some(Door::Locked),
-#             (Door::Locked, DoorAction::Unlock) => Some(Door::Closed),
+#     fn handle(&self, input: &DoorInput) -> Option<Door> {
+#         match (self, input) {
+#             (Door::Closed, DoorInput::Open) => Some(Door::Open),
+#             (Door::Open, DoorInput::Close) => Some(Door::Closed),
+#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
+#             (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
 #             _ => None,
 #         }
 #     }
@@ -369,7 +371,7 @@ rules! {
     always never_open: |s| *s != Door::Open;
 }
 
-let world = World::single(Door::Closed, Door::step).state_as_projection();
+let world = World::single(Door::Closed, Door::handle).state_as_projection();
 
 Checker::new(world)
     .rules(LockRules::all_rules())
@@ -421,10 +423,10 @@ Read a failing path one step at a time, and ask what each component knows after 
 path above, the timer of `a` fires before the acknowledgement of `b` arrives. So `a` sends message 1
 again, and `b` gives the copy to the app.
 
-A test can also read the report as data. [`Report`] has the counts, the limit that stopped the
+A test can also read the report as data. [`CheckReport`] has the counts, the limit that stopped the
 search, and one [`RuleResult`] for each rule. The result of a failing or reached rule contains its
-shortest [`Path`]. [`Report::traces`] and [`TraceFile::write`] export the paths as JSON, for tools
-that show a path step by step.
+shortest [`Path`]. [`CheckReport::traces`] and [`TraceFile::write`] export the paths as JSON, for
+tools that show a path step by step.
 
 ## Replay
 
@@ -437,45 +439,45 @@ behavior of its own.
 The [`Replayer`] has the same shape as the checker:
 
 ```rust
-# use bitwarden_test::model_check::{Finite, Model, RealWorld, Replay, Replayer, World};
+# use bitwarden_test::model_check::{Finite, Model, RealWorld, Replayer, System, World};
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Door { Closed, Open, Locked }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorAction { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock }
 # impl Door {
-#     fn step(&self, action: &DoorAction) -> Option<Door> {
-#         match (self, action) {
-#             (Door::Closed, DoorAction::Open) => Some(Door::Open),
-#             (Door::Open, DoorAction::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorAction::Lock) => Some(Door::Locked),
-#             (Door::Locked, DoorAction::Unlock) => Some(Door::Closed),
+#     fn handle(&self, input: &DoorInput) -> Option<Door> {
+#         match (self, input) {
+#             (Door::Closed, DoorInput::Open) => Some(Door::Open),
+#             (Door::Open, DoorInput::Close) => Some(Door::Closed),
+#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
+#             (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
 #             _ => None,
 #         }
 #     }
 # }
 # struct MotorDoor { door: Door }
 # impl MotorDoor {
-#     async fn run(&mut self, action: DoorAction) {
-#         if let Some(next) = self.door.step(&action) { self.door = next; }
+#     async fn run(&mut self, input: DoorInput) {
+#         if let Some(next) = self.door.handle(&input) { self.door = next; }
 #     }
-#     async fn open(&mut self) { self.run(DoorAction::Open).await }
-#     async fn close(&mut self) { self.run(DoorAction::Close).await }
-#     async fn lock(&mut self) { self.run(DoorAction::Lock).await }
-#     async fn unlock(&mut self) { self.run(DoorAction::Unlock).await }
+#     async fn open(&mut self) { self.run(DoorInput::Open).await }
+#     async fn close(&mut self) { self.run(DoorInput::Close).await }
+#     async fn lock(&mut self) { self.run(DoorInput::Lock).await }
+#     async fn unlock(&mut self) { self.run(DoorInput::Unlock).await }
 #     fn state(&self) -> Door { self.door.clone() }
 # }
-fn real_door<M: Model<Projection = Door>>() -> impl Replay<M> {
+fn real_door<Checked: Model<Projection = Door>>() -> impl System<Checked> {
     RealWorld::new(async || MotorDoor { door: Door::Closed })
-        .handle_event(async |door, action: &DoorAction| match action {
-            DoorAction::Open => door.open().await,
-            DoorAction::Close => door.close().await,
-            DoorAction::Lock => door.lock().await,
-            DoorAction::Unlock => door.unlock().await,
+        .handle_input(async |door, input: &DoorInput| match input {
+            DoorInput::Open => door.open().await,
+            DoorInput::Close => door.close().await,
+            DoorInput::Lock => door.lock().await,
+            DoorInput::Unlock => door.unlock().await,
         })
         .project_with(async |door| door.state())
 }
 
-let world = World::single(Door::Closed, Door::step).state_as_projection();
+let world = World::single(Door::Closed, Door::handle).state_as_projection();
 # futures::executor::block_on(async {
 Replayer::new(world, real_door())
     .max_depth(12)
@@ -495,10 +497,9 @@ Replayer::new(world, real_door())
 | Environment parts | A function for each part that makes one choice of the part happen in the real system ([`RealWorld::environment`]). |
 | Projection        | A function that reads the projection from the real system ([`RealWorld::project_with`]).                           |
 
-A world from [`World::single`] has no environment parts. For it, [`RealWorld::handle_event`] says
-how the real system handles one event, as in the door above. For a world with environment parts, add
-one counterpart for each part. The function gets the real system and the choice, in the choice type
-of the part:
+For a world from [`World::single`], [`RealWorld::handle_input`] says how the real system takes one
+input, as in the door above. For a world with environment parts, add one counterpart for each part.
+The function gets the real system and the choice, in the choice type of the part:
 
 ```rust
 # use bitwarden_test::model_check::{ComponentId, Environment, RealWorld};
@@ -506,8 +507,8 @@ of the part:
 # struct Frame;
 # struct LossyNetwork;
 # impl Environment for LossyNetwork {
-#     type Event = ();
-#     type Action = ();
+#     type Input = ();
+#     type Output = ();
 #     type State = ();
 #     type Choice = Frame;
 #     fn initial_state(&self) {}
@@ -527,9 +528,9 @@ RealWorld::new(async || RealPeers::start())
 # ;
 ```
 
-Each counterpart returns when the projection can see all effects of the choice. A real counterpart
-returns `impl Replay<M>` for a type parameter `M`, so the same counterpart replays every world with
-the same projection type.
+Each counterpart returns when the projection can see all effects of the choice. A function that
+builds the real system returns `impl System<Checked>` for a type parameter `Checked`. Then the same
+real system replays every world with the same projection type.
 
 The retrying sender has a full real system in `tests/replay.rs`. Each peer runs in a driver task,
 and the counterparts are a test network, test timers, and calls to the drivers. The test network
@@ -587,10 +588,9 @@ read the report as data: [`ReplayReport`] has the number of paths and each [`Mis
 
 ### Replay of a model written by hand
 
-For a model written by hand, implement [`RealSystem`]. Its `apply` makes one choice happen in the
-real system, and its `project` reads the projection. Then give the replayer a function that starts a
-new real system: `Replayer::new(model, async || RealCounter::start())`. The tests in
-`crates/bitwarden-test/tests/model_check/replay.rs` show this.
+For a model written by hand, build the real system with [`RealModel`]. It has the shape of
+[`RealWorld`], with one function for every choice of the model: [`RealModel::handle_choice`]. The
+tests in `crates/bitwarden-test/tests/model_check/replay.rs` show this.
 
 ### Async runtimes
 
@@ -609,11 +609,11 @@ use std::time::Duration;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 # enum Door { Closed, Open, Locked }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorAction { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock }
 # impl Door {
-#     fn step(&self, _action: &DoorAction) -> Option<Door> { None }
+#     fn handle(&self, _input: &DoorInput) -> Option<Door> { None }
 # }
-# let world = World::single(Door::Closed, Door::step).state_as_projection();
+# let world = World::single(Door::Closed, Door::handle).state_as_projection();
 Checker::new(world)
     .max_depth(12)                       // steps from the first state
     .max_states(200_000)                 // distinct states
@@ -643,7 +643,7 @@ in a million.
 
 ### `Finite`
 
-[`Finite`] lists every value of a type. [`World::single`] needs it for the event type, and a model
+[`Finite`] lists every value of a type. [`World::single`] needs it for the input type, and a model
 written by hand can use it for its choices. Derive it:
 
 ```rust

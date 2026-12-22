@@ -36,7 +36,7 @@ fn a_real_system_that_follows_the_world_replays_every_path() {
         count: 0,
         stays_at: u8::MAX,
     })
-    .handle_event(async |counter, _up: &Up| counter.up())
+    .handle_input(async |counter, _up: &Up| counter.up())
     .project_with(async |counter| counter.count);
 
     let report = futures::executor::block_on(Replayer::new(world, real).max_depth(4).run());
@@ -52,7 +52,7 @@ fn a_mismatch_names_the_step_and_shows_the_diff() {
         count: 0,
         stays_at: 1,
     })
-    .handle_event(async |counter, _up: &Up| counter.up())
+    .handle_input(async |counter, _up: &Up| counter.up())
     .project_with(async |counter| counter.count);
 
     let report = futures::executor::block_on(Replayer::new(world, real).max_depth(4).run());
@@ -71,8 +71,8 @@ fn a_mismatch_names_the_step_and_shows_the_diff() {
 struct Pusher;
 
 impl Environment for Pusher {
-    type Event = Up;
-    type Action = ();
+    type Input = Up;
+    type Output = ();
     type State = ();
     type Choice = ();
 

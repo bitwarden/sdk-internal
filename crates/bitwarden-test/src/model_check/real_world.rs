@@ -1,11 +1,11 @@
-//! [`RealWorld`]: the real counterpart of each part of a [`World`](super::World), for replay.
+//! [`RealWorld`]: the real system behind a [`World`](super::World), for replay.
 
 use std::{any::TypeId, future::Future, marker::PhantomData};
 
 use super::{
-    Environment, Mismatch, Model, NoProjection, Path, RealSystem, Replay,
-    replay::replay_path,
-    world::{AllEvents, EnvironmentChoice},
+    Environment, Mismatch, Model, NoProjection, Path, System,
+    replay::{RunningSystem, replay_path},
+    world::{AllInputs, EnvironmentChoice},
 };
 
 /// The real system behind a [`World`](super::World): how to start it, the real counterpart of
@@ -18,7 +18,7 @@ use super::{
 ///   parts.
 /// - [`environment`](RealWorld::environment) adds the real counterpart of one environment part. It
 ///   is a function that makes a choice of the part happen in the real system. For a world from
-///   [`World::single`](super::World::single), use [`handle_event`](RealWorld::handle_event).
+///   [`World::single`](super::World::single), use [`handle_input`](RealWorld::handle_input).
 /// - [`project_with`](RealWorld::project_with) sets the function that reads the projection of the
 ///   real system.
 ///
@@ -33,7 +33,7 @@ use super::{
 /// #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 /// struct Press;
 ///
-/// fn step(light: &Light, _press: &Press) -> Option<Light> {
+/// fn toggle(light: &Light, _press: &Press) -> Option<Light> {
 ///     Some(match light {
 ///         Light::Off => Light::On,
 ///         Light::On => Light::Off,
@@ -45,9 +45,9 @@ use super::{
 ///     on: bool,
 /// }
 ///
-/// let world = World::single(Light::Off, step).state_as_projection();
+/// let world = World::single(Light::Off, toggle).state_as_projection();
 /// let real = RealWorld::new(async || Switch { on: false })
-///     .handle_event(async |switch, _press: &Press| switch.on = !switch.on)
+///     .handle_input(async |switch, _press: &Press| switch.on = !switch.on)
 ///     .project_with(async |switch| if switch.on { Light::On } else { Light::Off });
 ///
 /// # futures::executor::block_on(async {
@@ -58,20 +58,20 @@ use super::{
 ///     .assert_all_match();
 /// # });
 /// ```
-pub struct RealWorld<System, Start, Parts, Projection> {
+pub struct RealWorld<Real, Start, Parts, Projection> {
     start: Start,
     parts: Parts,
     projection: Projection,
-    system: PhantomData<fn() -> System>,
+    system: PhantomData<fn() -> Real>,
 }
 
 /// A [`RealWorld`] with one more counterpart: `apply` for the environment part `Part`.
-type WithCounterpart<System, Start, Parts, Part, Apply, Projection> =
-    RealWorld<System, Start, (Parts, Counterpart<Part, Apply>), Projection>;
+type WithCounterpart<Real, Start, Parts, Part, Apply, Projection> =
+    RealWorld<Real, Start, (Parts, Counterpart<Part, Apply>), Projection>;
 
-impl<System, Start> RealWorld<System, Start, (), NoProjection>
+impl<Real, Start> RealWorld<Real, Start, (), NoProjection>
 where
-    Start: AsyncFn() -> System,
+    Start: AsyncFn() -> Real,
 {
     /// A real world with no counterparts. `start` starts a new real system in the state that
     /// matches the initial state of the world. Replay starts one real system for each path.
@@ -85,7 +85,7 @@ where
     }
 }
 
-impl<System, Start, Parts, Projection> RealWorld<System, Start, Parts, Projection> {
+impl<Real, Start, Parts, Projection> RealWorld<Real, Start, Parts, Projection> {
     /// Adds the real counterpart of the environment part `Part`. `apply` makes one choice of the
     /// part happen in the real system, and returns when the projection can see all of its effects.
     #[expect(
@@ -95,15 +95,9 @@ impl<System, Start, Parts, Projection> RealWorld<System, Start, Parts, Projectio
     )]
     pub fn environment<Part: Environment>(
         self,
-        apply: impl AsyncFn(&mut System, &Part::Choice),
-    ) -> WithCounterpart<
-        System,
-        Start,
-        Parts,
-        Part,
-        impl AsyncFn(&mut System, &Part::Choice),
-        Projection,
-    > {
+        apply: impl AsyncFn(&mut Real, &Part::Choice),
+    ) -> WithCounterpart<Real, Start, Parts, Part, impl AsyncFn(&mut Real, &Part::Choice), Projection>
+    {
         RealWorld {
             start: self.start,
             parts: (
@@ -118,32 +112,32 @@ impl<System, Start, Parts, Projection> RealWorld<System, Start, Parts, Projectio
         }
     }
 
-    /// Sets how the real system handles one event, for a world from
-    /// [`World::single`](super::World::single). That world has no environment parts: every event
-    /// can happen in every state. `apply` makes one event of the path happen in the real system.
-    pub fn handle_event<Event>(
+    /// Sets how the real system takes one input, for a world from
+    /// [`World::single`](super::World::single). Every input can arrive in every state of that
+    /// world. `apply` gives one input of the path to the real system.
+    pub fn handle_input<Input>(
         self,
-        apply: impl AsyncFn(&mut System, &Event),
+        apply: impl AsyncFn(&mut Real, &Input),
     ) -> WithCounterpart<
-        System,
+        Real,
         Start,
         Parts,
-        AllEvents<Event>,
-        impl AsyncFn(&mut System, &Event),
+        AllInputs<Input>,
+        impl AsyncFn(&mut Real, &Input),
         Projection,
     >
     where
-        AllEvents<Event>: Environment<Choice = Event>,
+        AllInputs<Input>: Environment<Choice = Input>,
     {
-        self.environment::<AllEvents<Event>>(apply)
+        self.environment::<AllInputs<Input>>(apply)
     }
 
     /// Sets the function that reads the projection of the real system. It must return the same
     /// projection type as the world.
     pub fn project_with<New>(
         self,
-        projection: impl AsyncFn(&mut System) -> New,
-    ) -> RealWorld<System, Start, Parts, impl AsyncFn(&mut System) -> New> {
+        projection: impl AsyncFn(&mut Real) -> New,
+    ) -> RealWorld<Real, Start, Parts, impl AsyncFn(&mut Real) -> New> {
         RealWorld {
             start: self.start,
             parts: self.parts,
@@ -162,29 +156,29 @@ pub struct Counterpart<Part, Apply> {
 /// The real counterparts of a [`RealWorld`], as a list: `()` for no counterparts, and
 /// `(earlier, last)` for a list with one more counterpart.
 #[doc(hidden)]
-pub trait Counterparts<System> {
+pub trait Counterparts<Real> {
     /// Makes `choice` happen with the counterpart of its part. Returns `false` when no
     /// counterpart belongs to the part.
     fn apply(
         &self,
-        system: &mut System,
+        system: &mut Real,
         choice: &EnvironmentChoice<'_>,
     ) -> impl Future<Output = bool>;
 }
 
-impl<System> Counterparts<System> for () {
-    async fn apply(&self, _system: &mut System, _choice: &EnvironmentChoice<'_>) -> bool {
+impl<Real> Counterparts<Real> for () {
+    async fn apply(&self, _system: &mut Real, _choice: &EnvironmentChoice<'_>) -> bool {
         false
     }
 }
 
-impl<System, Earlier, Part, Apply> Counterparts<System> for (Earlier, Counterpart<Part, Apply>)
+impl<Real, Earlier, Part, Apply> Counterparts<Real> for (Earlier, Counterpart<Part, Apply>)
 where
-    Earlier: Counterparts<System>,
+    Earlier: Counterparts<Real>,
     Part: Environment,
-    Apply: AsyncFn(&mut System, &Part::Choice),
+    Apply: AsyncFn(&mut Real, &Part::Choice),
 {
-    async fn apply(&self, system: &mut System, choice: &EnvironmentChoice<'_>) -> bool {
+    async fn apply(&self, system: &mut Real, choice: &EnvironmentChoice<'_>) -> bool {
         if choice.part != TypeId::of::<Part>() {
             return self.0.apply(system, choice).await;
         }
@@ -197,16 +191,16 @@ where
     }
 }
 
-impl<M, System, Start, Parts, Project> Replay<M> for RealWorld<System, Start, Parts, Project>
+impl<M, Real, Start, Parts, Project> System<M> for RealWorld<Real, Start, Parts, Project>
 where
     M: Model,
     M::Projection: PartialEq,
-    Start: AsyncFn() -> System,
-    Parts: Counterparts<System>,
-    Project: AsyncFn(&mut System) -> M::Projection,
+    Start: AsyncFn() -> Real,
+    Parts: Counterparts<Real>,
+    Project: AsyncFn(&mut Real) -> M::Projection,
 {
     async fn replay(&self, model: &M, path: &Path<M>) -> Result<(), Mismatch> {
-        let mut running = Running {
+        let mut running = RunningWorld {
             world: self,
             model,
             system: (self.start)().await,
@@ -216,24 +210,24 @@ where
 }
 
 /// One real system that a [`RealWorld`] started, for the replay of one path.
-struct Running<'run, M, System, Start, Parts, Project> {
-    world: &'run RealWorld<System, Start, Parts, Project>,
+struct RunningWorld<'run, M, Real, Start, Parts, Project> {
+    world: &'run RealWorld<Real, Start, Parts, Project>,
     model: &'run M,
-    system: System,
+    system: Real,
 }
 
-impl<M, System, Start, Parts, Project> RealSystem<M>
-    for Running<'_, M, System, Start, Parts, Project>
+impl<M, Real, Start, Parts, Project> RunningSystem<M>
+    for RunningWorld<'_, M, Real, Start, Parts, Project>
 where
     M: Model,
-    Parts: Counterparts<System>,
-    Project: AsyncFn(&mut System) -> M::Projection,
+    Parts: Counterparts<Real>,
+    Project: AsyncFn(&mut Real) -> M::Projection,
 {
     async fn apply(&mut self, choice: &M::Choice) {
         let Some(choice) = self.model.environment_choice(choice) else {
             panic!(
-                "`RealWorld` replays only a `World`. For a model that you write by hand, \
-                 implement `RealSystem`, and give the replayer a function that starts it."
+                "`RealWorld` replays only a `World`. For a model that you write by hand, use a \
+                 `RealModel`."
             );
         };
         if !self.world.parts.apply(&mut self.system, &choice).await {

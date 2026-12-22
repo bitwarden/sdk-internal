@@ -13,13 +13,13 @@ pub enum RuleKind {
 
 /// What a run must show for one rule.
 ///
-/// A rule passes when it is an `always` rule that holds, or a `sometimes` rule that is reached.
-/// [`Report::assert_all_pass`](super::Report::assert_all_pass) checks that every rule passes,
-/// except the rules with an exception. An exception is a "must": a failing exception must fail,
-/// and an unreachable exception must not be reached.
+/// Every rule has an expectation, [`Pass`](Expectation::Pass) by default. An exception changes it
+/// to [`Fail`](Expectation::Fail) or [`NotReached`](Expectation::NotReached).
+/// [`CheckReport::assert_all_pass`](super::CheckReport::assert_all_pass) checks that each rule
+/// does what its expectation says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Expectation {
-    /// The rule must pass.
+    /// The rule must pass: an `always` rule holds, or a `sometimes` rule is reached.
     Pass,
     /// A failing exception: the `always` rule must fail. See [`RuleSet::with_failing_exception`].
     Fail,
@@ -28,7 +28,7 @@ pub enum Expectation {
     NotReached,
 }
 
-/// A named check of a projection. Each rule also has the spec decision that it checks.
+/// A named check of a projection. Each rule also has the decision that it checks.
 ///
 /// Rules depend only on the projection type, never on a model. So the rules of a component can be
 /// in a different place from its model. To declare many rules at the same time, use
@@ -105,7 +105,7 @@ impl<Projection> Rule<Projection> {
         self.kind
     }
 
-    /// The spec decision that the rule checks, in plain words.
+    /// The decision that the rule checks: what the spec says, in plain words.
     pub fn decision(&self) -> &str {
         &self.decision
     }
@@ -251,7 +251,7 @@ impl<Projection, Id: RuleId> RuleSet<Projection, Id> {
     }
 
     /// Adds a failing exception: the `always` rule `rule` must fail. When it holds,
-    /// [`Report::assert_all_pass`](super::Report::assert_all_pass) panics.
+    /// [`CheckReport::assert_all_pass`](super::CheckReport::assert_all_pass) panics.
     ///
     /// # Panics
     ///
@@ -262,7 +262,7 @@ impl<Projection, Id: RuleId> RuleSet<Projection, Id> {
     }
 
     /// Adds an unreachable exception: the `sometimes` rule `rule` must not be reached. When it is
-    /// reached, [`Report::assert_all_pass`](super::Report::assert_all_pass) panics.
+    /// reached, [`CheckReport::assert_all_pass`](super::CheckReport::assert_all_pass) panics.
     ///
     /// # Panics
     ///

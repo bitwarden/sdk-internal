@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
-use crate::peer::{Action, Event};
+use crate::peer::{Input, Output};
 
 /// One retry timer for each peer.
 pub struct RetryTimers;
 
 impl Environment for RetryTimers {
-    type Event = Event;
-    type Action = Action;
+    type Input = Input;
+    type Output = Output;
     /// The peers with a timer that runs.
     type State = BTreeSet<ComponentId>;
     /// The peer whose timer fires.
@@ -29,21 +29,21 @@ impl Environment for RetryTimers {
         &self,
         running: &mut BTreeSet<ComponentId>,
         peer: &ComponentId,
-    ) -> Option<Vec<(ComponentId, Event)>> {
-        running.remove(peer).then(|| vec![(*peer, Event::Timeout)])
+    ) -> Option<Vec<(ComponentId, Input)>> {
+        running.remove(peer).then(|| vec![(*peer, Input::Timeout)])
     }
 
-    fn handle_action(
+    fn handle_output(
         &self,
         running: &mut BTreeSet<ComponentId>,
         from: ComponentId,
-        action: &Action,
+        output: &Output,
     ) {
-        match action {
-            Action::StartTimer => {
+        match output {
+            Output::StartTimer => {
                 running.insert(from);
             }
-            Action::StopTimer => {
+            Output::StopTimer => {
                 running.remove(from);
             }
             _ => {}

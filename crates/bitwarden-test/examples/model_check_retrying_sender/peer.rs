@@ -1,5 +1,5 @@
-//! The peer: a plain state machine with one step function. It sends one message at a time,
-//! and sends it again until the other peer acknowledges it.
+//! The peer: a plain state machine with one step function, `Peer::handle`. It sends one message at
+//! a time, and sends it again until the other peer acknowledges it.
 //!
 //! `DeduplicatingPeer` is a second version. It gives each message to the app only once.
 //!
@@ -27,7 +27,7 @@ pub enum Frame {
 
 /// An input to a peer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Event {
+pub enum Input {
     /// The app asks the peer to send `message` to the peer `to`.
     Send { to: Address, message: Message },
     /// A frame from the peer `from` arrives.
@@ -38,7 +38,7 @@ pub enum Event {
 
 /// An output of a peer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Action {
+pub enum Output {
     /// Send `frame` to the peer `to`.
     SendFrame { to: Address, frame: Frame },
     /// Start the retry timer.
@@ -66,47 +66,47 @@ pub enum Peer {
 }
 
 impl Peer {
-    /// The step function of the peer. Returns the next state and the actions, or `None` when
-    /// the peer cannot take `event` in this state.
-    pub fn handle(&self, event: &Event) -> Option<(Peer, Vec<Action>)> {
-        match (self, event) {
-            (Peer::Idle, Event::Send { to, message }) => Some((
+    /// The step function of the peer. Returns the next state and the outputs, or `None` when
+    /// the peer cannot take `input` in this state.
+    pub fn handle(&self, input: &Input) -> Option<(Peer, Vec<Output>)> {
+        match (self, input) {
+            (Peer::Idle, Input::Send { to, message }) => Some((
                 Peer::Waiting {
                     to,
                     message: *message,
                     attempts: 1,
                 },
-                vec![send_data(to, *message), Action::StartTimer],
+                vec![send_data(to, *message), Output::StartTimer],
             )),
             // The peer sends one message at a time.
-            (Peer::Waiting { .. }, Event::Send { .. }) => None,
+            (Peer::Waiting { .. }, Input::Send { .. }) => None,
             (
                 _,
-                Event::Receive {
+                Input::Receive {
                     from,
                     frame: Frame::Data(message),
                 },
             ) => Some((
                 self.clone(),
                 vec![
-                    Action::SendFrame {
+                    Output::SendFrame {
                         to: from,
                         frame: Frame::Ack(*message),
                     },
-                    Action::Deliver(*message),
+                    Output::Deliver(*message),
                 ],
             )),
             (
                 Peer::Waiting { message, .. },
-                Event::Receive {
+                Input::Receive {
                     frame: Frame::Ack(acknowledged),
                     ..
                 },
-            ) if acknowledged == message => Some((Peer::Idle, vec![Action::StopTimer])),
+            ) if acknowledged == message => Some((Peer::Idle, vec![Output::StopTimer])),
             // An acknowledgement of a message that the peer does not wait for.
             (
                 _,
-                Event::Receive {
+                Input::Receive {
                     frame: Frame::Ack(_),
                     ..
                 },
@@ -117,25 +117,25 @@ impl Peer {
                     message,
                     attempts,
                 },
-                Event::Timeout,
+                Input::Timeout,
             ) if *attempts < MAX_ATTEMPTS => Some((
                 Peer::Waiting {
                     to,
                     message: *message,
                     attempts: attempts + 1,
                 },
-                vec![send_data(to, *message), Action::StartTimer],
+                vec![send_data(to, *message), Output::StartTimer],
             )),
-            (Peer::Waiting { message, .. }, Event::Timeout) => {
-                Some((Peer::Idle, vec![Action::GiveUp(*message)]))
+            (Peer::Waiting { message, .. }, Input::Timeout) => {
+                Some((Peer::Idle, vec![Output::GiveUp(*message)]))
             }
-            (Peer::Idle, Event::Timeout) => None,
+            (Peer::Idle, Input::Timeout) => None,
         }
     }
 }
 
-fn send_data(to: Address, message: Message) -> Action {
-    Action::SendFrame {
+fn send_data(to: Address, message: Message) -> Output {
+    Output::SendFrame {
         to,
         frame: Frame::Data(message),
     }
@@ -152,29 +152,29 @@ pub struct DeduplicatingPeer {
 impl DeduplicatingPeer {
     /// The step function of the peer. It acknowledges every message that arrives, also a
     /// message that it got before, because the earlier acknowledgement can be lost.
-    pub fn handle(&self, event: &Event) -> Option<(DeduplicatingPeer, Vec<Action>)> {
-        if let Event::Receive {
+    pub fn handle(&self, input: &Input) -> Option<(DeduplicatingPeer, Vec<Output>)> {
+        if let Input::Receive {
             from,
             frame: Frame::Data(message),
-        } = event
+        } = input
         {
             let mut next = self.clone();
-            let mut actions = vec![Action::SendFrame {
+            let mut outputs = vec![Output::SendFrame {
                 to: from,
                 frame: Frame::Ack(*message),
             }];
             if next.delivered.insert((from, *message)) {
-                actions.push(Action::Deliver(*message));
+                outputs.push(Output::Deliver(*message));
             }
-            return Some((next, actions));
+            return Some((next, outputs));
         }
-        let (sender, actions) = self.sender.handle(event)?;
+        let (sender, outputs) = self.sender.handle(input)?;
         Some((
             DeduplicatingPeer {
                 sender,
                 delivered: self.delivered.clone(),
             },
-            actions,
+            outputs,
         ))
     }
 }

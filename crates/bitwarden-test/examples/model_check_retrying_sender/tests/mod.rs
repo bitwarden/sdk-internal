@@ -2,16 +2,18 @@
 //! calls. The other files in `tests/` are the parts that they use. The production code is at the
 //! top of the example: the peers themselves are in `peer.rs` and `peer_driver.rs`.
 
+pub mod app;
 pub mod network;
 pub mod replay;
 pub mod rules;
-pub mod script;
 pub mod test_network;
 pub mod test_timers;
 pub mod timers;
 pub mod world;
 
-use bitwarden_test::model_check::{Checker, Model, Outcome, Path, ReplayReport, Replayer, Report};
+use bitwarden_test::model_check::{
+    CheckReport, Checker, Model, Outcome, Path, ReplayReport, Replayer,
+};
 
 use self::{
     replay::{Version, real_peers},
@@ -24,7 +26,7 @@ const REPLAY_DEPTH: usize = 8;
 
 /// Finds every reachable state of `world`, a world of [`two_peers`], and checks the rules in each
 /// one. The assertion prints the report.
-pub fn check_peers<M: Model<Projection = AppProjection>>(world: M) -> Report<M> {
+pub fn check_peers<M: Model<Projection = AppProjection>>(world: M) -> CheckReport<M> {
     let report = Checker::new(world)
         // This version of the peer has a known bug: it does not check for duplicates. When an
         // acknowledgement is late or lost, the sender sends the message again, and the receiver
@@ -47,14 +49,14 @@ pub fn check_deduplicating_peers() {
 }
 
 /// Reads the report as data: the result of a failing rule contains its shortest path.
-pub fn shortest_double_delivery<M: Model>(report: &Report<M>) -> &Path<M> {
+pub fn shortest_double_delivery<M: Model>(report: &CheckReport<M>) -> &Path<M> {
     let result = report
         .rule(AppRules::NoMessageDeliveredTwice)
         .expect("the rule exists");
-    let Outcome::Fails(example) = &result.outcome else {
+    let Outcome::Fails(shortest) = &result.outcome else {
         panic!("no_message_delivered_twice does not fail:\n{report}");
     };
-    &example.path
+    &shortest.path
 }
 
 /// Replays every path of up to [`REPLAY_DEPTH`] steps of the world of deduplicating peers against

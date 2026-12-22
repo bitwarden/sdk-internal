@@ -5,7 +5,8 @@ use std::time::Instant;
 use rayon::prelude::*;
 
 use super::{
-    Example, LimitReached, Limits, Model, Outcome, Path, Report, Rule, RuleKind, RuleResult,
+    CheckReport, LimitReached, Limits, Model, Outcome, Path, Rule, RuleKind, RuleResult,
+    ShortestPath,
     fingerprint::{FingerprintMap, fingerprint},
 };
 
@@ -31,7 +32,11 @@ struct Successor<Choice, State> {
     state: State,
 }
 
-pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Limits) -> Report<M> {
+pub(super) fn run<M: Model>(
+    model: &M,
+    rules: &[Rule<M::Projection>],
+    limits: Limits,
+) -> CheckReport<M> {
     let started = Instant::now();
 
     // Every state that the search found, with the 64-bit fingerprint of its canonical form as
@@ -45,7 +50,8 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Li
     let mut limit_reached = None;
     let state_limit = limits.max_states.unwrap_or(usize::MAX);
 
-    let mut level = Vec::new();
+    // The states at the current depth.
+    let mut current = Vec::new();
     for (index, state) in model.initial_states().into_iter().enumerate() {
         let fingerprint = fingerprint(&model.canonical(&state));
         if seen.contains_key(&fingerprint) {
@@ -56,12 +62,12 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Li
             break;
         }
         seen.insert(fingerprint, Origin::Initial(index));
-        level.push(Pending { fingerprint, state });
+        current.push(Pending { fingerprint, state });
     }
-    check_rules(model, rules, &level, &mut settled);
+    check_rules(model, rules, &current, &mut settled);
 
     let mut depth = 0;
-    while !level.is_empty() && limit_reached.is_none() {
+    while !current.is_empty() && limit_reached.is_none() {
         if let Some(budget) = limits.time_budget
             && started.elapsed() >= budget
         {
@@ -69,14 +75,14 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Li
             break;
         }
         if limits.max_depth == Some(depth) {
-            if has_unseen_successor(model, &level, &seen) {
+            if has_unseen_successor(model, &current, &seen) {
                 limit_reached = Some(LimitReached::Depth(depth));
             }
             break;
         }
 
-        // Compute the successors in parallel. `collect` keeps the order of `level`.
-        let successors: Vec<Vec<Successor<M::Choice, M::State>>> = level
+        // Compute the successors in parallel. `collect` keeps the order of `current`.
+        let successors: Vec<Vec<Successor<M::Choice, M::State>>> = current
             .par_iter()
             .map(|pending| expand(model, pending))
             .collect();
@@ -109,7 +115,7 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Li
         }
         depth += 1;
         check_rules(model, rules, &next, &mut settled);
-        level = next;
+        current = next;
     }
 
     let results = rules
@@ -122,16 +128,18 @@ pub(super) fn run<M: Model>(model: &M, rules: &[Rule<M::Projection>], limits: Li
             expectation: rule.expectation(),
             outcome: match (rule.kind(), settled) {
                 (RuleKind::Always, None) => Outcome::Holds,
-                (RuleKind::Always, Some(target)) => Outcome::Fails(example(model, &seen, target)),
+                (RuleKind::Always, Some(target)) => {
+                    Outcome::Fails(shortest_path(model, &seen, target))
+                }
                 (RuleKind::Sometimes, Some(target)) => {
-                    Outcome::Reached(example(model, &seen, target))
+                    Outcome::Reached(shortest_path(model, &seen, target))
                 }
                 (RuleKind::Sometimes, None) => Outcome::NotReached,
             },
         })
         .collect();
 
-    Report {
+    CheckReport {
         states: seen.len(),
         depth,
         elapsed: started.elapsed(),
@@ -157,13 +165,13 @@ fn expand<M: Model>(model: &M, pending: &Pending<M::State>) -> Vec<Successor<M::
         .collect()
 }
 
-/// True when some state in `level` has a successor the search has not seen.
+/// True when some state in `states` has a successor the search has not seen.
 fn has_unseen_successor<M: Model>(
     model: &M,
-    level: &[Pending<M::State>],
+    states: &[Pending<M::State>],
     seen: &FingerprintMap<Origin<M::Choice>>,
 ) -> bool {
-    level.par_iter().any(|pending| {
+    states.par_iter().any(|pending| {
         model.choices(&pending.state).iter().any(|choice| {
             model
                 .apply(&pending.state, choice)
@@ -172,21 +180,21 @@ fn has_unseen_successor<M: Model>(
     })
 }
 
-/// Checks every state of a new level against the rules that are not settled. For each rule, it
-/// records the first state in the level that settles the rule.
+/// Checks every state at a new depth against the rules that are not settled. For each rule, it
+/// records the first of these states that settles the rule.
 fn check_rules<M: Model>(
     model: &M,
     rules: &[Rule<M::Projection>],
-    level: &[Pending<M::State>],
+    states: &[Pending<M::State>],
     settled: &mut [Option<u64>],
 ) {
     let open: Vec<usize> = (0..rules.len())
         .filter(|&index| settled[index].is_none())
         .collect();
-    if open.is_empty() || level.is_empty() {
+    if open.is_empty() || states.is_empty() {
         return;
     }
-    let settled_by_state: Vec<Vec<usize>> = level
+    let settled_by_state: Vec<Vec<usize>> = states
         .par_iter()
         .map(|pending| {
             let projection = model.project(&pending.state);
@@ -196,7 +204,7 @@ fn check_rules<M: Model>(
                 .collect()
         })
         .collect();
-    for (pending, rule_indexes) in level.iter().zip(settled_by_state) {
+    for (pending, rule_indexes) in states.iter().zip(settled_by_state) {
         for index in rule_indexes {
             settled[index].get_or_insert(pending.fingerprint);
         }
@@ -205,11 +213,11 @@ fn check_rules<M: Model>(
 
 /// Rebuilds the path to the state with the fingerprint `target`. It replays the choices of the
 /// path from the initial state.
-fn example<M: Model>(
+fn shortest_path<M: Model>(
     model: &M,
     seen: &FingerprintMap<Origin<M::Choice>>,
     target: u64,
-) -> Example<M> {
+) -> ShortestPath<M> {
     let mut choices = Vec::new();
     let mut current = target;
     let initial_index = loop {
@@ -242,5 +250,5 @@ fn example<M: Model>(
         "Model::apply must be deterministic: replaying a recorded path ends in another state"
     );
     let projection = format!("{:#?}", model.project(path.end_state()));
-    Example { path, projection }
+    ShortestPath { path, projection }
 }

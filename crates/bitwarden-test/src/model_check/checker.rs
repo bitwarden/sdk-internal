@@ -1,6 +1,6 @@
 use std::{collections::HashSet, time::Duration};
 
-use super::{Model, Report, Rule, search};
+use super::{CheckReport, Model, Rule, search};
 
 /// The limits of one search. When the search reaches a limit, its report says so. The results then
 /// hold only within the limit.
@@ -10,8 +10,8 @@ pub struct Limits {
     pub max_depth: Option<usize>,
     /// The search stops after finding this many distinct states.
     pub max_states: Option<usize>,
-    /// The search stops after this much time. The checker reads the clock only between levels.
-    /// So a run can take longer than the budget, by up to the time of one level. A run that stops
+    /// The search stops after this much time. The checker reads the clock only between depths.
+    /// So a run can take longer than the budget, by up to the time of one depth. A run that stops
     /// at this limit is not deterministic.
     pub time_budget: Option<Duration>,
 }
@@ -70,9 +70,9 @@ impl Default for Limits {
 ///     .assert_all_pass();
 /// ```
 ///
-/// The search is breadth first, level by level, so every reported path is a shortest path. The
-/// search computes the successors of each level in parallel, and adds them in a fixed order. So
-/// two runs with the same limits give the same report, unless a time budget stops them.
+/// The search is breadth first, one depth at a time, so every reported path is a shortest path.
+/// The search computes the successors of each depth in parallel, and adds them in a fixed order.
+/// So two runs with the same limits give the same report, unless a time budget stops them.
 pub struct Checker<M: Model> {
     model: M,
     rules: Vec<Rule<M::Projection>>,
@@ -150,7 +150,7 @@ impl<M: Model> Checker<M> {
     /// - Two rules have the same name.
     /// - Rayon cannot build the thread pool.
     /// - [`Model::apply`] is not deterministic.
-    pub fn run(&self) -> Report<M> {
+    pub fn run(&self) -> CheckReport<M> {
         let mut names = HashSet::new();
         for rule in &self.rules {
             assert!(

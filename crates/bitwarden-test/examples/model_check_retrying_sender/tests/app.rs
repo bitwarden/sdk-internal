@@ -3,19 +3,19 @@
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
-use crate::peer::{Action, Event, Message};
+use crate::peer::{Input, Message, Output};
 
 /// One call of the app: the peer `from` must send `message` to the peer `to`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Send {
+pub struct AppCall {
     pub from: ComponentId,
     pub to: ComponentId,
     pub message: Message,
 }
 
 /// A call of the app that asks `from` to send `message` to `to`.
-pub fn send(from: ComponentId, to: ComponentId, message: Message) -> Send {
-    Send { from, to, message }
+pub fn send(from: ComponentId, to: ComponentId, message: Message) -> AppCall {
+    AppCall { from, to, message }
 }
 
 /// A message that a peer gave to the app.
@@ -47,11 +47,11 @@ impl AppState {
 
 /// The app and its fixed list of calls.
 pub struct AppScript {
-    calls: Vec<Send>,
+    calls: Vec<AppCall>,
 }
 
 impl AppScript {
-    pub fn new(calls: impl IntoIterator<Item = Send>) -> Self {
+    pub fn new(calls: impl IntoIterator<Item = AppCall>) -> Self {
         Self {
             calls: calls.into_iter().collect(),
         }
@@ -59,10 +59,10 @@ impl AppScript {
 }
 
 impl Environment for AppScript {
-    type Event = Event;
-    type Action = Action;
+    type Input = Input;
+    type Output = Output;
     type State = AppState;
-    type Choice = Send;
+    type Choice = AppCall;
 
     fn initial_state(&self) -> AppState {
         AppState {
@@ -71,7 +71,7 @@ impl Environment for AppScript {
         }
     }
 
-    fn choices(&self, app: &AppState) -> Vec<Send> {
+    fn choices(&self, app: &AppState) -> Vec<AppCall> {
         self.calls
             .get(app.calls_made)
             .cloned()
@@ -79,19 +79,19 @@ impl Environment for AppScript {
             .collect()
     }
 
-    fn apply(&self, app: &mut AppState, call: &Send) -> Option<Vec<(ComponentId, Event)>> {
+    fn apply(&self, app: &mut AppState, call: &AppCall) -> Option<Vec<(ComponentId, Input)>> {
         app.calls_made += 1;
         Some(vec![(
             call.from,
-            Event::Send {
+            Input::Send {
                 to: call.to,
                 message: call.message,
             },
         )])
     }
 
-    fn handle_action(&self, app: &mut AppState, from: ComponentId, action: &Action) {
-        if let Action::Deliver(message) = action {
+    fn handle_output(&self, app: &mut AppState, from: ComponentId, output: &Output) {
+        if let Output::Deliver(message) = output {
             app.deliveries.push(Delivery {
                 at: from,
                 message: *message,
@@ -99,7 +99,7 @@ impl Environment for AppScript {
         }
     }
 
-    fn describe(&self, call: &Send) -> String {
+    fn describe(&self, call: &AppCall) -> String {
         format!(
             "the app asks {} to send {} to {}",
             call.from, call.message, call.to

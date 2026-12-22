@@ -16,38 +16,40 @@ pub type ComponentId = &'static str;
 /// The production code under test: a plain state machine with one pure step function.
 ///
 /// [`World::new`] makes a component from a function, so a test seldom implements this trait by
-/// hand.
+/// hand. Implement it when the step function needs configuration that is not part of the state,
+/// and give it to [`World::of`].
 pub trait Component: Sync {
     /// The state of one component.
     type State: Clone + Eq + Hash + Debug + Send + Sync;
     /// One input to the component, for example a call or a frame that arrives.
-    type Event: Clone + Eq + Hash + Debug + Send + Sync;
+    type Input: Clone + Eq + Hash + Debug + Send + Sync;
     /// One output of the component, for example a frame to send or a timer to start.
-    type Action: Clone + Eq + Hash + Debug + Send + Sync;
+    type Output: Clone + Eq + Hash + Debug + Send + Sync;
 
-    /// Returns the next state and the actions after `event` happens in `state`, or `None` when
-    /// the component cannot take `event` in `state`. Must be pure and deterministic.
-    fn handle(
+    /// The step function. Returns the next state and the outputs after `input` arrives in
+    /// `state`, or `None` when the component cannot take `input` in `state`. Must be pure and
+    /// deterministic.
+    fn step(
         &self,
         state: &Self::State,
-        event: &Self::Event,
-    ) -> Option<(Self::State, Vec<Self::Action>)>;
+        input: &Self::Input,
+    ) -> Option<(Self::State, Vec<Self::Output>)>;
 }
 
 /// A part of the environment around the components, for example a network, timers, or the app.
 ///
 /// An environment part has its own state. In each state, it gives its choices. A choice makes
-/// events for components. The part also handles every action of every component, and keeps the
-/// actions it cares about. For example, a network keeps the frames that components send.
+/// inputs for components. The part also handles every output of every component, and keeps the
+/// outputs it cares about. For example, a network keeps the frames that components send.
 ///
-/// A [`Component`] handles events, and an environment part handles actions.
+/// A [`Component`] handles inputs, and an environment part handles outputs.
 ///
 /// The state must be plain data, like the state of a component.
 pub trait Environment: Sync + 'static {
-    /// The event type of the components.
-    type Event;
-    /// The action type of the components.
-    type Action;
+    /// The input type of the components.
+    type Input;
+    /// The output type of the components.
+    type Output;
     /// The state of the part.
     type State: Clone + Eq + Hash + Debug + Send + Sync + 'static;
     /// One thing the part can do next.
@@ -59,18 +61,18 @@ pub trait Environment: Sync + 'static {
     /// Returns every choice that can happen in `state`.
     fn choices(&self, state: &Self::State) -> Vec<Self::Choice>;
 
-    /// Makes `choice` happen. Returns the events for the components, each with the name of the
+    /// Makes `choice` happen. Returns the inputs for the components, each with the name of the
     /// component that gets it. Returns `None` when the choice cannot happen in `state`. The world
     /// then ignores the changes to `state`.
     fn apply(
         &self,
         state: &mut Self::State,
         choice: &Self::Choice,
-    ) -> Option<Vec<(ComponentId, Self::Event)>>;
+    ) -> Option<Vec<(ComponentId, Self::Input)>>;
 
-    /// Handles `action` from the component `from`. The default ignores every action.
-    fn handle_action(&self, state: &mut Self::State, from: ComponentId, action: &Self::Action) {
-        let _ = (state, from, action);
+    /// Handles `output` from the component `from`. The default ignores every output.
+    fn handle_output(&self, state: &mut Self::State, from: ComponentId, output: &Self::Output) {
+        let _ = (state, from, output);
     }
 
     /// Returns a short readable text for `choice`. Reported paths use this text. The default is
@@ -80,86 +82,88 @@ pub trait Environment: Sync + 'static {
     }
 }
 
-/// A [`Component`] made from a function with the signature of [`Component::handle`].
-pub struct HandleFn<Handle, State, Event, Action> {
-    handle: Handle,
-    types: PhantomData<fn(State, Event, Action)>,
-}
-
-impl<Handle, State, Event, Action> Component for HandleFn<Handle, State, Event, Action>
-where
-    Handle: Fn(&State, &Event) -> Option<(State, Vec<Action>)> + Sync,
-    State: Clone + Eq + Hash + Debug + Send + Sync,
-    Event: Clone + Eq + Hash + Debug + Send + Sync,
-    Action: Clone + Eq + Hash + Debug + Send + Sync,
-{
-    type State = State;
-    type Event = Event;
-    type Action = Action;
-
-    fn handle(&self, state: &State, event: &Event) -> Option<(State, Vec<Action>)> {
-        (self.handle)(state, event)
-    }
-}
-
-/// A [`Component`] made from a step function that has no actions. See [`World::single`].
-pub struct StepFn<Step, State, Event> {
+/// A [`Component`] made from a step function, the function that [`World::new`] takes.
+#[doc(hidden)]
+pub struct StepFn<Step, State, Input, Output> {
     step: Step,
-    types: PhantomData<fn(State, Event)>,
+    types: PhantomData<fn(State, Input, Output)>,
 }
 
-impl<Step, State, Event> Component for StepFn<Step, State, Event>
+impl<Step, State, Input, Output> Component for StepFn<Step, State, Input, Output>
 where
-    Step: Fn(&State, &Event) -> Option<State> + Sync,
+    Step: Fn(&State, &Input) -> Option<(State, Vec<Output>)> + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
-    Event: Clone + Eq + Hash + Debug + Send + Sync,
+    Input: Clone + Eq + Hash + Debug + Send + Sync,
+    Output: Clone + Eq + Hash + Debug + Send + Sync,
 {
     type State = State;
-    type Event = Event;
-    type Action = Infallible;
+    type Input = Input;
+    type Output = Output;
 
-    fn handle(&self, state: &State, event: &Event) -> Option<(State, Vec<Infallible>)> {
-        (self.step)(state, event).map(|next| (next, Vec::new()))
+    fn step(&self, state: &State, input: &Input) -> Option<(State, Vec<Output>)> {
+        (self.step)(state, input)
     }
 }
 
-/// The environment of [`World::single`]: every event can happen to the one component in every
-/// state.
-///
-/// A test never names this type. It is public because it is part of the type of a world from
-/// [`World::single`], so it can show in compiler errors. The crate does not export it.
-pub struct AllEvents<Event>(PhantomData<fn() -> Event>);
+/// A [`Component`] made from a step function that has no outputs, the function that
+/// [`World::single`] takes.
+#[doc(hidden)]
+pub struct StepFnWithoutOutputs<Step, State, Input> {
+    step: Step,
+    types: PhantomData<fn(State, Input)>,
+}
+
+impl<Step, State, Input> Component for StepFnWithoutOutputs<Step, State, Input>
+where
+    Step: Fn(&State, &Input) -> Option<State> + Sync,
+    State: Clone + Eq + Hash + Debug + Send + Sync,
+    Input: Clone + Eq + Hash + Debug + Send + Sync,
+{
+    type State = State;
+    type Input = Input;
+    type Output = Infallible;
+
+    fn step(&self, state: &State, input: &Input) -> Option<(State, Vec<Infallible>)> {
+        (self.step)(state, input).map(|next| (next, Vec::new()))
+    }
+}
+
+/// The environment of [`World::single`]: every input can arrive at the one component in every
+/// state. It is public because it is part of the type of a world from [`World::single`], so it
+/// can show in compiler errors.
+#[doc(hidden)]
+pub struct AllInputs<Input>(PhantomData<fn() -> Input>);
 
 /// The name of the component in [`World::single`].
 const SINGLE: ComponentId = "component";
 
 /// The environment parts of a world from [`World::single`].
-type SingleParts<Event> = ((), AllEvents<Event>);
+type SingleParts<Input> = ((), AllInputs<Input>);
 
-impl<Event> Environment for AllEvents<Event>
+impl<Input> Environment for AllInputs<Input>
 where
-    Event: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
+    Input: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
 {
-    type Event = Event;
-    type Action = Infallible;
+    type Input = Input;
+    type Output = Infallible;
     type State = ();
-    type Choice = Event;
+    type Choice = Input;
 
     fn initial_state(&self) {}
 
-    fn choices(&self, _state: &()) -> Vec<Event> {
-        Event::all()
+    fn choices(&self, _state: &()) -> Vec<Input> {
+        Input::all()
     }
 
-    fn apply(&self, _state: &mut (), event: &Event) -> Option<Vec<(ComponentId, Event)>> {
-        Some(vec![(SINGLE, event.clone())])
+    fn apply(&self, _state: &mut (), input: &Input) -> Option<Vec<(ComponentId, Input)>> {
+        Some(vec![(SINGLE, input.clone())])
     }
 }
 
 /// The environment parts of a world, as a list: `()` for no parts, and `(earlier, last)` for a
 /// list with one more part. [`World::environment`] builds the list.
 #[doc(hidden)]
-pub trait Environments<Event, Action>: Sync {
+pub trait EnvironmentList<Input, Output>: Sync {
     type State: Clone + Eq + Hash + Debug + Send + Sync;
     type Choice: Clone + Eq + Hash + Debug + Send + Sync;
 
@@ -169,8 +173,8 @@ pub trait Environments<Event, Action>: Sync {
         &self,
         state: &mut Self::State,
         choice: &Self::Choice,
-    ) -> Option<Vec<(ComponentId, Event)>>;
-    fn handle_action(&self, state: &mut Self::State, from: ComponentId, action: &Action);
+    ) -> Option<Vec<(ComponentId, Input)>>;
+    fn handle_output(&self, state: &mut Self::State, from: ComponentId, output: &Output);
     fn describe(&self, choice: &Self::Choice) -> String;
     fn environment_choice<'choice>(
         &self,
@@ -193,7 +197,7 @@ pub struct EnvironmentChoice<'choice> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum NoChoice {}
 
-impl<Event, Action> Environments<Event, Action> for () {
+impl<Input, Output> EnvironmentList<Input, Output> for () {
     type State = ();
     type Choice = NoChoice;
 
@@ -201,11 +205,11 @@ impl<Event, Action> Environments<Event, Action> for () {
 
     fn choices(&self, _state: &(), _choices: &mut Vec<NoChoice>) {}
 
-    fn apply(&self, _state: &mut (), choice: &NoChoice) -> Option<Vec<(ComponentId, Event)>> {
+    fn apply(&self, _state: &mut (), choice: &NoChoice) -> Option<Vec<(ComponentId, Input)>> {
         match *choice {}
     }
 
-    fn handle_action(&self, _state: &mut (), _from: ComponentId, _action: &Action) {}
+    fn handle_output(&self, _state: &mut (), _from: ComponentId, _output: &Output) {}
 
     fn describe(&self, choice: &NoChoice) -> String {
         match *choice {}
@@ -238,10 +242,10 @@ impl<Earlier: Debug, Last: Debug> Debug for PartChoice<Earlier, Last> {
     }
 }
 
-impl<Event, Action, Earlier, Last> Environments<Event, Action> for (Earlier, Last)
+impl<Input, Output, Earlier, Last> EnvironmentList<Input, Output> for (Earlier, Last)
 where
-    Earlier: Environments<Event, Action>,
-    Last: Environment<Event = Event, Action = Action>,
+    Earlier: EnvironmentList<Input, Output>,
+    Last: Environment<Input = Input, Output = Output>,
 {
     type State = (Earlier::State, Last::State);
     type Choice = PartChoice<Earlier::Choice, Last::Choice>;
@@ -261,16 +265,16 @@ where
         &self,
         state: &mut Self::State,
         choice: &Self::Choice,
-    ) -> Option<Vec<(ComponentId, Event)>> {
+    ) -> Option<Vec<(ComponentId, Input)>> {
         match choice {
             PartChoice::Earlier(choice) => self.0.apply(&mut state.0, choice),
             PartChoice::Last(choice) => self.1.apply(&mut state.1, choice),
         }
     }
 
-    fn handle_action(&self, state: &mut Self::State, from: ComponentId, action: &Action) {
-        self.0.handle_action(&mut state.0, from, action);
-        self.1.handle_action(&mut state.1, from, action);
+    fn handle_output(&self, state: &mut Self::State, from: ComponentId, output: &Output) {
+        self.0.handle_output(&mut state.0, from, output);
+        self.1.handle_output(&mut state.1, from, output);
     }
 
     fn describe(&self, choice: &Self::Choice) -> String {
@@ -385,15 +389,15 @@ type ProjectionFn<State, Projection> =
 /// [`ProjectWith`], and [`World::state_as_projection`] sets [`StateAsProjection`]. A new world has
 /// [`NoProjection`], which is not a projector.
 ///
-/// `Parts` is the type of the environment parts of the world. [`StateAsProjection`] uses it to
-/// accept only a world from [`World::single`].
+/// `Environments` is the type of the environment parts of the world. [`StateAsProjection`] uses
+/// it to accept only a world from [`World::single`].
 #[diagnostic::on_unimplemented(
     message = "the world has no projection",
     label = "this world needs a projection",
     note = "call `.project_with(f)` on the world, or `.state_as_projection()` on a world from \
             `World::single`"
 )]
-pub trait Projector<State, Parts>: Send + Sync {
+pub trait Projector<State, Environments>: Send + Sync {
     /// The data that the rules read.
     type Projection: Debug;
 
@@ -408,7 +412,9 @@ pub struct NoProjection;
 /// The projector that [`World::project_with`] sets: a function of the state of the world.
 pub struct ProjectWith<State, Projection>(ProjectionFn<State, Projection>);
 
-impl<State, Parts, Projection: Debug> Projector<State, Parts> for ProjectWith<State, Projection> {
+impl<State, Environments, Projection: Debug> Projector<State, Environments>
+    for ProjectWith<State, Projection>
+{
     type Projection = Projection;
 
     fn project(&self, world: &WorldView<'_, State>) -> Projection {
@@ -420,7 +426,7 @@ impl<State, Parts, Projection: Debug> Projector<State, Parts> for ProjectWith<St
 /// one component.
 pub struct StateAsProjection;
 
-impl<State, Event> Projector<State, SingleParts<Event>> for StateAsProjection
+impl<State, Input> Projector<State, SingleParts<Input>> for StateAsProjection
 where
     State: Clone + Debug,
 {
@@ -445,14 +451,14 @@ where
 /// #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 /// struct Press;
 ///
-/// fn step(light: &Light, _press: &Press) -> Option<Light> {
+/// fn toggle(light: &Light, _press: &Press) -> Option<Light> {
 ///     Some(match light {
 ///         Light::Off => Light::On,
 ///         Light::On => Light::Off,
 ///     })
 /// }
 ///
-/// let world = World::single(Light::Off, step).state_as_projection();
+/// let world = World::single(Light::Off, toggle).state_as_projection();
 /// let report = Checker::new(world).run();
 /// assert_eq!(report.states, 2);
 /// ```
@@ -460,60 +466,61 @@ where
 /// In each state, the choices of the world are the choices of all environment parts. When a
 /// choice happens:
 ///
-/// 1. The environment part applies the choice, and gives events for components.
-/// 2. Each component handles its events, in order, and gives actions.
-/// 3. Every environment part handles every action, in the order the parts were added.
+/// 1. The environment part applies the choice, and gives inputs for components.
+/// 2. Each component handles its inputs, in order, and gives outputs.
+/// 3. Every environment part handles every output, in the order the parts were added.
 ///
-/// When a component cannot handle an event, the choice cannot happen in that state.
+/// When a component cannot handle an input, the choice cannot happen in that state.
 ///
 /// The checker can explore a world only after the world has a projection. Call
 /// [`project_with`](World::project_with), or [`state_as_projection`](World::state_as_projection)
 /// for a world from [`World::single`]. A world without a projection is not a [`Model`].
-pub struct World<Part: Component, Parts, Projection> {
-    component: Part,
+pub struct World<Components: Component, Environments, Projector> {
+    component: Components,
     ids: Vec<ComponentId>,
-    initial: Vec<Part::State>,
-    environments: Parts,
-    projector: Projection,
+    initial: Vec<Components::State>,
+    environments: Environments,
+    projector: Projector,
 }
 
-impl<Handle, State, Event, Action> World<HandleFn<Handle, State, Event, Action>, (), NoProjection>
+impl<Step, State, Input, Output> World<StepFn<Step, State, Input, Output>, (), NoProjection>
 where
-    Handle: Fn(&State, &Event) -> Option<(State, Vec<Action>)> + Sync,
+    Step: Fn(&State, &Input) -> Option<(State, Vec<Output>)> + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
-    Event: Clone + Eq + Hash + Debug + Send + Sync,
-    Action: Clone + Eq + Hash + Debug + Send + Sync,
+    Input: Clone + Eq + Hash + Debug + Send + Sync,
+    Output: Clone + Eq + Hash + Debug + Send + Sync,
 {
     /// A world with no components and no environment parts. Every component that you add uses
-    /// `handle` as its step function.
-    pub fn new(handle: Handle) -> Self {
-        Self::of(HandleFn {
-            handle,
+    /// `step` as its step function.
+    pub fn new(step: Step) -> Self {
+        Self::of(StepFn {
+            step,
             types: PhantomData,
         })
     }
 }
 
-impl<Step, State, Event> World<StepFn<Step, State, Event>, SingleParts<Event>, NoProjection>
+impl<Step, State, Input>
+    World<StepFnWithoutOutputs<Step, State, Input>, SingleParts<Input>, NoProjection>
 where
-    Step: Fn(&State, &Event) -> Option<State> + Sync,
+    Step: Fn(&State, &Input) -> Option<State> + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
-    Event: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
+    Input: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
 {
     /// A world with one component that starts in `initial`, and no other environment. Every
-    /// event can happen in every state, so the event type must be [`Finite`]. `step` returns the
-    /// next state, or `None` when the event cannot happen.
+    /// input can arrive in every state, so the input type must be [`Finite`]. `step` returns the
+    /// next state, or `None` when the component cannot take the input.
     ///
     /// Before the checker can explore the world, call
     /// [`state_as_projection`](World::state_as_projection) or
     /// [`project_with`](World::project_with).
     pub fn single(initial: State, step: Step) -> Self {
-        World::of(StepFn {
+        World::of(StepFnWithoutOutputs {
             step,
             types: PhantomData,
         })
         .component(SINGLE, initial)
-        .environment(AllEvents(PhantomData))
+        .environment(AllInputs(PhantomData))
     }
 
     /// Uses the state of the one component as the projection. Then the rules read the state type
@@ -528,7 +535,8 @@ where
     /// Panics when the world does not have exactly one component.
     pub fn state_as_projection(
         self,
-    ) -> World<StepFn<Step, State, Event>, SingleParts<Event>, StateAsProjection> {
+    ) -> World<StepFnWithoutOutputs<Step, State, Input>, SingleParts<Input>, StateAsProjection>
+    {
         assert!(
             self.ids.len() == 1,
             "`state_as_projection` needs a world with one component, and this world has {}",
@@ -544,10 +552,10 @@ where
     }
 }
 
-impl<Part: Component> World<Part, (), NoProjection> {
+impl<Components: Component> World<Components, (), NoProjection> {
     /// A world with no components and no environment parts, for a [`Component`] that you
     /// implement by hand.
-    pub fn of(component: Part) -> Self {
+    pub fn of(component: Components) -> Self {
         Self {
             component,
             ids: Vec::new(),
@@ -558,13 +566,13 @@ impl<Part: Component> World<Part, (), NoProjection> {
     }
 }
 
-impl<Part: Component, Parts, Projection> World<Part, Parts, Projection> {
+impl<Components: Component, Environments, Projector> World<Components, Environments, Projector> {
     /// Adds a component named `id` that starts in `initial`.
     ///
     /// # Panics
     ///
     /// Panics when the world already has a component named `id`.
-    pub fn component(mut self, id: ComponentId, initial: Part::State) -> Self {
+    pub fn component(mut self, id: ComponentId, initial: Components::State) -> Self {
         assert!(
             !self.ids.contains(&id),
             "the world already has a component named `{id}`"
@@ -575,9 +583,9 @@ impl<Part: Component, Parts, Projection> World<Part, Parts, Projection> {
     }
 
     /// Adds an environment part.
-    pub fn environment<Last>(self, part: Last) -> World<Part, (Parts, Last), Projection>
+    pub fn environment<Last>(self, part: Last) -> World<Components, (Environments, Last), Projector>
     where
-        Last: Environment<Event = Part::Event, Action = Part::Action>,
+        Last: Environment<Input = Components::Input, Output = Components::Output>,
     {
         World {
             component: self.component,
@@ -592,8 +600,8 @@ impl<Part: Component, Parts, Projection> World<Part, Parts, Projection> {
     /// [`WorldView`], and keeps the data that the spec cares about.
     pub fn project_with<New>(
         self,
-        projection: impl Fn(&WorldView<'_, Part::State>) -> New + Send + Sync + 'static,
-    ) -> World<Part, Parts, ProjectWith<Part::State, New>> {
+        projection: impl Fn(&WorldView<'_, Components::State>) -> New + Send + Sync + 'static,
+    ) -> World<Components, Environments, ProjectWith<Components::State, New>> {
         World {
             component: self.component,
             ids: self.ids,
@@ -604,15 +612,15 @@ impl<Part: Component, Parts, Projection> World<Part, Parts, Projection> {
     }
 }
 
-impl<Part, Parts, Projection> Model for World<Part, Parts, Projection>
+impl<Components, Environments, Projector> Model for World<Components, Environments, Projector>
 where
-    Part: Component,
-    Parts: Environments<Part::Event, Part::Action>,
-    Projection: Projector<Part::State, Parts>,
+    Components: Component,
+    Environments: EnvironmentList<Components::Input, Components::Output>,
+    Projector: self::Projector<Components::State, Environments>,
 {
-    type State = WorldState<Part::State, Parts::State>;
-    type Choice = Parts::Choice;
-    type Projection = Projection::Projection;
+    type State = WorldState<Components::State, Environments::State>;
+    type Choice = Environments::Choice;
+    type Projection = Projector::Projection;
 
     fn initial_states(&self) -> Vec<Self::State> {
         vec![WorldState {
@@ -629,14 +637,14 @@ where
 
     fn apply(&self, state: &Self::State, choice: &Self::Choice) -> Option<Self::State> {
         let mut next = state.clone();
-        let events = self.environments.apply(&mut next.environments, choice)?;
-        for (id, event) in events {
+        let inputs = self.environments.apply(&mut next.environments, choice)?;
+        for (id, input) in inputs {
             let index = index_of(&self.ids, id);
-            let (component, actions) = self.component.handle(&next.components[index], &event)?;
+            let (component, outputs) = self.component.step(&next.components[index], &input)?;
             next.components[index] = component;
-            for action in &actions {
+            for output in &outputs {
                 self.environments
-                    .handle_action(&mut next.environments, id, action);
+                    .handle_output(&mut next.environments, id, output);
             }
         }
         Some(next)

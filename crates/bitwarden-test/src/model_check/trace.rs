@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::{Model, Outcome, Path, Report, RuleKind};
+use super::{CheckReport, Model, Outcome, Path, RuleKind};
 
 /// A file of traces, for tools that show paths step by step. It is one JSON file. Each trace in the
 /// file has an id, a title, some labelled facts, and numbered step texts.
@@ -11,7 +11,7 @@ use super::{Model, Outcome, Path, Report, RuleKind};
 /// {"traces": [{
 ///   "id": "no_lost_message",
 ///   "title": "no_lost_message fails",
-///   "fields": {"decision": "...", "end state": "...", "invariant": "`no_lost_message`",
+///   "fields": {"decision": "...", "projection": "...", "rule": "`no_lost_message`",
 ///              "tool": "bitwarden-test model check"},
 ///   "steps": [{"n": "1", "text": "send message 1"}, {"n": "2", "text": "drop the frame"}]
 /// }]}
@@ -29,7 +29,7 @@ pub struct Trace {
     pub id: String,
     /// A readable title.
     pub title: String,
-    /// Labelled facts about the trace, such as the rule it settles and its end state.
+    /// Labelled facts about the trace, such as the rule it settles and the projection at its end.
     pub fields: BTreeMap<String, String>,
     /// The steps, numbered from 1.
     pub steps: Vec<TraceStep>,
@@ -84,7 +84,7 @@ impl TraceFile {
     }
 }
 
-impl<M: Model> Report<M> {
+impl<M: Model> CheckReport<M> {
     /// One trace for each failing `always` rule and for each reached `sometimes` rule, in the
     /// order of the rules. The id of each trace is the name of its rule.
     pub fn traces(&self) -> TraceFile {
@@ -92,22 +92,22 @@ impl<M: Model> Report<M> {
             .rules
             .iter()
             .filter_map(|rule| {
-                let example = rule.outcome.example()?;
+                let shortest = rule.outcome.shortest_path()?;
                 let title = match (&rule.outcome, rule.kind) {
                     (Outcome::Fails(_), _) => format!("{} fails", rule.name),
                     (_, RuleKind::Sometimes) => format!("{} is reached", rule.name),
                     (_, RuleKind::Always) => rule.name.clone(),
                 };
-                let mut trace = Trace::from_path(rule.name.clone(), title, &example.path);
+                let mut trace = Trace::from_path(rule.name.clone(), title, &shortest.path);
                 trace
                     .fields
-                    .insert("invariant".to_owned(), format!("`{}`", rule.name));
+                    .insert("rule".to_owned(), format!("`{}`", rule.name));
                 trace
                     .fields
                     .insert("decision".to_owned(), rule.decision.clone());
                 trace
                     .fields
-                    .insert("end state".to_owned(), example.projection.clone());
+                    .insert("projection".to_owned(), shortest.projection.clone());
                 Some(trace)
             })
             .collect();

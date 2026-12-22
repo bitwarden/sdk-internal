@@ -2,55 +2,34 @@ use std::{any::Any, collections::BinaryHeap, fmt, future::Future, panic::AssertU
 
 use futures::FutureExt;
 
-use super::{Model, Path, Report, fingerprint::fingerprint_with_seed};
+use super::{CheckReport, Model, Path, fingerprint::fingerprint_with_seed};
 
-/// The real counterpart of a model: it replays one path of the model against the real system.
+/// The real system that a model describes, as the replayer drives it. The replayer starts a new
+/// real system for each path.
 ///
-/// Two types implement it:
+/// You do not implement this trait. Build a system with one of these types:
 ///
 /// - [`RealWorld`](super::RealWorld), for a [`World`](super::World).
-/// - A function that starts a [`RealSystem`], for a model that you write by hand. For example
-///   `async || RealCounter::start()`.
+/// - [`RealModel`](super::RealModel), for a model that you write by hand.
 ///
-/// A test passes it to [`Replayer::new`]. A function can return `impl Replay<M>`, with `M` a type
-/// parameter of the function, so that the same real counterpart works for every model with the
-/// same projection.
-pub trait Replay<M: Model> {
+/// A test passes the system to [`Replayer::new`]. A function can return
+/// `impl System<Checked>`, with `Checked` a type parameter of the function. Then the same system
+/// replays every model with the same projection.
+pub trait System<M: Model> {
     /// Starts a new real system, and drives `path` through `model` and the real system at the same
     /// time. Compares their projections before the first step and after each step.
     fn replay(&self, model: &M, path: &Path<M>) -> impl Future<Output = Result<(), Mismatch>>;
 }
 
-/// The real system behind a model that you write by hand.
-///
-/// An implementation contains the real component and the environment that it runs in. The
-/// environment can be real or fake. [`apply`](RealSystem::apply) makes one choice happen for
-/// real. [`project`](RealSystem::project) reads the same projection type that the rules read.
-///
-/// Both methods return plain futures, so any async runtime can drive them. A tokio test with a
-/// paused clock works. The futures can sleep and spawn tasks.
-pub trait RealSystem<M: Model> {
+/// One real system that a [`RealWorld`](super::RealWorld) or a [`RealModel`](super::RealModel)
+/// started, for the replay of one path.
+pub(super) trait RunningSystem<M: Model> {
     /// Makes `choice` happen in the real system. Returns when
-    /// [`project`](RealSystem::project) can see all effects of the choice.
+    /// [`project`](RunningSystem::project) can see all effects of the choice.
     fn apply(&mut self, choice: &M::Choice) -> impl Future<Output = ()>;
 
-    /// Reads the real system's current projection.
+    /// Reads the projection of the real system.
     fn project(&mut self) -> impl Future<Output = M::Projection>;
-}
-
-/// A function that starts a new real system is the real counterpart of a model that you write by
-/// hand. The real system must start in the state that matches the initial state of the model.
-impl<M, System, Start> Replay<M> for Start
-where
-    M: Model,
-    M::Projection: PartialEq,
-    System: RealSystem<M>,
-    Start: AsyncFn() -> System,
-{
-    async fn replay(&self, model: &M, path: &Path<M>) -> Result<(), Mismatch> {
-        let mut system = self().await;
-        replay_path(model, &mut system, path).await
-    }
 }
 
 /// Replays paths of a model against the real system, and reports where they disagree. It has the
@@ -67,7 +46,7 @@ where
 /// #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 /// struct Press;
 ///
-/// fn step(light: &Light, _press: &Press) -> Option<Light> {
+/// fn toggle(light: &Light, _press: &Press) -> Option<Light> {
 ///     Some(match light {
 ///         Light::Off => Light::On,
 ///         Light::On => Light::Off,
@@ -79,9 +58,9 @@ where
 ///     on: bool,
 /// }
 ///
-/// let world = World::single(Light::Off, step).state_as_projection();
+/// let world = World::single(Light::Off, toggle).state_as_projection();
 /// let real = RealWorld::new(async || Switch { on: false })
-///     .handle_event(async |switch, _press: &Press| switch.on = !switch.on)
+///     .handle_input(async |switch, _press: &Press| switch.on = !switch.on)
 ///     .project_with(async |switch| if switch.on { Light::On } else { Light::Off });
 ///
 /// # futures::executor::block_on(async {
@@ -107,11 +86,11 @@ pub struct Replayer<M: Model, Real> {
     report_paths: Vec<Path<M>>,
 }
 
-impl<M: Model, Real: Replay<M>> Replayer<M, Real> {
+impl<M: Model, Real: System<M>> Replayer<M, Real> {
     /// The depth when the test sets none.
     pub const DEFAULT_MAX_DEPTH: usize = 8;
 
-    /// A replayer for `model` and its real counterpart `real`, with every path of up to
+    /// A replayer for `model` and the real system `real`, with every path of up to
     /// [`DEFAULT_MAX_DEPTH`](Replayer::DEFAULT_MAX_DEPTH) steps.
     pub fn new(model: M, real: Real) -> Self {
         Self {
@@ -146,13 +125,13 @@ impl<M: Model, Real: Replay<M>> Replayer<M, Real> {
 
     /// Also replays the path of each failing and each reached rule in `report`. So the real
     /// system must show each failure that the checker found, at any depth.
-    pub fn paths_from(mut self, report: &Report<M>) -> Self {
+    pub fn paths_from(mut self, report: &CheckReport<M>) -> Self {
         self.report_paths.extend(
             report
                 .rules
                 .iter()
-                .filter_map(|rule| rule.outcome.example())
-                .map(|example| example.path.clone()),
+                .filter_map(|rule| rule.outcome.shortest_path())
+                .map(|shortest| shortest.path.clone()),
         );
         self
     }
@@ -233,15 +212,14 @@ impl fmt::Debug for ReplayReport {
 ///
 /// A panic in the real system is a mismatch too. For example, a test double panics when it cannot
 /// make a choice of the path happen.
-pub(super) async fn replay_path<M, System>(
+pub(super) async fn replay_path<M>(
     model: &M,
-    system: &mut System,
+    system: &mut impl RunningSystem<M>,
     path: &Path<M>,
 ) -> Result<(), Mismatch>
 where
     M: Model,
     M::Projection: PartialEq,
-    System: RealSystem<M>,
 {
     let mut state = path.initial.clone();
     let actual = catch_panic(path, 0, system.project()).await?;

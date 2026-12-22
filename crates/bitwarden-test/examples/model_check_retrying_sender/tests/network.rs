@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
-use crate::peer::{Action, Event, Frame, Message};
+use crate::peer::{Frame, Input, Message, Output};
 
 /// A frame on the network, with the peer that sent it and the peer that gets it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -56,8 +56,8 @@ impl LossyNetwork {
 }
 
 impl Environment for LossyNetwork {
-    type Event = Event;
-    type Action = Action;
+    type Input = Input;
+    type Output = Output;
     type State = NetworkState;
     type Choice = NetworkChoice;
 
@@ -83,7 +83,7 @@ impl Environment for LossyNetwork {
         &self,
         network: &mut NetworkState,
         choice: &NetworkChoice,
-    ) -> Option<Vec<(ComponentId, Event)>> {
+    ) -> Option<Vec<(ComponentId, Input)>> {
         let (NetworkChoice::Deliver(frame) | NetworkChoice::Lose(frame)) = choice;
         let index = network.in_flight.iter().position(|known| known == frame)?;
         network.in_flight.remove(index);
@@ -97,7 +97,7 @@ impl Environment for LossyNetwork {
                 }
                 Some(vec![(
                     frame.to,
-                    Event::Receive {
+                    Input::Receive {
                         from: frame.from,
                         frame: frame.frame.clone(),
                     },
@@ -107,8 +107,8 @@ impl Environment for LossyNetwork {
         }
     }
 
-    fn handle_action(&self, network: &mut NetworkState, from: ComponentId, action: &Action) {
-        if let Action::SendFrame { to, frame } = action
+    fn handle_output(&self, network: &mut NetworkState, from: ComponentId, output: &Output) {
+        if let Output::SendFrame { to, frame } = output
             && network.in_flight.len() < self.capacity
         {
             let frame = InFlight {

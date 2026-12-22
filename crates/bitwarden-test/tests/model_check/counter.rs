@@ -119,16 +119,16 @@ fn a_failing_rule_reports_its_shortest_path() {
 
     let result = report.rule(&stays_below_three).expect("the rule exists");
     assert_eq!(result.kind, RuleKind::Always);
-    let Outcome::Fails(example) = &result.outcome else {
+    let Outcome::Fails(shortest) = &result.outcome else {
         panic!("the rule should fail: {report}");
     };
     assert_eq!(
-        example.path.choices().cloned().collect::<Vec<_>>(),
+        shortest.path.choices().cloned().collect::<Vec<_>>(),
         vec![CounterChoice::Increment; 3]
     );
-    assert_eq!(*example.path.end_state(), 3);
+    assert_eq!(*shortest.path.end_state(), 3);
     assert_eq!(
-        example.path.to_string(),
+        shortest.path.to_string(),
         "1. count up\n2. count up\n3. count up\n"
     );
 }

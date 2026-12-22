@@ -122,7 +122,7 @@ fn the_shortest_path_to_a_lost_message_is_send_then_drop() {
         .rules(LossyChannelRules::all_rules())
         .run();
 
-    let Outcome::Fails(example) = &report
+    let Outcome::Fails(shortest) = &report
         .rule(LossyChannelRules::NoLostMessage)
         .expect("rule exists")
         .outcome
@@ -130,11 +130,11 @@ fn the_shortest_path_to_a_lost_message_is_send_then_drop() {
         panic!("no_lost_message should fail: {report}");
     };
     assert_eq!(
-        example.path.choices().cloned().collect::<Vec<_>>(),
+        shortest.path.choices().cloned().collect::<Vec<_>>(),
         vec![ChannelChoice::Send, ChannelChoice::Drop]
     );
     assert_eq!(
-        example.path.to_string(),
+        shortest.path.to_string(),
         "1. the sender sends the next message\n2. the channel drops its first frame\n"
     );
 }

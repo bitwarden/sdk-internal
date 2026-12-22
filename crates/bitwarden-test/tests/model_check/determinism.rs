@@ -1,13 +1,13 @@
 //! The same model gives the same report in every run, with any number of threads.
 
-use bitwarden_test::model_check::{Checker, Model, Report};
+use bitwarden_test::model_check::{CheckReport, Checker, Model};
 
 use crate::{
     lossy_channel::{LossyChannel, LossyChannelRules},
     symmetric::{TwoCounters, TwoCountersRules},
 };
 
-fn assert_same<M: Model>(left: &Report<M>, right: &Report<M>) {
+fn assert_same<M: Model>(left: &CheckReport<M>, right: &CheckReport<M>) {
     assert_eq!(left.states, right.states);
     assert_eq!(left.depth, right.depth);
     assert_eq!(left.limit_reached, right.limit_reached);

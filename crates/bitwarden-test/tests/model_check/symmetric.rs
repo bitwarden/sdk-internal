@@ -1,6 +1,6 @@
 //! Two identical actors. The canonical form counts a state and its mirror image as one state.
 
-use bitwarden_test::model_check::{Checker, Finite, Model, Outcome, Report, rules};
+use bitwarden_test::model_check::{CheckReport, Checker, Finite, Model, Outcome, rules};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
 pub enum Actor {
@@ -80,7 +80,7 @@ rules! {
     sometimes one_at_bound: |s| s.counts.contains(&s.bound);
 }
 
-pub fn run(symmetry_reduction: bool) -> Report<TwoCounters> {
+pub fn run(symmetry_reduction: bool) -> CheckReport<TwoCounters> {
     Checker::new(TwoCounters {
         bound: 9,
         symmetry_reduction,
@@ -106,14 +106,14 @@ fn canonical_forms_count_mirror_images_once() {
 #[test]
 fn paths_found_with_canonical_forms_are_real_executions() {
     let reduced = run(true);
-    let Outcome::Fails(example) = &reduced
+    let Outcome::Fails(shortest) = &reduced
         .rule(TwoCountersRules::NotBothAtBound)
         .expect("rule exists")
         .outcome
     else {
         panic!("not_both_at_bound should fail: {reduced}");
     };
-    assert_eq!(example.path.len(), 18);
+    assert_eq!(shortest.path.len(), 18);
 
     // A replay of the choices in the model without symmetry reduction ends in the same state.
     let model = TwoCounters {
@@ -121,11 +121,11 @@ fn paths_found_with_canonical_forms_are_real_executions() {
         symmetry_reduction: false,
     };
     let mut state = [0, 0];
-    for choice in example.path.choices() {
+    for choice in shortest.path.choices() {
         state = model
             .apply(&state, choice)
             .expect("each choice is possible");
     }
     assert_eq!(state, [9, 9]);
-    assert_eq!(*example.path.end_state(), [9, 9]);
+    assert_eq!(*shortest.path.end_state(), [9, 9]);
 }

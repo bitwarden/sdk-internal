@@ -96,6 +96,6 @@ fn the_default_state_limit_stops_an_unbounded_model() {
         report.limit_reached,
         Some(LimitReached::States(Limits::DEFAULT_MAX_STATES))
     );
-    // Levels 0 to 18 contain 2^19 - 1 = 524,287 states, so the search stops in level 19.
+    // Depths 0 to 18 contain 2^19 - 1 = 524,287 states, so the search stops at depth 19.
     assert_eq!(report.depth, 19);
 }

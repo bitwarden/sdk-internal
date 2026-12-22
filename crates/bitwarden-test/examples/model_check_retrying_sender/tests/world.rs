@@ -9,9 +9,9 @@ use bitwarden_test::model_check::{Model, World};
 use crate::{
     peer::{DeduplicatingPeer, Peer},
     tests::{
+        app::{AppScript, send},
         network::LossyNetwork,
         rules::AppProjection,
-        script::{AppScript, send},
         timers::RetryTimers,
     },
 };

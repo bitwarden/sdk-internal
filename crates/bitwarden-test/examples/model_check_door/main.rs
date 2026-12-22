@@ -12,7 +12,7 @@
 //! - `rules.rs`: the rules. The rules say what must be true and what must be reachable. They read
 //!   the state of the door.
 //! - `world.rs`: the world that the checker explores. It has the door and no other parts.
-//! - `replay.rs`: the real counterpart of the world, for replay. It drives the motor door.
+//! - `replay.rs`: the real system behind the world, for replay. It drives the motor door.
 //! - `mod.rs`: the `#[test]` functions, and the functions that `main` calls. They run the checker
 //!   and the replay.
 //!

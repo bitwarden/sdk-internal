@@ -132,8 +132,8 @@ impl<M: Model> fmt::Display for Path<M> {
     }
 }
 
-/// A path that the search found for a rule, and the projection at the end of the path.
-pub struct Example<M: Model> {
+/// A shortest path that the search found for a rule, and the projection at the end of the path.
+pub struct ShortestPath<M: Model> {
     /// A shortest path to a state that breaks the `always` rule or satisfies the `sometimes`
     /// rule.
     pub path: Path<M>,
@@ -141,7 +141,7 @@ pub struct Example<M: Model> {
     pub projection: String,
 }
 
-impl<M: Model> Clone for Example<M> {
+impl<M: Model> Clone for ShortestPath<M> {
     fn clone(&self) -> Self {
         Self {
             path: self.path.clone(),
@@ -150,16 +150,16 @@ impl<M: Model> Clone for Example<M> {
     }
 }
 
-impl<M: Model> PartialEq for Example<M> {
+impl<M: Model> PartialEq for ShortestPath<M> {
     fn eq(&self, other: &Self) -> bool {
         self.path == other.path && self.projection == other.projection
     }
 }
 
-impl<M: Model> fmt::Debug for Example<M> {
+impl<M: Model> fmt::Debug for ShortestPath<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("Example")
+            .debug_struct("ShortestPath")
             .field("path", &self.path)
             .field("projection", &self.projection)
             .finish()
@@ -170,22 +170,22 @@ impl<M: Model> fmt::Debug for Example<M> {
 pub enum Outcome<M: Model> {
     /// An `always` rule was true in every state that the search found.
     Holds,
-    /// An `always` rule was false in at least one state. The example is a shortest path to one
-    /// of these states.
-    Fails(Example<M>),
-    /// A `sometimes` rule was true in at least one state. The example is a shortest path to one
-    /// of these states.
-    Reached(Example<M>),
+    /// An `always` rule was false in at least one state. The shortest path ends in one of these
+    /// states.
+    Fails(ShortestPath<M>),
+    /// A `sometimes` rule was true in at least one state. The shortest path ends in one of these
+    /// states.
+    Reached(ShortestPath<M>),
     /// A `sometimes` rule was false in every state that the search found.
     NotReached,
 }
 
 impl<M: Model> Outcome<M> {
-    /// The example of a failing or reached rule. `None` for a rule that holds or is not
+    /// The shortest path of a failing or reached rule. `None` for a rule that holds or is not
     /// reached.
-    pub fn example(&self) -> Option<&Example<M>> {
+    pub fn shortest_path(&self) -> Option<&ShortestPath<M>> {
         match self {
-            Outcome::Fails(example) | Outcome::Reached(example) => Some(example),
+            Outcome::Fails(shortest) | Outcome::Reached(shortest) => Some(shortest),
             Outcome::Holds | Outcome::NotReached => None,
         }
     }
@@ -195,8 +195,8 @@ impl<M: Model> Clone for Outcome<M> {
     fn clone(&self) -> Self {
         match self {
             Outcome::Holds => Outcome::Holds,
-            Outcome::Fails(example) => Outcome::Fails(example.clone()),
-            Outcome::Reached(example) => Outcome::Reached(example.clone()),
+            Outcome::Fails(shortest) => Outcome::Fails(shortest.clone()),
+            Outcome::Reached(shortest) => Outcome::Reached(shortest.clone()),
             Outcome::NotReached => Outcome::NotReached,
         }
     }
@@ -217,8 +217,8 @@ impl<M: Model> fmt::Debug for Outcome<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Outcome::Holds => formatter.write_str("Holds"),
-            Outcome::Fails(example) => formatter.debug_tuple("Fails").field(example).finish(),
-            Outcome::Reached(example) => formatter.debug_tuple("Reached").field(example).finish(),
+            Outcome::Fails(shortest) => formatter.debug_tuple("Fails").field(shortest).finish(),
+            Outcome::Reached(shortest) => formatter.debug_tuple("Reached").field(shortest).finish(),
             Outcome::NotReached => formatter.write_str("NotReached"),
         }
     }
@@ -230,7 +230,7 @@ pub struct RuleResult<M: Model> {
     pub name: String,
     /// Whether the rule must hold in every reachable state or in at least one.
     pub kind: RuleKind,
-    /// The spec decision that the rule checks.
+    /// The decision that the rule checks.
     pub decision: String,
     /// What the run must show for the rule.
     pub expectation: Expectation,
@@ -297,10 +297,10 @@ impl fmt::Display for LimitReached {
 
 /// The result of one [`Checker::run`](super::Checker::run).
 ///
-/// Print it with `{}` for a readable summary. Use [`assert_all_pass`](Report::assert_all_pass) in a
-/// test.
+/// Print it with `{}` for a readable summary. Use
+/// [`assert_all_pass`](CheckReport::assert_all_pass) in a test.
 #[non_exhaustive]
-pub struct Report<M: Model> {
+pub struct CheckReport<M: Model> {
     /// The number of distinct states that the search found. When the model has canonical forms,
     /// this is the number of distinct canonical forms.
     pub states: usize,
@@ -316,7 +316,7 @@ pub struct Report<M: Model> {
     pub rules: Vec<RuleResult<M>>,
 }
 
-impl<M: Model> Report<M> {
+impl<M: Model> CheckReport<M> {
     /// True when the search found every reachable state. Then an `always` rule that holds is
     /// proven for this model, not only within the limits.
     pub fn is_complete(&self) -> bool {
@@ -402,9 +402,9 @@ impl<M: Model> Report<M> {
         for rule in &self.rules {
             let (name, decision) = (&rule.name, &rule.decision);
             match (&rule.outcome, rule.expectation) {
-                (Outcome::Fails(example), Expectation::Pass) => problems.push(format!(
+                (Outcome::Fails(shortest), Expectation::Pass) => problems.push(format!(
                     "`{name}` fails.\n  Decision: {decision}\n  Shortest failing path:\n{}",
-                    indent(&example.path.to_string(), "    ")
+                    indent(&shortest.path.to_string(), "    ")
                 )),
                 (Outcome::Holds, Expectation::Fail) => problems.push(format!(
                     "Expected `{name}` to fail, but it holds.\n  Decision: {decision}"
@@ -413,10 +413,10 @@ impl<M: Model> Report<M> {
                     "`{name}` is not reached: no state that the search found satisfies it.\n  \
                      Decision: {decision}"
                 )),
-                (Outcome::Reached(example), Expectation::NotReached) => problems.push(format!(
+                (Outcome::Reached(shortest), Expectation::NotReached) => problems.push(format!(
                     "Expected `{name}` not to be reached, but it is reached.\n  \
                      Decision: {decision}\n  Shortest path:\n{}",
-                    indent(&example.path.to_string(), "    ")
+                    indent(&shortest.path.to_string(), "    ")
                 )),
                 _ => {}
             }
@@ -425,10 +425,10 @@ impl<M: Model> Report<M> {
     }
 }
 
-impl<M: Model> fmt::Debug for Report<M> {
+impl<M: Model> fmt::Debug for CheckReport<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("Report")
+            .debug_struct("CheckReport")
             .field("states", &self.states)
             .field("depth", &self.depth)
             .field("elapsed", &self.elapsed)
@@ -439,7 +439,7 @@ impl<M: Model> fmt::Debug for Report<M> {
     }
 }
 
-impl<M: Model> fmt::Display for Report<M> {
+impl<M: Model> fmt::Display for CheckReport<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             formatter,
@@ -474,27 +474,30 @@ impl<M: Model> fmt::Display for Report<M> {
                 rule.name,
                 width = width
             )?;
-            if let Outcome::Fails(example) = &rule.outcome {
-                write_example(formatter, &rule.decision, "Shortest failing path", example)?;
+            if let Outcome::Fails(shortest) = &rule.outcome {
+                write_shortest_failing_path(formatter, &rule.decision, shortest)?;
             }
         }
         Ok(())
     }
 }
 
-fn write_example<M: Model>(
+fn write_shortest_failing_path<M: Model>(
     formatter: &mut fmt::Formatter<'_>,
     decision: &str,
-    heading: &str,
-    example: &Example<M>,
+    shortest: &ShortestPath<M>,
 ) -> fmt::Result {
     writeln!(formatter, "    Decision: {decision}")?;
-    writeln!(formatter, "    {heading} ({} steps):", example.path.len())?;
-    for line in example.path.to_string().lines() {
+    writeln!(
+        formatter,
+        "    Shortest failing path ({} steps):",
+        shortest.path.len()
+    )?;
+    for line in shortest.path.to_string().lines() {
         writeln!(formatter, "      {line}")?;
     }
     writeln!(formatter, "    Projection at the end:")?;
-    for line in example.projection.lines() {
+    for line in shortest.projection.lines() {
         writeln!(formatter, "      {line}")?;
     }
     Ok(())

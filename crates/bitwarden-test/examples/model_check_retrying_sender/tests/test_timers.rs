@@ -30,7 +30,7 @@ impl TestTimers {
         })
     }
 
-    /// Fires the timer of `peer`. Returns when the driver performed the actions of the timeout.
+    /// Fires the timer of `peer`. Returns when the driver performed the outputs of the timeout.
     ///
     /// # Panics
     ///

@@ -21,14 +21,14 @@ fn failing_and_reached_rules_export_as_traces() {
 
     let lost = &traces[0];
     assert_eq!(lost["title"], "no_lost_message fails");
-    assert_eq!(lost["fields"]["invariant"], "`no_lost_message`");
+    assert_eq!(lost["fields"]["rule"], "`no_lost_message`");
     assert_eq!(
         lost["fields"]["decision"],
         "Every message that left the sender is in flight or delivered."
     );
     assert_eq!(lost["fields"]["tool"], "bitwarden-test model check");
     assert!(
-        lost["fields"]["end state"]
+        lost["fields"]["projection"]
             .as_str()
             .expect("text")
             .contains("sent: 1")

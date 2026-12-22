@@ -1,8 +1,8 @@
-//! Tests of `World`: how events reach components, and how actions reach environment parts.
+//! Tests of `World`: how inputs reach components, and how outputs reach environment parts.
 
 use bitwarden_test::model_check::{Checker, ComponentId, Environment, Model, World};
 
-/// A counter that counts up on `Up` and reports each new count with an action. It refuses to count
+/// A counter that counts up on `Up` and reports each new count with an output. It refuses to count
 /// past 2.
 fn count(count: &u8, _up: &Up) -> Option<(u8, Vec<Counted>)> {
     (*count < 2).then(|| (count + 1, vec![Counted(count + 1)]))
@@ -20,8 +20,8 @@ struct Pusher {
 }
 
 impl Environment for Pusher {
-    type Event = Up;
-    type Action = Counted;
+    type Input = Up;
+    type Output = Counted;
     type State = ();
     type Choice = ();
 
@@ -36,12 +36,12 @@ impl Environment for Pusher {
     }
 }
 
-/// Keeps every action that it handles.
+/// Keeps every output that it handles.
 struct Log;
 
 impl Environment for Log {
-    type Event = Up;
-    type Action = Counted;
+    type Input = Up;
+    type Output = Counted;
     type State = Vec<(ComponentId, u8)>;
     type Choice = std::convert::Infallible;
 
@@ -61,13 +61,13 @@ impl Environment for Log {
         match *choice {}
     }
 
-    fn handle_action(&self, log: &mut Self::State, from: ComponentId, Counted(count): &Counted) {
+    fn handle_output(&self, log: &mut Self::State, from: ComponentId, Counted(count): &Counted) {
         log.push((from, *count));
     }
 }
 
 #[test]
-fn every_environment_part_handles_every_action() {
+fn every_environment_part_handles_every_output() {
     let world = World::new(count)
         .component("counter", 0)
         .environment(Pusher { to: "counter" })
@@ -80,7 +80,7 @@ fn every_environment_part_handles_every_action() {
 }
 
 #[test]
-fn a_choice_is_impossible_when_a_component_refuses_its_event() {
+fn a_choice_is_impossible_when_a_component_refuses_its_input() {
     let world = World::new(count)
         .component("counter", 0)
         .environment(Pusher { to: "counter" })
@@ -93,7 +93,7 @@ fn a_choice_is_impossible_when_a_component_refuses_its_event() {
 
 #[test]
 #[should_panic(expected = "the world has no component named `missing`")]
-fn an_event_for_an_unknown_component_panics() {
+fn an_input_for_an_unknown_component_panics() {
     let world = World::new(count)
         .component("counter", 0)
         .environment(Pusher { to: "missing" })
