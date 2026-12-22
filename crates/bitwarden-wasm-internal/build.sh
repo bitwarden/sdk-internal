@@ -6,8 +6,8 @@ cd "$(dirname "$0")"
 # Move to the root of the repository
 cd ../../
 
-# wasm-opt and wasm2js come from the `binaryen` devDependency (run `pnpm install` at the repo root)
-export PATH="$PWD/node_modules/.bin:$PATH"
+# wasm-opt, wasm2js, terser and prettier are root devDependencies (run `pnpm install` at the repo
+# root). They are called through `pnpm exec`, so the other root binaries stay off PATH.
 
 # Write VERSION file
 git rev-parse HEAD > ./crates/bitwarden-wasm-internal/npm/VERSION
@@ -96,8 +96,8 @@ build_wasm2js() {
     echo "${WASM2JS_STUB}" > ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js
     return
   fi
-  wasm-opt -Os ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm
-  wasm2js -Os ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js
+  pnpm exec wasm-opt -Os ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm
+  pnpm exec wasm2js -Os ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js
   pnpm exec terser ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js -o ${MVP_BINDGEN_DIR}/bitwarden_wasm_internal_bg.wasm.js
 }
 
@@ -127,11 +127,11 @@ if [ -z "$RELEASE_FLAG" ]; then
 else
   # The bundler and nodejs targets usually get the same .wasm file, which only needs optimizing once
   if cmp -s ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/node/bitwarden_wasm_internal_bg.wasm; then
-    wasm-opt -Os ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm -o ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm
+    pnpm exec wasm-opt -Os ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm -o ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm
     cp ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/node/bitwarden_wasm_internal_bg.wasm
   else
-    wasm-opt -Os ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm -o ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm
-    wasm-opt -Os ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/node/bitwarden_wasm_internal_bg.wasm -o ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/node/bitwarden_wasm_internal_bg.wasm
+    pnpm exec wasm-opt -Os ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm -o ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/bitwarden_wasm_internal_bg.wasm
+    pnpm exec wasm-opt -Os ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/node/bitwarden_wasm_internal_bg.wasm -o ./crates/bitwarden-wasm-internal/${NPM_FOLDER}/node/bitwarden_wasm_internal_bg.wasm
   fi
 
   if [ -n "$WASM2JS_PID" ]; then

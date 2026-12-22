@@ -6,10 +6,10 @@ Benchmarks for the WASM SDK, run through the Node build with
 
 ```sh
 ./perf/build.sh                    # release build of the Node target, with symbol names for profiling
-pnpm run perf                       # run all harnesses
-pnpm run perf unlock             # run one harness
-pnpm run perf -t "v2 encryption" # run matching benchmarks only
-pnpm run perf:profile               # same, writing a V8 CPU profile to perf/profiles/
+pnpm run perf                      # run all harnesses
+pnpm run perf unlock               # run one harness
+pnpm run perf -t "v2 encryption"   # run matching benchmarks only
+pnpm run perf:profile              # same, writing a V8 CPU profile to perf/profiles/
 ```
 
 `perf/build.sh` takes overrides to compare build configurations:

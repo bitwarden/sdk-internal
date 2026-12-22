@@ -89,11 +89,14 @@ jobs:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
 
-      # Runs after Aikido so Corepack's pnpm download goes through the proxy too.
+      # Runs after Aikido so both pnpm downloads go through the proxy: Corepack fetches a launcher, and
+      # the first pnpm command fetches the binary. NODE_USE_ENV_PROXY makes Node use the proxy for both.
       - name: Enable corepack
-        run: corepack enable && corepack prepare --activate
+        env:
+          NODE_USE_ENV_PROXY: "1"
+        run: corepack enable && corepack prepare --activate && pnpm --version
 
-      # Provides wasm-opt and wasm2js (binaryen) and terser, which build.sh puts on PATH.
+      # Provides wasm-opt and wasm2js (binaryen) and terser, which build.sh runs.
       - name: Install root dependencies
         run: pnpm install --frozen-lockfile
         working-directory: ${{ github.workspace }}
@@ -207,9 +210,12 @@ jobs:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
 
-      # Runs after Aikido so Corepack's pnpm download goes through the proxy too.
+      # Runs after Aikido so both pnpm downloads go through the proxy: Corepack fetches a launcher, and
+      # the first pnpm command fetches the binary. NODE_USE_ENV_PROXY makes Node use the proxy for both.
       - name: Enable corepack
-        run: corepack enable && corepack prepare --activate
+        env:
+          NODE_USE_ENV_PROXY: "1"
+        run: corepack enable && corepack prepare --activate && pnpm --version
 
       # The tests run against the commercial build. The GPL build is only here for the typecheck
       # below.

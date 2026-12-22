@@ -16,9 +16,6 @@ WASM_CPU=${PERF_WASM_CPU:--Ctarget-cpu=mvp -Ctarget-feature=+simd128,+bulk-memor
 
 cd "$(dirname "$0")/../../.."
 
-# wasm-opt comes from the `binaryen` devDependency (run `pnpm install` at the repo root)
-export PATH="$PWD/node_modules/.bin:$PATH"
-
 OUT=crates/bitwarden-wasm-internal/npm/node
 WASM=./target/wasm32-unknown-unknown/release/bitwarden_wasm_internal.wasm
 
@@ -27,4 +24,8 @@ RUSTFLAGS="${WASM_CPU} --cfg getrandom_backend=\"wasm_js\" --cfg bitwarden_ensur
   --target wasm32-unknown-unknown --release ${PERF_CARGO_ARGS}
 
 cargo run -q -p wasm-bindgen-cli-runner --bin wasm-bindgen-runner -- --target nodejs --out-dir ${OUT} ${WASM}
-wasm-opt -Os -g ${OUT}/bitwarden_wasm_internal_bg.wasm -o ${OUT}/bitwarden_wasm_internal_bg.wasm
+# wasm-opt comes from the `binaryen` devDependency (run `pnpm install` at the repo root)
+pnpm exec wasm-opt -Os -g ${OUT}/bitwarden_wasm_internal_bg.wasm -o ${OUT}/bitwarden_wasm_internal_bg.wasm
+
+# pnpm links the SDK's files at install time, so files this build added need another install.
+pnpm install --frozen-lockfile --dir e2e/wasm

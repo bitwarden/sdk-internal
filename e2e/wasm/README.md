@@ -17,6 +17,10 @@ To rerun the tests without rebuilding, from `e2e/wasm/`:
 pnpm test
 ```
 
+pnpm links the SDK's files into `e2e/wasm/node_modules` at install time. `e2e:wasm` therefore
+installs again after the build. If you run `crates/bitwarden-wasm-internal/build.sh` yourself in a
+fresh checkout, run `pnpm install --frozen-lockfile` in `e2e/wasm/` before the tests.
+
 ## Running against the commercial build
 
 The commands above build and test the GPL SDK. The suite can also run against the commercial SDK,

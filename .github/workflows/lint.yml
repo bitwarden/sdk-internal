@@ -178,9 +178,13 @@ jobs:
           # A restored package-manager cache would let pnpm install skip the Aikido proxy.
           package-manager-cache: false
 
+      # Runs after Aikido so both pnpm downloads go through the proxy: Corepack fetches a launcher, and
+      # the first pnpm command fetches the binary. NODE_USE_ENV_PROXY makes Node use the proxy for both.
       - name: Enable corepack
         if: matrix.needs_node
-        run: corepack enable && corepack prepare --activate
+        env:
+          NODE_USE_ENV_PROXY: "1"
+        run: corepack enable && corepack prepare --activate && pnpm --version
 
       - name: Install Node dependencies
         if: matrix.needs_node

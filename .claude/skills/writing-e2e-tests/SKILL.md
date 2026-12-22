@@ -163,9 +163,9 @@ pnpm run e2e:wasm  # from the repository root
 ```
 
 `e2e:wasm` builds wasm (`crates/bitwarden-wasm-internal/build.sh`) into
-`crates/bitwarden-wasm-internal/npm/`, then typechecks and runs vitest. After the first build, if
-only TS changed: `cd e2e/wasm && pnpm test`, or
-`cd e2e/wasm && pnpm exec vitest run tests/<path>.test.ts`. Rebuild after any Rust change.
+`crates/bitwarden-wasm-internal/npm/`, reinstalls so `e2e/wasm` links the built files, then
+typechecks and runs vitest. After the first build, if only TS changed: `cd e2e/wasm && pnpm test`,
+or `cd e2e/wasm && pnpm exec vitest run tests/<path>.test.ts`. Rebuild after any Rust change.
 
 `pnpm run e2e:wasm:commercial` does the same against the commercial build (`build.sh -b`, into
 `crates/bitwarden-wasm-internal/bitwarden_license/npm/`); rerun with

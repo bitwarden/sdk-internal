@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:test": "bash ../../crates/bitwarden-wasm-internal/build.sh && pnpm run build:test-helpers && pnpm run test",
-    "build:test:commercial": "bash ../../crates/bitwarden-wasm-internal/build.sh -b && pnpm run build:test-helpers && pnpm run test:commercial",
+    "build:test": "bash ../../crates/bitwarden-wasm-internal/build.sh && pnpm install --frozen-lockfile && pnpm run build:test-helpers && pnpm run test",
+    "build:test:commercial": "bash ../../crates/bitwarden-wasm-internal/build.sh -b && pnpm install --frozen-lockfile && pnpm run build:test-helpers && pnpm run test:commercial",
     "build:test-helpers": "cargo build --example initiator_peer -p bitwarden-web-connector",
     "test": "pnpm run typecheck && vitest run",
     "test:commercial": "pnpm run typecheck:commercial && E2E_SDK_LICENSE=commercial vitest run",

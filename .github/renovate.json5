@@ -190,6 +190,7 @@
         "husky",
         "json5",
         "lint-staged",
+        "pnpm",
         "prettier",
         "terser",
         "tsx",
