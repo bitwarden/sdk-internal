@@ -52,7 +52,8 @@ caught.
 > Note on G1: In this version of the document, modification, re-ordering and infix omission are
 > prevented. Log truncation is not yet prevented and requires a protocol extension. This can be done
 > by implementing a centralized log that keeps a merkle tree of all tree-heads of all trees, along
-> with a signing quorum to prevent split view attacks. However, this is not implemented here.
+> with a signing quorum to prevent split view attacks. The
+> [central log](../bitwarden-central-log/central-log.md) specifies this.
 
 ---
 
@@ -209,10 +210,10 @@ The outer chain is served **in full, to every authorized reader, regardless of v
 Visibility gates inner messages only. Since sequence numbers are contiguous and each link commits to
 the previous link's hash, a missing link in the interior of the chain is immediately visible (the
 _Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). A missing link at the
-_tail_ is **not** covered by this document: an actor notices truncation of its own log because it
+_tail_ is **not** covered by the log itself: an actor notices truncation of its own log because it
 knows its own head, and a relying party notices it only as far as its last pin
-([Log application rules](#log-application-rules)). Detecting truncation against an independent
-witness is an open problem here.
+([Log application rules](#log-application-rules)). The
+[central log](../bitwarden-central-log/central-log.md) detects truncation with independent auditors.
 
 If the server serves the outer link but refuses an inner message the reader is entitled to — this is
 detectable but not preventable by this design. This counts as an attack by the server. It is a
@@ -468,10 +469,9 @@ Each party's view is self-consistent, so no local check fires.
 
 Detecting a split view requires comparing views across parties — gossip between clients, a
 transparency log with an independent witness set, or a signed-tree-head auditing protocol as in
-[RFC9162] and [CONIKS]. **Resolving the split view attack is out of scope for this document.**
-
-We will revisit this later; most likely using a tlog that holds a merkle tree that in each epoch
-commits to all latest head hashes.
+[RFC9162] and [CONIKS]. A trust log alone does not resolve the split view attack. The
+[central log](../bitwarden-central-log/central-log.md) does: it holds a Merkle tree that in each
+epoch commits to the hash of every link, and auditors sign each epoch.
 
 ---
 
@@ -483,7 +483,7 @@ The following table lists attacks, and how they are defended against.
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                     |
 | Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
-| Truncate the log                              | Not yet implemented, likely a tlog ([Split view attack](#split-view-attack))                              |
+| Truncate the log                              | [Central log](../bitwarden-central-log/central-log.md), see [Split view attack](#split-view-attack)       |
 | Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
 | Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                 |
 | Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |

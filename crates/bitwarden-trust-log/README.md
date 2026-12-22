@@ -18,6 +18,9 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
 - `SyncEngine` reads and extends logs through a `SyncRemote` and a `StorageRepository`.
 - `Session` holds the decisions of the engine. It exchanges messages with its driver and does no
   I/O, so tests can replay recorded messages.
+- `SyncEngine::with_central_log` compares every log with a
+  [central log](../bitwarden-central-log/central-log.md), which shows whether everyone is served the
+  same log.
 - `Registry` declares the message types of the application. Their bodies are opaque to this crate,
   so the application validates them.
 
@@ -26,6 +29,8 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
 `Verifier::verify` logs every event it replays at debug level, and skipped links at trace level.
 Bodies of application messages are not logged, only their length. To see an example, run
 `cargo run -p bitwarden-trust-log --example replay`.
+
+The example `central_log` shows an audit and a log that contradicts the central log.
 
 ## Choices the specification leaves open
 
@@ -52,7 +57,18 @@ Bodies of application messages are not logged, only their length. To see an exam
 - **Unsettled messages.** An append fails while an earlier link is stored. Only a pull settles it,
   and reports what happened to its message.
 
+## Central log
+
+- **Entries.** `entry_key` and `entry_value` give the entry of a link. The server adds one for every
+  link.
+- **Result.** `Synced::assurance` and `Appended::assurance` say whether the log is proven, and why
+  not. A log without a proof is not refused.
+- **Refusals.** A log that contradicts a signed epoch fails with `SessionError::CentralLog`.
+
 ## Limitations
+
+Hiding, freezing, rolling back or forking a log succeeds only without a central log, with a warning
+if the server gives no proof, or until the last signed epoch is too old.
 
 - Every pull fetches and verifies the whole outer chain.
 - A crash between storing and returning the result of a pull or append loses the notice of what
@@ -87,4 +103,6 @@ Bodies of application messages are not logged, only their length. To see an exam
 - `tests/simulator` runs random histories through an honest and a malicious server, and compares
   readers with a reference model. It also runs several devices that sync through failing storage and
   a failing or lying server.
+- `tests/protocol` simulates users, a server with a central log, and auditors. The server and up to
+  two auditors lie, and one run has 5,000 users.
 - `tests/vectors.rs` holds static vectors for a valid log and for invalid links.
