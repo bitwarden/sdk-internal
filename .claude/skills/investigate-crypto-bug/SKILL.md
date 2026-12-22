@@ -135,8 +135,8 @@ WASM:
 
 ```sh
 cd e2e/wasm
-npm run build:test          # rebuilds wasm (build.sh), typechecks, then runs vitest
-npm run test -- -t "<name>" # re-run without rebuilding when only TS changed
+pnpm run build:test          # rebuilds wasm (build.sh), typechecks, then runs vitest
+pnpm run test -t "<name>"    # re-run without rebuilding when only TS changed
 ```
 
 Rust:

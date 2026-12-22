@@ -1,15 +1,15 @@
 # Performance harnesses
 
 Benchmarks for the WASM SDK, run through the Node build with
-[vitest bench](https://vitest.dev/guide/benchmarking). Excluded from `npm test`; files match
+[vitest bench](https://vitest.dev/guide/benchmarking). Excluded from `pnpm test`; files match
 `perf/*.perf.ts`.
 
 ```sh
 ./perf/build.sh                    # release build of the Node target, with symbol names for profiling
-npm run perf                       # run all harnesses
-npm run perf -- unlock             # run one harness
-npm run perf -- -t "v2 encryption" # run matching benchmarks only
-npm run perf:profile               # same, writing a V8 CPU profile to perf/profiles/
+pnpm run perf                      # run all harnesses
+pnpm run perf unlock               # run one harness
+pnpm run perf -t "v2 encryption"   # run matching benchmarks only
+pnpm run perf:profile              # same, writing a V8 CPU profile to perf/profiles/
 ```
 
 `perf/build.sh` takes overrides to compare build configurations:
@@ -57,8 +57,8 @@ rather than one measurement, `sampleMemory` and `collectGarbage` are exported to
 `decrypt-list-memory.perf.ts` and `decrypt-list-full-memory.perf.ts` measure the memory of each.
 
 ```sh
-npm run perf -- decrypt-list.perf  # time
-npm run perf -- memory             # memory, one process per harness file
+pnpm run perf decrypt-list.perf  # time
+pnpm run perf memory             # memory, one process per harness file
 ```
 
 Compare builds by running the same harness with a different `PERF_LABEL` for each.

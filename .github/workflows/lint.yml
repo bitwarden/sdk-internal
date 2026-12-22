@@ -174,13 +174,21 @@ jobs:
         if: matrix.needs_node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: "16"
-          # A restored npm cache would let npm ci skip the Aikido proxy.
+          node-version-file: .nvmrc
+          # A restored package-manager cache would let pnpm install skip the Aikido proxy.
           package-manager-cache: false
 
-      - name: NPM setup
+      # Runs after Aikido so both pnpm downloads go through the proxy: Corepack fetches a launcher, and
+      # the first pnpm command fetches the binary. NODE_USE_ENV_PROXY makes Node use the proxy for both.
+      - name: Enable corepack
         if: matrix.needs_node
-        run: npm ci
+        env:
+          NODE_USE_ENV_PROXY: "1"
+        run: corepack enable && corepack prepare --activate && pnpm --version
+
+      - name: Install Node dependencies
+        if: matrix.needs_node
+        run: pnpm install --frozen-lockfile
 
       - name: Run lint --only ${{ matrix.check }}
         if: matrix.check != 'clippy'

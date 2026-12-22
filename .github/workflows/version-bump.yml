@@ -163,11 +163,26 @@ jobs:
             echo "No changes to commit!";
           fi
 
+      - name: Set up Node
+        if: ${{ steps.version-changed.outputs.changes_to_commit == 'TRUE' }}
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      # Runs after Aikido so both pnpm downloads go through the proxy: Corepack fetches a launcher, and
+      # the first pnpm command fetches the binary. NODE_USE_ENV_PROXY makes Node use the proxy for both.
+      - name: Enable corepack
+        if: ${{ steps.version-changed.outputs.changes_to_commit == 'TRUE' }}
+        env:
+          NODE_USE_ENV_PROXY: "1"
+        run: corepack enable && corepack prepare --activate && pnpm --version
+
       - name: Run prettier
         if: ${{ steps.version-changed.outputs.changes_to_commit == 'TRUE' }}
         run: |
-          npm ci
-          npm run prettier
+          pnpm install --frozen-lockfile
+          pnpm run prettier
 
       - name: Commit files
         if: ${{ steps.version-changed.outputs.changes_to_commit == 'TRUE' }}

@@ -37,11 +37,11 @@ picks up the main checkout's git-ignored `.cargo/config.local.toml` (the kache `
 
 Lint & format:
 
-- `npm run lint` — every check CI runs (fmt, clippy, sort, udeps, dylint, doc, prettier,
-  dep-ownership, cargo-lock); `npm run lint:fix` auto-fixes; `npm run lint -- --only <check>` runs
+- `pnpm run lint` — every check CI runs (fmt, clippy, sort, udeps, dylint, doc, prettier,
+  dep-ownership, cargo-lock); `pnpm run lint:fix` auto-fixes; `pnpm run lint --only <check>` runs
   one. Backed by `scripts/lint.sh`.
 - **Never run bare `cargo fmt`** — `rustfmt.toml` uses nightly-only options that stable rustfmt
-  silently ignores. Use `npm run lint:fix -- --only fmt`.
+  silently ignores. Use `pnpm run lint:fix --only fmt`.
 - Custom dylint lints live in `support/lints/` (not a workspace member).
 - Husky pre-commit runs prettier, clippy, and dylint on staged files (plus udeps and sort when
   `Cargo.toml` changes) — commits are slow and can fail on lint.

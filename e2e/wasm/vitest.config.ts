@@ -1,6 +1,6 @@
-// Vitest runs the e2e suite (`npm test`), the live-server suite (`npm run test:live`) and
-// the performance harnesses (`npm run perf`). `E2E_SDK_LICENSE=commercial` runs them against the
-// commercial build of the SDK (`npm run test:commercial`).
+// Vitest runs the e2e suite (`pnpm test`), the live-server suite (`pnpm run test:live`) and
+// the performance harnesses (`pnpm run perf`). `E2E_SDK_LICENSE=commercial` runs them against the
+// commercial build of the SDK (`pnpm run test:commercial`).
 import { defineConfig } from "vitest/config";
 
 import { SDK_LICENSE, SDK_PACKAGE } from "./sdk-license";
@@ -39,8 +39,8 @@ export default defineConfig(({ mode }) => ({
     // `sdk-license-check.ts` fails a file whose SDK is not the build `E2E_SDK_LICENSE` asked for.
     // The harnesses go without it: the check loads the SDK, and `perf/memory.ts` has to be in place
     // before anything does, to capture the linear memory of the SDK as it loads. It also forces
-    // garbage collection, which needs `--expose-gc`. `npm run perf` runs in this mode. A
-    // `--execArgv` on the command line replaces this list, so `npm run perf:profile` repeats it.
+    // garbage collection, which needs `--expose-gc`. `pnpm run perf` runs in this mode. A
+    // `--execArgv` on the command line replaces this list, so `pnpm run perf:profile` repeats it.
     setupFiles: mode === "benchmark" ? ["perf/memory.ts"] : ["sdk-license-check.ts"],
     execArgv: mode === "benchmark" ? ["--expose-gc"] : [],
   },

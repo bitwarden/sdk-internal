@@ -8,14 +8,18 @@ uncover, and especially find issues where the FFI conversions are broken.
 From the repository root, build the wasm module and run the tests:
 
 ```sh
-npm run e2e:wasm
+pnpm run e2e:wasm
 ```
 
 To rerun the tests without rebuilding, from `e2e/wasm/`:
 
 ```sh
-npm test
+pnpm test
 ```
+
+pnpm links the SDK's files into `e2e/wasm/node_modules` at install time. `e2e:wasm` therefore
+installs again after the build. If you run `crates/bitwarden-wasm-internal/build.sh` yourself in a
+fresh checkout, run `pnpm install --frozen-lockfile` in `e2e/wasm/` before the tests.
 
 ## Running against the commercial build
 
@@ -23,13 +27,13 @@ The commands above build and test the GPL SDK. The suite can also run against th
 which is the GPL SDK plus the crates in `bitwarden_license/`. From the repository root:
 
 ```sh
-npm run e2e:wasm:commercial
+pnpm run e2e:wasm:commercial
 ```
 
 To rerun without rebuilding, from `e2e/wasm/`:
 
 ```sh
-npm run test:commercial
+pnpm run test:commercial
 ```
 
 A commercial run is the whole suite plus the tests in `bitwarden_license/tests/`, which need APIs
@@ -81,7 +85,7 @@ unless configured, and never run in CI.
 BW_LIVE_SERVER_URL=https://vault.example.com \
 BW_LIVE_EMAIL=someone@example.com \
 BW_LIVE_PASSWORD=... \
-npm run test:live
+pnpm run test:live
 ```
 
 `BW_LIVE_SERVER_URL` is expanded to `<url>/api` and `<url>/identity`, which is how a self-hosted
@@ -92,7 +96,7 @@ install is laid out. A deployment that gives each service its own origin needs t
 BW_LIVE_SERVER_URL=https://vault.usdev.bitwarden.pw \
 BW_LIVE_API_URL=https://api.usdev.bitwarden.pw \
 BW_LIVE_IDENTITY_URL=https://identity.usdev.bitwarden.pw \
-BW_LIVE_EMAIL=... BW_LIVE_PASSWORD=... npm run test:live
+BW_LIVE_EMAIL=... BW_LIVE_PASSWORD=... pnpm run test:live
 ```
 
 Also optional: `BW_LIVE_DEVICE_IDENTIFIER`, which defaults to a fixed value so repeat runs look like

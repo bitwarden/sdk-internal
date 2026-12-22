@@ -125,8 +125,11 @@ crates/bw/src/vault/** @bitwarden/team-vault-dev
 # UniFFI config files. Platform owns to avoid review bingo when they are all changed.
 **/uniffi.toml @bitwarden/team-platform-dev
 
+# Holds the allowlist of dependencies that may run install scripts
+/pnpm-workspace.yaml @bitwarden/team-platform-dev
+
 ## No ownership for root dependency management files to allow Renovate to manage updates
 /Cargo.lock
 /Cargo.toml
-/package-lock.json
+/pnpm-lock.yaml
 /package.json
