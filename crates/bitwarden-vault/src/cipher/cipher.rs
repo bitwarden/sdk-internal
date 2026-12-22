@@ -373,7 +373,24 @@ pub enum CipherKeyRewrapError {
     EncryptionFailure,
 }
 
+/// The owner of a cipher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CipherOwner {
+    /// Owned by the user, encrypted with the user key.
+    User,
+    /// Owned by an organization, encrypted with the organization key.
+    Organization(OrganizationId),
+}
+
 impl Cipher {
+    /// Returns the owner of the cipher.
+    pub fn owner(&self) -> CipherOwner {
+        match self.organization_id {
+            Some(organization_id) => CipherOwner::Organization(organization_id),
+            None => CipherOwner::User,
+        }
+    }
+
     /// Re-wraps the encrypted cipher-key. This should be done when moving the cipher to a new
     /// ownership (user to org), or when rotating the owning key. This mutates the cipher's key
     /// field if successful, otherwise returns an error. Data stays encrypted the same way and
@@ -1710,7 +1727,7 @@ impl IdentifyKey<SymmetricKeySlotId> for CipherListView {
 ///
 /// TODO [PM-34531]: Remove StrictDecrypt and `PM-34500-strict_cipher_decryption` feature flag
 /// after feature has fully rolled out.
-pub(crate) struct StrictDecrypt<T>(pub(crate) T);
+pub struct StrictDecrypt<T>(pub T);
 
 impl IdentifyKey<SymmetricKeySlotId> for StrictDecrypt<Cipher> {
     fn key_identifier(&self) -> SymmetricKeySlotId {
@@ -2361,6 +2378,25 @@ mod tests {
     use bitwarden_crypto::{KeyStore, SymmetricCryptoKey, SymmetricKeyAlgorithm};
 
     use super::*;
+
+    #[test]
+    fn test_cipher_owner() {
+        let organization_id = OrganizationId::new_v4();
+        let personal = Cipher {
+            organization_id: None,
+            ..blob_cipher()
+        };
+        let organization = Cipher {
+            organization_id: Some(organization_id),
+            ..blob_cipher()
+        };
+
+        assert_eq!(personal.owner(), CipherOwner::User);
+        assert_eq!(
+            organization.owner(),
+            CipherOwner::Organization(organization_id)
+        );
+    }
     use crate::{Fido2Credential, PasswordHistoryView, login::Fido2CredentialListView};
 
     // Test constants for encrypted strings

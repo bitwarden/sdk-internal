@@ -1853,6 +1853,7 @@ dependencies = [
  "bitwarden-logging",
  "bitwarden-organization-crypto",
  "bitwarden-send",
+ "bitwarden-state",
  "bitwarden-test",
  "bitwarden-vault",
  "chrono",
