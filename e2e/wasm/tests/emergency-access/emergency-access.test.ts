@@ -369,14 +369,17 @@ describe("emergency access", () => {
         await grantee.unlock(users.get(vector.granteeVectorName).account.password);
         const granteeClient = grantee.getPasswordManagerClient().emergency_access();
 
-        const unlockBefore = harness.server.getUser(seeded.grantor.email).masterPasswordUnlock;
-
         await expect(
           granteeClient.takeover(id, NEW_PASSWORD, seeded.grantor.email),
         ).rejects.toBeDefined();
-        expect(harness.server.getUser(seeded.grantor.email).masterPasswordUnlock).toBe(
-          unlockBefore,
-        );
+
+        // Verify server state: the grantor still logs in and unlocks with the original password.
+        // If the takeover replaced the stored hash or unlock data, this login or unlock fails.
+        const grantorPassword = users.get(vector.grantorVectorName).account.password;
+        const grantor = harness.newClientEmulator();
+        await grantor.login(seeded.grantor.email, LoginMethod.Password, grantorPassword);
+        await grantor.unlock(grantorPassword);
+        await validateVault(grantor, seeded.grantor.seed, []);
       },
       UNLOCK_TIMEOUT,
     );
