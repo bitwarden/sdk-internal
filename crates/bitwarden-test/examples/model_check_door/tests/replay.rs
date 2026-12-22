@@ -14,7 +14,7 @@ use crate::{
 /// projection is the state of the motor door.
 pub fn real_door() -> impl Replay<Door> {
     RealWorld::new(async || MotorDoor::default())
-        .every_event(async |door, action: &DoorAction| match action {
+        .handle_event(async |door, action: &DoorAction| match action {
             DoorAction::Open => door.open().await,
             DoorAction::Close => door.close().await,
             DoorAction::Lock => door.lock().await,

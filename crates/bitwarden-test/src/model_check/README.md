@@ -689,7 +689,7 @@ The real counterpart of the door example is the motor door of `motor_door.rs`:
 # }
 fn real_door() -> impl Replay<Door> {
     RealWorld::new(async || MotorDoor { door: Door::Closed })
-        .every_event(async |door, action: &DoorAction| match action {
+        .handle_event(async |door, action: &DoorAction| match action {
             DoorAction::Open => door.open().await,
             DoorAction::Close => door.close().await,
             DoorAction::Lock => door.lock().await,

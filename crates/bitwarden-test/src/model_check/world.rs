@@ -125,15 +125,18 @@ where
 
 /// The environment of [`World::single`]: every event can happen to the one component in every
 /// state.
-pub struct EveryEvent<Event>(PhantomData<fn() -> Event>);
+///
+/// A test never names this type. It is public because it is part of the type of a world from
+/// [`World::single`], so it can show in compiler errors. The crate does not export it.
+pub struct AllEvents<Event>(PhantomData<fn() -> Event>);
 
 /// The name of the component in [`World::single`].
 const SINGLE: ComponentId = "component";
 
 /// The environment parts of a world from [`World::single`].
-type SingleParts<Event> = ((), EveryEvent<Event>);
+type SingleParts<Event> = ((), AllEvents<Event>);
 
-impl<Event> Environment for EveryEvent<Event>
+impl<Event> Environment for AllEvents<Event>
 where
     Event: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
 {
@@ -510,7 +513,7 @@ where
             types: PhantomData,
         })
         .component(SINGLE, initial)
-        .environment(EveryEvent(PhantomData))
+        .environment(AllEvents(PhantomData))
     }
 
     /// Uses the state of the one component as the projection. Then the rules read the state type

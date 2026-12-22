@@ -36,7 +36,7 @@ fn a_real_system_that_follows_the_world_replays_every_path() {
         count: 0,
         stays_at: u8::MAX,
     })
-    .every_event(async |counter, _up: &Up| counter.up())
+    .handle_event(async |counter, _up: &Up| counter.up())
     .project_with(async |counter| counter.count);
 
     futures::executor::block_on(real.replay_all(&world, Paths::up_to_depth(&world, 4))).unwrap();
@@ -49,7 +49,7 @@ fn a_mismatch_names_the_step_and_shows_the_diff() {
         count: 0,
         stays_at: 1,
     })
-    .every_event(async |counter, _up: &Up| counter.up())
+    .handle_event(async |counter, _up: &Up| counter.up())
     .project_with(async |counter| counter.count);
 
     let mismatch =

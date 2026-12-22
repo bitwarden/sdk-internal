@@ -66,8 +66,8 @@ pub use report::{Example, LimitReached, Outcome, Path, Report, RuleResult, Step}
 pub use rule::{Expectation, Rule, RuleId, RuleKind, RuleSet};
 pub use trace::{Trace, TraceFile, TraceStep};
 pub use world::{
-    Component, ComponentId, Environment, EveryEvent, HandleFn, NoChoice, NoProjection, PartChoice,
-    ProjectWith, Projector, StateAsProjection, StepFn, World, WorldState, WorldView,
+    Component, ComponentId, Environment, HandleFn, NoChoice, NoProjection, PartChoice, ProjectWith,
+    Projector, StateAsProjection, StepFn, World, WorldState, WorldView,
 };
 #[doc(hidden)]
 pub use world::{EnvironmentChoice, Environments};

@@ -3,8 +3,8 @@
 use std::{any::TypeId, future::Future, marker::PhantomData};
 
 use super::{
-    Environment, EveryEvent, Model, NoProjection, Path, RealSystem, ReplayError, replay,
-    world::EnvironmentChoice,
+    Environment, Model, NoProjection, Path, RealSystem, ReplayError, replay,
+    world::{AllEvents, EnvironmentChoice},
 };
 
 /// Replays paths of a [`World`](super::World) against a real system.
@@ -38,7 +38,7 @@ pub trait Replay<Projection> {
 ///   parts.
 /// - [`environment`](RealWorld::environment) adds the real counterpart of one environment part. It
 ///   is a function that makes a choice of the part happen in the real system. For a world from
-///   [`World::single`](super::World::single), use [`every_event`](RealWorld::every_event).
+///   [`World::single`](super::World::single), use [`handle_event`](RealWorld::handle_event).
 /// - [`project_with`](RealWorld::project_with) sets the function that reads the projection of the
 ///   real system.
 ///
@@ -67,7 +67,7 @@ pub trait Replay<Projection> {
 ///
 /// let world = World::single(Light::Off, step).state_as_projection();
 /// let real = RealWorld::new(async || Switch { on: false })
-///     .every_event(async |switch, _press: &Press| switch.on = !switch.on)
+///     .handle_event(async |switch, _press: &Press| switch.on = !switch.on)
 ///     .project_with(async |switch| if switch.on { Light::On } else { Light::Off });
 ///
 /// # futures::executor::block_on(async {
@@ -136,24 +136,24 @@ impl<System, Start, Parts, Projection> RealWorld<System, Start, Parts, Projectio
         }
     }
 
-    /// Adds the real counterpart of the environment of a world from
-    /// [`World::single`](super::World::single), where every event can happen in every state.
-    /// `apply` makes one event happen in the real system.
-    pub fn every_event<Event>(
+    /// Sets how the real system handles one event, for a world from
+    /// [`World::single`](super::World::single). That world has no environment parts: every event
+    /// can happen in every state. `apply` makes one event of the path happen in the real system.
+    pub fn handle_event<Event>(
         self,
         apply: impl AsyncFn(&mut System, &Event),
     ) -> WithCounterpart<
         System,
         Start,
         Parts,
-        EveryEvent<Event>,
+        AllEvents<Event>,
         impl AsyncFn(&mut System, &Event),
         Projection,
     >
     where
-        EveryEvent<Event>: Environment<Choice = Event>,
+        AllEvents<Event>: Environment<Choice = Event>,
     {
-        self.environment::<EveryEvent<Event>>(apply)
+        self.environment::<AllEvents<Event>>(apply)
     }
 
     /// Sets the function that reads the projection of the real system. It must return the same
