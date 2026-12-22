@@ -4,6 +4,3 @@
 allowBuilds:
   "@openapitools/openapi-generator-cli": false
   esbuild: false
-
-# Only install versions published at least 7 days ago.
-minimumReleaseAge: 10080
