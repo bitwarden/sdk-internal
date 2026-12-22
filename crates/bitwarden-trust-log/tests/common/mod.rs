@@ -17,6 +17,7 @@ key_slot_ids! {
 
     #[signing]
     pub enum SimSigningKey {
+        Account(u8),
         #[local]
         Local(LocalId),
     }

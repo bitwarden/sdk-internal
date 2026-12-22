@@ -4,7 +4,7 @@ use serde_bytes::ByteArray;
 
 use crate::{
     ActorId, MessageType, Visibility,
-    encoding::{HASH_SIZE, HashDomain, hash},
+    encoding::{HASH_SIZE, HashDomain, decode, hash},
     message::InnerHash,
 };
 
@@ -65,6 +65,13 @@ pub struct EncodedLink {
     pub signature: Option<SignedObject>,
     /// The encoded inner message. `None` if it was not served.
     pub inner: Option<Vec<u8>>,
+}
+
+impl EncodedLink {
+    /// Returns the sequence number, or `None` if the outer link cannot be decoded.
+    pub(crate) fn sequence(&self) -> Option<u64> {
+        decode::<OuterLink>(&self.outer).map(|outer| outer.sequence_number)
+    }
 }
 
 /// Version, sequence number, previous link hash, inner message hash, type and visibility.

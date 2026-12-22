@@ -1754,6 +1754,7 @@ dependencies = [
 name = "bitwarden-trust-log"
 version = "4.0.0"
 dependencies = [
+ "async-trait",
  "bitwarden-crypto",
  "bitwarden-crypto-primitives",
  "chrono",
@@ -1764,7 +1765,30 @@ dependencies = [
  "serde",
  "serde_bytes",
  "thiserror",
+ "tokio",
+ "tracing",
  "uuid",
+]
+
+[[package]]
+name = "bitwarden-trust-log-sync"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "bitwarden-api-base",
+ "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-encoding",
+ "bitwarden-state",
+ "bitwarden-test",
+ "bitwarden-trust-log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

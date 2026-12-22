@@ -10,6 +10,9 @@
 //! The honest scenarios run random histories and compare every reader with the [`model`]. The
 //! attack scenarios tamper with what the server serves. The [`limits`] scenarios succeed for the
 //! attacker, and document what the protocol does not prevent.
+//!
+//! The [`session`] scenarios replay recorded events. The [`sync`] scenarios run several devices
+//! against one server, and fail or lie at every step.
 
 #![allow(clippy::unwrap_used)]
 
@@ -22,6 +25,8 @@ mod limits;
 mod malformed;
 mod model;
 mod server;
+mod session;
+mod sync;
 mod transfer;
 mod wire;
 mod world;

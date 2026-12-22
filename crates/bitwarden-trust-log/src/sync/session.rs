@@ -1,0 +1,476 @@
+use std::{collections::BTreeSet, mem, sync::Arc};
+
+use bitwarden_crypto::{CoseSerializable, VerifyingKey};
+
+use super::{
+    Draft, FetchRequest, Outbox, Reader, ServedLog, SessionError, StoredLog, Submission,
+    SubmitOutcome, Synced,
+};
+use crate::{
+    ActorId, EncodedLink, Message, Pin, Registry, Replay, TrustLog, Verifier, VerifyError,
+    VerifyErrorReason, Visibility,
+};
+
+/// What the driver of a [`Session`] does next.
+#[derive(Debug)]
+pub enum Command {
+    /// Load the stored log. Answer with [`Event::Loaded`].
+    Load,
+    /// Fetch the log. Answer with [`Event::Fetched`].
+    Fetch(FetchRequest),
+    /// Sign the draft as the next link of the log. Answer with [`Event::Signed`].
+    Sign {
+        /// The log to append to. `None` for a genesis link.
+        log: Option<TrustLog>,
+        /// What to sign.
+        draft: Draft,
+    },
+    /// Save the log. Answer with [`Event::Saved`].
+    Save(StoredLog),
+    /// Upload the link. Answer with [`Event::Submitted`] or [`Event::SubmitFailed`].
+    Submit(Submission),
+    /// The session is complete.
+    Done(Synced),
+}
+
+/// The result of a [`Command`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The stored log. `None` if nothing is stored.
+    Loaded(Option<StoredLog>),
+    /// The log as served.
+    Fetched(ServedLog),
+    /// The signed link.
+    Signed(Submission),
+    /// The log was saved.
+    Saved,
+    /// The server answered the upload.
+    Submitted(SubmitOutcome),
+    /// It is unknown whether the server stored the link.
+    SubmitFailed,
+}
+
+/// One pull or append on the log of one actor, without I/O. The same events always produce the
+/// same commands.
+///
+/// ```text
+///  pull:    Load -> Fetch -> Save -> Done
+///                              | a link is pending
+///                              +-> Submit -> Save -> Done
+///
+///  append:  Load -> Fetch -> Save -> Sign -> Save -> Submit -> Save -> Done
+///
+///  After a refused upload, both fetch again to see whether the link is on the log.
+/// ```
+///
+/// A session that returned an error accepts no further events.
+#[derive(Debug)]
+pub struct Session {
+    actor: ActorId,
+    registry: Arc<Registry>,
+    operation: Operation,
+    stage: Stage,
+    stored: StoredLog,
+    log: Option<TrustLog>,
+    /// The log as it will be once the server accepts the pending link.
+    extended: Option<(ServedLog, TrustLog)>,
+}
+
+#[derive(Debug)]
+enum Operation {
+    Pull,
+    /// The draft is taken when it is signed.
+    Append(Option<Box<Draft>>),
+}
+
+#[derive(Debug)]
+enum Stage {
+    Loading,
+    Fetching(Attempt),
+    Saving(Next),
+    Signing,
+    Submitting,
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Attempt {
+    First,
+    After(Refusal),
+}
+
+/// Why the server did not accept the pending link.
+#[derive(Clone, Copy, Debug)]
+enum Refusal {
+    Conflict,
+    Rejected,
+}
+
+/// What follows a save.
+#[derive(Debug)]
+enum Next {
+    Sign,
+    Submit,
+    Finish(Result<Outbox, SessionError>),
+}
+
+/// How the pending link relates to the served log.
+enum Pending {
+    /// There is no pending link.
+    None,
+    /// The link is on the log.
+    Published(Message),
+    /// The position of the link is free.
+    Open(Message),
+    /// Another link is at the position.
+    Overtaken(Message),
+}
+
+impl Session {
+    /// Starts reading a log. Uploads the pending link, if there is one.
+    pub fn pull(actor: ActorId, reader: Reader, registry: Arc<Registry>) -> (Self, Command) {
+        Self::start(actor, reader, registry, Operation::Pull)
+    }
+
+    /// Starts appending to the actor's own log. A log that was read before is read the same way
+    /// again. A new log is read sparsely.
+    pub fn append(
+        actor: ActorId,
+        draft: Draft,
+        registry: Arc<Registry>,
+    ) -> Result<(Self, Command), SessionError> {
+        if !draft.has_matching_key() {
+            return Err(SessionError::KeyMismatch);
+        }
+
+        let reader = Reader {
+            replay: Replay::Sparse {
+                types: BTreeSet::new(),
+            },
+            entitlement: Visibility::Private,
+        };
+        let operation = Operation::Append(Some(Box::new(draft)));
+        Ok(Self::start(actor, reader, registry, operation))
+    }
+
+    fn start(
+        actor: ActorId,
+        reader: Reader,
+        registry: Arc<Registry>,
+        operation: Operation,
+    ) -> (Self, Command) {
+        let session = Self {
+            actor,
+            registry,
+            operation,
+            stage: Stage::Loading,
+            stored: StoredLog {
+                pin: None,
+                served: ServedLog::default(),
+                reader,
+                pending: None,
+            },
+            log: None,
+            extended: None,
+        };
+        (session, Command::Load)
+    }
+
+    /// Returns the command that follows `event`.
+    pub fn step(&mut self, event: Event) -> Result<Command, SessionError> {
+        let stage = mem::replace(&mut self.stage, Stage::Finished);
+
+        match (stage, event) {
+            (Stage::Loading, Event::Loaded(stored)) => {
+                self.restore(stored);
+                Ok(self.fetch(Attempt::First))
+            }
+            (Stage::Fetching(attempt), Event::Fetched(served)) => self.receive(served, attempt),
+            (Stage::Saving(next), Event::Saved) => self.proceed(next),
+            (Stage::Signing, Event::Signed(submission)) => self.hold(submission),
+            (Stage::Submitting, Event::Submitted(outcome)) => self.conclude(outcome),
+            (Stage::Submitting, Event::SubmitFailed) => self.leave_pending(),
+            _ => Err(SessionError::UnexpectedEvent),
+        }
+    }
+
+    fn restore(&mut self, stored: Option<StoredLog>) {
+        let Some(stored) = stored else {
+            return;
+        };
+
+        let reader = match self.operation {
+            Operation::Pull => self.stored.reader.clone(),
+            Operation::Append(_) => stored.reader.clone(),
+        };
+        self.stored = StoredLog { reader, ..stored };
+    }
+
+    fn fetch(&mut self, attempt: Attempt) -> Command {
+        self.stage = Stage::Fetching(attempt);
+
+        Command::Fetch(FetchRequest {
+            actor: self.actor,
+            replay: self.stored.reader.replay.clone(),
+        })
+    }
+
+    fn save(&mut self, next: Next) -> Command {
+        self.stage = Stage::Saving(next);
+        Command::Save(self.stored.clone())
+    }
+
+    /// Verifies the served log, and saves it before anything else happens.
+    fn receive(&mut self, served: ServedLog, attempt: Attempt) -> Result<Command, SessionError> {
+        let log = self.verify(&served)?;
+        self.set_log(served, log);
+
+        let pending = self.compare_pending()?;
+        let next = match (&self.operation, attempt) {
+            (Operation::Append(_), Attempt::First) => self.before_signing(pending),
+            (_, Attempt::First) => self.before_upload(pending),
+            (_, Attempt::After(refusal)) => self.after_refusal(pending, refusal),
+        };
+        Ok(self.save(next))
+    }
+
+    fn before_signing(&self, pending: Pending) -> Next {
+        // Only a pull can report what happened to the earlier message.
+        if !matches!(pending, Pending::None) {
+            return Next::Finish(Err(SessionError::Unsettled));
+        }
+
+        let Operation::Append(Some(draft)) = &self.operation else {
+            return Next::Finish(Err(SessionError::UnexpectedEvent));
+        };
+        match (draft.as_ref(), &self.log) {
+            (Draft::Genesis, Some(_)) => Next::Finish(Err(SessionError::LogExists)),
+            (Draft::Message { .. }, None) => Next::Finish(Err(SessionError::LogMissing)),
+            _ => Next::Sign,
+        }
+    }
+
+    fn before_upload(&mut self, pending: Pending) -> Next {
+        match pending {
+            Pending::None => Next::Finish(Ok(Outbox::Empty)),
+            Pending::Published(message) => self.settle(Outbox::Published(message)),
+            Pending::Overtaken(message) => self.settle(Outbox::Dropped(message)),
+            Pending::Open(message) => {
+                let submission = self.stored.pending.as_ref();
+                match submission.map(|submission| self.extend(submission)) {
+                    Some(Ok(extended)) => {
+                        self.extended = Some(extended);
+                        Next::Submit
+                    }
+                    // Readers would reject the link now, for example because the server withholds
+                    // the key of its signer.
+                    _ => Next::Finish(Ok(Outbox::Pending(message))),
+                }
+            }
+        }
+    }
+
+    /// Decides what a refusal means from the log fetched after it. An earlier attempt may have
+    /// stored the link.
+    fn after_refusal(&mut self, pending: Pending, refusal: Refusal) -> Next {
+        let outbox = match (pending, refusal) {
+            (Pending::None, _) => Outbox::Empty,
+            (Pending::Published(message), _) => Outbox::Published(message),
+            (Pending::Overtaken(message), _) | (Pending::Open(message), Refusal::Rejected) => {
+                Outbox::Dropped(message)
+            }
+            (Pending::Open(message), Refusal::Conflict) => Outbox::Pending(message),
+        };
+
+        let error = match (&self.operation, &outbox, refusal) {
+            (Operation::Pull, _, _) | (_, Outbox::Empty | Outbox::Published(_), _) => None,
+            (_, Outbox::Pending(_), _) => Some(SessionError::Unconfirmed),
+            (_, Outbox::Dropped(_), Refusal::Conflict) => Some(SessionError::Conflict),
+            (_, Outbox::Dropped(_), Refusal::Rejected) => Some(SessionError::Rejected),
+        };
+
+        let next = match outbox {
+            Outbox::Pending(_) => Next::Finish(Ok(outbox)),
+            _ => self.settle(outbox),
+        };
+        match error {
+            Some(error) => Next::Finish(Err(error)),
+            None => next,
+        }
+    }
+
+    /// Forgets the pending link.
+    fn settle(&mut self, outbox: Outbox) -> Next {
+        self.stored.pending = None;
+        Next::Finish(Ok(outbox))
+    }
+
+    fn proceed(&mut self, next: Next) -> Result<Command, SessionError> {
+        match next {
+            Next::Sign => {
+                let Operation::Append(draft) = &mut self.operation else {
+                    return Err(SessionError::UnexpectedEvent);
+                };
+                let draft = *draft.take().ok_or(SessionError::UnexpectedEvent)?;
+
+                self.stage = Stage::Signing;
+                Ok(Command::Sign {
+                    log: self.log.clone(),
+                    draft,
+                })
+            }
+            Next::Submit => {
+                let submission = self
+                    .stored
+                    .pending
+                    .clone()
+                    .ok_or(SessionError::UnexpectedEvent)?;
+
+                self.stage = Stage::Submitting;
+                Ok(Command::Submit(submission))
+            }
+            Next::Finish(result) => Ok(Command::Done(Synced {
+                outbox: result?,
+                log: self.log.take(),
+            })),
+        }
+    }
+
+    /// Saves the signed link before it is uploaded, so that it is not signed twice.
+    fn hold(&mut self, submission: Submission) -> Result<Command, SessionError> {
+        self.extended = Some(self.extend(&submission)?);
+        self.stored.pending = Some(submission);
+        Ok(self.save(Next::Submit))
+    }
+
+    fn conclude(&mut self, outcome: SubmitOutcome) -> Result<Command, SessionError> {
+        match outcome {
+            SubmitOutcome::Accepted => {
+                let message = self.pending_message()?;
+                let (served, log) = self.extended.take().ok_or(SessionError::UnexpectedEvent)?;
+                self.set_log(served, Some(log));
+
+                let next = self.settle(Outbox::Published(message));
+                Ok(self.save(next))
+            }
+            SubmitOutcome::Conflict => Ok(self.fetch(Attempt::After(Refusal::Conflict))),
+            SubmitOutcome::Rejected => Ok(self.fetch(Attempt::After(Refusal::Rejected))),
+        }
+    }
+
+    fn leave_pending(&mut self) -> Result<Command, SessionError> {
+        match self.operation {
+            Operation::Pull => {
+                let message = self.pending_message()?;
+                self.proceed(Next::Finish(Ok(Outbox::Pending(message))))
+            }
+            Operation::Append(_) => Err(SessionError::Unconfirmed),
+        }
+    }
+
+    fn set_log(&mut self, served: ServedLog, log: Option<TrustLog>) {
+        self.stored.pin = log.as_ref().map(TrustLog::head);
+        self.stored.served = served;
+        self.log = log;
+    }
+
+    /// Compares the pending link with the served log.
+    fn compare_pending(&self) -> Result<Pending, SessionError> {
+        let Some(pending) = &self.stored.pending else {
+            return Ok(Pending::None);
+        };
+
+        let message = self.pending_message()?;
+        let sequence = pending
+            .link
+            .sequence()
+            .and_then(|sequence| usize::try_from(sequence).ok())
+            .ok_or(SessionError::InvalidPending)?;
+
+        Ok(match self.stored.served.links.get(sequence) {
+            None => Pending::Open(message),
+            Some(link) if link.outer == pending.link.outer => Pending::Published(message),
+            Some(_) => Pending::Overtaken(message),
+        })
+    }
+
+    fn pending_message(&self) -> Result<Message, SessionError> {
+        self.stored
+            .pending
+            .as_ref()
+            .and_then(|pending| Message::of(&pending.link))
+            .ok_or(SessionError::InvalidPending)
+    }
+
+    /// Verifies the log with the submission as its last link.
+    fn extend(&self, submission: &Submission) -> Result<(ServedLog, TrustLog), VerifyError> {
+        let mut served = self.stored.served.clone();
+        served.links.push(submission.link.clone());
+        served.keys.extend(submission.new_key.clone());
+
+        let log = verify_links(
+            self.actor,
+            &served,
+            &self.stored.reader,
+            &self.registry,
+            self.stored.pin,
+        )?;
+        Ok((served, log))
+    }
+
+    fn verify(&self, served: &ServedLog) -> Result<Option<TrustLog>, VerifyError> {
+        verify_served(
+            self.actor,
+            served,
+            &self.stored.reader,
+            &self.registry,
+            self.stored.pin,
+        )
+    }
+}
+
+/// Verifies a log that may not exist. It must exist if there is a pin.
+pub(super) fn verify_served(
+    actor: ActorId,
+    served: &ServedLog,
+    reader: &Reader,
+    registry: &Registry,
+    pin: Option<Pin>,
+) -> Result<Option<TrustLog>, VerifyError> {
+    if served.links.is_empty() && pin.is_none() {
+        return Ok(None);
+    }
+    if served.links.is_empty() {
+        return Err(VerifyError {
+            sequence: 0,
+            reason: VerifyErrorReason::PinMismatch,
+        });
+    }
+
+    verify_links(actor, served, reader, registry, pin).map(Some)
+}
+
+fn verify_links(
+    actor: ActorId,
+    served: &ServedLog,
+    reader: &Reader,
+    registry: &Registry,
+    pin: Option<Pin>,
+) -> Result<TrustLog, VerifyError> {
+    // A key that cannot be decoded fails verification only if it signed a link.
+    let keys: Vec<VerifyingKey> = served
+        .keys
+        .iter()
+        .filter_map(|key| VerifyingKey::from_cose(key).ok())
+        .collect();
+    let links: &[EncodedLink] = &served.links;
+
+    Verifier {
+        actor,
+        registry,
+        keys: &keys,
+        entitlement: reader.entitlement,
+        pin,
+    }
+    .verify(links, reader.replay.clone())
+}

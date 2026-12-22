@@ -4,7 +4,8 @@ This crate implements the Bitwarden **trust log**, a tamper-resistant append onl
 is the core data structure on top of which key transparency, and cryptographically attested concepts
 such as organization memberships are built.
 
-The crate implements the protocol only. It does not implement the sync layer.
+The crate implements the protocol and how a log is synchronized. The access to server and storage is
+in [bitwarden-trust-log-sync](../bitwarden-trust-log-sync).
 
 ## Status
 
@@ -14,6 +15,9 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
 
 - `TrustLog::create` starts a log and `TrustLog::append` extends it. Both return the link to upload.
 - `Verifier::verify` turns served links into a `TrustLog`, by full or sparse replay.
+- `SyncEngine` reads and extends logs through a `SyncRemote` and a `StorageRepository`.
+- `Session` holds the decisions of the engine. It exchanges messages with its driver and does no
+  I/O, so tests can replay recorded messages.
 - `Registry` declares the message types of the application. Their bodies are opaque to this crate,
   so the application validates them.
 
@@ -31,8 +35,25 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
   log.
 - **Signing scope.** Only signature keys with the `default` scope sign links.
 
+## Synchronization
+
+- **Pins.** A log is verified before it is stored, and its head becomes the pin for the next pull.
+- **Pending link.** A signed link is stored before it is uploaded. The next pull drops it from
+  storage if it is on the log, uploads the same link again if its position is free, and otherwise
+  returns its message.
+- **Refusals.** After a refused upload the log is fetched again, because an earlier attempt may have
+  stored the link. The engine does not sign a message again for a new position.
+- **Unsettled messages.** An append fails while an earlier link is stored. Only a pull settles it,
+  and reports what happened to its message.
+
 ## Limitations
 
+- Every pull fetches and verifies the whole outer chain.
+- A crash between storing and returning the result of a pull or append loses the notice of what
+  happened to a message. A replay that includes its type shows whether it is on the log.
+- Two devices that sign the same message for the same position in the same millisecond create the
+  same link. The log holds it once and both appends succeed.
+- A server that refuses a link can still add it to the log later, while its position is free.
 - Truncated, forked and fabricated logs are detected only by a reader with a `Pin` on or past the
   affected link.
 - `tests/simulator/limits.rs` demonstrates the attacks the protocol does not prevent.
@@ -50,5 +71,6 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
 ## Tests
 
 - `tests/simulator` runs random histories through an honest and a malicious server, and compares
-  readers with a reference model.
+  readers with a reference model. It also runs several devices that sync through failing storage and
+  a failing or lying server.
 - `tests/vectors.rs` holds static vectors for a valid log and for invalid links.

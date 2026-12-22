@@ -9,6 +9,7 @@ mod link;
 mod log;
 mod message;
 mod registry;
+pub mod sync;
 mod verifier;
 
 pub use actor::{ActorId, ActorKind};

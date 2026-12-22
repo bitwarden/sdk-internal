@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::{ByteArray, ByteBuf};
 
 use crate::{
-    ActorId, AppendError, KeyAlgorithm, KeyScope, KeyType, RevocationReason,
+    ActorId, AppendError, EncodedLink, KeyAlgorithm, KeyScope, KeyType, RevocationReason,
     encoding::{HASH_SIZE, HashDomain, decode, encode, hash},
 };
 
@@ -122,6 +122,13 @@ impl Message {
             Message::RevokeKey(_) => MessageType::REVOKE_KEY,
             Message::Application { message_type, .. } => *message_type,
         }
+    }
+
+    /// Returns the message of a link signed by this device.
+    pub(crate) fn of(link: &EncodedLink) -> Option<Self> {
+        let inner: InnerMessage = decode(link.inner.as_ref()?)?;
+        let body = Body::decode(inner.message_type, inner.body)?;
+        Some(body.message)
     }
 }
 
