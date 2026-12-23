@@ -4,28 +4,52 @@
 //! commonly used for account fingerprints, where the fingerprint material is the user's id and the
 //! public key is the user's public key.
 
-use bitwarden_crypto_primitives::hkdf;
+use bitwarden_crypto_primitives::{hkdf, sha256};
 use num_bigint::BigUint;
 use num_traits::cast::ToPrimitive;
 use thiserror::Error;
 
-use crate::{CryptoError, SpkiPublicKeyBytes, error::Result, wordlist::EFF_LONG_WORD_LIST};
+use crate::{CryptoError, PublicKey, error::Result, wordlist::EFF_LONG_WORD_LIST};
 
-/// Computes a fingerprint of the given `fingerprint_material` using the given `public_key`.
-///
-/// This is commonly used for account fingerprints. With the following arguments:
-/// - `fingerprint_material`: user's id.
-/// - `public_key`: user's public key.
-pub fn fingerprint(fingerprint_material: &str, public_key: &SpkiPublicKeyBytes) -> Result<String> {
-    let mut user_fingerprint = [0u8; 32];
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+const TS_CUSTOM_TYPES: &'static str = r#"
+export type Fingerprint = Tagged<string, "Fingerprint">;
+"#;
+
+/// A phrase a user compares out of band to verify that a public key belongs to who they expect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fingerprint(String);
+
+impl std::fmt::Display for Fingerprint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+bitwarden_ffi::impl_wire_string!(
+    Fingerprint,
+    parse = |wire: String| Ok::<_, std::convert::Infallible>(Fingerprint(wire)),
+    format = |value: Fingerprint| value.0,
+);
+
+/// Returns the fingerprint a user compares to verify that `public_key` belongs to
+/// `fingerprint_material`'s owner.
+pub fn calculate_fingerprint(
+    fingerprint_material: &str,
+    public_key: &PublicKey,
+) -> Result<Fingerprint> {
+    let key_hash = sha256::digest(&public_key.to_encoded()?);
+
+    let mut fingerprint_hash = [0u8; 32];
     hkdf::expand(
-        public_key.as_ref(),
+        &key_hash,
         fingerprint_material.as_bytes(),
-        &mut user_fingerprint,
+        &mut fingerprint_hash,
     )
     .map_err(|_| CryptoError::InvalidKeyLen)?;
 
-    hash_word(user_fingerprint)
+    hash_word(fingerprint_hash).map(Fingerprint)
 }
 
 /// Derive a 5 word phrase from a 32 byte hash.
@@ -65,8 +89,10 @@ pub enum FingerprintError {
 
 #[cfg(test)]
 mod tests {
-    use super::fingerprint;
-    use crate::SpkiPublicKeyBytes;
+    use bitwarden_encoding::B64;
+
+    use super::calculate_fingerprint;
+    use crate::{PublicKey, SpkiPublicKeyBytes};
 
     #[test]
     fn test_fingerprint() {
@@ -89,10 +115,33 @@ mod tests {
             197, 3, 219, 56, 77, 109, 47, 72, 251, 131, 36, 240, 96, 169, 31, 82, 93, 166, 242, 3,
             33, 213, 2, 3, 1, 0, 1,
         ];
-        let key = SpkiPublicKeyBytes::from(key);
+        let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(key)).unwrap();
         assert_eq!(
             "turban-deftly-anime-chatroom-unselfish",
-            fingerprint(user_id, &key).unwrap()
+            calculate_fingerprint(user_id, &public_key)
+                .unwrap()
+                .to_string()
         );
+    }
+
+    #[test]
+    fn test_calculate_fingerprint_composite_key() {
+        let public_key = composite_public_key();
+
+        assert_eq!(
+            "giveaway-vertigo-sugar-flashy-bribe",
+            calculate_fingerprint("a09726a0-9590-49d1-a5f5-afe300b6a515", &public_key)
+                .unwrap()
+                .to_string()
+        );
+    }
+
+    /// Composite ML-KEM-1024 + ECDH-P384 public key, COSE_Key encoded.
+    const COMPOSITE_PUBLIC_KEY: &str = "pAEHAlAAAQIDBAUGBwgJCgsMDQ4PAzoAARk/IFkGgd3lYaNDS6yMnjQAcd30ZdlwAkHmqshKDxayAYZEleNSj+6RRm9CmhB5q8QoouqJaCk6ZXbKdKsMGsUQSbfHGRKMgqs6BnwgJImVckMskA5sB83rp+8BnoKyui3CHvE6mRTklG2YqAmKl1sjAzlishjZq/Q8oCf0oy+gFzIVVqrnOldlQ1F0blDJIbxqV9SMoWrIH3RwmzW1yrGExJ4KHUHjhHP2JggaUlkCX5+7b7OSKCX3Cv70TVYaTmK1iHvTbM4YuT1WxdtHuXCclowVkx0DN/NSj0ALQKjnHZnQJJUTWN9rzmrMfyCIXIvHppJ6fUZ6JvP5s+lXZZnHplTHZkuYe3vTrhQUzO8oKKfQePizqrOwLZ87zb1TubNjQnwyic4jukxzRu6Tgzuwf4rYURt0jk6FCD1Wh4ineuoQx87Yju9MlD/CSoZxfvMKS1P5K5nAJJvWU3cRs35htTjkmKYGA5BIlGnqR9x7ysaRRqowRJtgutNofBwjvT8MWCrpjT04DkapEHAcdhcQcOsJfBr3YHiUNfrnhuqmdEOiUkxLSkTQI+HxG/mKvnXXeGT7G3MxiOApwql4j2k8rdlovwPDJiYhKHlbhdjmvHrkTVYjKd7wfhPJRI8UNvo4s7Rymq0aUkfQbgJ5Hgy5ENP4mSApgD91HZDCEYrYxILVcshWhDLGNDIbvs1QkdiSgWbQQYz3i4EzsTWae2JwpZbaLzWIrIZ4IcqTww3JjwVBJ+12CHF0d+w5HB0pFAXwIGrcYtVmOcJ2DXBChKjTqz6yLm23KoyjjmeYAFvhGzUbJWzoaGY8FKLIj+uLjyuik9SblG8Ryya4MUNGrWx1MR48cY3HdSKHQZxnXgN7PUSMWFCUHQ6qZvKUn/gWctahJ165dYScUrmbvD25yo2LCgqkHJWYJcalRCyDtWAVcX32gAiWApiivkIKJ+6ksdNkef7IZd+MLCAUX36YAaR0F4epMSSyq91FgtcXrP4ZL39WsEIFpA9cOQMBbCGVoFgnsRVETfBUXF1XP49FdkX0TGThm+ZJtqK1a6sAndKxLoTbVR1lYQCtoI0Mrm4lubQ8IbTmWrjRNfEZrbCLRw30mKFic/L2wzuUeWI4ik2jg2OjftBaMCmIhA7TA5jopFtQnuSWjLgZJZqDRzv4kvHstj4KfMfBM45CFyILHKphnY43gbeHEA66ZPDVb4bVJd2gbRXhOKpKCElHOHNLmC4BGwzxsKUZPy/Vg8uGRKM6yNUjseaYhYY6tVUXXiQXzTmLI6jkN+tmAjaVlv5cEVKbyPEBRI9Yd/vBa3XEh3IsPB0ifw/EbuHXWi+LgnYIY8T7gMylzHRoVs9IAUaDtHCBNEgAXDwsqI6cFYbMs/YwKu+pAOALWtF6QFZDJSkxXhQFm46HqSfFvoZDxhRgig+KPGQ8Frx0LV8pkPWEjzQadwGhwnL3R+zagV8EJHlYU4WrAyD4m9mRqXQshzigF37FfQjgQEAkiuummD8qOkKsCABYR1kJrcbTmj+nIYAFESZiafkqG7ZcfreHhKk6eSLTeOg4IaVWCWd3OuClShPocVwmAf+4rjpbrwSGdYkInJpcnsC0K0zWvTb8in+py03EdCfRrrjIJuc2gJ2TzvUobv92VQXkA+YCT/ileQ8FO37hwewZDRgqNkqytL7sEBNrOmvhmcKMxWBEu/z0jP1DXu0BXBxIL4xmpHvxeQs1IScaZGybSy5oQyogxVcEcO3zyM2hba0QsfOIDKT1glTHx2baVKs7geA6KfTFQwPrc2nUU0xHMfkJDKTDZIAjbWSXjCMZr34bhpcSNc6XpMRnUbsBEv0oIJXyt6hKw/L6oRpgmgIsN3vmcDObLGDbexr6zE9KwmNaaiaaPhlEnKaCBLTGRPURsoZhvgBQPeAyXC42RmfLOfMLAmNHowJ3wv3GrnW6eXE2hJ+mojQpSk4lGcaMRcTgYjdkqfFaWvCQnlX2M93pxoGwqdwUjclyw/Kakek8J2sXab8xQI0muzAsmxbjO6tKW22WkBmjxu5lsXMksrNweZDcXnX/aVoR8TNLZztodJ1QNrhR4voYIewhnVlD8NxbBKkcj0ciblGTHWdVEIiNB1xxHby1wQek3lGqGV0gRjUWEDeRA6SqGojmFE/FqAtqF3AhTILa6uocz1BuJPKCBHxNYx3M7bHB4T29fwc+Vo8k9LjvwZOT8sChdpaYgxWb0g==";
+
+    fn composite_public_key() -> PublicKey {
+        let public_key: B64 = COMPOSITE_PUBLIC_KEY.parse().unwrap();
+
+        PublicKey::from_encoded(public_key.as_bytes()).unwrap()
     }
 }
