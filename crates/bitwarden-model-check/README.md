@@ -6,11 +6,11 @@ In each state, it checks your rules. So it finds bugs that need a rare order of 
 a timer that fires while an acknowledgement is still on the network. A unit test tries only the
 orders that you think of.
 
-Use it in tests only. Add the crate to the dev-dependencies:
+Use it in tests only. Add the crate to the dev-dependencies, with the `checker` feature:
 
 ```toml
 [dev-dependencies]
-bitwarden-model-check = { workspace = true }
+bitwarden-model-check = { workspace = true, features = ["checker"] }
 ```
 
 All public items are in the crate root: `use bitwarden_model_check::{...}`. A production type that
@@ -728,20 +728,21 @@ the field values, and the first field changes slowest. `bool`, `()`, `Option`, a
 four `Finite` types also implement the trait.
 
 A production build must not contain the checker. The `checker` feature of this crate holds the
-checker, the rules, and replay, and it adds their dependencies, for example rayon. The feature is on
-by default. Without it, the crate has only [`Finite`] and its derive. So a production crate that
-derives [`Finite`] depends on this crate without the default features, behind a feature of its own.
-Its tests use the checker through a dev-dependency:
+checker, the rules, and replay, and it adds their dependencies, for example rayon. The workspace
+entry of this crate turns the default features off, so each crate names the features that it uses.
+Without `checker`, the crate has only [`Finite`] and its derive. So a production crate that derives
+[`Finite`] depends on this crate without features, behind a feature of its own. Its tests use the
+checker through a dev-dependency:
 
 ```toml
 [features]
 model-check = ["dep:bitwarden-model-check"]
 
 [dependencies]
-bitwarden-model-check = { workspace = true, default-features = false, optional = true }
+bitwarden-model-check = { workspace = true, optional = true }
 
 [dev-dependencies]
-bitwarden-model-check = { workspace = true }
+bitwarden-model-check = { workspace = true, features = ["checker"] }
 ```
 
 Then derive [`Finite`] only when the feature is on:
