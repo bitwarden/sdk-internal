@@ -460,7 +460,7 @@ pub(crate) async fn access_send(
     access_token: &str,
 ) -> Result<SendAccessResponse, AccessSendError> {
     let resp = api_client
-        .sends_api()
+        .sends_access_api()
         .access_using_auth(access_token)
         .await?;
     Ok(resp.try_into()?)
@@ -472,7 +472,7 @@ pub(crate) async fn get_file_download_data(
     access_token: &str,
 ) -> Result<SendFileDownloadData, GetFileDownloadDataError> {
     let resp = api_client
-        .sends_api()
+        .sends_access_api()
         .get_send_file_download_data_using_auth(file_id, access_token)
         .await?;
     Ok(resp.into())
@@ -612,7 +612,7 @@ mod tests {
     #[tokio::test]
     async fn test_access_send_text() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_access_using_auth()
                 .returning(|token| {
                     assert_eq!(token, ACCESS_TOKEN);
@@ -657,7 +657,7 @@ mod tests {
     #[tokio::test]
     async fn test_access_send_file() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_access_using_auth()
                 .returning(|token| {
                     assert_eq!(token, ACCESS_TOKEN);
@@ -700,7 +700,7 @@ mod tests {
     #[tokio::test]
     async fn test_access_send_http_error() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_access_using_auth()
                 .returning(|_token| {
                     Err(bitwarden_api_api::ApiError::Io(std::io::Error::other(
@@ -718,7 +718,7 @@ mod tests {
     #[tokio::test]
     async fn test_access_send_404_is_not_found() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_access_using_auth()
                 .returning(|_token| Err(not_found_response()))
                 .once();
@@ -732,7 +732,7 @@ mod tests {
     #[tokio::test]
     async fn test_access_send_other_status_stays_api_error() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_access_using_auth()
                 .returning(|_token| {
                     Err(bitwarden_api_api::ApiError::Response(
@@ -762,7 +762,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_file_download_data() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_get_send_file_download_data_using_auth()
                 .returning(|file_id, token| {
                     assert_eq!(file_id, FILE_ID);
@@ -787,7 +787,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_file_download_data_http_error() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_get_send_file_download_data_using_auth()
                 .returning(|_file_id, _token| {
                     Err(bitwarden_api_api::ApiError::Io(std::io::Error::other(
@@ -808,7 +808,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_file_download_data_404_is_not_found() {
         let api_client = ApiClient::new_mocked(|mock| {
-            mock.sends_api
+            mock.sends_access_api
                 .expect_get_send_file_download_data_using_auth()
                 .returning(|_file_id, _token| Err(not_found_response()))
                 .once();

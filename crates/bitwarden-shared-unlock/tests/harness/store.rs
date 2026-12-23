@@ -150,6 +150,11 @@ impl LockStateStore {
         self.lock_states().contains_key(&user_id)
     }
 
+    /// Removes the user from this device.
+    pub(super) fn log_out(&self, user_id: UserId) {
+        self.lock_states().remove(&user_id);
+    }
+
     /// Applies a lock (`None`) or unlock locally, as if the UI had done it.
     pub(super) async fn apply_local(&self, user_id: UserId, key: Option<SymmetricCryptoKey>) {
         let _ = self.apply(user_id, key, LockOrigin::Local).await;

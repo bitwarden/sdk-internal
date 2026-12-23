@@ -3,10 +3,7 @@ use std::pin::Pin;
 use bitwarden_crypto_primitives::rsa::{KeySize, PrivateKey as RsaPrivateKey};
 use zeroize::Zeroizing;
 
-use super::{
-    KeyEncoding, PublicKeyEncryptionAlgorithm,
-    public_key::{PublicKey, RawPublicKey},
-};
+use super::{KeyEncoding, PublicKeyEncryptionAlgorithm, public_key::PublicKey};
 use crate::{
     CoseKeyBytes, CoseKeyThumbprint, CryptoKey, EncString, KeyEncryptable, KeyId,
     Pkcs8PrivateKeyBytes, SymmetricCryptoKey,
@@ -40,16 +37,14 @@ pub(crate) enum RawPrivateKey {
     // we use a Box to keep the values on the heap. We also pin the box to make sure
     // that the contents can't be pulled out of the box and moved
     RsaOaepSha1(Pin<Box<RsaPrivateKey>>),
-    MlKem1024EcdhP384 {
-        key: Pin<Box<CompositeDecapsulationKey<MlKem1024EcdhP384>>>,
-        key_id: KeyId,
-    },
+    MlKem1024EcdhP384(Pin<Box<CompositeDecapsulationKey<MlKem1024EcdhP384>>>),
 }
 
 /// Private key of a key pair used in a public key encryption scheme. It is used for
 /// decrypting data that was encrypted with the corresponding public key.
 #[derive(Clone)]
 pub struct PrivateKey {
+    key_id: KeyId,
     inner: RawPrivateKey,
 }
 
@@ -69,20 +64,18 @@ impl PrivateKey {
         match algorithm {
             PublicKeyEncryptionAlgorithm::RsaOaepSha1 => {
                 let _span = SlowCryptoSpan::start(SlowCryptoOp::RsaKeyGeneration);
+                let key = Box::pin(RsaPrivateKey::generate(KeySize::Rsa2048));
                 Self {
-                    inner: RawPrivateKey::RsaOaepSha1(Box::pin(RsaPrivateKey::generate(
-                        KeySize::Rsa2048,
-                    ))),
+                    key_id: PublicKey::from(key.public_key()).key_id(),
+                    inner: RawPrivateKey::RsaOaepSha1(key),
                 }
             }
             PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384 => {
                 let (_, key) = CompositeKem::<MlKem1024EcdhP384>::make_key_pair()
                     .expect("a freshly sampled seed has the ML-KEM seed length");
                 Self {
-                    inner: RawPrivateKey::MlKem1024EcdhP384 {
-                        key: Box::pin(key),
-                        key_id: KeyId::make(),
-                    },
+                    key_id: KeyId::make(),
+                    inner: RawPrivateKey::MlKem1024EcdhP384(Box::pin(key)),
                 }
             }
         }
@@ -103,10 +96,11 @@ impl PrivateKey {
         bitwarden_logging::instrument(err)
     )]
     pub fn from_pem(pem: &str) -> Result<Self> {
+        let key =
+            Box::pin(RsaPrivateKey::from_pkcs8_pem(pem).map_err(|_| CryptoError::InvalidKey)?);
         Ok(Self {
-            inner: RawPrivateKey::RsaOaepSha1(Box::pin(
-                RsaPrivateKey::from_pkcs8_pem(pem).map_err(|_| CryptoError::InvalidKey)?,
-            )),
+            key_id: PublicKey::from(key.public_key()).key_id(),
+            inner: RawPrivateKey::RsaOaepSha1(key),
         })
     }
 
@@ -121,10 +115,12 @@ impl PrivateKey {
         bitwarden_logging::instrument(err)
     )]
     pub fn from_der(der: &Pkcs8PrivateKeyBytes) -> Result<Self> {
+        let key = Box::pin(
+            RsaPrivateKey::from_pkcs8_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
+        );
         Ok(Self {
-            inner: RawPrivateKey::RsaOaepSha1(Box::pin(
-                RsaPrivateKey::from_pkcs8_der(der.as_ref()).map_err(|_| CryptoError::InvalidKey)?,
-            )),
+            key_id: PublicKey::from(key.public_key()).key_id(),
+            inner: RawPrivateKey::RsaOaepSha1(key),
         })
     }
 
@@ -174,10 +170,8 @@ impl PrivateKey {
                 }
 
                 Ok(Self {
-                    inner: RawPrivateKey::MlKem1024EcdhP384 {
-                        key: Box::pin(key),
-                        key_id: cose_key.key_id,
-                    },
+                    key_id: cose_key.key_id,
+                    inner: RawPrivateKey::MlKem1024EcdhP384(Box::pin(key)),
                 })
             }
         }
@@ -187,8 +181,8 @@ impl PrivateKey {
     pub fn to_encoded(&self) -> Result<Zeroizing<Vec<u8>>> {
         match &self.inner {
             RawPrivateKey::RsaOaepSha1(_) => Ok(Zeroizing::new(self.to_der()?.to_vec())),
-            RawPrivateKey::MlKem1024EcdhP384 { key, key_id } => Ok(CompositeKemCosePrivateKey {
-                key_id: key_id.clone(),
+            RawPrivateKey::MlKem1024EcdhP384(key) => Ok(CompositeKemCosePrivateKey {
+                key_id: self.key_id.clone(),
                 public: key.encapsulation_key().to_bytes().to_vec(),
                 private: Zeroizing::new(key.to_bytes().to_vec()),
             }
@@ -210,20 +204,20 @@ impl PrivateKey {
     /// and always derives the same public key.
     pub fn to_public_key(&self) -> PublicKey {
         match &self.inner {
-            RawPrivateKey::RsaOaepSha1(private_key) => PublicKey {
-                inner: RawPublicKey::RsaOaepSha1(private_key.public_key()),
-            },
-            RawPrivateKey::MlKem1024EcdhP384 { key, key_id } => PublicKey {
-                inner: RawPublicKey::MlKem1024EcdhP384 {
-                    key: Box::new(key.encapsulation_key()),
-                    key_id: key_id.clone(),
-                },
-            },
+            RawPrivateKey::RsaOaepSha1(private_key) => PublicKey::from(private_key.public_key()),
+            RawPrivateKey::MlKem1024EcdhP384(key) => {
+                PublicKey::from((self.key_id.clone(), key.encapsulation_key()))
+            }
         }
     }
 
     pub(crate) fn inner(&self) -> &RawPrivateKey {
         &self.inner
+    }
+
+    /// Returns the key ID. It matches [`PublicKey::key_id`] of the derived public key.
+    pub(crate) fn key_id(&self) -> KeyId {
+        self.key_id.clone()
     }
 }
 
@@ -415,6 +409,49 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         "XQIDAQAB",
     );
 
+    // A fixed ML-KEM-1024 + ECDH-P384 composite private key (COSE_Key base64).
+    const COMPOSITE_PRIVATE_KEY_B64: &str = concat!(
+        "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",
+        "BSuBBAAi",
+    );
+
     fn composite_private_key() -> PrivateKey {
         PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384)
     }
@@ -453,7 +490,6 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         let encoded = public_key.to_encoded().unwrap();
 
         assert_eq!(PublicKey::from_encoded(&encoded).unwrap(), public_key);
-        assert!(public_key.key_id().is_some());
         assert!(public_key.to_der().is_err());
 
         let b64 = public_key.to_string();
@@ -470,12 +506,44 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
     fn test_from_encoded_detects_der() {
         let public_key =
             PublicKey::from_encoded(RSA_PUBLIC_KEY_B64.parse::<B64>().unwrap().as_bytes()).unwrap();
-        assert_eq!(public_key.key_id(), None);
 
         let private_key =
             PrivateKey::from_encoded(RSA_PRIVATE_KEY_B64.parse::<B64>().unwrap().as_bytes())
                 .unwrap();
         assert_eq!(private_key.to_public_key(), public_key);
+    }
+
+    #[test]
+    fn test_rsa_key_id_is_truncated_thumbprint() {
+        let public_key =
+            PublicKey::from_encoded(RSA_PUBLIC_KEY_B64.parse::<B64>().unwrap().as_bytes()).unwrap();
+        let private_key =
+            PrivateKey::from_encoded(RSA_PRIVATE_KEY_B64.parse::<B64>().unwrap().as_bytes())
+                .unwrap();
+
+        let thumbprint = public_key.thumbprint().unwrap();
+        assert_eq!(public_key.key_id().as_slice(), &thumbprint.as_bytes()[..16]);
+        assert_eq!(private_key.key_id(), public_key.key_id());
+    }
+
+    #[test]
+    fn test_composite_key_id_survives_round_trip() {
+        let private_key = composite_private_key();
+        let public_key = private_key.to_public_key();
+
+        assert_eq!(private_key.key_id(), public_key.key_id());
+        assert_eq!(
+            PrivateKey::from_encoded(&private_key.to_encoded().unwrap())
+                .unwrap()
+                .key_id(),
+            private_key.key_id()
+        );
+        assert_eq!(
+            PublicKey::from_encoded(&public_key.to_encoded().unwrap())
+                .unwrap()
+                .key_id(),
+            public_key.key_id()
+        );
     }
 
     #[test]
@@ -494,8 +562,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_from_encoded_rejects_raw_composite_key() {
-        let RawPublicKey::MlKem1024EcdhP384 { key, .. } =
-            composite_private_key().to_public_key().inner
+        let RawPublicKey::MlKem1024EcdhP384(key) = composite_private_key().to_public_key().inner
         else {
             panic!("composite key");
         };
@@ -552,8 +619,7 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
 
     #[test]
     fn test_composite_private_key_rejects_mismatched_public_parameter() {
-        let RawPublicKey::MlKem1024EcdhP384 { key, .. } =
-            composite_private_key().to_public_key().inner
+        let RawPublicKey::MlKem1024EcdhP384(key) = composite_private_key().to_public_key().inner
         else {
             panic!("composite key");
         };
@@ -645,6 +711,22 @@ DnqOsltgPomWZ7xVfMkm9niL2OA=
         assert_eq!(
             public_key.thumbprint().unwrap().to_hex(),
             "04fbcfa50c5805171304cc5b4794c25d77f7359d8a201828a5d7ef89162463aa"
+        );
+    }
+
+    #[test]
+    fn test_thumbprint_composite_vector() {
+        let private_key =
+            PrivateKey::from_encoded(COMPOSITE_PRIVATE_KEY_B64.parse::<B64>().unwrap().as_bytes())
+                .unwrap();
+
+        assert_eq!(
+            private_key.thumbprint().unwrap(),
+            private_key.to_public_key().thumbprint().unwrap()
+        );
+        assert_eq!(
+            private_key.thumbprint().unwrap().to_hex(),
+            "6fdaacfef979ad7f3179413961c7d91c9e53a26d9620f7974e45c63656aa4475"
         );
     }
 }

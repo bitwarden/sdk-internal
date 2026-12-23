@@ -103,4 +103,11 @@ impl SessionsProbe {
             .map(|p| p.peer.clone())
             .collect()
     }
+
+    /// Wipes every session, as a process reload does.
+    pub(crate) fn clear(&self) {
+        for p in self.0.all() {
+            p.handle().wipe();
+        }
+    }
 }

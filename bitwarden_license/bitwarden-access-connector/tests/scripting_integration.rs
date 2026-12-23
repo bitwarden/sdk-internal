@@ -529,3 +529,95 @@ async fn a_symlink_pointing_outside_script_root_is_rejected() {
         "expected the root check to reject it, got: {detail}"
     );
 }
+
+#[cfg(unix)]
+fn is_running(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+// Unix only: the fixture is a shell script and the check signals real pids.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "Integration test runs a real script for the full script timeout"]
+async fn a_timed_out_script_leaves_none_of_its_children_running() {
+    // Killing only the script would leave its child (a stand-in for a slow `curl` or `ssh`) to
+    // finish later and overwrite a newer password.
+    let identity = MockServer::start().await;
+    let api = MockServer::start().await;
+    let (org_key, encrypted_payload) = org_key_and_payload();
+    mount_identity_ok(&identity, &encrypted_payload).await;
+
+    let (job_id, attempt_id) = (Uuid::new_v4(), KEYED_LOGIN_ID);
+    let (target_id, cipher_id) = (Uuid::new_v4(), KEYED_LOGIN_ID);
+    let prefix = env_prefix(target_id);
+
+    let tmp = tempfile::TempDir::new().expect("temp dir");
+    let out = tmp.path().join("script");
+
+    mount_rotation(
+        &api,
+        &org_key,
+        keyed_login_json(),
+        job_id,
+        attempt_id,
+        target_id,
+        cipher_id,
+        false,
+    )
+    .await;
+
+    run_access_connector_with_env(
+        &api,
+        &identity,
+        None,
+        vec![
+            (
+                format!("{prefix}SCRIPT"),
+                fixtures_dir()
+                    .join("start_child_and_wait.sh")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            (
+                format!("{prefix}OUT_PATH"),
+                out.to_string_lossy().into_owned(),
+            ),
+        ],
+        // The test configuration's script timeout is 30 seconds.
+        Duration::from_secs(60),
+    )
+    .await;
+
+    assert_outcome(&api, false).await;
+    let detail = failure_detail(&api).await;
+    assert!(
+        detail.contains("script_timeout") || detail.contains("timed out"),
+        "expected the script to be reported as timed out, got: {detail}"
+    );
+
+    let children = std::fs::read_to_string(tmp.path().join("script.children"))
+        .expect("the script recorded no child");
+    let pids: Vec<libc::pid_t> = children
+        .lines()
+        .map(|line| line.trim().parse().expect("a recorded pid"))
+        .collect();
+    assert!(!pids.is_empty(), "the script never started a child");
+
+    // A killed orphan is reaped asynchronously, so give it a moment to disappear.
+    for pid in pids {
+        let mut gone = false;
+        for _ in 0..200 {
+            if !is_running(pid) {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if !gone {
+            // SAFETY: cleans up the child this failing test would otherwise leave running.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(gone, "child {pid} outlived the script's timeout");
+    }
+}

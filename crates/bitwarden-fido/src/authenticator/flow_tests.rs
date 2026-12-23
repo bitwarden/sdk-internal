@@ -882,7 +882,80 @@ async fn test_unsupported_algorithm_creates_nothing() {
 
     let result = make_credential(&client, &ui, &store, request).await;
 
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(crate::MakeCredentialError::NoSupportedAlgorithms)
+    ));
+    assert_eq!(ui.events(), vec![]);
+    assert!(store.ciphers().is_empty());
+}
+
+/// A COSE algorithm identifier that IANA hasn't assigned.
+const UNASSIGNED_ALGORITHM: i64 = -65_000;
+
+fn param(ty: &str, alg: i64) -> PublicKeyCredentialParameters {
+    PublicKeyCredentialParameters {
+        ty: ty.to_string(),
+        alg,
+    }
+}
+
+/// WebAuthn requires unrecognized algorithms to be skipped rather than failing the request.
+#[tokio::test]
+async fn test_unknown_algorithm_is_skipped() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+    let mut request = make_credential_request("uma", None);
+    request.pub_key_cred_params = vec![
+        param("public-key", UNASSIGNED_ALGORITHM),
+        param("public-key", -7),
+    ];
+
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    assert_eq!(ui.new_key_curves(), vec!["P-256"]);
+    let passkey = &store.by_name("New item").get_fido2_credentials()[0];
+    assert_eq!(passkey.key_curve, "P-256");
+}
+
+/// WebAuthn requires unrecognized credential types to be skipped rather than failing the request.
+#[tokio::test]
+async fn test_unknown_credential_type_is_skipped() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+    let mut request = make_credential_request("vic", None);
+    request.pub_key_cred_params = vec![param("future-key", -7), param("public-key", -7)];
+
+    make_credential(&client, &ui, &store, request)
+        .await
+        .unwrap();
+
+    let passkey = &store.by_name("New item").get_fido2_credentials()[0];
+    assert_eq!(passkey.key_curve, "P-256");
+}
+
+/// With nothing recognizable left, the request fails as having no supported algorithms.
+#[tokio::test]
+async fn test_only_unknown_parameters_create_nothing() {
+    let client = test_client().await;
+    let ui = RecordingUi::new();
+    let store = MemoryStore::new(&client, vec![]);
+    let mut request = make_credential_request("wren", None);
+    request.pub_key_cred_params = vec![
+        param("public-key", UNASSIGNED_ALGORITHM),
+        param("future-key", -7),
+    ];
+
+    let result = make_credential(&client, &ui, &store, request).await;
+
+    assert!(matches!(
+        result,
+        Err(crate::MakeCredentialError::NoSupportedAlgorithms)
+    ));
     assert_eq!(ui.events(), vec![]);
     assert!(store.ciphers().is_empty());
 }
@@ -1039,7 +1112,10 @@ async fn test_only_es384_creates_nothing_while_the_flag_is_off() {
     let request = with_algorithms(make_credential_request("quinn", None), &[ES384]);
     let result = make_credential(&client, &ui, &store, request).await;
 
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(crate::MakeCredentialError::NoSupportedAlgorithms)
+    ));
     assert_eq!(ui.events(), vec![]);
     assert!(store.ciphers().is_empty());
 }
@@ -1196,7 +1272,10 @@ async fn test_only_es512_creates_nothing_while_the_flag_is_off() {
     let request = with_algorithms(make_credential_request("wade", None), &[ES512]);
     let result = make_credential(&client, &ui, &store, request).await;
 
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(crate::MakeCredentialError::NoSupportedAlgorithms)
+    ));
     assert_eq!(ui.events(), vec![]);
     assert!(store.ciphers().is_empty());
 }
@@ -1471,7 +1550,10 @@ async fn test_only_ml_dsa_creates_nothing_while_the_flag_is_off() {
     );
     let result = make_credential(&client, &ui, &store, request).await;
 
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(crate::MakeCredentialError::NoSupportedAlgorithms)
+    ));
     assert_eq!(ui.events(), vec![]);
     assert!(store.ciphers().is_empty());
 }

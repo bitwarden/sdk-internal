@@ -1,10 +1,12 @@
 ---
 name: writing-e2e-tests
 description:
-  Write e2e tests for the SDK — WASM e2e tests in `e2e/wasm`, or Rust integration tests with their
-  own harness (e.g. `bitwarden-shared-unlock/tests`). Use when asked to "add an e2e test", "add an
-  integration test", "test X across the FFI boundary", "test X end to end", reproduce a bug against
-  the built wasm package, or extend the server/client emulator.
+  Write e2e tests for the SDK — WASM e2e tests in `e2e/wasm` (vitest, ServerEmulator/ClientEmulator,
+  test vectors), or Rust integration tests with their own harness (e.g.
+  `bitwarden-shared-unlock/tests`). Use when asked to "add an e2e test", "add an integration test",
+  "test X across the FFI boundary", "test X end to end", "add a route to the server emulator", "seed
+  an account/organization", "add a test vector", reproduce a bug against the built wasm package, or
+  extend the server/client emulator.
 ---
 
 # Writing e2e tests
@@ -40,28 +42,25 @@ when a counterpart can be skipped, and how to document it.
              └──────────────── sync / unlock / lock / restart ◄──── Database (seeded from test-vectors/)
 ```
 
-| Path                                             | Role                                                                                                                                                                                                              |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test-harness.ts`                                | `testHarness()` → `{ server, newClientEmulator(), requests, restore() }`; installs the fetch hook                                                                                                                 |
-| `server-emulator/server-emulator.ts`             | `seedUserTestVector`, `seedOrganization(seed, options?)`, `seedOrganizationTestVector`, `seedEmergencyAccessTestVector`, `getUser`, `getOrganization`, `setOrganizationPlan`, `db`                                |
-| `server-emulator/api-server.ts`                  | Route model (`/sync`, kdf, rotation, ciphers, folders…) with real server rules (409, 400)                                                                                                                         |
-| `server-emulator/*-server.ts`                    | One service per file (`api`, `auth-request`, `emergency-access`, `identity`, `key-connector`, `organization-invite-link`); `routes()` bound to its origin in `ServerEmulator.routes()`                            |
-| `server-emulator/dto/*.ts`                       | Server wire DTOs + converters, one file per feature (`sync.ts` → `SyncResponse.forUser`, `vault.ts` → `CipherRequest.toCipher`…)                                                                                  |
-| `server-emulator/http-mock.ts`                   | Fetch hook; records `requests`, `unmatched`, `bodyFor`, `called`                                                                                                                                                  |
-| `client-emulator/client-emulator.ts`             | `ClientEmulator` (`login(email, LoginMethod, password?)`, `sync`, `unlock`, `unlockWith`, `lock`, `restart`, `reinit`, `requestAdminApproval`)                                                                    |
-| `client-emulator/local-state.ts`                 | `LocalState`: state bridge + repositories; `locked()`, `unlock(method)`, `clearEphemeral`                                                                                                                         |
-| `client-emulator/validate.ts`                    | `validateVault(client, seed, ignore)`, `validateCiphers`, `expectPlaintextEqual`                                                                                                                                  |
-| `vectors/test-vectors.ts`                        | `testVectors.users` / `.emergencyAccess` / `.organizations` selectors; `.each`, `.eachUnlockMethod`                                                                                                               |
-| `test-vectors/**.json` (repo root, not this dir) | Committed accounts: keys, unlock methods, encrypted + decrypted vault                                                                                                                                             |
-| `tests/utils.ts`                                 | `makeStateBridge`, `rejection`, IPC transport/biometrics mocks                                                                                                                                                    |
-| `tests/type-assertion-helpers.ts`                | `asUserId`, `asEncString`, `asKeyId`… — branded-type casts                                                                                                                                                        |
-| `bitwarden_license/tests/**`                     | Commercial-only tests; collected only when `E2E_SDK_LICENSE=commercial`, which `npm run test:commercial` sets                                                                                                     |
-| `bitwarden_license/server-emulator/*-server.ts`  | Commercial-only services and their `dto/`; each a field of `CommercialServerEmulator` (`commercial-server-emulator.ts`), its routes added in that class's `routes()` override; `ServerEmulator` can't import them |
-| `bitwarden_license/test-harness.ts`              | `commercialTestHarness()` → `CommercialTestHarness`: a harness whose `server` is the `CommercialServerEmulator`, a `ServerEmulator` subclass (see Rules)                                                          |
-| `sdk-license.ts`                                 | `SDK_LICENSE`, `SDK_PACKAGE` from `E2E_SDK_LICENSE` (`gpl` or `commercial`): which SDK build the run loads                                                                                                        |
-| `perf/*.perf.ts`                                 | Benchmarks (`npm run perf`), not tests                                                                                                                                                                            |
+This skill doesn't list the harness API, because it changes too often. Learn it from the code (paths
+below are relative to `e2e/wasm`). Start at `test-harness.ts` (`testHarness()`), then the public
+methods of `ServerEmulator` (`server-emulator/server-emulator.ts`) and `ClientEmulator`
+(`client-emulator/client-emulator.ts`), the vector selectors in `vectors/test-vectors.ts`,
+`validateVault` in `client-emulator/validate.ts`, and one of the reference tests under Rules.
+`README.md` covers the emulators, the commercial layout, live tests, and test vectors. Things the
+code doesn't make obvious:
 
-Pick vectors by reading each JSON's `description` and `unlockMethods`.
+- Committed vectors (users, organizations, emergency access, account recovery) are in
+  `test-vectors/` at the repository root, not in `e2e/wasm`.
+- `server-emulator/` has one service per file (mostly `*-server.ts`, plus `attachment-storage.ts`),
+  shared helpers alongside, and one DTO file per feature (`dto/*.ts`). A new route goes in the
+  service that owns it.
+- `perf/*.perf.ts` are benchmarks (`npm run perf`), not tests.
+- Pick vectors by reading each JSON's `description` (and, for users, `unlockMethods`).
+- Add a vector only when no committed one has the shape the test needs: account generation, KDF,
+  unlock method, or organization or grant setup. Once merged it is permanent (see "Vectors are
+  permanent"), so add it to the test that pins its kind's set, if one does, and add a test that it
+  loads and unlocks, like `tests/organizations/device-approval-org-vector.test.ts`.
 
 ### Template
 
@@ -111,33 +110,48 @@ describe("feature", () => {
 
 ### Rules
 
-- **Raw route mocks are discouraged.** Don't call `installHttpMock({ [ROUTE]: … })` from a test, and
-  don't hand-build initialized clients from fixtures (`make*Client`). A test that imports
-  `testHarness` follows the pattern. One that imports `installHttpMock`, or a `make*Client` helper
-  from `tests/utils.ts`, predates the harness; don't copy it. Reference:
-  `tests/user-crypto-management/change-kdf.test.ts`, `rotate-user-keys.test.ts`, and
-  `tests/emergency-access/emergency-access.test.ts` for multi-party flows. Missing route → model it
-  in `ApiServer` (or the right service) like the real server, refusals included. Missing state → add
-  a seeding helper to the emulator.
+- **No raw route mocks.** Don't call `installHttpMock({ [ROUTE]: … })` from a test, and don't
+  hand-build initialized clients from fixtures (`make*Client`). A test that imports `testHarness`
+  follows the pattern. One that imports `installHttpMock`, or a `make*Client` helper from
+  `tests/utils.ts`, predates the harness; don't copy it. References for using the harness:
+  `tests/user-crypto-management/change-kdf.test.ts` and `rotate-user-keys.test.ts` for one account
+  across devices, and `tests/emergency-access/emergency-access.test.ts` for seeding and driving two
+  parties. Copy them for harness use, not for every assertion. Missing route → model it in
+  `ApiServer` (or the right service) like the real server, refusals included. Missing state → add a
+  seeding helper to the emulator.
 - **Never mutate crypto state directly via the state bridge.** Crypto state reaches the client only
   via `sync()` → crypto sync handler → state bridge. The password is the only secret a test
   supplies.
-- **Verify both sides.** Local: `lock()`/`unlock()` then `validateVault`. Server: new
-  `ClientEmulator` → `login` → `unlock` → `validateVault`. Assert server rows via
-  `harness.server.getUser(email)` / `server.db`; local state via `client.bridge.get_*()`.
-- **Multi-device** flows: two emulators on one harness; call `second.sync(email)` explicitly (no
-  push notifications). Draw an ASCII timeline in the test's doc comment (see `change-kdf.test.ts`,
+- **Verify both sides, the way a client would.** Local: lock and unlock (or restart) the client,
+  then show the outcome through public SDK calls, such as unlocking with each method or decrypting
+  with `validateVault`. Read `client.bridge.get_*()` only for values no public call exposes (KDF
+  config, key IDs), and say why in a comment; the state bridge is temporary and will be replaced.
+  Server: a fresh client that starts with no local state, or any SDK call that reads from the server
+  rather than local state. A client that made the change can't show the server side through what it
+  already holds locally. Read emulator state (`harness.server.db` or its getters) only when no
+  client call can show the same outcome, and say why in a comment. Verification that only makes
+  client calls can be reused unchanged in a `*.live.test.ts` variant (see
+  `tests/user-crypto-management/rotate-user-keys.live.test.ts` and "Running against a real server"
+  in `README.md`). Arranging server state a client can't produce (a replayed or corrupted row)
+  through the emulator is fine; that is setup, not verification. To assert what crossed the wire (a
+  secret never sent), use `harness.requests`. It is emulator-only and throws in live mode, so keep
+  it out of steps shared with a live variant.
+- **Multi-device** flows: two emulators on one harness; call `second.sync()` explicitly (no push
+  notifications). Draw an ASCII timeline in the test's doc comment (see `change-kdf.test.ts`,
   `rotate-user-keys.test.ts`).
 - **Assert outcomes, not every step.** Assertions belong in the `// N. Verify …` steps and check end
-  state (vault comparison, server rows). Don't assert after each call
+  state (vault comparison, what a fresh client reads back). Don't assert after each call
   (`expect(created.id).toBeDefined()`, re-checking fields just returned) — the verify steps cover
   them. One extra assertion is fine when the verify steps would also pass on a no-op; say so in a
   comment (see the unique-key check in `rotate-user-keys.test.ts`).
 - **Spell out client calls.** Write `client.getPasswordManagerClient().vault().ciphers().edit(…)` in
   full rather than wrapping it in terse closures (a test-local `ciphers()` helper,
   `ciphersOf(device)`). Helpers get descriptive names (`editRequest`, not `editOf`).
-- **Failures**: `rejection(promise, isXxxError)`, assert `error.variant`, then assert neither side
-  changed.
+- **Failures**: `rejection(promise, isXxxError)` from `tests/utils.ts`, assert `error.variant`, then
+  assert neither side changed, checking each side as "Verify both sides" describes. Pick the check
+  that would catch the change the failed call could have made: a fresh client still logging in with
+  the original password, a pending request still listed, the client still unlocking the way it did
+  before. Skip the server check when the test made the server misbehave on purpose.
 - **Ignore lists**: `validateVault` ignores `revisionDate`/`creationDate`. Pass `[]` when nothing
   was written; extend (`[...IGNORED_FIELDS, "key"]`) only for fields the operation legitimately
   changes.
@@ -146,12 +160,11 @@ describe("feature", () => {
   `LoginMethod.Unimplemented`; password login isn't implemented for them.
 - **Commercial tests use `commercialTestHarness()`** in place of `testHarness()`, typed as
   `CommercialTestHarness`. Its `harness.server` is a `CommercialServerEmulator`, a subclass of
-  `ServerEmulator` with the commercial services as extra fields, so a test seeds and asserts through
-  `harness.server` as usual. A service goes there only when its routes are ones only the commercial
-  SDK build calls; routes a GPL client calls stay in `server-emulator/`.
+  `ServerEmulator` with the commercial services as extra fields, so a test uses `harness.server` as
+  usual. A service goes in `bitwarden_license/server-emulator/` only when its routes are ones only
+  the commercial SDK build calls; routes a GPL client calls stay in `server-emulator/`.
 - **Vectors are permanent.** Never edit or regenerate a committed vector to make a test pass — that
-  is a backward-compat break. `unlock/test-vector-stability.test.ts` pins the set; adding a vector
-  means updating that list.
+  is a backward-compat break.
 - Unmatched routes return 501 (not a throw) — a 501 response is the signal that `ApiServer` is
   missing the route.
 - Tests use vitest globals; number steps `// 1. …`, `// 2. Verify …`.
