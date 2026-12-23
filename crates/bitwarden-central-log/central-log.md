@@ -176,6 +176,35 @@ with the proof:
 The client checks every sequence number since the last proven one. Links that are newer than the
 epoch are accepted, and are proven by a later epoch.
 
+## Test vectors
+
+`VECTORS` in [central_log_vectors.rs](../bitwarden-trust-log/tests/central_log_vectors.rs) is a JSON
+recording of one user, four auditors of which one may be dishonest, and three epochs. The third
+epoch has no new entries. Bytes are base64, times are milliseconds since the Unix epoch, and an
+actor is `[kind, id]`.
+
+| Field      | Content                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| `setup`    | `logId`, `maxAge`, `maxDelay`, the quorum, and the COSE keys. A signing key has its public key   |
+| `links`    | Links 0 to 2 with their entries, then another version of link 1                                  |
+| `epochs`   | Epochs 0 to 2, then another version of epoch 1. `signers[i]` is the auditor of `signatures[i]`   |
+| `clients`  | What a client stored and was served, and its result and new state. `name` describes the case     |
+| `auditors` | The last epoch an auditor checked and the next proposal, and whether it signs or why it does not |
+
+- `proposal.epoch` is an encoded [epoch](#epoch). In `proof`, `state` and `lastChecked`, an epoch is
+  its position in `epochs`, not its number. The served `links` are positions in `links`.
+- `tree` is an encoded [proof](#proof). In a proposal, it is the part of the previous tree in which
+  the entries are added.
+- In a client case, `proof.signatures` is how many signatures of the epoch are served, and `covers`
+  is the first and the last sequence number that is proven.
+- The state of a client has the last epoch it saw, the number of proven links, and when it first saw
+  each later link.
+- Clients replay the log in full. Message type 1000 is registered as public.
+- ML-DSA signatures are randomized. Everything else is reproducible.
+
+To record them again with the same keys, run
+`cargo test -p bitwarden-trust-log --test central_log_vectors generate -- --ignored --nocapture`.
+
 ## Limitations
 
 - **Warnings only.** A server that gives no proof can still hide or replace a log. The user is
