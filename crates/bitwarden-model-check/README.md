@@ -6,15 +6,63 @@ In each state, it checks your rules. So it finds bugs that need a rare order of 
 a timer that fires while an acknowledgement is still on the network. A unit test tries only the
 orders that you think of.
 
-Use it in tests only. Add the crate to the dev-dependencies, with the `checker` feature:
+The checker runs in tests only.
+
+## Setup
+
+The setup depends on whether a production type derives [`Finite`]. [`Finite`] lists every value of a
+type, and the checker needs it for inputs and choices.
+
+### Only tests use the crate
+
+Add the crate to the dev-dependencies, with the `checker` feature:
 
 ```toml
 [dev-dependencies]
 bitwarden-model-check = { workspace = true, features = ["checker"] }
 ```
 
-All public items are in the crate root: `use bitwarden_model_check::{...}`. A production type that
-derives `Finite` needs a different setup, which [`Finite`](#finite) shows.
+The workspace entry of the crate turns off its default features. So you must name `checker`.
+
+### A production type derives `Finite`
+
+1. Add the crate as an optional dependency, without features, behind a feature of your crate.
+2. Add the crate as a dev-dependency, with the `checker` feature, for your tests.
+3. Derive [`Finite`] only when your feature is on.
+
+```toml
+[features]
+model-check = ["dep:bitwarden-model-check"]
+
+[dependencies]
+bitwarden-model-check = { workspace = true, optional = true }
+
+[dev-dependencies]
+bitwarden-model-check = { workspace = true, features = ["checker"] }
+```
+
+```rust
+#[derive(Clone)]
+#[cfg_attr(feature = "model-check", derive(bitwarden_model_check::Finite))]
+enum Phase {
+    Idle,
+    Waiting,
+}
+```
+
+The derive is in production code, so a dev-dependency is not enough. But a production build must not
+contain the checker. The `checker` feature adds the checker, the rules, and replay. It also adds
+their dependencies, for example rayon. Without `checker`, the crate has only [`Finite`] and its
+derive.
+
+A test in another crate must turn on the `model-check` feature of the production crate. When only
+the unit tests of the production crate check the type, the dev-dependency is enough:
+`#[cfg_attr(test, derive(bitwarden_model_check::Finite))]`. The door example uses a plain derive,
+because its `main` also runs the checker, and `cargo run` does not build with `cfg(test)`.
+
+### Imports
+
+All public items are in the crate root: `use bitwarden_model_check::{...}`.
 
 ## Key terms
 
@@ -727,36 +775,5 @@ The derive lists the variants in declaration order. For each variant, it lists e
 the field values, and the first field changes slowest. `bool`, `()`, `Option`, and tuples of up to
 four `Finite` types also implement the trait.
 
-A production build must not contain the checker. The `checker` feature of this crate holds the
-checker, the rules, and replay, and it adds their dependencies, for example rayon. The workspace
-entry of this crate turns the default features off, so each crate names the features that it uses.
-Without `checker`, the crate has only [`Finite`] and its derive. So a production crate that derives
-[`Finite`] depends on this crate without features, behind a feature of its own. Its tests use the
-checker through a dev-dependency:
-
-```toml
-[features]
-model-check = ["dep:bitwarden-model-check"]
-
-[dependencies]
-bitwarden-model-check = { workspace = true, optional = true }
-
-[dev-dependencies]
-bitwarden-model-check = { workspace = true, features = ["checker"] }
-```
-
-Then derive [`Finite`] only when the feature is on:
-
-```rust
-#[derive(Clone)]
-#[cfg_attr(feature = "model-check", derive(bitwarden_model_check::Finite))]
-enum Phase {
-    Idle,
-    Waiting,
-}
-```
-
-A test in another crate turns on the `model-check` feature of the production crate. When only the
-unit tests of the production crate check the type, the dev-dependency is enough:
-`#[cfg_attr(test, derive(bitwarden_model_check::Finite))]`. The door example uses a plain derive,
-because its `main` also runs the checker, and `cargo run` does not build with `cfg(test)`.
+To derive [`Finite`] on a production type, see
+[A production type derives `Finite`](#a-production-type-derives-finite).
