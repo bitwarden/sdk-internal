@@ -15,8 +15,8 @@ use bitwarden_crypto::{
     SigningNamespace,
 };
 use bitwarden_trust_log::{
-    ActorId, ActorKind, ContextKey, EncodedLink, KeyScope, Message, MessageType, Registry, Replay,
-    RevocationReason, RevokeKeyBody, TrustLog, Verifier, VerifyError, VerifyErrorReason,
+    ActorId, ActorKind, Anchor, ContextKey, EncodedLink, KeyScope, Message, MessageType, Registry,
+    Replay, RevocationReason, RevokeKeyBody, TrustLog, Verifier, VerifyError, VerifyErrorReason,
     Visibility, signature_key, sync::entry_key,
 };
 use chrono::DateTime;
@@ -289,6 +289,7 @@ fn verify(
         keys: &keys,
         entitlement,
         pin: None,
+        anchor: Anchor::FirstContact,
     }
     .verify(links, replay)
 }

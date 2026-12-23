@@ -43,6 +43,27 @@ impl Replay {
     }
 }
 
+/// What the first read of a log must show. Later reads are checked against the [`Pin`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    /// The log of another actor. The first log served is trusted.
+    FirstContact,
+    /// The actor's own log. One of these keys must have signed a link.
+    ///
+    /// A key that was only added is not enough, because a server can add any key to a log of its
+    /// own. Sparse replay counts only the signatures it verifies.
+    SignedBy(Vec<Thumbprint>),
+}
+
+impl Anchor {
+    fn accepts(&self, signer: &Thumbprint) -> bool {
+        match self {
+            Anchor::FirstContact => true,
+            Anchor::SignedBy(keys) => keys.contains(signer),
+        }
+    }
+}
+
 /// Verifies trust logs served by an untrusted server.
 #[derive(Clone, Debug)]
 pub struct Verifier<'a, S: Suite> {
@@ -56,6 +77,8 @@ pub struct Verifier<'a, S: Suite> {
     pub entitlement: Visibility,
     /// A position the log must contain.
     pub pin: Option<Pin>,
+    /// What the log must show if there is no pin.
+    pub anchor: Anchor,
 }
 
 impl<S: Suite> Verifier<'_, S> {
@@ -103,6 +126,7 @@ impl<S: Suite> Verifier<'_, S> {
             verifying_keys: self.verifying_keys(),
             replay,
             head: None,
+            is_anchored: false,
             keys: KeySet::default(),
             messages: Vec::new(),
         };
@@ -144,6 +168,8 @@ struct Verification<'a, S: Suite> {
     verifying_keys: VerifyingKeys<'a, S>,
     replay: Replay,
     head: Option<Pin>,
+    /// Whether a verified signature is by a key the anchor accepts.
+    is_anchored: bool,
     keys: KeySet,
     messages: Vec<(u64, Message)>,
 }
@@ -269,7 +295,7 @@ impl<S: Suite> Verification<'_, S> {
 
     /// Checks that the link is signed by a key that may sign it, and returns the key's id.
     fn check_signature(
-        &self,
+        &mut self,
         link: &EncodedLink<S>,
         hash: LinkHash,
     ) -> Result<KeyId, VerifyErrorReason> {
@@ -293,6 +319,7 @@ impl<S: Suite> Verification<'_, S> {
         )
         .map_err(|_| VerifyErrorReason::InvalidSignature)?;
 
+        self.is_anchored |= self.verifier.anchor.accepts(&signer.thumbprint);
         Ok(key_id)
     }
 
@@ -357,6 +384,13 @@ impl<S: Suite> Verification<'_, S> {
             return Err(VerifyError {
                 sequence: head.sequence,
                 reason: VerifyErrorReason::PinMismatch,
+            });
+        }
+
+        if self.verifier.pin.is_none() && !self.is_anchored {
+            return Err(VerifyError {
+                sequence: head.sequence,
+                reason: VerifyErrorReason::NotAnchored,
             });
         }
 

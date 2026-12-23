@@ -20,6 +20,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod anchor;
 mod attacks;
 mod honest;
 mod limits;

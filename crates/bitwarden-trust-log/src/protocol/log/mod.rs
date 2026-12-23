@@ -19,4 +19,4 @@ pub use message::{AddKeyBody, Message, MessageType, RevokeKeyBody};
 pub(crate) use message::{Body, InnerHash, InnerMessage};
 pub use registry::{Registry, Visibility};
 pub use trust_log::TrustLog;
-pub use verifier::{Replay, Verifier};
+pub use verifier::{Anchor, Replay, Verifier};

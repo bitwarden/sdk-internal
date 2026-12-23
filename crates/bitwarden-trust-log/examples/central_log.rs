@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use bitwarden_crypto::{KeyStore, SignatureAlgorithm};
 use bitwarden_trust_log::{
-    ActorId, ActorKind, Bitwarden, Pin, Registry, Replay, StoreKey, Visibility,
+    ActorId, ActorKind, Anchor, Bitwarden, Pin, Registry, Replay, StoreKey, Visibility,
     central::{
         AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, LogId, Quorum,
     },
@@ -151,12 +151,18 @@ async fn main() {
         replay: Replay::Full,
         entitlement: Visibility::Public,
     };
-    let synced = device().pull(ACTOR, reader()).await.unwrap();
+    let synced = device()
+        .pull(ACTOR, reader(), Anchor::FirstContact)
+        .await
+        .unwrap();
     tracing::info!(assurance = ?synced.assurance, "Read the log");
 
     // The server hides the log from a new device.
     server.0.lock().unwrap().as_mut().unwrap().log = ServedLog::default();
-    device().pull(ACTOR, reader()).await.unwrap_err();
+    device()
+        .pull(ACTOR, reader(), Anchor::FirstContact)
+        .await
+        .unwrap_err();
 }
 
 /// Publishes an epoch with the link at `head`.

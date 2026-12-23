@@ -7,11 +7,11 @@ use super::{
     Reader, ServedLog, SessionError, StoredLog, Submission, SubmitOutcome, Synced,
 };
 use crate::protocol::{
-    Suite,
+    Suite, Thumbprint,
     central::EpochProof,
     log::{
-        ActorId, EncodedLink, Message, Pin, Registry, Replay, TrustLog, Verifier, VerifyError,
-        VerifyErrorReason, Visibility,
+        ActorId, Anchor, EncodedLink, Message, Pin, Registry, Replay, TrustLog, Verifier,
+        VerifyError, VerifyErrorReason, Visibility,
     },
 };
 
@@ -78,6 +78,7 @@ pub enum Event<S: Suite> {
 #[derive(Debug)]
 pub struct Session<S: Suite> {
     actor: ActorId,
+    anchor: Anchor,
     registry: Arc<Registry>,
     operation: Operation<S>,
     stage: Stage,
@@ -145,15 +146,21 @@ enum Pending {
 
 impl<S: Suite> Session<S> {
     /// Starts reading a log. Uploads the pending link, if there is one.
-    pub fn pull(actor: ActorId, reader: Reader, registry: Arc<Registry>) -> (Self, Command<S>) {
-        Self::start(actor, reader, registry, Operation::Pull)
+    pub fn pull(
+        actor: ActorId,
+        reader: Reader,
+        anchor: Anchor,
+        registry: Arc<Registry>,
+    ) -> (Self, Command<S>) {
+        Self::start(actor, reader, anchor, registry, Operation::Pull)
     }
 
     /// Starts appending to the actor's own log. A log that was read before is read the same way
-    /// again. A new log is read sparsely.
+    /// again. A new log is read sparsely, and must have a link signed by `signer`.
     pub fn append(
         actor: ActorId,
         draft: Draft<S>,
+        signer: Thumbprint,
         registry: Arc<Registry>,
     ) -> Result<(Self, Command<S>), SessionError> {
         if !draft.has_matching_key() {
@@ -167,7 +174,8 @@ impl<S: Suite> Session<S> {
             entitlement: Visibility::Private,
         };
         let operation = Operation::Append(Some(Box::new(draft)));
-        Ok(Self::start(actor, reader, registry, operation))
+        let anchor = Anchor::SignedBy(vec![signer]);
+        Ok(Self::start(actor, reader, anchor, registry, operation))
     }
 
     /// Compares the log with a central log.
@@ -181,11 +189,13 @@ impl<S: Suite> Session<S> {
     fn start(
         actor: ActorId,
         reader: Reader,
+        anchor: Anchor,
         registry: Arc<Registry>,
         operation: Operation<S>,
     ) -> (Self, Command<S>) {
         let session = Self {
             actor,
+            anchor,
             registry,
             operation,
             stage: Stage::Loading,
@@ -502,7 +512,8 @@ impl<S: Suite> Session<S> {
             .ok_or(SessionError::InvalidPending)
     }
 
-    /// Verifies the log with the submission as its last link.
+    /// Verifies the log with the submission as its last link. The log without it was verified
+    /// before, so it needs no anchor.
     fn extend(
         &self,
         submission: &Submission<S>,
@@ -517,6 +528,7 @@ impl<S: Suite> Session<S> {
             &self.stored.reader,
             &self.registry,
             self.stored.pin,
+            Anchor::FirstContact,
         )?;
         Ok((served, log))
     }
@@ -528,6 +540,7 @@ impl<S: Suite> Session<S> {
             &self.stored.reader,
             &self.registry,
             self.stored.pin,
+            self.anchor.clone(),
         )
     }
 }
@@ -539,6 +552,7 @@ pub(super) fn verify_served<S: Suite>(
     reader: &Reader,
     registry: &Registry,
     pin: Option<Pin>,
+    anchor: Anchor,
 ) -> Result<Option<TrustLog<S>>, VerifyError> {
     if served.links.is_empty() && pin.is_none() {
         return Ok(None);
@@ -550,7 +564,7 @@ pub(super) fn verify_served<S: Suite>(
         });
     }
 
-    verify_links(actor, served, reader, registry, pin).map(Some)
+    verify_links(actor, served, reader, registry, pin, anchor).map(Some)
 }
 
 fn verify_links<S: Suite>(
@@ -559,6 +573,7 @@ fn verify_links<S: Suite>(
     reader: &Reader,
     registry: &Registry,
     pin: Option<Pin>,
+    anchor: Anchor,
 ) -> Result<TrustLog<S>, VerifyError> {
     // A key that cannot be decoded fails verification only if it signed a link.
     let keys: Vec<S::VerifyingKey> = served
@@ -574,6 +589,7 @@ fn verify_links<S: Suite>(
         keys: &keys,
         entitlement: reader.entitlement,
         pin,
+        anchor,
     }
     .verify(links, reader.replay.clone())
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bitwarden_trust_log::protocol::{
     central::{Epoch, EpochHash, EpochProof, LogId, PrunedTree, Quorum, SignedEpoch},
-    log::{Replay, Visibility},
+    log::{Anchor, Replay, Visibility},
     sync::{
         Assurance, CentralPolicy, CentralState, Command, Event, Fetched, Reader, SeenEpoch,
         ServedLog, Session, SessionError, StoredLog,
@@ -190,7 +190,8 @@ fn pull(vectors: &Vectors, input: &PullInput) -> PullOutput {
     };
 
     let registry = Arc::new(registry(&vectors.registry));
-    let (session, _) = Session::<TestSuite>::pull(vectors.actor.id(), reader, registry);
+    let (session, _) =
+        Session::<TestSuite>::pull(vectors.actor.id(), reader, Anchor::FirstContact, registry);
     let mut session = session.with_central_log(vectors.policy.decode());
 
     session.step(Event::Loaded(stored)).unwrap();

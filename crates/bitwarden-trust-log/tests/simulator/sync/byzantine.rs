@@ -241,7 +241,8 @@ async fn step(
             replay,
             entitlement: Visibility::Private,
         };
-        return match observer.engine.pull(ACTOR, reader).await {
+        let anchor = Anchor::SignedBy(vec![key.thumbprint()]);
+        return match observer.engine.pull(ACTOR, reader, anchor).await {
             Ok(synced) => match synced.outbox {
                 Outbox::Empty | Outbox::Pending(_) => Told::Nothing,
                 Outbox::Published(_) => Told::Published,

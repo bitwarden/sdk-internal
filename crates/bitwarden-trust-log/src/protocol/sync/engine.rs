@@ -8,8 +8,8 @@ use super::{
     StorageRepository, Submission, SyncError, SyncRemote, Synced, session::verify_served,
 };
 use crate::protocol::{
-    Signer, Suite,
-    log::{ActorId, AppendError, Registry, TrustLog},
+    Signer, Suite, Thumbprint,
+    log::{ActorId, Anchor, AppendError, Registry, TrustLog},
 };
 
 type Clock = Box<dyn Fn() -> DateTime<Utc> + Send + Sync>;
@@ -59,15 +59,24 @@ impl<S: Suite, R: SyncRemote<S>, St: StorageRepository<S>> SyncEngine<S, R, St> 
     }
 
     /// Fetches, verifies and stores a log. Uploads the pending link, if there is one.
-    pub async fn pull(&self, actor: ActorId, reader: Reader) -> Result<Synced<S>, SyncError> {
+    ///
+    /// The log must match `anchor` the first time it is read. Nothing is stored if it does not.
+    pub async fn pull(
+        &self,
+        actor: ActorId,
+        reader: Reader,
+        anchor: Anchor,
+    ) -> Result<Synced<S>, SyncError> {
         let _guard = self.lock.lock().await;
 
-        let (session, command) = Session::pull(actor, reader, self.registry.clone());
+        let (session, command) = Session::pull(actor, reader, anchor, self.registry.clone());
         self.run(actor, session, command, None).await
     }
 
     /// Syncs the actor's own log, appends to it, and returns the result. The log is read the same
-    /// way as in the last pull, or sparsely without application messages if there was none.
+    /// way as in the last pull, or sparsely without application messages if there was none. A log
+    /// that was not read before must have a link signed by `signer`. If `signer` has not signed a
+    /// link yet, pull with an older key of the actor first.
     ///
     /// After an error the link may still be stored, or already be on the log. Pull before appending
     /// the message again, and check [`Synced::outbox`]. If the app stopped before this returned, an
@@ -84,7 +93,8 @@ impl<S: Suite, R: SyncRemote<S>, St: StorageRepository<S>> SyncEngine<S, R, St> 
             let now = (self.clock)();
             sign(actor, log, draft, signer, now, &self.registry)
         };
-        let (session, command) = Session::append(actor, draft, self.registry.clone())?;
+        let (session, command) =
+            Session::append(actor, draft, thumbprint(signer)?, self.registry.clone())?;
         let synced = self.run(actor, session, command, Some(&sign)).await?;
 
         Ok(Appended {
@@ -106,6 +116,7 @@ impl<S: Suite, R: SyncRemote<S>, St: StorageRepository<S>> SyncEngine<S, R, St> 
             &stored.reader,
             &self.registry,
             stored.pin,
+            Anchor::FirstContact,
         )
         .map_err(SessionError::from)?;
         Ok(log)
@@ -158,6 +169,11 @@ impl<S: Suite, R: SyncRemote<S>, St: StorageRepository<S>> SyncEngine<S, R, St> 
             }
         }
     }
+}
+
+fn thumbprint<S: Suite>(signer: &impl Signer<S>) -> Result<Thumbprint, AppendError> {
+    let identity = S::identify(&signer.verifying_key()?).ok_or(AppendError::UnsupportedKey)?;
+    Ok(identity.thumbprint)
 }
 
 fn sign<S: Suite>(

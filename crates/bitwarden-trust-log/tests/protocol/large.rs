@@ -138,10 +138,9 @@ impl User {
         if self.key == FIRST_KEY && self.rng.random_bool(ROTATES_KEY) {
             client.add_key(self.actor).await.unwrap();
             self.key = SECOND_KEY;
-            self.devices[1 - device]
-                .revoke_key(self.actor)
-                .await
-                .unwrap();
+            let other = &self.devices[1 - device];
+            other.pull_own(self.actor).await.unwrap();
+            other.revoke_key(self.actor).await.unwrap();
         }
         if self.rng.random_bool(WRITES_TWICE) {
             self.write_twice().await;

@@ -13,7 +13,7 @@ use bitwarden_encoding::B64;
 use bitwarden_state::repository::Repository;
 use bitwarden_test::MemoryRepository;
 use bitwarden_trust_log::{
-    ActorId, ActorKind, Message, MessageType, Registry, Replay, StoreKey, Visibility,
+    ActorId, ActorKind, Anchor, Message, MessageType, Registry, Replay, StoreKey, Visibility,
     central::{
         AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EpochProof, LogId,
         Quorum,
@@ -172,7 +172,11 @@ impl Setup {
             replay,
             entitlement: Visibility::Private,
         };
-        self.engine.pull(ACTOR, reader).await.unwrap().outbox
+        self.engine
+            .pull(ACTOR, reader, Anchor::FirstContact)
+            .await
+            .unwrap()
+            .outbox
     }
 
     fn refuse(&self, status: Option<u16>) {
@@ -417,7 +421,12 @@ async fn proofs() {
             replay: Replay::Full,
             entitlement: Visibility::Private,
         };
-        setup.engine.pull(ACTOR, reader).await.unwrap().assurance
+        setup
+            .engine
+            .pull(ACTOR, reader, Anchor::FirstContact)
+            .await
+            .unwrap()
+            .assurance
     };
     setup.take_requests();
     assert_eq!(pull().await, Assurance::Unproven(UnprovenReason::Missing));

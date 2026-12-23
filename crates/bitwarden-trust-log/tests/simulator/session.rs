@@ -3,8 +3,8 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use bitwarden_trust_log::protocol::{
-    KeyAlgorithm, Suite,
-    log::{AddKeyBody, KeyScope, Message, Replay, Visibility},
+    KeyAlgorithm, Suite, Thumbprint,
+    log::{AddKeyBody, Anchor, KeyScope, Message, Replay, Visibility},
     sync::{Outbox, Reader, SessionError, SubmitOutcome},
 };
 
@@ -42,6 +42,11 @@ fn full_reader() -> Reader {
         replay: Replay::Full,
         entitlement: Visibility::Private,
     }
+}
+
+/// The first key of the log.
+fn own_key(world: &World) -> Thumbprint {
+    world.keys[0].key.thumbprint()
 }
 
 /// Answers commands from a world, and records the events.
@@ -147,8 +152,9 @@ fn names(commands: &[String]) -> Vec<&str> {
 #[test]
 fn recorded_events_replay() {
     let mut world = World::with_history(0, HISTORY_LENGTH);
+    let own_key = own_key(&world);
     let actor = world.actor;
-    let start = || Session::append(actor, draft(), Arc::new(registry())).unwrap();
+    let start = || Session::append(actor, draft(), own_key, Arc::new(registry())).unwrap();
 
     let mut driver = Driver::new(&mut world);
     let synced = driver.run(start()).unwrap();
@@ -172,7 +178,14 @@ fn recorded_events_replay() {
 fn pull_commands() {
     let mut world = World::with_history(0, HISTORY_LENGTH);
     let actor = world.actor;
-    let start = || Session::pull(actor, full_reader(), Arc::new(registry()));
+    let start = || {
+        Session::pull(
+            actor,
+            full_reader(),
+            Anchor::FirstContact,
+            Arc::new(registry()),
+        )
+    };
 
     let mut driver = Driver::new(&mut world);
     let synced = driver.run(start()).unwrap();
@@ -187,8 +200,9 @@ fn pull_commands() {
 #[test]
 fn unexpected_events() {
     let mut world = World::with_history(0, HISTORY_LENGTH);
+    let own_key = own_key(&world);
     let actor = world.actor;
-    let start = || Session::append(actor, draft(), Arc::new(registry())).unwrap();
+    let start = || Session::append(actor, draft(), own_key, Arc::new(registry())).unwrap();
 
     let mut driver = Driver::new(&mut world);
     driver.run(start()).unwrap();
@@ -223,15 +237,21 @@ fn unexpected_events() {
 #[test]
 fn false_conflict_ends() {
     let mut world = World::with_history(0, HISTORY_LENGTH);
+    let own_key = own_key(&world);
     let actor = world.actor;
 
     let mut driver = Driver::new(&mut world);
     driver.outcome = SubmitOutcome::Conflict;
-    let start = Session::append(actor, draft(), Arc::new(registry())).unwrap();
+    let start = Session::append(actor, draft(), own_key, Arc::new(registry())).unwrap();
     assert_eq!(driver.run(start), Err(SessionError::Unconfirmed));
 
     driver.commands.clear();
-    let start = Session::pull(actor, full_reader(), Arc::new(registry()));
+    let start = Session::pull(
+        actor,
+        full_reader(),
+        Anchor::FirstContact,
+        Arc::new(registry()),
+    );
     let synced = driver.run(start).unwrap();
     assert_eq!(synced.outbox, Outbox::Pending(message()));
     assert_eq!(
@@ -244,7 +264,8 @@ fn false_conflict_ends() {
 #[test]
 fn bad_signature_is_not_sent() {
     let mut world = World::with_history(0, HISTORY_LENGTH);
-    let start = Session::append(world.actor, draft(), Arc::new(registry())).unwrap();
+    let start =
+        Session::append(world.actor, draft(), own_key(&world), Arc::new(registry())).unwrap();
 
     let mut driver = Driver::new(&mut world);
     let (mut session, mut command) = start;
@@ -307,7 +328,12 @@ fn assert_invalid_pending(mut world: World, link: EncodedLink) {
         central: None,
     });
 
-    let start = Session::pull(actor, full_reader(), Arc::new(registry()));
+    let start = Session::pull(
+        actor,
+        full_reader(),
+        Anchor::FirstContact,
+        Arc::new(registry()),
+    );
     assert_eq!(driver.run(start), Err(SessionError::InvalidPending));
 }
 
@@ -316,12 +342,13 @@ fn new_key_matches_message() {
     let [added, other, unneeded] = [1, 2, 3].map(|number| TestKey::new(number).to_verifying_key());
     let add_key =
         Message::AddKey(AddKeyBody::signature_key::<TestSuite>(&added, KeyScope::Default).unwrap());
-    let actor = World::new(0).actor;
+    let world = World::new(0);
+    let (actor, own_key) = (world.actor, own_key(&world));
 
     let start = |message: &Message, new_key| {
         let message = message.clone();
         let draft = Draft::Message { message, new_key };
-        Session::append(actor, draft, Arc::new(registry())).map(|_| ())
+        Session::append(actor, draft, own_key, Arc::new(registry())).map(|_| ())
     };
 
     let mismatch = Err(SessionError::KeyMismatch);
@@ -335,8 +362,9 @@ fn new_key_matches_message() {
 #[test]
 fn append_keeps_the_reader() {
     let mut world = World::with_history(0, HISTORY_LENGTH);
+    let own_key = own_key(&world);
     let actor = world.actor;
-    let append = || Session::append(actor, draft(), Arc::new(registry())).unwrap();
+    let append = || Session::append(actor, draft(), own_key, Arc::new(registry())).unwrap();
 
     let mut driver = Driver::new(&mut world);
     driver.run(append()).unwrap();
@@ -345,7 +373,12 @@ fn append_keeps_the_reader() {
     };
     assert_eq!(driver.stored.as_ref().unwrap().reader.replay, sparse);
 
-    let pull = Session::pull(actor, full_reader(), Arc::new(registry()));
+    let pull = Session::pull(
+        actor,
+        full_reader(),
+        Anchor::FirstContact,
+        Arc::new(registry()),
+    );
     driver.run(pull).unwrap();
     driver.run(append()).unwrap();
     assert_eq!(driver.stored.unwrap().reader, full_reader());

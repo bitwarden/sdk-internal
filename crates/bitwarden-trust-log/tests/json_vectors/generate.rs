@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::{
     client::{self, PullResult},
     epochs::{self, AuditOutput, QuorumOutput, RefusalName},
-    links::{self, Append, ReplayModel},
+    links::{self, AnchorModel, Append, ReplayModel},
     model::{
         Actor, ActorKindName, Case, ContradictionName, Entry, Hex, Link, QuorumErrorName,
         RegisteredType, UnprovenName, VerifyReasonName, VisibilityName, time,
@@ -250,7 +250,15 @@ fn full_read(links: Vec<Link>) -> links::ReadInput {
         replay: ReplayModel::Full,
         entitlement: VisibilityName::Private,
         pin: None,
+        anchor: AnchorModel::FirstContact,
     }
+}
+
+fn signed_by(numbers: impl IntoIterator<Item = u32>) -> AnchorModel {
+    let thumbprints = numbers
+        .into_iter()
+        .map(|number| TestKey::new(number).thumbprint());
+    AnchorModel::SignedBy(thumbprints.map(|key| Hex::new(key.as_bytes())).collect())
 }
 
 fn read_cases() -> Vec<Case<links::ReadInput, links::State>> {
@@ -280,6 +288,12 @@ fn read_cases() -> Vec<Case<links::ReadInput, links::State>> {
             sequence: 0,
             hash: Hex::new(link_hash(&short[0].outer)),
         }),
+        // The key signs no link of this log.
+        anchor: signed_by([SECOND_KEY]),
+        ..full_read(short.clone())
+    };
+    let anchored = links::ReadInput {
+        anchor: signed_by([OTHER_KEY, FIRST_KEY]),
         ..full_read(short)
     };
 
@@ -303,8 +317,13 @@ fn read_cases() -> Vec<Case<links::ReadInput, links::State>> {
         ),
         (
             "pinned",
-            "The log contains the pinned link, and another one after it.",
+            "The log contains the pinned link, and another one after it. The anchor is ignored.",
             pinned,
+        ),
+        (
+            "anchored",
+            "The second key of the anchor signed the links.",
+            anchored,
         ),
     ];
     inputs
@@ -498,6 +517,22 @@ fn invalid_log_cases() -> Vec<Case<links::ReadInput, links::Failure>> {
         }),
         ..full_read(with_flag)
     };
+    let listed = write(&complete_log()[..2]);
+    let listed_key = links::ReadInput {
+        anchor: signed_by([SECOND_KEY]),
+        ..full_read(listed)
+    };
+    let skipped = write(&[
+        genesis(),
+        append(FIRST_KEY, add_key(SECOND_KEY, KeyScope::Default)),
+        append(SECOND_KEY, application(SET_FLAG, "flag")),
+        append(FIRST_KEY, application(SET_FLAG, "flag")),
+    ]);
+    let skipped_signature = links::ReadInput {
+        anchor: signed_by([SECOND_KEY]),
+        replay: ReplayModel::Sparse { types: [].into() },
+        ..full_read(skipped)
+    };
     let without_key = links::ReadInput {
         keys: public_keys([SECOND_KEY]),
         ..full_read(genesis_link)
@@ -559,6 +594,21 @@ fn invalid_log_cases() -> Vec<Case<links::ReadInput, links::Failure>> {
             other_pin,
             1,
             Reason::PinMismatch,
+        ),
+        (
+            "anchorOnlyListed",
+            "Link 1 adds the key of the anchor, but the key signs no link.",
+            listed_key,
+            1,
+            Reason::NotAnchored,
+        ),
+        (
+            "anchorSignatureSkipped",
+            "The key of the anchor signed only link 2, whose signature sparse replay does not \
+             verify.",
+            skipped_signature,
+            3,
+            Reason::NotAnchored,
         ),
     ];
     cases

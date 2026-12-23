@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use bitwarden_crypto::{KeyStore, SignatureAlgorithm, SigningKey};
 use bitwarden_trust_log::{
-    ActorId, ActorKind, ContextKey, KeyScope, Message, MessageType, Registry, Replay,
+    ActorId, ActorKind, Anchor, ContextKey, KeyScope, Message, MessageType, Registry, Replay,
     RevocationReason, RevokeKeyBody, TrustLog, Verifier, Visibility, signature_key,
 };
 use chrono::Utc;
@@ -70,6 +70,7 @@ fn main() {
         keys: &public_keys,
         entitlement: Visibility::Private,
         pin: None,
+        anchor: Anchor::FirstContact,
     };
     let sparse = Replay::Sparse {
         types: BTreeSet::new(),

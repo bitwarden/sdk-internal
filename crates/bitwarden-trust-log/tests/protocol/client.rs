@@ -10,7 +10,8 @@ use std::{
 
 use bitwarden_trust_log::protocol::{
     log::{
-        ActorId, AddKeyBody, KeyScope, Message, Replay, RevocationReason, RevokeKeyBody, Visibility,
+        ActorId, AddKeyBody, Anchor, KeyScope, Message, Replay, RevocationReason, RevokeKeyBody,
+        Visibility,
     },
     sync::{
         Assurance, CentralLogError, FetchRequest, Reader, RemoteError, SessionError, StorageError,
@@ -229,7 +230,17 @@ impl Client {
             },
             entitlement: Visibility::Private,
         };
-        self.engine.pull(actor, reader).await
+        self.engine.pull(actor, reader, Anchor::FirstContact).await
+    }
+
+    /// Reads a log that must have a link signed by the first key.
+    pub async fn pull_own(&self, actor: ActorId) -> Result<Synced, SyncError> {
+        let reader = Reader {
+            replay: Replay::Full,
+            entitlement: Visibility::Private,
+        };
+        let anchor = Anchor::SignedBy(vec![self.keys[FIRST_KEY].thumbprint()]);
+        self.engine.pull(actor, reader, anchor).await
     }
 
     /// Reads a complete log.
@@ -238,7 +249,7 @@ impl Client {
             replay: Replay::Full,
             entitlement: Visibility::Private,
         };
-        self.engine.pull(actor, reader).await
+        self.engine.pull(actor, reader, Anchor::FirstContact).await
     }
 
     /// Reads a log, and returns what the central log says about it.

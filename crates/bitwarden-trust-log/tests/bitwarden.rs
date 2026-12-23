@@ -13,9 +13,9 @@ use bitwarden_crypto::{
     VerifyingKey,
 };
 use bitwarden_trust_log::{
-    ActorId, ActorKind, AppendError, Bitwarden, ContextKey, EncodedLink, KeyAlgorithm, KeyScope,
-    KeyType, Message, MessageType, Registry, Replay, SignError, Signer, StoreKey, TrustLog,
-    Verifier, VerifyError, VerifyErrorReason, Visibility,
+    ActorId, ActorKind, Anchor, AppendError, Bitwarden, ContextKey, EncodedLink, KeyAlgorithm,
+    KeyScope, KeyType, Message, MessageType, Registry, Replay, SignError, Signer, StoreKey,
+    TrustLog, Verifier, VerifyError, VerifyErrorReason, Visibility,
     central::{
         AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, LogId, Progress,
         Quorum, QuorumError, SignedEpoch,
@@ -95,6 +95,7 @@ fn verify(links: &[EncodedLink], key: VerifyingKey) -> Result<TrustLog, VerifyEr
         keys: &[key],
         entitlement: Visibility::Private,
         pin: None,
+        anchor: Anchor::FirstContact,
     }
     .verify(links, Replay::Full)
 }
@@ -430,7 +431,10 @@ async fn log_is_proven() {
         replay: Replay::Full,
         entitlement: Visibility::Private,
     };
-    let synced = engine.pull(ACTOR, reader).await.unwrap();
+    let synced = engine
+        .pull(ACTOR, reader, Anchor::FirstContact)
+        .await
+        .unwrap();
     assert_eq!(synced.log.unwrap().head(), appended.log.head());
     assert!(matches!(
         synced.assurance,

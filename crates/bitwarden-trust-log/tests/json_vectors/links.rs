@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use bitwarden_trust_log::protocol::{
     KeyAlgorithm,
     log::{
-        AddKeyBody, KeyState, LinkHash, Message, MessageType, Pin, Replay, RevokeKeyBody, TrustLog,
-        Verifier, VerifyError,
+        AddKeyBody, Anchor, KeyState, LinkHash, Message, MessageType, Pin, Replay, RevokeKeyBody,
+        TrustLog, Verifier, VerifyError,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,15 @@ pub struct ReadInput {
     pub replay: ReplayModel,
     pub entitlement: VisibilityName,
     pub pin: Option<PinModel>,
+    pub anchor: AnchorModel,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum AnchorModel {
+    FirstContact,
+    /// The thumbprints of the accepted keys.
+    SignedBy(Vec<Hex>),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -288,6 +297,10 @@ pub fn read(
             sequence: pin.sequence,
             hash: LinkHash::from_bytes(pin.hash.array()),
         }),
+        anchor: match &input.anchor {
+            AnchorModel::FirstContact => Anchor::FirstContact,
+            AnchorModel::SignedBy(keys) => Anchor::SignedBy(keys.iter().map(thumbprint).collect()),
+        },
     }
     .verify(&links, replay)
 }

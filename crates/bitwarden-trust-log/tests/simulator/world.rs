@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use bitwarden_trust_log::protocol::{
     KeyId, Suite, Thumbprint,
     log::{
-        ActorId, ActorKind, AddKeyBody, AppendError, KeyScope, KeyType, Message, MessageType, Pin,
-        Registry, Replay, RevocationReason, RevokeKeyBody, VerifyError, Visibility,
+        ActorId, ActorKind, AddKeyBody, Anchor, AppendError, KeyScope, KeyType, Message,
+        MessageType, Pin, Registry, Replay, RevocationReason, RevokeKeyBody, VerifyError,
+        Visibility,
     },
 };
 use chrono::{DateTime, Utc};
@@ -170,6 +171,7 @@ impl World {
             keys: &self.server.keys,
             entitlement,
             pin,
+            anchor: Anchor::FirstContact,
         }
         .verify(links, replay)
     }

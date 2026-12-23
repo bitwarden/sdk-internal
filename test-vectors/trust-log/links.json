@@ -240,7 +240,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "headSequence": 8,
@@ -450,7 +451,8 @@
             }
           },
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "headSequence": 8,
@@ -636,7 +638,8 @@
           ],
           "replay": "full",
           "entitlement": "public",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "headSequence": 8,
@@ -766,7 +769,7 @@
       },
       {
         "name": "pinned",
-        "description": "The log contains the pinned link, and another one after it.",
+        "description": "The log contains the pinned link, and another one after it. The anchor is ignored.",
         "input": {
           "keys": [
             "00b847335164fdcc2248ab5cd5159f166b00000001",
@@ -794,6 +797,93 @@
             },
             "sequence": 0,
             "hash": "bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a"
+          },
+          "anchor": {
+            "signedBy": [
+              "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf"
+            ]
+          }
+        },
+        "expected": {
+          "headSequence": 1,
+          "headHash": "36f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f",
+          "keys": [
+            {
+              "keyId": "b847335164fdcc2248ab5cd5159f166b",
+              "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 0,
+              "revoked": null
+            },
+            {
+              "keyId": "6ab78d537cd78d7380eb858502231591",
+              "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 1,
+              "revoked": null
+            }
+          ],
+          "messages": [
+            {
+              "sequence": 0,
+              "message": {
+                "addKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 1,
+              "message": {
+                "addKey": {
+                  "keyId": "6ab78d537cd78d7380eb858502231591",
+                  "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "anchored",
+        "description": "The second key of the anchor signed the links.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null,
+          "anchor": {
+            "signedBy": [
+              "3ff323679645a3bf43fed202d4952b0418788a94f807b9d66e5a97fcddd25b92",
+              "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85"
+            ]
           }
         },
         "expected": {
@@ -861,7 +951,8 @@
           "links": [],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 0,
@@ -886,7 +977,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 0,
@@ -926,7 +1018,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 3,
@@ -961,7 +1054,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 2,
@@ -984,7 +1078,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 0,
@@ -1024,7 +1119,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 3,
@@ -1049,7 +1145,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 0,
@@ -1086,11 +1183,96 @@
             },
             "sequence": 1,
             "hash": "0101010101010101010101010101010101010101010101010101010101010101"
-          }
+          },
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
           "reason": "pinMismatch"
+        }
+      },
+      {
+        "name": "anchorOnlyListed",
+        "description": "Link 1 adds the key of the anchor, but the key signs no link.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null,
+          "anchor": {
+            "signedBy": [
+              "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf"
+            ]
+          }
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "notAnchored"
+        }
+      },
+      {
+        "name": "anchorSignatureSkipped",
+        "description": "The key of the anchor signed only link 2, whose signature sparse replay does not verify.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            },
+            {
+              "outer": "860102582036f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f58209c077beb34d60b92f7dceb51fd0da557d63c2a720c5dcad4d765ff04e48ce3601903e800",
+              "signature": "6ab78d537cd78d7380eb858502231591e80473f42aa7086ead6e0046dbfa8647f55bed10685bad907bb61373b247eb8d",
+              "inner": "8501021903e81b000001a3185c500044666c6167"
+            },
+            {
+              "outer": "860103582046150dd21b6581ebc37844d35d4049701514277c425b9e936428cdd89f1dc15858204db3cad4f16b4b8ed738884a4e48f2ec68bf0b874616d9b1fda6f2eda13c38e41903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166bf9a171247ba985a4707c27bd5ac49ee1511145fc19b2a0d9f7c03ec259896888",
+              "inner": "8501031903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": {
+            "sparse": {
+              "types": []
+            }
+          },
+          "entitlement": "private",
+          "pin": null,
+          "anchor": {
+            "signedBy": [
+              "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf"
+            ]
+          }
+        },
+        "expected": {
+          "sequence": 3,
+          "reason": "notAnchored"
         }
       },
       {
@@ -1116,7 +1298,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1146,7 +1329,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1176,7 +1360,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1206,7 +1391,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1236,7 +1422,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1266,7 +1453,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1296,7 +1484,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1326,7 +1515,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1356,7 +1546,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1386,7 +1577,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1416,7 +1608,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,
@@ -1446,7 +1639,8 @@
           ],
           "replay": "full",
           "entitlement": "private",
-          "pin": null
+          "pin": null,
+          "anchor": "firstContact"
         },
         "expected": {
           "sequence": 1,

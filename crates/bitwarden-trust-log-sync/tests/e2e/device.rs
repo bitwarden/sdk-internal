@@ -10,11 +10,11 @@ use bitwarden_core::{
     auth::{ClientManagedTokenHandler, ClientManagedTokens},
     client::FromClientPart,
 };
-use bitwarden_crypto::KeyStore;
+use bitwarden_crypto::{CoseKeyThumbprintExt, KeyStore};
 use bitwarden_state::repository::{Repository, RepositoryError};
 use bitwarden_trust_log::{
-    ActorId, KeyScope, Message, MessageType, Replay, RevocationReason, RevokeKeyBody, StoreKey,
-    TrustLog, Visibility, signature_key,
+    ActorId, Anchor, KeyScope, Message, MessageType, Replay, RevocationReason, RevokeKeyBody,
+    StoreKey, TrustLog, Visibility, signature_key,
     sync::{Appended, Draft, Reader, SessionError, SyncEngine, SyncError, Synced},
 };
 use bitwarden_trust_log_sync::{HttpRemote, SdkStorage, TrustLogRecord};
@@ -217,6 +217,16 @@ impl Device {
         self.read(self.owner, replay, Visibility::Private).await
     }
 
+    /// Requires a link signed by a key of the owner.
+    fn own_log(&self) -> Anchor {
+        let ctx = self.keys.context();
+        let keys = [FIRST_KEY, SECOND_KEY].map(|key| {
+            let key = ctx.get_verifying_key(key).unwrap();
+            key.thumbprint().unwrap().into()
+        });
+        Anchor::SignedBy(keys.to_vec())
+    }
+
     /// Reads the log of any actor.
     pub async fn read(
         &self,
@@ -228,7 +238,12 @@ impl Device {
             replay,
             entitlement,
         };
-        self.engine.pull(actor, reader).await
+        let anchor = if actor == self.owner {
+            self.own_log()
+        } else {
+            Anchor::FirstContact
+        };
+        self.engine.pull(actor, reader, anchor).await
     }
 
     /// Returns the log of the owner as of the last sync.

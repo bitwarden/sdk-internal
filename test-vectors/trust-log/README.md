@@ -142,6 +142,7 @@ A `message` is one of these:
 | `input.replay`      | `full`, or `sparse` with the requested `types`. Key events are always replayed    |
 | `input.entitlement` | The most confidential visibility the reader may read                              |
 | `input.pin`         | The `actor`, `sequence` and `hash` of a link that the log must contain, or `null` |
+| `input.anchor`      | Without a pin: `firstContact`, or thumbprints of which one must sign (`signedBy`) |
 
 A log in `reads` is valid. `expected` is its state:
 
@@ -174,6 +175,7 @@ valid and the `reason`:
 | `selfRevocation`     | A key signed its own revocation                                         |
 | `wrongActor`         | The log belongs to another actor                                        |
 | `pinMismatch`        | The log does not contain the pinned link                                |
+| `notAnchored`        | No verified signature is by an anchor key. `sequence`: the last link    |
 
 If a link breaks several rules, any of their reasons is correct.
 

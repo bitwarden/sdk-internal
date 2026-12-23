@@ -110,6 +110,7 @@ mirror!(VerifyReasonName of VerifyErrorReason {
     SelfRevocation,
     WrongActor,
     PinMismatch,
+    NotAnchored,
 });
 mirror!(QuorumErrorName of QuorumError {
     TooFewAuditors,

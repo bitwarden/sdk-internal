@@ -8,8 +8,8 @@ use std::sync::{
 use bitwarden_trust_log::protocol::{
     Suite,
     log::{
-        ActorId, ActorKind, AddKeyBody, KeyScope, Message, Registry, Replay, VerifyErrorReason,
-        Visibility,
+        ActorId, ActorKind, AddKeyBody, Anchor, KeyScope, Message, Registry, Replay,
+        VerifyErrorReason, Visibility,
     },
     sync::{
         FetchRequest, Outbox, Reader, RemoteError, SessionError, StorageError, StorageRepository,
@@ -293,17 +293,27 @@ impl Device {
             .map(|appended| appended.log)
     }
 
+    /// Reads the account's own log.
     async fn pull(&self) -> Result<Synced, SyncError> {
+        self.pull_from(own_log(&self.keys)).await
+    }
+
+    async fn pull_from(&self, anchor: Anchor) -> Result<Synced, SyncError> {
         let reader = Reader {
             replay: Replay::Full,
             entitlement: Visibility::Private,
         };
-        self.engine.pull(ACTOR, reader).await
+        self.engine.pull(ACTOR, reader, anchor).await
     }
 
     fn pending(&self) -> Option<Submission> {
         self.storage.get().as_ref()?.pending.clone()
     }
+}
+
+/// Requires a link signed by the first key.
+fn own_log(keys: &[TestKey; 2]) -> Anchor {
+    Anchor::SignedBy(vec![keys[FIRST_KEY].thumbprint()])
 }
 
 struct Account {
@@ -473,6 +483,44 @@ async fn added_key_can_sign() {
     assert_eq!(account.count(&flag(1)).await, 1);
 }
 
+/// The second key has not signed a link, so a new device first reads the log with the first key.
+#[tokio::test]
+async fn unused_key_needs_a_pull() {
+    let account = Account::with_log().await;
+    let key = account.keys[SECOND_KEY].to_verifying_key();
+    let draft = Draft::Message {
+        message: Message::AddKey(
+            AddKeyBody::signature_key::<TestSuite>(&key, KeyScope::Default).unwrap(),
+        ),
+        new_key: Some(key),
+    };
+    let first = account.device();
+    first
+        .engine
+        .append(ACTOR, draft, &account.keys[FIRST_KEY])
+        .await
+        .unwrap();
+
+    let append = async |device: &Device, id: u8| {
+        let draft = Draft::Message {
+            message: flag(id),
+            new_key: None,
+        };
+        device
+            .engine
+            .append(ACTOR, draft, &account.keys[SECOND_KEY])
+            .await
+    };
+    let device = account.device();
+    let reason = verify_reason(append(&device, 1).await);
+    assert_eq!(reason, VerifyErrorReason::NotAnchored);
+    assert_eq!(device.pending(), None);
+
+    device.pull().await.unwrap();
+    append(&device, 1).await.unwrap();
+    append(&account.device(), 2).await.unwrap();
+}
+
 /// Stops an append at every operation, before and after it takes effect. The device then restarts
 /// with what it stored.
 #[tokio::test]
@@ -574,6 +622,45 @@ async fn concurrent_genesis() {
         }
         assert_eq!(account.links().len(), 1);
     }
+}
+
+/// The log of the first device is not anchored for the second one, which has another key.
+#[tokio::test]
+async fn genesis_with_different_keys() {
+    let account = Account::with_log().await;
+    let first = account.backend.get().server.links.pop().unwrap();
+    let device = account.device();
+    account.backend.get().behavior = Behavior::FalseConflict;
+    let result = device
+        .engine
+        .append(ACTOR, Draft::Genesis, &account.keys[SECOND_KEY])
+        .await;
+    assert_eq!(session_error(result), SessionError::Unconfirmed);
+
+    account.backend.get().behavior = Behavior::Honest;
+    account.backend.get().server.links.push(first);
+    let anchor = Anchor::SignedBy(vec![account.keys[SECOND_KEY].thumbprint()]);
+    let reason = verify_reason(device.pull_from(anchor).await);
+    assert_eq!(reason, VerifyErrorReason::NotAnchored);
+    assert!(device.pending().is_some());
+
+    let synced = device.pull().await.unwrap();
+    assert!(matches!(synced.outbox, Outbox::Dropped(_)));
+}
+
+/// The anchor is for the log of the server. The pending link is the device's own.
+#[tokio::test]
+async fn pending_link_needs_no_anchor() {
+    let account = Account::new();
+    let device = account.device();
+    // Load, fetch, save, save, submit.
+    device.faults.get().fail_at = Some((4, Effect::Lost));
+    let result = device.create().await;
+    assert_eq!(session_error(result), SessionError::Unconfirmed);
+
+    let anchor = Anchor::SignedBy(vec![account.keys[SECOND_KEY].thumbprint()]);
+    let synced = device.pull_from(anchor).await.unwrap();
+    assert!(matches!(synced.outbox, Outbox::Published(_)));
 }
 
 /// One engine shared by two tasks runs one append after the other.
@@ -843,7 +930,11 @@ async fn sparse_outcome_is_known() {
             },
             entitlement: Visibility::Private,
         };
-        let synced = device.engine.pull(ACTOR, reader).await.unwrap();
+        let synced = device
+            .engine
+            .pull(ACTOR, reader, own_log(&account.keys))
+            .await
+            .unwrap();
         assert_eq!(synced.outbox, expected);
     }
 }

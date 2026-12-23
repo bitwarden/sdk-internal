@@ -19,8 +19,8 @@ use bitwarden_crypto::{
 };
 use bitwarden_encoding::B64;
 use bitwarden_trust_log::{
-    ActorId, ActorKind, Bitwarden, ContextKey, EncodedLink, Message, MessageType, Registry, Replay,
-    StoreKey, TrustLog, Verifier, Visibility,
+    ActorId, ActorKind, Anchor, Bitwarden, ContextKey, EncodedLink, Message, MessageType, Registry,
+    Replay, StoreKey, TrustLog, Verifier, Visibility,
     central::{
         AuditError, AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EntryKey,
         EntryValue, Epoch, EpochProof, LogId, Progress, Proposal, PrunedTree, Quorum, SignedEpoch,
@@ -1545,7 +1545,12 @@ impl Vectors {
             central: Some(state),
         });
 
-        let (session, _) = Session::pull(input.actor.decode(), reader, Arc::new(registry()));
+        let (session, _) = Session::pull(
+            input.actor.decode(),
+            reader,
+            Anchor::FirstContact,
+            Arc::new(registry()),
+        );
         let mut session = session.with_central_log(self.setup.policy());
 
         let command = session.step(Event::Loaded(stored)).unwrap();
@@ -2114,6 +2119,7 @@ fn links_have_entries() {
             keys: &keys,
             entitlement: Visibility::Private,
             pin: None,
+            anchor: Anchor::FirstContact,
         };
         let head = verifier.verify(&links, Replay::Full).unwrap().head();
 

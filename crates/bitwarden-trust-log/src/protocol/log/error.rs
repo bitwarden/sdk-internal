@@ -99,6 +99,8 @@ pub enum VerifyErrorReason {
     WrongActor,
     /// The log does not contain the pinned link.
     PinMismatch,
+    /// No link with a verified signature is signed by a key of the [`Anchor`](super::Anchor).
+    NotAnchored,
 }
 
 impl From<KeySetError> for VerifyErrorReason {

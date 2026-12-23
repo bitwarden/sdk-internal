@@ -67,6 +67,9 @@ The example `central_log` shows an audit and a log that contradicts the central 
 ## Synchronization
 
 - **Pins.** A log is verified before it is stored, and its head becomes the pin for the next pull.
+- **Anchor.** Before there is a pin, a log must match an `Anchor`. An actor's own log must have a
+  link signed by one of its keys. A server can list any key on a log it made up, but cannot sign
+  with it. `SyncEngine::append` requires the signing key.
 - **Pending link.** A signed link is stored before it is uploaded. The next pull drops it from
   storage if it is on the log, uploads the same link again if its position is free, and otherwise
   returns its message.
@@ -117,8 +120,12 @@ if the server gives no proof, or until the last signed epoch is too old.
 - Without a pin, a hidden log looks like an actor without a log. A new device that is shown no log
   or an old log extends what it is shown, and revoked keys are valid there.
 - A device that is served the same log forever does not notice. Nothing says how old a log is.
-- The first log a device reads is pinned even if the device's own key is not on it. The device then
-  refuses the real log.
+- The first log read with `Anchor::FirstContact` is pinned, even if the server made it up. The
+  device then refuses the real log.
+- A new device cannot read its own log with a key that has not signed a link yet, or whose
+  signatures sparse replay skips. It must first pull with an older key, or by full replay.
+- If two devices start a log with different keys, the device that is second fails with
+  `NotAnchored`. Its link stays pending until it pulls with a key of the first device.
 - Truncated, forked and fabricated logs are detected only by a reader with a `Pin` on or past the
   affected link.
 - `tests/simulator/limits.rs` and `tests/simulator/sync/hostile.rs` demonstrate the attacks the

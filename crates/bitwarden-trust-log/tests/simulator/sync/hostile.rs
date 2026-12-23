@@ -3,7 +3,9 @@
 //! The first scenarios assert that the device notices. The scenarios under "Not prevented" assert
 //! that the attack succeeds, so a protocol change that prevents it fails the scenario.
 
-use bitwarden_trust_log::protocol::log::{AppendError, Pin, RevocationReason, RevokeKeyBody};
+use bitwarden_trust_log::protocol::log::{
+    Anchor, AppendError, Pin, RevocationReason, RevokeKeyBody,
+};
 
 use super::*;
 use crate::common::Verifier;
@@ -56,6 +58,7 @@ fn read(account: &Account, links: &[EncodedLink], pin: Option<Pin>) -> TrustLog 
         keys: &backend.server.keys,
         entitlement: Visibility::Private,
         pin,
+        anchor: Anchor::FirstContact,
     }
     .verify(links, Replay::Full)
     .unwrap()
@@ -145,6 +148,7 @@ async fn revocation_beats_held_link() {
     let held = last_submission(&account);
 
     account.backend.get().behavior = Behavior::Honest;
+    owner.pull().await.unwrap();
     let draft = revoke(&account, FIRST_KEY);
     append(&owner, draft, SECOND_KEY).await.unwrap();
 
@@ -179,6 +183,61 @@ async fn lost_answer_below_the_head() {
     assert_eq!(account.links().len(), 4);
 }
 
+/// Creates a log with a key of the server, which lists the account's first key.
+async fn fake_server(account: &Account) -> Server {
+    let attacker = Account::with_keys([3, 4]);
+    attacker.device().create().await.unwrap();
+    let key = account.keys[FIRST_KEY].to_verifying_key();
+    let draft = Draft::Message {
+        message: Message::AddKey(
+            AddKeyBody::signature_key::<TestSuite>(&key, KeyScope::Default).unwrap(),
+        ),
+        new_key: Some(key),
+    };
+    append(&attacker.device(), draft, FIRST_KEY).await.unwrap();
+
+    std::mem::take(&mut attacker.backend.get().server)
+}
+
+/// The server answers the first upload of an account with a log of its own.
+#[tokio::test]
+async fn fake_log_of_own_account() {
+    let account = Account::new();
+    let device = account.device();
+    // Load, fetch, save, save, submit.
+    device.faults.get().fail_at = Some((4, Effect::Lost));
+    let result = device.create().await;
+    assert_eq!(session_error(result), SessionError::Unconfirmed);
+    let stored = device.storage.get().clone();
+
+    account.backend.get().server = fake_server(&account).await;
+    let reason = verify_reason(device.pull().await);
+    assert_eq!(reason, VerifyErrorReason::NotAnchored);
+    let reason = verify_reason(device.append(flag(1)).await);
+    assert_eq!(reason, VerifyErrorReason::NotAnchored);
+    assert_eq!(*device.storage.get(), stored, "Nothing is pinned");
+
+    // The device recovers once the server is honest.
+    account.backend.get().server = Server::default();
+    let synced = device.pull().await.unwrap();
+    assert!(matches!(synced.outbox, Outbox::Published(_)));
+    device.append(flag(1)).await.unwrap();
+}
+
+/// A new device is asked to append to a fake log.
+#[tokio::test]
+async fn nothing_is_signed_on_a_fake_log() {
+    let account = Account::with_log().await;
+    account.backend.get().server = fake_server(&account).await;
+
+    let device = account.device();
+    let sent = account.backend.get().submissions.len();
+    let reason = verify_reason(device.append(flag(1)).await);
+    assert_eq!(reason, VerifyErrorReason::NotAnchored);
+    assert_eq!(account.backend.get().submissions.len(), sent);
+    assert!(device.storage.get().is_none());
+}
+
 // Not prevented
 
 /// Downgrade: a reader without a pin cannot tell a hidden log from an actor that has none.
@@ -201,6 +260,7 @@ async fn hidden_log_looks_absent() {
 async fn hidden_log_is_restarted() {
     let account = with_two_keys().await;
     let owner = account.device();
+    owner.pull().await.unwrap();
     let draft = revoke(&account, FIRST_KEY);
     append(&owner, draft, SECOND_KEY).await.unwrap();
     let complete = account.links();
@@ -268,7 +328,9 @@ async fn frozen_log_is_not_noticed() {
         message: flag(1),
         new_key: None,
     };
-    append(&account.device(), draft, SECOND_KEY).await.unwrap();
+    let thief = account.device();
+    thief.pull_from(Anchor::FirstContact).await.unwrap();
+    append(&thief, draft, SECOND_KEY).await.unwrap();
     let log = frozen.pull().await.unwrap().log.unwrap();
     assert_eq!(occurrences(&log, &flag(1)), 1);
 }
@@ -312,37 +374,19 @@ async fn refused_link_forks_the_log() {
     assert!(!is_valid(&shown_to_second, &account, SECOND_KEY));
 }
 
-/// The server answers the first upload of an account with a log of its own. The device pins it,
-/// although its own key is not on it, and refuses the real log from then on.
+/// Without an anchor, the first log served is pinned, and the real one is refused from then on.
 #[tokio::test]
 async fn first_lie_is_permanent() {
-    let attacker = Account::with_keys([3, 4]);
-    attacker.device().create().await.unwrap();
-    let account = Account::new();
-    let device = account.device();
-    // Load, fetch, save, save, submit.
-    device.faults.get().fail_at = Some((4, Effect::Lost));
-    let result = device.create().await;
-    assert_eq!(session_error(result), SessionError::Unconfirmed);
+    let account = Account::with_log().await;
+    let reader = account.device();
+    let fake = fake_server(&account).await;
+    let honest = std::mem::replace(&mut account.backend.get().server, fake);
+    let synced = reader.pull_from(Anchor::FirstContact).await.unwrap();
+    assert!(synced.log.is_some());
 
-    std::mem::swap(
-        &mut account.backend.get().server,
-        &mut attacker.backend.get().server,
-    );
-    let synced = device.pull().await.unwrap();
-    assert!(matches!(synced.outbox, Outbox::Dropped(_)));
-    let log = synced.log.unwrap();
-    assert!(!is_valid(&log, &account, FIRST_KEY));
-
-    // Only an append shows that the log is not the account's.
-    let result = device.append(flag(1)).await;
-    assert!(matches!(
-        result,
-        Err(SyncError::Append(AppendError::SignerNotValid))
-    ));
-
-    account.backend.get().server = Server::default();
-    account.device().create().await.unwrap();
-    let reason = verify_reason(device.pull().await);
-    assert_eq!(reason, VerifyErrorReason::PinMismatch);
+    account.backend.get().server = honest;
+    for anchor in [Anchor::FirstContact, own_log(&account.keys)] {
+        let reason = verify_reason(reader.pull_from(anchor).await);
+        assert_eq!(reason, VerifyErrorReason::PinMismatch);
+    }
 }

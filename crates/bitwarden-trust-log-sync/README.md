@@ -17,7 +17,7 @@ let remote = HttpRemote::new(client.get_part());
 let storage = SdkStorage::new(repository);
 let engine = SyncEngine::new(remote, storage, registry);
 
-let synced = engine.pull(actor, reader).await?;
+let synced = engine.pull(actor, reader, Anchor::FirstContact).await?;
 ```
 
 ## Endpoints
