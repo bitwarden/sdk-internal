@@ -196,7 +196,7 @@ fn the_assertion_panics_when_a_sometimes_rule_is_not_reached() {
         .rules(counter_rules(2))
         .max_depth(1)
         .run()
-        .assert_all_pass();
+        .assert_all_pass_within_limits();
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn an_unreachable_exception_that_is_not_reached_passes() {
         .rules(counter_rules(2).with_unreachable_exception(CounterRules::ReachesBound))
         .max_depth(1)
         .run()
-        .assert_all_pass();
+        .assert_all_pass_within_limits();
 }
 
 #[test]

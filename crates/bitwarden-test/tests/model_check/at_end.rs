@@ -115,8 +115,18 @@ fn a_state_beyond_a_limit_is_not_an_end_state() {
             .contains("ends_at_zero  no end state within limits"),
         "{report}"
     );
-    // A limit can stop the search before it reaches an end state, so the assertion passes.
-    report.assert_all_pass();
+    // A limit can stop the search before it reaches an end state, so the bounded check passes.
+    report.assert_all_pass_within_limits();
+}
+
+#[test]
+#[should_panic(expected = "The search stopped at the depth limit of 2 steps")]
+fn an_at_end_rule_with_no_end_state_within_limits_fails_the_full_assertion() {
+    Checker::new(Countdown { from: 3 })
+        .rules(EndRules::all_rules())
+        .max_depth(2)
+        .run()
+        .assert_all_pass();
 }
 
 #[test]

@@ -1,4 +1,5 @@
 //! When a search reaches a limit, the report says so and does not claim a full proof.
+//! `assert_all_pass` fails, and `assert_all_pass_within_limits` checks the rules within the limit.
 
 use std::time::Duration;
 
@@ -32,7 +33,7 @@ fn a_state_limit_stops_the_search_and_the_report_says_so() {
         "{text}"
     );
     assert!(!text.contains("every reachable state"), "{text}");
-    report.assert_all_pass();
+    report.assert_all_pass_within_limits();
 }
 
 #[test]
@@ -98,4 +99,67 @@ fn the_default_state_limit_stops_an_unbounded_model() {
     );
     // Depths 0 to 18 contain 2^19 - 1 = 524,287 states, so the search stops at depth 19.
     assert_eq!(report.depth, 19);
+}
+
+/// A counter with a bound of 1000. Its rules pass within each limit of these tests: the search does
+/// not reach the bound, and the unreachable exception says that it must not.
+fn bounded_counter() -> Checker<Counter> {
+    Checker::new(Counter { bound: 1000 })
+        .rules(counter_rules(1000).with_unreachable_exception(CounterRules::ReachesBound))
+}
+
+#[test]
+#[should_panic(
+    expected = "The search stopped at the limit of 100 states, after it found 100 \
+                           states. So the rules are not proven for this model.\n\
+                           - To prove the rules, raise or remove the limit.\n\
+                           - When a bounded check is what the test means, call \
+                           `assert_all_pass_within_limits()`."
+)]
+fn a_state_limit_fails_the_assertion() {
+    bounded_counter().max_states(100).run().assert_all_pass();
+}
+
+#[test]
+#[should_panic(
+    expected = "The search stopped at the depth limit of 10 steps, after it found 11 \
+                           states."
+)]
+fn a_depth_limit_fails_the_assertion() {
+    bounded_counter().max_depth(10).run().assert_all_pass();
+}
+
+#[test]
+#[should_panic(expected = "The search stopped at the time budget of 0ns, after it found 1 state.")]
+fn a_time_budget_fails_the_assertion() {
+    bounded_counter()
+        .time_budget(Duration::ZERO)
+        .run()
+        .assert_all_pass();
+}
+
+#[test]
+fn every_limit_passes_the_assertion_within_limits() {
+    bounded_counter()
+        .max_states(100)
+        .run()
+        .assert_all_pass_within_limits();
+    bounded_counter()
+        .max_depth(10)
+        .run()
+        .assert_all_pass_within_limits();
+    bounded_counter()
+        .time_budget(Duration::ZERO)
+        .run()
+        .assert_all_pass_within_limits();
+}
+
+#[test]
+#[should_panic(expected = "Not every rule passes:\n\n- `reaches_bound` is not reached")]
+fn a_limit_does_not_hide_the_problems_of_the_rules() {
+    Checker::new(Counter { bound: 1000 })
+        .rules(counter_rules(1000))
+        .max_depth(10)
+        .run()
+        .assert_all_pass();
 }

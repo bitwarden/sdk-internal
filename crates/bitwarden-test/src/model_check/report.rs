@@ -304,7 +304,9 @@ impl fmt::Display for LimitReached {
 /// The result of one [`Checker::run`](super::Checker::run).
 ///
 /// Print it with `{}` for a readable summary. Use
-/// [`assert_all_pass`](CheckReport::assert_all_pass) in a test.
+/// [`assert_all_pass`](CheckReport::assert_all_pass) in a test, or
+/// [`assert_all_pass_within_limits`](CheckReport::assert_all_pass_within_limits) for a bounded
+/// check.
 #[non_exhaustive]
 pub struct CheckReport<M: Model> {
     /// The number of distinct states that the search found. When the model has canonical forms,
@@ -338,14 +340,17 @@ impl<M: Model> CheckReport<M> {
         self.rules.iter().find(|result| result.name == rule.name())
     }
 
-    /// Asserts that every rule passes, except the rules with an exception. A rule passes when it
-    /// is an `always`, `never`, or `at_end` rule that holds, or a `sometimes` rule that is
-    /// reached.
+    /// Asserts that the search found every reachable state, and that every rule passes, except
+    /// the rules with an exception. A rule passes when it is an `always`, `never`, or `at_end` rule
+    /// that holds, or a `sometimes` rule that is reached. When the assertion passes, the rules are
+    /// proven for this model.
     ///
-    /// An `at_end` rule also fails the assertion when the search found every reachable state and
-    /// no end state: then the rule checks nothing. When the search stopped at a limit, the
-    /// report shows the missing end states, but the assertion passes. A limit can stop the search
-    /// before it reaches any end state.
+    /// When a limit stopped the search, the assertion fails, also when every rule passes within
+    /// the limit. Then raise or remove the limit. When a bounded check is what the test means, use
+    /// [`assert_all_pass_within_limits`](CheckReport::assert_all_pass_within_limits).
+    ///
+    /// An `at_end` rule also fails the assertion when the search found no end state: then the rule
+    /// checks nothing.
     ///
     /// An exception is a "must". Add it to a [`RuleSet`](super::RuleSet) before the run:
     ///
@@ -392,23 +397,97 @@ impl<M: Model> CheckReport<M> {
     ///     .assert_all_pass();
     /// ```
     #[track_caller]
+    pub fn assert_all_pass(&self) {
+        let limit = self.limit_reached.map(|limit| {
+            let states = match self.states {
+                1 => "1 state".to_owned(),
+                states => format!("{states} states"),
+            };
+            format!(
+                "The search stopped at {limit}, after it found {states}. So the rules are not \
+                 proven for this model.\n\
+                 - To prove the rules, raise or remove the limit.\n\
+                 - When a bounded check is what the test means, call \
+                 `assert_all_pass_within_limits()`."
+            )
+        });
+        self.assert_no_problems(limit);
+    }
+
+    /// Asserts that every rule passes within the limits of the search, except the rules with an
+    /// exception. Exceptions work as in [`assert_all_pass`](CheckReport::assert_all_pass).
+    ///
+    /// This is a bounded check, not a proof. A rule that passes within the limits can fail in a
+    /// state that the search did not find. Use this assertion only when a bounded check is what
+    /// the test means. The report marks each result "within limits".
+    ///
+    /// A limit can stop the search before it reaches any end state. Then an `at_end` rule with no
+    /// end state passes, and the report says "no end state within limits".
+    ///
+    /// ```
+    /// # use bitwarden_test::model_check::{Checker, Model, rules};
+    /// # struct Counter;
+    /// # #[derive(Debug, PartialEq)]
+    /// # struct CounterProjection { count: u32 }
+    /// # impl Model for Counter {
+    /// #     type State = u32;
+    /// #     type Choice = ();
+    /// #     type Projection = CounterProjection;
+    /// #     fn initial_states(&self) -> Vec<u32> {
+    /// #         vec![0]
+    /// #     }
+    /// #     fn choices(&self, _count: &u32) -> Vec<()> {
+    /// #         vec![()]
+    /// #     }
+    /// #     fn apply(&self, count: &u32, _up: &()) -> Option<u32> {
+    /// #         count.checked_add(1)
+    /// #     }
+    /// #     fn project(&self, count: &u32) -> CounterProjection {
+    /// #         CounterProjection { count: *count }
+    /// #     }
+    /// # }
+    /// rules! { CounterRules for CounterProjection;
+    ///     /// The counter stays below 1000 in the first 100 steps.
+    ///     always below_thousand: |s| s.count < 1000;
+    /// }
+    ///
+    /// Checker::new(Counter)
+    ///     .rules(CounterRules::all_rules())
+    ///     .max_depth(100)
+    ///     .run()
+    ///     .assert_all_pass_within_limits();
+    /// ```
+    #[track_caller]
+    pub fn assert_all_pass_within_limits(&self) {
+        self.assert_no_problems(None);
+    }
+
+    /// Panics with `limit` and the problems of the rules, or prints the report when there are none.
+    #[track_caller]
     #[allow(
         clippy::print_stdout,
         reason = "the report is test output; the test harness captures it"
     )]
-    pub fn assert_all_pass(&self) {
+    fn assert_no_problems(&self, limit: Option<String>) {
         let problems = self.problems();
-        if problems.is_empty() {
+        if limit.is_none() && problems.is_empty() {
             println!("{self}");
             return;
         }
-        let mut message = String::from("Not every rule passes:\n");
-        for problem in &problems {
-            message.push_str("\n- ");
-            message.push_str(problem);
+        let mut message = String::new();
+        if let Some(limit) = limit {
+            message.push_str(&limit);
+            message.push_str("\n\n");
+        }
+        if !problems.is_empty() {
+            message.push_str("Not every rule passes:\n");
+            for problem in &problems {
+                message.push_str("\n- ");
+                message.push_str(problem);
+                message.push('\n');
+            }
             message.push('\n');
         }
-        message.push('\n');
         message.push_str(&self.to_string());
         panic!("{message}");
     }

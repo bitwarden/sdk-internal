@@ -297,8 +297,9 @@ states: the states where no choice leads to a next state. For example, the retry
 rejected it, or the peer gave it up. Reports, exceptions, and assertions treat an `at_end` rule as
 an `always` rule. When the search finds every reachable state and no end state, the rule checks
 nothing, and [`CheckReport::assert_all_pass`] fails. A search that stops at a limit can stop before
-any end state. Then the report says "no end state within limits", and the assertion passes. A state
-that the search did not expand, because it stopped at a limit, is not an end state.
+any end state. Then the report says "no end state within limits", and
+[`CheckReport::assert_all_pass_within_limits`] passes. A state that the search did not expand,
+because it stopped at a limit, is not an end state.
 
 An `always` or `never` rule also holds when its situation never happens. For example, "no message is
 delivered twice" holds in a world where no message is delivered at all. So for each such rule, add
@@ -386,6 +387,10 @@ More guidance:
 [`CheckReport::assert_all_pass`] asserts that every `always` and `never` rule holds and every
 `sometimes` rule is reached. When it fails, the panic message shows the decision and the shortest
 path of each problem, and then the full report.
+
+[`CheckReport::assert_all_pass`] means that the rules are proven for this world. So a search that a
+limit stopped fails it, also when every rule passes within the limit. Use
+[`CheckReport::assert_all_pass_within_limits`] only when a bounded check is what the test means.
 
 When a rule must not pass, give it an exception in its rule set, before the run:
 
@@ -475,7 +480,8 @@ The search found every reachable state.
 - **states** is the number of distinct states that the search found. **depth** is the number of
   steps to the deepest state.
 - **The search found every reachable state** means that the results are a proof for this world. When
-  the search stops at a limit, the report says so, and each result says "within limits".
+  the search stops at a limit, the report says so, each result says "within limits", and
+  [`CheckReport::assert_all_pass`] fails.
 - An `always` or `never` rule **holds** or **FAILS**. For a failing rule, the report shows the
   decision, a shortest path to a state that breaks the rule, and the projection at the end of the
   path.
