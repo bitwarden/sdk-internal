@@ -449,12 +449,12 @@ fn line_diff(expected: &str, actual: &str) -> String {
     }
     let mut lines = Vec::new();
     let (mut i, mut j) = (0, 0);
-    while i < left.len() || j < right.len() {
-        if i < left.len() && j < right.len() && left[i] == right[j] {
+    while i < left.len() && j < right.len() {
+        if left[i] == right[j] {
             lines.push(format!("  {}", left[i]));
             i += 1;
             j += 1;
-        } else if i < left.len() && (j == right.len() || common[i + 1][j] >= common[i][j + 1]) {
+        } else if common[i + 1][j] >= common[i][j + 1] {
             lines.push(format!("- {}", left[i]));
             i += 1;
         } else {
@@ -462,6 +462,9 @@ fn line_diff(expected: &str, actual: &str) -> String {
             j += 1;
         }
     }
+    // At most one side still has lines.
+    lines.extend(left[i..].iter().map(|line| format!("- {line}")));
+    lines.extend(right[j..].iter().map(|line| format!("+ {line}")));
     lines.join("\n")
 }
 
