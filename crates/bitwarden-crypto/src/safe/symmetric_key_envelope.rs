@@ -183,11 +183,10 @@ impl std::fmt::Debug for SymmetricKeyEnvelope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut s = f.debug_struct("SymmetricKeyEnvelope");
 
-        if !self.cose_encrypt0.protected.header.key_id.is_empty() {
-            s.field(
-                "sealing_key_id",
-                &self.cose_encrypt0.protected.header.key_id,
-            );
+        if let Ok(sealing_key_id) =
+            KeyId::try_from(self.cose_encrypt0.protected.header.key_id.as_slice())
+        {
+            s.field("sealing_key_id", &sealing_key_id);
         }
 
         debug_fmt::<SymmetricKeyEnvelopeNamespace>(&mut s, &self.cose_encrypt0.protected.header);
@@ -390,6 +389,33 @@ mod tests {
             &ctx,
         );
         println!("{:?}", envelope);
+    }
+
+    #[test]
+    fn test_debug_formats_sealing_key_id() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
+        let sealing_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
+        let sealing_key_id = ctx
+            .get_symmetric_key(sealing_key)
+            .unwrap()
+            .key_id()
+            .unwrap();
+
+        let envelope = SymmetricKeyEnvelope::seal(
+            key_to_seal,
+            sealing_key,
+            SymmetricKeyEnvelopeNamespace::ExampleNamespace,
+            &ctx,
+        )
+        .unwrap();
+
+        let debug_output = format!("{envelope:?}");
+        assert!(
+            debug_output.contains(&format!("sealing_key_id: {sealing_key_id:?}")),
+            "{debug_output}"
+        );
     }
 
     #[test]
