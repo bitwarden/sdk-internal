@@ -11,9 +11,7 @@ use bitwarden_core::{
     OrganizationId,
     key_management::{SymmetricKeySlotId, V2UpgradeToken},
 };
-use bitwarden_crypto::{
-    EncString, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey, UnsignedSharedKeyNamespace,
-};
+use bitwarden_crypto::{EncString, PublicKey, UnsignedSharedKey, UnsignedSharedKeyNamespace};
 use bitwarden_encoding::B64;
 use bitwarden_error::bitwarden_error;
 use bitwarden_organization_account_recovery::{MemberUserKeyError, unseal_member_user_key};
@@ -80,7 +78,7 @@ pub enum DeviceApprovalError {
     /// key, holds a wrapped user key in no known format, or was tampered with.
     #[error("The upgrade token could not be unwrapped with the member's V1 user key")]
     UpgradeTokenUnwrapFailed,
-    /// The device public key is not a DER-encoded public key of a known algorithm.
+    /// The device public key is not a DER or COSE_Key public key of a known algorithm.
     #[error("The device public key is malformed")]
     MalformedDevicePublicKey,
     /// The member's user key could not be encapsulated to the device public key.
@@ -135,9 +133,8 @@ impl OrganizationDeviceApprovalsClient {
             }
         })?;
 
-        let device_public_key =
-            PublicKey::from_der(&SpkiPublicKeyBytes::from(&request.device_public_key))
-                .map_err(|_| DeviceApprovalError::MalformedDevicePublicKey)?;
+        let device_public_key = PublicKey::from_encoded(request.device_public_key.as_bytes())
+            .map_err(|_| DeviceApprovalError::MalformedDevicePublicKey)?;
 
         let encrypted_user_key = UnsignedSharedKey::encapsulate(
             user_key,
@@ -161,7 +158,7 @@ mod tests {
         key_management::{KeySlotIds, create_test_crypto_with_user_and_org_key},
     };
     use bitwarden_crypto::{
-        KeyStoreContext, PrivateKey, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey,
+        KeyStore, KeyStoreContext, PrivateKey, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey,
         SymmetricKeyAlgorithm,
     };
 
@@ -188,21 +185,32 @@ mod tests {
 
     impl TestDevice {
         fn new() -> Self {
+            Self::with_algorithm(PublicKeyEncryptionAlgorithm::RsaOaepSha1)
+        }
+
+        fn with_algorithm(algorithm: PublicKeyEncryptionAlgorithm) -> Self {
             Self {
-                private_key: PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1),
+                private_key: PrivateKey::make(algorithm),
             }
         }
 
         fn public_key(&self) -> B64 {
-            B64::from(self.private_key.to_public_key().to_der().unwrap().as_ref())
+            B64::from(self.private_key.to_public_key().to_encoded().unwrap())
         }
 
         /// Decapsulates the user key that the device receives on approval.
         fn decapsulate(&self, encrypted_user_key: &UnsignedSharedKey) -> SymmetricCryptoKey {
-            #[expect(deprecated)]
-            encrypted_user_key
-                .decapsulate_key_unsigned(&self.private_key)
-                .unwrap()
+            let key_store = KeyStore::<KeySlotIds>::default();
+            let mut ctx = key_store.context_mut();
+            let private_key = ctx.add_local_private_key(self.private_key.clone());
+            let user_key = encrypted_user_key
+                .decapsulate(
+                    private_key,
+                    UnsignedSharedKeyNamespace::AuthRequest,
+                    &mut ctx,
+                )
+                .unwrap();
+            get_symmetric_key(user_key, &ctx)
         }
     }
 
@@ -311,6 +319,22 @@ mod tests {
     ) -> SymmetricCryptoKey {
         #[allow(deprecated)]
         ctx.dangerous_get_symmetric_key(key).unwrap().clone()
+    }
+
+    #[test]
+    fn test_composite_device_key_receives_the_user_key() {
+        let organization = TestOrganization::new();
+        let member = organization.member_without_upgrade(SymmetricKeyAlgorithm::XAes256Gcm);
+        let device = TestDevice::with_algorithm(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+
+        let response = organization
+            .make(organization.request(&member, &device))
+            .unwrap();
+
+        assert_eq!(
+            device.decapsulate(&response.encrypted_user_key),
+            member.current_user_key
+        );
     }
 
     #[test]

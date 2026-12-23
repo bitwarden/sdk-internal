@@ -69,6 +69,7 @@ src/apis/self_hosted_account_billing_v_next_api.rs
 src/apis/self_hosted_organization_billing_v_next_api.rs
 src/apis/self_hosted_organization_licenses_api.rs
 src/apis/self_hosted_organization_sponsorships_api.rs
+src/apis/sends_access_api.rs
 src/apis/sends_api.rs
 src/apis/service_accounts_api.rs
 src/apis/settings_api.rs
