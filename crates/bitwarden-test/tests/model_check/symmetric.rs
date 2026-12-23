@@ -39,6 +39,7 @@ impl Model for TwoCounters {
     type State = [u8; 2];
     type Choice = ActorChoice;
     type Projection = TwoCountersProjection;
+    type ChoiceProjection = ();
 
     fn initial_states(&self) -> Vec<[u8; 2]> {
         vec![[0, 0]]
@@ -68,6 +69,8 @@ impl Model for TwoCounters {
             bound: self.bound,
         }
     }
+
+    fn project_choice(&self, _choice: &Self::Choice) {}
 
     fn canonical(&self, state: &[u8; 2]) -> [u8; 2] {
         match self.symmetry {

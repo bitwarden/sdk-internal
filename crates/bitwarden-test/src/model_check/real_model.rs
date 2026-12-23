@@ -29,6 +29,7 @@ use super::{
 ///     type State = u8;
 ///     type Choice = ();
 ///     type Projection = u8;
+///     type ChoiceProjection = ();
 ///
 ///     fn initial_states(&self) -> Vec<u8> {
 ///         vec![0]
@@ -45,6 +46,8 @@ use super::{
 ///     fn project(&self, count: &u8) -> u8 {
 ///         *count
 ///     }
+///
+///     fn project_choice(&self, _choice: &Self::Choice) {}
 /// }
 ///
 /// /// The real counter.

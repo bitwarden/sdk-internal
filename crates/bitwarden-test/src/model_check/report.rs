@@ -370,6 +370,7 @@ impl<M: Model> CheckReport<M> {
     /// #     type State = u32;
     /// #     type Choice = ();
     /// #     type Projection = CounterProjection;
+    /// #     type ChoiceProjection = ();
     /// #     fn initial_states(&self) -> Vec<u32> {
     /// #         vec![0]
     /// #     }
@@ -382,6 +383,7 @@ impl<M: Model> CheckReport<M> {
     /// #     fn project(&self, count: &u32) -> CounterProjection {
     /// #         CounterProjection { count: *count }
     /// #     }
+    /// #     fn project_choice(&self, _choice: &Self::Choice) {}
     /// # }
     /// rules! { CounterRules for CounterProjection;
     ///     /// The counter stays below 3.
@@ -433,6 +435,7 @@ impl<M: Model> CheckReport<M> {
     /// #     type State = u32;
     /// #     type Choice = ();
     /// #     type Projection = CounterProjection;
+    /// #     type ChoiceProjection = ();
     /// #     fn initial_states(&self) -> Vec<u32> {
     /// #         vec![0]
     /// #     }
@@ -445,6 +448,7 @@ impl<M: Model> CheckReport<M> {
     /// #     fn project(&self, count: &u32) -> CounterProjection {
     /// #         CounterProjection { count: *count }
     /// #     }
+    /// #     fn project_choice(&self, _choice: &Self::Choice) {}
     /// # }
     /// rules! { CounterRules for CounterProjection;
     ///     /// The counter stays below 1000 in the first 100 steps.

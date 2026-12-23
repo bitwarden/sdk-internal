@@ -44,6 +44,7 @@ impl Default for Limits {
 /// #     type State = u32;
 /// #     type Choice = ();
 /// #     type Projection = CounterProjection;
+/// #     type ChoiceProjection = ();
 /// #     fn initial_states(&self) -> Vec<u32> {
 /// #         vec![0]
 /// #     }
@@ -56,6 +57,7 @@ impl Default for Limits {
 /// #     fn project(&self, count: &u32) -> CounterProjection {
 /// #         CounterProjection { count: *count }
 /// #     }
+/// #     fn project_choice(&self, _up: &()) {}
 /// # }
 /// # rules! { CounterRules for CounterProjection;
 /// #     /// The counter stays below 3.
@@ -75,7 +77,7 @@ impl Default for Limits {
 /// So two runs with the same limits give the same report, unless a time budget stops them.
 pub struct Checker<M: Model> {
     model: M,
-    rules: Vec<Rule<M::Projection>>,
+    rules: Vec<Rule<M::Projection, M::ChoiceProjection>>,
     limits: Limits,
     threads: Option<usize>,
 }
@@ -92,14 +94,17 @@ impl<M: Model> Checker<M> {
     }
 
     /// Adds rules, for example a [`RuleSet`](super::RuleSet). Call it once for each rule set. All
-    /// rule sets of a run read the same projection type.
-    pub fn rules(mut self, rules: impl IntoIterator<Item = Rule<M::Projection>>) -> Self {
+    /// rule sets of a run read the same projection type, and the same choice projection type.
+    pub fn rules(
+        mut self,
+        rules: impl IntoIterator<Item = Rule<M::Projection, M::ChoiceProjection>>,
+    ) -> Self {
         self.rules.extend(rules);
         self
     }
 
     /// Adds one rule.
-    pub fn rule(mut self, rule: Rule<M::Projection>) -> Self {
+    pub fn rule(mut self, rule: Rule<M::Projection, M::ChoiceProjection>) -> Self {
         self.rules.push(rule);
         self
     }

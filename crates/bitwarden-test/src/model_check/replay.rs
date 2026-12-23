@@ -594,6 +594,7 @@ mod tests {
         type State = u8;
         type Choice = Choice;
         type Projection = u8;
+        type ChoiceProjection = ();
 
         fn initial_states(&self) -> Vec<u8> {
             vec![0]
@@ -613,6 +614,8 @@ mod tests {
         fn project(&self, count: &u8) -> u8 {
             *count
         }
+
+        fn project_choice(&self, _choice: &Self::Choice) {}
     }
 
     fn paths(model: &Counter, max_depth: usize, sample: Option<usize>) -> Vec<Path<Counter>> {

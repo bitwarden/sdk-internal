@@ -13,6 +13,7 @@ impl Model for Countdown {
     type State = u32;
     type Choice = ();
     type Projection = CounterProjection;
+    type ChoiceProjection = ();
 
     fn initial_states(&self) -> Vec<u32> {
         vec![self.from]
@@ -29,6 +30,8 @@ impl Model for Countdown {
     fn project(&self, count: &u32) -> CounterProjection {
         CounterProjection { count: *count }
     }
+
+    fn project_choice(&self, _choice: &Self::Choice) {}
 
     fn describe(&self, _down: &()) -> String {
         "count down".to_owned()
@@ -161,5 +164,5 @@ fn a_failing_exception_needs_an_end_state() {
                            `ends_at_zero` is an `at_end` rule"
 )]
 fn an_unreachable_exception_on_an_at_end_rule_panics() {
-    let _rules = EndRules::all_rules().with_unreachable_exception(EndRules::EndsAtZero);
+    let _rules = EndRules::all_rules::<()>().with_unreachable_exception(EndRules::EndsAtZero);
 }

@@ -70,6 +70,7 @@ impl Model for BinaryTree {
     type State = u64;
     type Choice = bool;
     type Projection = u64;
+    type ChoiceProjection = ();
 
     fn initial_states(&self) -> Vec<u64> {
         vec![0]
@@ -86,6 +87,8 @@ impl Model for BinaryTree {
     fn project(&self, state: &u64) -> u64 {
         *state
     }
+
+    fn project_choice(&self, _choice: &Self::Choice) {}
 }
 
 #[test]

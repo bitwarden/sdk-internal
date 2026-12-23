@@ -26,6 +26,7 @@ impl Model for Counter {
     type State = u32;
     type Choice = CounterChoice;
     type Projection = CounterProjection;
+    type ChoiceProjection = ();
 
     fn initial_states(&self) -> Vec<u32> {
         vec![0]
@@ -46,6 +47,8 @@ impl Model for Counter {
     fn project(&self, state: &u32) -> CounterProjection {
         CounterProjection { count: *state }
     }
+
+    fn project_choice(&self, _choice: &Self::Choice) {}
 
     fn describe(&self, choice: &CounterChoice) -> String {
         match choice {

@@ -28,6 +28,11 @@ pub trait Model: Sync {
     /// them too.
     type Projection: Debug;
 
+    /// The data that a step rule reads about the choice of a step, for example the input that a
+    /// component gets. A step rule reads it when the rule is about what caused the step, and not
+    /// only about the states before and after it. When no step rule reads it, use `()`.
+    type ChoiceProjection;
+
     /// The states the search starts from.
     fn initial_states(&self) -> Vec<Self::State>;
 
@@ -47,6 +52,10 @@ pub trait Model: Sync {
 
     /// Returns the data that the rules read in `state`.
     fn project(&self, state: &Self::State) -> Self::Projection;
+
+    /// Returns the data that a step rule reads about `choice`. When the choice projection is
+    /// `()`, return nothing: `fn project_choice(&self, _choice: &Self::Choice) {}`.
+    fn project_choice(&self, choice: &Self::Choice) -> Self::ChoiceProjection;
 
     /// Returns the canonical form of `state`: one fixed representative of all states that are
     /// the same as `state` up to a symmetry, for example with the two peers swapped. The checker

@@ -97,10 +97,11 @@ fn step_rules_give_the_same_report_on_one_or_many_threads() {
 
 #[test]
 fn a_rule_says_what_it_reads() {
-    let rules = CounterStepRules::all_rules();
+    let rules = CounterStepRules::all_rules::<()>();
     assert_eq!(rules.rules()[0].reads(), Reads::Step);
     assert!(!rules.rules()[0].check_step(
         &CounterProjection { count: 2 },
+        &(),
         &CounterProjection { count: 0 }
     ));
 }
@@ -108,5 +109,5 @@ fn a_rule_says_what_it_reads() {
 #[test]
 #[should_panic(expected = "`never_counts_down` is a step rule: use `check_step`")]
 fn checking_one_state_with_a_step_rule_panics() {
-    CounterStepRules::all_rules().rules()[0].check(&CounterProjection { count: 0 });
+    CounterStepRules::all_rules::<()>().rules()[0].check(&CounterProjection { count: 0 });
 }

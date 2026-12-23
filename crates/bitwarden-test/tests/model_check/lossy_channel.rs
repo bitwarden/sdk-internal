@@ -35,6 +35,7 @@ impl Model for LossyChannel {
     type State = ChannelState;
     type Choice = ChannelChoice;
     type Projection = ChannelProjection;
+    type ChoiceProjection = ();
 
     fn initial_states(&self) -> Vec<ChannelState> {
         vec![ChannelState {
@@ -79,6 +80,8 @@ impl Model for LossyChannel {
             delivered: state.delivered.clone(),
         }
     }
+
+    fn project_choice(&self, _choice: &Self::Choice) {}
 
     fn describe(&self, choice: &ChannelChoice) -> String {
         match choice {

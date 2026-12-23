@@ -85,17 +85,21 @@ fn combinations(harness: &TokenStream, constructor: TokenStream, fields: &Fields
 ///
 /// ```text
 /// /// Optional docs of the rule set.
-/// pub DoorRules for Door;
+/// pub DoorRules for Door, DoorInput;
 /// /// The decision of a state rule.
 /// sometimes door_locked: |s| *s == Door::Locked;
 /// /// The decision of a step rule.
 /// sometimes step door_unlocked: |before, after| *before == Door::Locked && *after == Door::Closed;
+/// /// The decision of a step rule that reads the choice projection.
+/// never step wrong_code_unlocks: |before, input, after| ...;
 /// ```
 pub(crate) struct RulesInput {
     attributes: Vec<Attribute>,
     visibility: Visibility,
     name: Ident,
     projection: Type,
+    /// The choice projection type, when the header names it.
+    choice_projection: Option<Type>,
     rules: Vec<RuleDeclaration>,
 }
 
@@ -118,9 +122,11 @@ enum RuleKind {
 }
 
 /// Whether a rule reads one state or one step. A step rule has the marker `step` after its kind.
+/// A step rule whose check is a closure with three arguments also reads the choice projection.
 enum Reads {
     State,
     Step,
+    StepWithInput,
 }
 
 impl Parse for RulesInput {
@@ -130,6 +136,12 @@ impl Parse for RulesInput {
         let name = input.parse()?;
         input.parse::<Token![for]>()?;
         let projection = input.parse()?;
+        let choice_projection = if input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            Some(input.parse()?)
+        } else {
+            None
+        };
         input.parse::<Token![;]>()?;
         let mut rules = Vec::new();
         while !input.is_empty() {
@@ -140,6 +152,7 @@ impl Parse for RulesInput {
             visibility,
             name,
             projection,
+            choice_projection,
             rules,
         })
     }
@@ -152,12 +165,10 @@ impl Parse for RuleDeclaration {
         let mut name: Ident = input.parse()?;
         // `step` is the marker of a step rule when a rule name follows it. A rule can also have
         // the name `step`: then a colon follows it.
-        let reads = if name == "step" && input.peek(Ident) {
+        let is_step = name == "step" && input.peek(Ident);
+        if is_step {
             name = input.parse()?;
-            Reads::Step
-        } else {
-            Reads::State
-        };
+        }
         let kind = match kind_name.to_string().as_str() {
             "always" => RuleKind::Always,
             "sometimes" => RuleKind::Sometimes,
@@ -173,7 +184,7 @@ impl Parse for RuleDeclaration {
                 ));
             }
         };
-        if let (RuleKind::AtEnd, Reads::Step) = (&kind, &reads) {
+        if let (RuleKind::AtEnd, true) = (&kind, is_step) {
             return Err(syn::Error::new_spanned(
                 &name,
                 format!(
@@ -182,8 +193,13 @@ impl Parse for RuleDeclaration {
             ));
         }
         input.parse::<Token![:]>()?;
-        let check = input.parse()?;
+        let check: Expr = input.parse()?;
         input.parse::<Token![;]>()?;
+        let reads = if is_step {
+            step_reads(&name, &check)?
+        } else {
+            Reads::State
+        };
         Ok(Self {
             docs,
             kind,
@@ -191,6 +207,26 @@ impl Parse for RuleDeclaration {
             name,
             check,
         })
+    }
+}
+
+/// What the check of a step rule reads: a closure with two arguments reads the projections before
+/// and after the step, and a closure with three arguments also reads the choice projection. A
+/// check that is not a closure reads the two projections.
+fn step_reads(name: &Ident, check: &Expr) -> syn::Result<Reads> {
+    let Expr::Closure(closure) = check else {
+        return Ok(Reads::Step);
+    };
+    match closure.inputs.len() {
+        2 => Ok(Reads::Step),
+        3 => Ok(Reads::StepWithInput),
+        _ => Err(syn::Error::new_spanned(
+            &closure.inputs,
+            format!(
+                "rule `{name}`: the check of a step rule takes `|before, after|` or \
+                 `|before, input, after|`"
+            ),
+        )),
     }
 }
 
@@ -203,8 +239,31 @@ pub(crate) fn rules(input: RulesInput) -> syn::Result<TokenStream> {
         visibility,
         name,
         projection,
+        choice_projection,
         rules,
     } = input;
+
+    // Without a choice projection type in the header, no rule reads the choice projection, and
+    // `all_rules` is generic over it. So the rules work with every model.
+    let (generics, choice_projection) = match choice_projection {
+        Some(choice_projection) => (quote!(), quote!(#choice_projection)),
+        None => {
+            if let Some(rule) = rules
+                .iter()
+                .find(|rule| matches!(rule.reads, Reads::StepWithInput))
+            {
+                return Err(syn::Error::new_spanned(
+                    &rule.name,
+                    format!(
+                        "rule `{rule_name}` reads the choice projection, so name its type in the \
+                         header: `{name} for Projection, ChoiceProjection;`",
+                        rule_name = rule.name,
+                    ),
+                ));
+            }
+            (quote!(<AnyChoiceProjection>), quote!(AnyChoiceProjection))
+        }
+    };
 
     let mut variants = Vec::new();
     let mut names = Vec::new();
@@ -216,18 +275,21 @@ pub(crate) fn rules(input: RulesInput) -> syn::Result<TokenStream> {
         let constructor = match (&rule.kind, &rule.reads) {
             (RuleKind::Always, Reads::State) => quote!(always),
             (RuleKind::Always, Reads::Step) => quote!(always_step),
+            (RuleKind::Always, Reads::StepWithInput) => quote!(always_step_with_input),
             (RuleKind::Sometimes, Reads::State) => quote!(sometimes),
             (RuleKind::Sometimes, Reads::Step) => quote!(sometimes_step),
+            (RuleKind::Sometimes, Reads::StepWithInput) => quote!(sometimes_step_with_input),
             (RuleKind::Never, Reads::State) => quote!(never),
             (RuleKind::Never, Reads::Step) => quote!(never_step),
+            (RuleKind::Never, Reads::StepWithInput) => quote!(never_step_with_input),
             (RuleKind::AtEnd, Reads::State) => quote!(at_end),
-            (RuleKind::AtEnd, Reads::Step) => {
+            (RuleKind::AtEnd, Reads::Step | Reads::StepWithInput) => {
                 unreachable!("the parser rejects an `at_end` step rule")
             }
         };
         let check = &rule.check;
         constructors.push(quote! {
-            #harness::Rule::<#projection>::#constructor(#rule_name, #decision, #check)
+            #harness::Rule::<#projection, #choice_projection>::#constructor(#rule_name, #decision, #check)
         });
         variants.push(Ident::new(&camel_case(&rule_name), rule.name.span()));
         names.push(rule_name);
@@ -257,7 +319,7 @@ pub(crate) fn rules(input: RulesInput) -> syn::Result<TokenStream> {
 
         impl #name {
             /// Every rule of the set, in the order of the declaration.
-            #visibility fn all_rules() -> #harness::RuleSet<#projection, #name> {
+            #visibility fn all_rules #generics () -> #harness::RuleSet<#projection, #name, #choice_projection> {
                 #harness::RuleSet::new(::std::vec![#(#constructors),*])
             }
         }

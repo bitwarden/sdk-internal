@@ -91,6 +91,30 @@ fn right_code_unlocks_door_is_not_reached_for_a_door_that_never_unlocks() {
         .assert_all_pass();
 }
 
+/// A door whose keypad accepts any code unlocks with a wrong code. The failing exception says
+/// that `wrong_code_unlocks_door` must fail for this door. So the rule can tell the right code
+/// from a wrong one. A wrong code never counts as a failed attempt on this door, so the door never
+/// reaches the maximum, and `maximum_failed_attempts_reached` has an unreachable exception.
+#[test]
+fn wrong_code_unlocks_door_fails_for_a_door_that_accepts_any_code() {
+    fn handle_with_any_code(door: &Door, input: &DoorInput) -> Door {
+        match (door, input) {
+            (Door::Locked { .. }, DoorInput::Unlock(_)) => Door::Closed,
+            _ => door.handle(input),
+        }
+    }
+
+    let world = World::single(Door::Closed, handle_with_any_code).state_as_projection();
+    Checker::new(world)
+        .rules(
+            DoorRules::all_rules()
+                .with_failing_exception(DoorRules::WrongCodeUnlocksDoor)
+                .with_unreachable_exception(DoorRules::MaximumFailedAttemptsReached),
+        )
+        .run()
+        .assert_all_pass();
+}
+
 /// The paused clock skips the second that each move of the motor takes.
 #[tokio::test(start_paused = true)]
 async fn the_motor_door_follows_the_world() {

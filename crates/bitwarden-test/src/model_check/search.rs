@@ -45,7 +45,7 @@ struct Successor<Choice, State> {
 
 pub(super) fn run<M: Model>(
     model: &M,
-    rules: &[Rule<M::Projection>],
+    rules: &[Rule<M::Projection, M::ChoiceProjection>],
     limits: Limits,
 ) -> CheckReport<M> {
     let started = Instant::now();
@@ -178,10 +178,10 @@ pub(super) fn run<M: Model>(
 }
 
 /// The indexes of the rules that match `wanted` and that no state or step settled yet.
-fn open_rules<Projection, Choice>(
-    rules: &[Rule<Projection>],
+fn open_rules<Projection, Input, Choice>(
+    rules: &[Rule<Projection, Input>],
     settled: &[Option<Settled<Choice>>],
-    wanted: impl Fn(&Rule<Projection>) -> bool,
+    wanted: impl Fn(&Rule<Projection, Input>) -> bool,
 ) -> Vec<usize> {
     (0..rules.len())
         .filter(|&index| settled[index].is_none() && wanted(&rules[index]))
@@ -189,10 +189,10 @@ fn open_rules<Projection, Choice>(
 }
 
 /// The successors of one state. While a step rule is open, it projects the state once, and each
-/// successor once, and checks the open step rules on each step.
+/// successor and each choice once, and checks the open step rules on each step.
 fn expand<M: Model>(
     model: &M,
-    rules: &[Rule<M::Projection>],
+    rules: &[Rule<M::Projection, M::ChoiceProjection>],
     open_step_rules: &[usize],
     pending: &Pending<M::State>,
 ) -> Vec<Successor<M::Choice, M::State>> {
@@ -204,11 +204,12 @@ fn expand<M: Model>(
             let state = model.apply(&pending.state, &choice)?;
             let settled_step_rules = match &before {
                 Some(before) => {
+                    let input = model.project_choice(&choice);
                     let after = model.project(&state);
                     open_step_rules
                         .iter()
                         .copied()
-                        .filter(|&index| rules[index].is_settled_by_step(before, &after))
+                        .filter(|&index| rules[index].is_settled_by_step(before, &input, &after))
                         .collect()
                 }
                 None => Vec::new(),
@@ -228,7 +229,7 @@ fn expand<M: Model>(
 /// rule, it records the first of these states that settles the rule.
 fn check_state_rules<M: Model>(
     model: &M,
-    rules: &[Rule<M::Projection>],
+    rules: &[Rule<M::Projection, M::ChoiceProjection>],
     states: &[Pending<M::State>],
     settled: &mut [Option<Settled<M::Choice>>],
 ) {
@@ -243,7 +244,7 @@ fn check_state_rules<M: Model>(
 /// against the `at_end` rules that are not settled, and returns their number.
 fn check_end_states<M: Model>(
     model: &M,
-    rules: &[Rule<M::Projection>],
+    rules: &[Rule<M::Projection, M::ChoiceProjection>],
     states: &[Pending<M::State>],
     successors: &[Vec<Successor<M::Choice, M::State>>],
     settled: &mut [Option<Settled<M::Choice>>],
@@ -263,7 +264,7 @@ fn check_end_states<M: Model>(
 /// states that settles the rule.
 fn settle_by_states<M: Model>(
     model: &M,
-    rules: &[Rule<M::Projection>],
+    rules: &[Rule<M::Projection, M::ChoiceProjection>],
     open: &[usize],
     states: &[&Pending<M::State>],
     settled: &mut [Option<Settled<M::Choice>>],

@@ -19,23 +19,24 @@ All public items are in one module: `use bitwarden_test::model_check::{...}`.
 
 This README uses each word below for one thing only.
 
-| Word                 | Meaning                                                                                                                                |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Component**        | The production code under test. It has a state and one pure step function, which takes the state and an input.                         |
-| **Input**            | What arrives at a component, for example a call, a frame, or a timer that fires.                                                       |
-| **Output**           | What a component gives back, for example a frame to send or a timer to start.                                                          |
-| **Environment part** | A part of everything around the components, for example a network, timers, or the app. It makes inputs, and it handles outputs.        |
-| **World**            | The components and the environment parts together.                                                                                     |
-| **State**            | The data of the whole world at one moment: the state of each component and of each environment part.                                   |
-| **Choice**           | One thing that can happen next in a state, for example "the network delivers this frame". Each choice belongs to one environment part. |
-| **Projection**       | The part of a state that the rules read, for example the messages that reached the app.                                                |
-| **Rule**             | A check of the projection. A state rule reads one state, and a step rule reads the states before and after one step.                   |
-| **Decision**         | What the spec says that a rule checks, in plain words. It is the doc comment of the rule.                                              |
-| **End state**        | A state where no choice leads to a next state, for example when the app made all its calls and nothing is in flight.                   |
-| **Path**             | A list of choices from the first state. A report shows a shortest path to each failure.                                                |
-| **Model**            | Anything that the checker can explore: the [`Model`] trait. A world is a model. You can also write a model by hand.                    |
-| **System**           | The real code that a model describes, with test doubles for its environment. The text calls it the real system.                        |
-| **Replay**           | Drives a path through the model and through the real system at the same time, and compares their projections after each step.          |
+| Word                  | Meaning                                                                                                                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Component**         | The production code under test. It has a state and one pure step function, which takes the state and an input.                                                   |
+| **Input**             | What arrives at a component, for example a call, a frame, or a timer that fires.                                                                                 |
+| **Output**            | What a component gives back, for example a frame to send or a timer to start.                                                                                    |
+| **Environment part**  | A part of everything around the components, for example a network, timers, or the app. It makes inputs, and it handles outputs.                                  |
+| **World**             | The components and the environment parts together.                                                                                                               |
+| **State**             | The data of the whole world at one moment: the state of each component and of each environment part.                                                             |
+| **Choice**            | One thing that can happen next in a state, for example "the network delivers this frame". Each choice belongs to one environment part.                           |
+| **Projection**        | The part of a state that the rules read, for example the messages that reached the app.                                                                          |
+| **Choice projection** | The part of a choice that a step rule reads. In a world from [`World::single`], it is the input that the component gets.                                         |
+| **Rule**              | A check of the projection. A state rule reads one state. A step rule reads the states before and after one step, and can read the choice projection of the step. |
+| **Decision**          | What the spec says that a rule checks, in plain words. It is the doc comment of the rule.                                                                        |
+| **End state**         | A state where no choice leads to a next state, for example when the app made all its calls and nothing is in flight.                                             |
+| **Path**              | A list of choices from the first state. A report shows a shortest path to each failure.                                                                          |
+| **Model**             | Anything that the checker can explore: the [`Model`] trait. A world is a model. You can also write a model by hand.                                              |
+| **System**            | The real code that a model describes, with test doubles for its environment. The text calls it the real system.                                                  |
+| **Replay**            | Drives a path through the model and through the real system at the same time, and compares their projections after each step.                                    |
 
 ## A first check: the door
 
@@ -90,7 +91,7 @@ impl Door {
 }
 
 rules! {
-    DoorRules for Door;
+    DoorRules for Door, DoorInput;
     /// A locked door counts at most `MAX_FAILED_ATTEMPTS` failed attempts. The type allows any
     /// `u8`, so only the logic of `Door::handle` keeps the count in range.
     always failed_attempts_stay_in_range: |s| match s {
@@ -103,8 +104,8 @@ rules! {
     sometimes maximum_failed_attempts_reached: |s| {
         *s == Door::Locked { failed_attempts: MAX_FAILED_ATTEMPTS }
     };
-    /// While the door stays locked, its count of failed attempts never goes down. Only an unlock
-    /// with the right code starts the count again.
+    /// While the door stays locked, its count of failed attempts never goes down. Only the right
+    /// code, entered before the maximum is reached, unlocks the door and ends the count.
     always step failed_attempts_never_go_down: |before, after| match (before, after) {
         (Door::Locked { failed_attempts: before }, Door::Locked { failed_attempts: after }) => {
             after >= before
@@ -115,8 +116,19 @@ rules! {
     /// could hold for a keypad that never unlocks the door. It must be a step rule: a closed door
     /// at the start and a closed door after an unlock are the same state, so a state rule cannot
     /// tell them apart.
-    sometimes step right_code_unlocks_door: |before, after| {
-        matches!((before, after), (Door::Locked { .. }, Door::Closed))
+    sometimes step right_code_unlocks_door: |before, input, after| {
+        matches!(
+            (before, input, after),
+            (Door::Locked { .. }, DoorInput::Unlock(Code::Right), Door::Closed)
+        )
+    };
+    /// A wrong code never unlocks the door. The rule reads the input of the step: the states
+    /// before and after an unlock do not show which code the person entered.
+    never step wrong_code_unlocks_door: |before, input, after| {
+        matches!(
+            (before, input, after),
+            (Door::Locked { .. }, DoorInput::Unlock(Code::Wrong), Door::Closed)
+        )
     };
 }
 
@@ -134,8 +146,10 @@ example a code after the keypad blocks, it returns the same state.
 
 [`World::single`] makes a world with one component. Every input can arrive in every state, so the
 input type must derive [`Finite`]. [`World::state_as_projection`] makes the state of the door the
-projection, so the rules read `Door`. The search finds six states: closed, open, and locked with 0
-to 3 failed attempts.
+projection, so the rules read `Door`. In a world from [`World::single`], the choice projection of a
+step is the input of the step, so the step rules can read `DoorInput`. The first line of the rule
+set names both types. The search finds six states: closed, open, and locked with 0 to 3 failed
+attempts.
 
 In the example, the door is in [`door.rs`](../../examples/model_check_door/door.rs), the rules are
 in [`tests/rules.rs`](../../examples/model_check_door/tests/rules.rs), and the world is in
@@ -270,8 +284,8 @@ execution.
 A state rule reads the projection of one state. Its check takes one argument, as in
 `always failed_attempts_stay_in_range: |s| ...`. A step rule reads one step: the projection before
 the step and the projection after it. Its check takes two arguments, and the marker `step` follows
-its kind, as in `sometimes step right_code_unlocks_door: |before, after| ...`. Use a step rule when
-the rule is about a change. For example, a closed door at the start and a closed door after an
+its kind, as in `always step failed_attempts_never_go_down: |before, after| ...`. Use a step rule
+when the rule is about a change. For example, a closed door at the start and a closed door after an
 unlock are the same state, so only a step rule can see the unlock.
 
 | Kind             | Must be true                                  |
@@ -290,6 +304,9 @@ check. Reports, exceptions, and assertions treat it as an `always` rule.
 
 The search checks a step rule on every step, also on a step back to the same state or to a state
 that it found before. For a step rule, a report shows a shortest path that ends with the step.
+
+A step rule can also read the choice projection of the step. See
+[When a step rule must read the input](#when-a-step-rule-must-read-the-input).
 
 When a result must hold once everything has settled, write an `at_end` rule. It reads the end
 states: the states where no choice leads to a next state. For example, the retrying sender has
@@ -318,8 +335,10 @@ that shows that a peer can reject a send. For the outcome of a send, it has
 The `sometimes` rules `send_acknowledged` and `send_gave_up` show that both outcomes happen.
 
 [`rules!`] declares a set of rules for one projection type. The doc comment of each rule is its
-decision, so you cannot declare a rule without one. The doc comment of a `sometimes` rule names the
-`always` rules that it supports. These are the projection and the rules of the retrying sender, from
+decision, so you cannot declare a rule without one. When a step rule reads the choice projection,
+the first line also names the choice projection type, as in `DoorRules for Door, DoorInput;`. The
+doc comment of a `sometimes` rule names the `always` rules that it supports. These are the
+projection and the rules of the retrying sender, from
 [`tests/rules.rs`](../../examples/model_check_retrying_sender/tests/rules.rs):
 
 ```rust
@@ -380,7 +399,33 @@ More guidance:
 
 - Name a rule after the property, for example `message_delivered_twice`, not after the check.
 - Keep each rule to one property.
-- A rule reads only the projection. Put the data that a rule needs into the projection.
+- A rule reads only the projection and the choice projection. Put the data that a rule needs into
+  them.
+
+### When a step rule must read the input
+
+A step rule can read what caused the step: the choice projection of the step. Its check then takes
+three arguments, as in `never step wrong_code_unlocks_door: |before, input, after| ...`. The first
+line of the rule set names the choice projection type after the projection type:
+`DoorRules for Door, DoorInput;`.
+
+| Model                          | Choice projection                                                                                                                              |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| A world from [`World::single`] | The input that the component gets, for example `DoorInput`.                                                                                    |
+| A world with environment parts | What the function of [`World::project_choice_with`] returns. The function gets a [`ChoiceView`], which gives the choice of a part by its type. |
+| A model written by hand        | What [`Model::project_choice`] returns.                                                                                                        |
+
+A world with environment parts and no [`World::project_choice_with`] has the choice projection `()`.
+A rule set that names another choice projection type then does not compile with the world. A rule
+set whose first line names only the projection type works with every choice projection, and its
+rules cannot read it.
+
+A check of the states alone can pass for the wrong reason. The check
+`|before, after| matches!((before, after), (Door::Locked { .. }, Door::Closed))` finds a step that
+unlocks the door. A door that accepts any code makes this step too, so the check also passes for a
+door with a bug. When the property is about what caused a step, the rule must read the cause. So
+`right_code_unlocks_door` and `wrong_code_unlocks_door` read the code from the input. The example
+checks a door that accepts any code, and there `wrong_code_unlocks_door` fails.
 
 ### Assertions and exceptions
 
@@ -406,8 +451,8 @@ peer.
 
 The enum of a rule set names its rules, so an exception can name only a rule of its own set. A run
 can take more than one rule set. Call `rules` once for each set. All sets read the same projection
-type. In this toy world, the projection is a light, and each press of the switch turns the light on
-or off:
+type and the same choice projection type. In this toy world, the projection is a light, and each
+press of the switch turns the light on or off:
 
 ```rust
 use bitwarden_test::model_check::{Checker, World, rules};
@@ -648,8 +693,8 @@ states that it found. So the path of a step rule can be one step longer than the
 
 The search is breadth first, so each reported path is a shortest path. It finds the states of each
 depth in parallel, but two runs give the same report, unless a time budget stops them. When a run
-has a step rule, the search projects each state that it expands once, and the state after each step
-once. It stops when every step rule has its result: an `always step` rule fails, or a
+has a step rule, the search projects each state that it expands once, and the state and the choice
+of each step once. It stops when every step rule has its result: an `always step` rule fails, or a
 `sometimes step` rule is reached. The search keeps a 64-bit fingerprint of each state: below about
 six million states, the chance that two states have the same fingerprint is less than one in a
 million.

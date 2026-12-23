@@ -486,6 +486,120 @@ where
     }
 }
 
+/// What the choice projection function of a [`World`] reads: the choice of one step, with the
+/// environment part that it belongs to.
+pub struct ChoiceView<'world> {
+    choice: EnvironmentChoice<'world>,
+    has_part: &'world dyn Fn(TypeId) -> bool,
+}
+
+impl<'world> ChoiceView<'world> {
+    /// The choice, when it belongs to the environment part of type `Part`. `None` when it belongs
+    /// to another part.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the world has no environment part of type `Part`.
+    pub fn environment<Part: Environment>(&self) -> Option<&'world Part::Choice> {
+        assert!(
+            (self.has_part)(TypeId::of::<Part>()),
+            "the world has no environment part of type `{}`",
+            std::any::type_name::<Part>()
+        );
+        if self.choice.part == TypeId::of::<Part>() {
+            self.choice.choice.downcast_ref()
+        } else {
+            None
+        }
+    }
+}
+
+/// How a [`World`] makes the choice projection for the step rules from the choice of a step.
+///
+/// [`World::single`] sets [`InputAsChoiceProjection`], and [`World::project_choice_with`] sets
+/// [`ProjectChoiceWith`]. Every other world has [`NoChoiceProjection`].
+#[diagnostic::on_unimplemented(
+    message = "the world has no choice projection for its environment parts",
+    label = "this world needs a choice projection",
+    note = "call `.project_choice_with(f)` on the world"
+)]
+pub trait ChoiceProjector<Input, Output, Environments>: Send + Sync
+where
+    Environments: EnvironmentList<Input, Output>,
+{
+    /// The data that the step rules read about the choice of a step.
+    type ChoiceProjection;
+
+    /// Makes the choice projection from the choice of a step.
+    fn project_choice(
+        &self,
+        environments: &Environments,
+        choice: &Environments::Choice,
+    ) -> Self::ChoiceProjection;
+}
+
+/// The choice projector of a world without [`World::project_choice_with`]: the choice projection
+/// is `()`. So the world takes only rules that do not read the choice projection.
+pub struct NoChoiceProjection;
+
+impl<Input, Output, Environments> ChoiceProjector<Input, Output, Environments>
+    for NoChoiceProjection
+where
+    Environments: EnvironmentList<Input, Output>,
+{
+    type ChoiceProjection = ();
+
+    fn project_choice(&self, _environments: &Environments, _choice: &Environments::Choice) {}
+}
+
+/// The choice projector of a world from [`World::single`]: the choice projection is the input
+/// that the component gets.
+pub struct InputAsChoiceProjection;
+
+impl<Input> ChoiceProjector<Input, Infallible, SingleParts<Input>> for InputAsChoiceProjection
+where
+    Input: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
+{
+    type ChoiceProjection = Input;
+
+    fn project_choice(
+        &self,
+        _environments: &SingleParts<Input>,
+        choice: &PartChoice<NoChoice, Input>,
+    ) -> Input {
+        match choice {
+            PartChoice::Earlier(no_choice) => match *no_choice {},
+            PartChoice::Last(input) => input.clone(),
+        }
+    }
+}
+
+type ChoiceProjectionFn<ChoiceProjection> =
+    Box<dyn Fn(&ChoiceView<'_>) -> ChoiceProjection + Send + Sync>;
+
+/// The choice projector that [`World::project_choice_with`] sets: a function of the choice.
+pub struct ProjectChoiceWith<ChoiceProjection>(ChoiceProjectionFn<ChoiceProjection>);
+
+impl<Input, Output, Environments, ChoiceProjection> ChoiceProjector<Input, Output, Environments>
+    for ProjectChoiceWith<ChoiceProjection>
+where
+    Environments: EnvironmentList<Input, Output>,
+{
+    type ChoiceProjection = ChoiceProjection;
+
+    fn project_choice(
+        &self,
+        environments: &Environments,
+        choice: &Environments::Choice,
+    ) -> ChoiceProjection {
+        let has_part = |part| environments.has_part(part);
+        (self.0)(&ChoiceView {
+            choice: environments.environment_choice(choice),
+            has_part: &has_part,
+        })
+    }
+}
+
 /// Components and the environment parts around them. The checker explores a world like any other
 /// [`Model`].
 ///
@@ -526,17 +640,26 @@ where
 /// [`project_with`](World::project_with), or [`state_as_projection`](World::state_as_projection)
 /// for a world from [`World::single`]. A world without a projection is not a [`Model`].
 ///
-/// The type of a world lists its component, its environment parts, and its projector. It can show
-/// in a compiler error. You never write this type: return `impl Model<Projection = ...>`.
-pub struct World<Components: Component, Environments, Projector> {
+/// A step rule can also read the choice of a step, through the choice projection of the world. In
+/// a world from [`World::single`], the choice projection is the input of the component. In other
+/// worlds, call [`project_choice_with`](World::project_choice_with). Without it, the choice
+/// projection is `()`, and a rule set that reads another choice projection type does not compile
+/// with the world.
+///
+/// The type of a world lists its component, its environment parts, its projector, and its choice
+/// projector. It can show in a compiler error. You never write this type: return
+/// `impl Model<Projection = ..., ChoiceProjection = ...>`.
+pub struct World<Components: Component, Environments, Projector, ChoiceProjector> {
     component: Components,
     ids: Vec<ComponentId>,
     initial: Vec<Components::State>,
     environments: Environments,
     projector: Projector,
+    choice_projector: ChoiceProjector,
 }
 
-impl<Step, State, Input, Output> World<StepFn<Step, State, Input, Output>, (), NoProjection>
+impl<Step, State, Input, Output>
+    World<StepFn<Step, State, Input, Output>, (), NoProjection, NoChoiceProjection>
 where
     Step: Fn(&State, &Input) -> (State, Vec<Output>) + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
@@ -553,29 +676,18 @@ where
     }
 }
 
-impl<Step, State, Input>
-    World<StepFnWithoutOutputs<Step, State, Input>, SingleParts<Input>, NoProjection>
+impl<Step, State, Input, ChoiceProjector>
+    World<
+        StepFnWithoutOutputs<Step, State, Input>,
+        SingleParts<Input>,
+        NoProjection,
+        ChoiceProjector,
+    >
 where
     Step: Fn(&State, &Input) -> State + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
     Input: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
 {
-    /// A world with one component that starts in `initial`, and no other environment. Every
-    /// input can arrive in every state, so the input type must be [`Finite`]. `step` returns the
-    /// next state. To ignore an input, it returns the same state.
-    ///
-    /// Before the checker can explore the world, call
-    /// [`state_as_projection`](World::state_as_projection) or
-    /// [`project_with`](World::project_with).
-    pub fn single(initial: State, step: Step) -> Self {
-        World::of(StepFnWithoutOutputs {
-            step,
-            types: PhantomData,
-        })
-        .component(SINGLE, initial)
-        .environment(AllInputs(PhantomData))
-    }
-
     /// Uses the state of the one component as the projection. Then the rules read the state type
     /// of the component.
     ///
@@ -588,8 +700,12 @@ where
     /// Panics when the world does not have exactly one component.
     pub fn state_as_projection(
         self,
-    ) -> World<StepFnWithoutOutputs<Step, State, Input>, SingleParts<Input>, StateAsProjection>
-    {
+    ) -> World<
+        StepFnWithoutOutputs<Step, State, Input>,
+        SingleParts<Input>,
+        StateAsProjection,
+        ChoiceProjector,
+    > {
         assert!(
             self.ids.len() == 1,
             "`state_as_projection` needs a world with one component, and this world has {}",
@@ -601,11 +717,52 @@ where
             initial: self.initial,
             environments: self.environments,
             projector: StateAsProjection,
+            choice_projector: self.choice_projector,
         }
     }
 }
 
-impl<Components: Component> World<Components, (), NoProjection> {
+impl<Step, State, Input>
+    World<
+        StepFnWithoutOutputs<Step, State, Input>,
+        SingleParts<Input>,
+        NoProjection,
+        InputAsChoiceProjection,
+    >
+where
+    Step: Fn(&State, &Input) -> State + Sync,
+    State: Clone + Eq + Hash + Debug + Send + Sync,
+    Input: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
+{
+    /// A world with one component that starts in `initial`, and no other environment. Every
+    /// input can arrive in every state, so the input type must be [`Finite`]. `step` returns the
+    /// next state. To ignore an input, it returns the same state.
+    ///
+    /// The choice projection is the input that the component gets in the step. So a step rule
+    /// reads the input type of the component.
+    ///
+    /// Before the checker can explore the world, call
+    /// [`state_as_projection`](World::state_as_projection) or
+    /// [`project_with`](World::project_with).
+    pub fn single(initial: State, step: Step) -> Self {
+        let world = World::of(StepFnWithoutOutputs {
+            step,
+            types: PhantomData,
+        })
+        .component(SINGLE, initial)
+        .environment(AllInputs(PhantomData));
+        World {
+            component: world.component,
+            ids: world.ids,
+            initial: world.initial,
+            environments: world.environments,
+            projector: world.projector,
+            choice_projector: InputAsChoiceProjection,
+        }
+    }
+}
+
+impl<Components: Component> World<Components, (), NoProjection, NoChoiceProjection> {
     /// A world with no components and no environment parts, for a [`Component`] that you
     /// implement by hand.
     pub fn of(component: Components) -> Self {
@@ -615,11 +772,14 @@ impl<Components: Component> World<Components, (), NoProjection> {
             initial: Vec::new(),
             environments: (),
             projector: NoProjection,
+            choice_projector: NoChoiceProjection,
         }
     }
 }
 
-impl<Components: Component, Environments, Projector> World<Components, Environments, Projector> {
+impl<Components: Component, Environments, Projector, ChoiceProjector>
+    World<Components, Environments, Projector, ChoiceProjector>
+{
     /// Adds a component named `id` that starts in `initial`.
     ///
     /// # Panics
@@ -643,7 +803,10 @@ impl<Components: Component, Environments, Projector> World<Components, Environme
     /// # Panics
     ///
     /// Panics when the world already has an environment part of the type `Last`.
-    pub fn environment<Last>(self, part: Last) -> World<Components, (Environments, Last), Projector>
+    pub fn environment<Last>(
+        self,
+        part: Last,
+    ) -> World<Components, (Environments, Last), Projector, ChoiceProjector>
     where
         Environments: EnvironmentList<Components::Input, Components::Output>,
         Last: Environment<Input = Components::Input, Output = Components::Output>,
@@ -659,6 +822,7 @@ impl<Components: Component, Environments, Projector> World<Components, Environme
             initial: self.initial,
             environments: (self.environments, part),
             projector: self.projector,
+            choice_projector: self.choice_projector,
         }
     }
 
@@ -667,26 +831,47 @@ impl<Components: Component, Environments, Projector> World<Components, Environme
     pub fn project_with<New>(
         self,
         projection: impl Fn(&WorldView<'_, Components::State>) -> New + Send + Sync + 'static,
-    ) -> World<Components, Environments, ProjectWith<Components::State, New>> {
+    ) -> World<Components, Environments, ProjectWith<Components::State, New>, ChoiceProjector> {
         World {
             component: self.component,
             ids: self.ids,
             initial: self.initial,
             environments: self.environments,
             projector: ProjectWith(Box::new(projection)),
+            choice_projector: self.choice_projector,
+        }
+    }
+
+    /// Sets the function that makes the choice projection: the data that a step rule reads about
+    /// the choice of a step. The function gets a [`ChoiceView`], which gives the choice of each
+    /// environment part by the type of the part.
+    pub fn project_choice_with<New>(
+        self,
+        projection: impl Fn(&ChoiceView<'_>) -> New + Send + Sync + 'static,
+    ) -> World<Components, Environments, Projector, ProjectChoiceWith<New>> {
+        World {
+            component: self.component,
+            ids: self.ids,
+            initial: self.initial,
+            environments: self.environments,
+            projector: self.projector,
+            choice_projector: ProjectChoiceWith(Box::new(projection)),
         }
     }
 }
 
-impl<Components, Environments, Projector> Model for World<Components, Environments, Projector>
+impl<Components, Environments, Projector, ChoiceProjector> Model
+    for World<Components, Environments, Projector, ChoiceProjector>
 where
     Components: Component,
     Environments: EnvironmentList<Components::Input, Components::Output>,
     Projector: self::Projector<Components::State, Environments>,
+    ChoiceProjector: self::ChoiceProjector<Components::Input, Components::Output, Environments>,
 {
     type State = WorldState<Components::State, Environments::State>;
     type Choice = Environments::Choice;
     type Projection = Projector::Projection;
+    type ChoiceProjection = ChoiceProjector::ChoiceProjection;
 
     fn initial_states(&self) -> Vec<Self::State> {
         vec![WorldState {
@@ -724,6 +909,11 @@ where
             components: &state.components,
             parts,
         })
+    }
+
+    fn project_choice(&self, choice: &Self::Choice) -> Self::ChoiceProjection {
+        self.choice_projector
+            .project_choice(&self.environments, choice)
     }
 
     fn describe(&self, choice: &Self::Choice) -> String {

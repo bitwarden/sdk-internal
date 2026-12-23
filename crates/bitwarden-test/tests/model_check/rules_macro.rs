@@ -22,7 +22,7 @@ rules! {
 
 #[test]
 fn each_rule_takes_its_name_kind_and_decision_from_the_declaration() {
-    let set = ValueRules::all_rules();
+    let set = ValueRules::all_rules::<()>();
     let rules = set.rules();
 
     assert_eq!(rules.len(), 4);
@@ -40,13 +40,13 @@ fn each_rule_takes_its_name_kind_and_decision_from_the_declaration() {
 
 #[test]
 fn the_step_marker_after_the_kind_declares_a_step_rule() {
-    let set = ValueRules::all_rules();
+    let set = ValueRules::all_rules::<()>();
     let rules = set.rules();
 
     assert_eq!(rules[2].name(), "value_never_drops");
     assert_eq!(rules[2].kind(), RuleKind::Always);
     assert_eq!(rules[2].reads(), Reads::Step);
-    assert!(!rules[2].check_step(&Projection { value: 3 }, &Projection { value: 2 }));
+    assert!(!rules[2].check_step(&Projection { value: 3 }, &(), &Projection { value: 2 }));
     assert_eq!(rules[3].name(), "step");
     assert_eq!(rules[3].reads(), Reads::State);
 }
@@ -68,7 +68,7 @@ rules! {
 
 #[test]
 fn a_never_rule_is_an_always_rule_with_the_opposite_check() {
-    let set = BadValueRules::all_rules();
+    let set = BadValueRules::all_rules::<()>();
     let rules = set.rules();
 
     assert_eq!(rules[0].kind(), RuleKind::Always);
@@ -76,6 +76,6 @@ fn a_never_rule_is_an_always_rule_with_the_opposite_check() {
     assert!(rules[0].check(&Projection { value: 3 }));
     assert_eq!(rules[1].kind(), RuleKind::Always);
     assert_eq!(rules[1].reads(), Reads::Step);
-    assert!(!rules[1].check_step(&Projection { value: 1 }, &Projection { value: 3 }));
-    assert!(rules[1].check_step(&Projection { value: 1 }, &Projection { value: 2 }));
+    assert!(!rules[1].check_step(&Projection { value: 1 }, &(), &Projection { value: 3 }));
+    assert!(rules[1].check_step(&Projection { value: 1 }, &(), &Projection { value: 2 }));
 }
