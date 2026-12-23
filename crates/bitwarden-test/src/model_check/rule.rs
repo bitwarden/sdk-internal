@@ -1,13 +1,14 @@
 use std::{fmt, marker::PhantomData, sync::Arc};
 
-/// Whether a rule must hold in every reachable state or in at least one.
+/// Whether a rule must hold everywhere or in at least one place. For a state rule, a place is a
+/// reachable state. For a step rule, it is a step that the search takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuleKind {
-    /// The check must be true in every reachable state.
+    /// The check must be true in every reachable state, or for every step.
     Always,
-    /// The check must be true in at least one reachable state. A `sometimes` rule shows that the
-    /// search reaches the interesting states. Without such a rule, an `always` rule can hold only
-    /// because nothing happens.
+    /// The check must be true in at least one reachable state, or for at least one step. A
+    /// `sometimes` rule shows that the search reaches the interesting states. Without such a rule,
+    /// an `always` rule can hold only because nothing happens.
     Sometimes,
 }
 
@@ -28,7 +29,41 @@ pub enum Expectation {
     NotReached,
 }
 
+/// What one check of a rule reads: one state, or one step from a state to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reads {
+    /// A state rule reads the projection of one state.
+    State,
+    /// A step rule reads the projection before a step and the projection after it. A step rule
+    /// can tell two ways into the same state apart, and a state rule cannot.
+    Step,
+}
+
+/// The check of a state rule: it gets the projection of one state.
+type StateCheck<Projection> = Arc<dyn Fn(&Projection) -> bool + Send + Sync>;
+
+/// The check of a step rule: it gets the projections before and after one step.
+type StepCheck<Projection> = Arc<dyn Fn(&Projection, &Projection) -> bool + Send + Sync>;
+
+/// The check of a rule.
+enum Check<Projection> {
+    State(StateCheck<Projection>),
+    Step(StepCheck<Projection>),
+}
+
+impl<Projection> Clone for Check<Projection> {
+    fn clone(&self) -> Self {
+        match self {
+            Check::State(check) => Check::State(Arc::clone(check)),
+            Check::Step(check) => Check::Step(Arc::clone(check)),
+        }
+    }
+}
+
 /// A named check of a projection. Each rule also has the decision that it checks.
+///
+/// A state rule reads the projection of one state. A step rule reads the projection before and
+/// after one step.
 ///
 /// Rules depend only on the projection type, never on a model. So the rules of a component can be
 /// in a different place from its model. To declare many rules at the same time, use
@@ -57,11 +92,11 @@ pub struct Rule<Projection> {
     kind: RuleKind,
     decision: String,
     expectation: Expectation,
-    check: Arc<dyn Fn(&Projection) -> bool + Send + Sync>,
+    check: Check<Projection>,
 }
 
 impl<Projection> Rule<Projection> {
-    /// A rule whose check must be true in every reachable state.
+    /// A state rule whose check must be true in every reachable state.
     pub fn always(
         name: impl Into<String>,
         decision: impl Into<String>,
@@ -70,7 +105,7 @@ impl<Projection> Rule<Projection> {
         Self::new(RuleKind::Always, name, decision, check)
     }
 
-    /// A rule whose check must be true in at least one reachable state.
+    /// A state rule whose check must be true in at least one reachable state.
     pub fn sometimes(
         name: impl Into<String>,
         decision: impl Into<String>,
@@ -79,19 +114,58 @@ impl<Projection> Rule<Projection> {
         Self::new(RuleKind::Sometimes, name, decision, check)
     }
 
-    /// A rule of the given kind.
+    /// A step rule whose check must be true for every step that the search takes. The check gets
+    /// the projection before the step and the projection after it.
+    pub fn always_step(
+        name: impl Into<String>,
+        decision: impl Into<String>,
+        check: impl Fn(&Projection, &Projection) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self::with_check(
+            RuleKind::Always,
+            name,
+            decision,
+            Check::Step(Arc::new(check)),
+        )
+    }
+
+    /// A step rule whose check must be true for at least one step that the search takes. The
+    /// check gets the projection before the step and the projection after it.
+    pub fn sometimes_step(
+        name: impl Into<String>,
+        decision: impl Into<String>,
+        check: impl Fn(&Projection, &Projection) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self::with_check(
+            RuleKind::Sometimes,
+            name,
+            decision,
+            Check::Step(Arc::new(check)),
+        )
+    }
+
+    /// A state rule of the given kind.
     pub fn new(
         kind: RuleKind,
         name: impl Into<String>,
         decision: impl Into<String>,
         check: impl Fn(&Projection) -> bool + Send + Sync + 'static,
     ) -> Self {
+        Self::with_check(kind, name, decision, Check::State(Arc::new(check)))
+    }
+
+    fn with_check(
+        kind: RuleKind,
+        name: impl Into<String>,
+        decision: impl Into<String>,
+        check: Check<Projection>,
+    ) -> Self {
         Self {
             name: name.into(),
             kind,
             decision: decision.into(),
             expectation: Expectation::Pass,
-            check: Arc::new(check),
+            check,
         }
     }
 
@@ -105,6 +179,14 @@ impl<Projection> Rule<Projection> {
         self.kind
     }
 
+    /// Whether the rule reads one state or one step.
+    pub fn reads(&self) -> Reads {
+        match self.check {
+            Check::State(_) => Reads::State,
+            Check::Step(_) => Reads::Step,
+        }
+    }
+
     /// The decision that the rule checks: what the spec says, in plain words.
     pub fn decision(&self) -> &str {
         &self.decision
@@ -116,17 +198,48 @@ impl<Projection> Rule<Projection> {
         self.expectation
     }
 
-    /// Runs the check on one projection.
+    /// Runs the check of a state rule on one projection.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a step rule. Use [`check_step`](Rule::check_step) for a step rule.
+    #[track_caller]
     pub fn check(&self, projection: &Projection) -> bool {
-        (self.check)(projection)
+        match &self.check {
+            Check::State(check) => check(projection),
+            Check::Step(_) => panic!("`{}` is a step rule: use `check_step`", self.name),
+        }
     }
 
-    /// True when this projection settles the rule. A projection settles an `always` rule when it
-    /// breaks the rule, and a `sometimes` rule when it satisfies the rule.
+    /// Runs the check of a step rule on one step: the projection before the step and the
+    /// projection after it.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a state rule. Use [`check`](Rule::check) for a state rule.
+    #[track_caller]
+    pub fn check_step(&self, before: &Projection, after: &Projection) -> bool {
+        match &self.check {
+            Check::Step(check) => check(before, after),
+            Check::State(_) => panic!("`{}` is a state rule: use `check`", self.name),
+        }
+    }
+
+    /// True when the projection of a state settles this state rule. A projection settles an
+    /// `always` rule when it breaks the rule, and a `sometimes` rule when it satisfies the rule.
     pub(super) fn is_settled_by(&self, projection: &Projection) -> bool {
+        self.settles(self.check(projection))
+    }
+
+    /// True when the projections before and after a step settle this step rule.
+    pub(super) fn is_settled_by_step(&self, before: &Projection, after: &Projection) -> bool {
+        self.settles(self.check_step(before, after))
+    }
+
+    fn settles(&self, check_passed: bool) -> bool {
         match self.kind {
-            RuleKind::Always => !self.check(projection),
-            RuleKind::Sometimes => self.check(projection),
+            RuleKind::Always => !check_passed,
+            RuleKind::Sometimes => check_passed,
         }
     }
 }
@@ -138,7 +251,7 @@ impl<Projection> Clone for Rule<Projection> {
             kind: self.kind,
             decision: self.decision.clone(),
             expectation: self.expectation,
-            check: Arc::clone(&self.check),
+            check: self.check.clone(),
         }
     }
 }
@@ -149,6 +262,7 @@ impl<Projection> fmt::Debug for Rule<Projection> {
             .debug_struct("Rule")
             .field("name", &self.name)
             .field("kind", &self.kind)
+            .field("reads", &self.reads())
             .field("decision", &self.decision)
             .field("expectation", &self.expectation)
             .finish_non_exhaustive()

@@ -29,7 +29,7 @@ This README uses each word below for one thing only.
 | **State**            | The data of the whole world at one moment: the state of each component and of each environment part.                                   |
 | **Choice**           | One thing that can happen next in a state, for example "the network delivers this frame". Each choice belongs to one environment part. |
 | **Projection**       | The part of a state that the rules read, for example the messages that reached the app.                                                |
-| **Rule**             | A check of the projection. An `always` rule must be true in every state. A `sometimes` rule must be true in at least one state.        |
+| **Rule**             | A check of the projection. A state rule reads one state, and a step rule reads the states before and after one step.                   |
 | **Decision**         | What the spec says that a rule checks, in plain words. It is the doc comment of the rule.                                              |
 | **Path**             | A list of choices from the first state. A report shows a shortest path to each failure.                                                |
 | **Model**            | Anything that the checker can explore: the [`Model`] trait. A world is a model. You can also write a model by hand.                    |
@@ -97,9 +97,25 @@ rules! {
         Door::Closed | Door::Open => true,
     };
     /// The door can reach the maximum of failed attempts. Without this,
-    /// `failed_attempts_stay_in_range` could hold only because no one enters enough wrong codes.
+    /// `failed_attempts_stay_in_range` and `failed_attempts_never_go_down` could hold only because
+    /// no one enters enough wrong codes.
     sometimes maximum_failed_attempts_reached: |s| {
         *s == Door::Locked { failed_attempts: MAX_FAILED_ATTEMPTS }
+    };
+    /// While the door stays locked, its count of failed attempts never goes down. Only an unlock
+    /// with the right code starts the count again.
+    always step failed_attempts_never_go_down: |before, after| match (before, after) {
+        (Door::Locked { failed_attempts: before }, Door::Locked { failed_attempts: after }) => {
+            after >= before
+        }
+        _ => true,
+    };
+    /// The right code can unlock a locked door. Without this, `failed_attempts_stay_in_range`
+    /// could hold for a keypad that never unlocks the door. It must be a step rule: a closed door
+    /// at the start and a closed door after an unlock are the same state, so a state rule cannot
+    /// tell them apart.
+    sometimes step right_code_unlocks_door: |before, after| {
+        matches!((before, after), (Door::Locked { .. }, Door::Closed))
     };
 }
 
@@ -233,6 +249,23 @@ give the same rule results. The checker keeps the real states, so every reported
 execution.
 
 ## Writing rules
+
+A state rule reads the projection of one state. Its check takes one argument, as in
+`always failed_attempts_stay_in_range: |s| ...`. A step rule reads one step: the projection before
+the step and the projection after it. Its check takes two arguments, and the marker `step` follows
+its kind, as in `sometimes step right_code_unlocks_door: |before, after| ...`. Use a step rule when
+the rule is about a change. For example, a closed door at the start and a closed door after an
+unlock are the same state, so only a step rule can see the unlock.
+
+| Kind             | Must be true                            |
+| ---------------- | --------------------------------------- |
+| `always`         | In every state that the search finds.   |
+| `sometimes`      | In at least one state.                  |
+| `always step`    | For every step that the search takes.   |
+| `sometimes step` | For at least one step.                  |
+
+The search checks a step rule on every step, also on a step back to the same state or to a state
+that it found before. For a step rule, a report shows a shortest path that ends with the step.
 
 An `always` rule also holds when its situation never happens. For example, "no message is delivered
 twice" holds in a world where no message is delivered at all. So for each `always` rule, add
@@ -537,12 +570,16 @@ fn check(world: impl Model) {
 With no limits set, the only limit is [`Limits::DEFAULT_MAX_STATES`] (one million states). So the
 search of a world with no upper bound on its states stops there, before memory runs out.
 [`Checker::unlimited_states`] removes this limit. A depth limit counts as reached only when states
-exist beyond it.
+exist beyond it. At the depth limit, the search still checks the step rules on the steps between
+states that it found. So the path of a step rule can be one step longer than the limit.
 
 ### How the search works
 
 The search is breadth first, so each reported path is a shortest path. It finds the states of each
-depth in parallel, but two runs give the same report, unless a time budget stops them. The search
+depth in parallel, but two runs give the same report, unless a time budget stops them. When a run has
+a step rule, the search projects each state that it expands once, and the state after each step
+once. It stops when every step rule has its result: an `always step` rule fails, or a
+`sometimes step` rule is reached. The search
 keeps a 64-bit fingerprint of each state: below about six million states, the chance that two states
 have the same fingerprint is less than one in a million.
 

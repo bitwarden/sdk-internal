@@ -5,7 +5,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 
 use super::{
-    CheckReport, LimitReached, Limits, Model, Outcome, Path, Rule, RuleKind, RuleResult,
+    CheckReport, LimitReached, Limits, Model, Outcome, Path, Reads, Rule, RuleKind, RuleResult,
     ShortestPath,
     fingerprint::{FingerprintMap, fingerprint},
 };
@@ -15,6 +15,15 @@ enum Origin<Choice> {
     /// The state is the initial state at this index.
     Initial(usize),
     /// The state follows the state with fingerprint `parent` by `choice`.
+    Step { parent: u64, choice: Choice },
+}
+
+/// Where the search settled a rule: the first state or step that broke an `always` rule or
+/// satisfied a `sometimes` rule.
+enum Settled<Choice> {
+    /// The state with this fingerprint settled a state rule.
+    State(u64),
+    /// The step from the state with fingerprint `parent` by `choice` settled a step rule.
     Step { parent: u64, choice: Choice },
 }
 
@@ -30,6 +39,8 @@ struct Successor<Choice, State> {
     choice: Choice,
     fingerprint: u64,
     state: State,
+    /// The indexes of the step rules that the step to this successor settles.
+    settled_step_rules: Vec<usize>,
 }
 
 pub(super) fn run<M: Model>(
@@ -44,9 +55,8 @@ pub(super) fn run<M: Model>(
     // can hide a state. Below about six million states, the chance of a collision is less than
     // one in a million.
     let mut seen: FingerprintMap<Origin<M::Choice>> = FingerprintMap::default();
-    // For each rule, in the order of the rules: the fingerprint of the first state that settled
-    // the rule.
-    let mut settled: Vec<Option<u64>> = vec![None; rules.len()];
+    // For each rule, in the order of the rules: the first state or step that settled the rule.
+    let mut settled: Vec<Option<Settled<M::Choice>>> = rules.iter().map(|_| None).collect();
     let mut limit_reached = None;
     let state_limit = limits.max_states.unwrap_or(usize::MAX);
 
@@ -64,7 +74,7 @@ pub(super) fn run<M: Model>(
         seen.insert(fingerprint, Origin::Initial(index));
         current.push(Pending { fingerprint, state });
     }
-    check_rules(model, rules, &current, &mut settled);
+    check_state_rules(model, rules, &current, &mut settled);
 
     let mut depth = 0;
     while !current.is_empty() && limit_reached.is_none() {
@@ -74,47 +84,56 @@ pub(super) fn run<M: Model>(
             limit_reached = Some(LimitReached::Time(budget));
             break;
         }
-        if limits.max_depth == Some(depth) {
-            if has_unseen_successor(model, &current, &seen) {
-                limit_reached = Some(LimitReached::Depth(depth));
-            }
-            break;
-        }
+        // At the depth limit, the search still expands the states of the last depth. It adds no
+        // new state, but it checks the step rules on the steps between states that it found. So
+        // when no state exists beyond the limit, every step rule is checked on every step.
+        let at_depth_limit = limits.max_depth == Some(depth);
 
         // Compute the successors in parallel. `collect` keeps the order of `current`.
+        let open_step_rules = open_rules(rules, &settled, Reads::Step);
         let successors: Vec<Vec<Successor<M::Choice, M::State>>> = current
             .par_iter()
-            .map(|pending| expand(model, pending))
+            .map(|pending| expand(model, rules, &open_step_rules, pending))
             .collect();
 
-        // Add the successors in order, so that the first path to each state is the same in every
-        // run.
+        // Add the successors in order, so that the first path to each state, and the first step
+        // that settles each step rule, are the same in every run.
         let mut next = Vec::new();
         'merge: for successor in successors.into_iter().flatten() {
-            if seen.contains_key(&successor.fingerprint) {
+            let is_new = !seen.contains_key(&successor.fingerprint);
+            if is_new && at_depth_limit {
+                limit_reached = Some(LimitReached::Depth(depth));
                 continue;
             }
-            if seen.len() >= state_limit {
+            if is_new && seen.len() >= state_limit {
                 limit_reached = Some(LimitReached::States(state_limit));
                 break 'merge;
             }
-            seen.insert(
-                successor.fingerprint,
-                Origin::Step {
+            for index in successor.settled_step_rules {
+                settled[index].get_or_insert_with(|| Settled::Step {
                     parent: successor.parent,
-                    choice: successor.choice,
-                },
-            );
-            next.push(Pending {
-                fingerprint: successor.fingerprint,
-                state: successor.state,
-            });
+                    choice: successor.choice.clone(),
+                });
+            }
+            if is_new {
+                seen.insert(
+                    successor.fingerprint,
+                    Origin::Step {
+                        parent: successor.parent,
+                        choice: successor.choice,
+                    },
+                );
+                next.push(Pending {
+                    fingerprint: successor.fingerprint,
+                    state: successor.state,
+                });
+            }
         }
-        if next.is_empty() {
+        if at_depth_limit || next.is_empty() {
             break;
         }
         depth += 1;
-        check_rules(model, rules, &next, &mut settled);
+        check_state_rules(model, rules, &next, &mut settled);
         current = next;
     }
 
@@ -128,11 +147,11 @@ pub(super) fn run<M: Model>(
             expectation: rule.expectation(),
             outcome: match (rule.kind(), settled) {
                 (RuleKind::Always, None) => Outcome::Holds,
-                (RuleKind::Always, Some(target)) => {
-                    Outcome::Fails(shortest_path(model, &seen, target))
+                (RuleKind::Always, Some(settled)) => {
+                    Outcome::Fails(shortest_path(model, &seen, settled))
                 }
-                (RuleKind::Sometimes, Some(target)) => {
-                    Outcome::Reached(shortest_path(model, &seen, target))
+                (RuleKind::Sometimes, Some(settled)) => {
+                    Outcome::Reached(shortest_path(model, &seen, settled))
                 }
                 (RuleKind::Sometimes, None) => Outcome::NotReached,
             },
@@ -149,48 +168,62 @@ pub(super) fn run<M: Model>(
     }
 }
 
-fn expand<M: Model>(model: &M, pending: &Pending<M::State>) -> Vec<Successor<M::Choice, M::State>> {
+/// The indexes of the rules that read `reads` and that no state or step settled yet.
+fn open_rules<Projection, Choice>(
+    rules: &[Rule<Projection>],
+    settled: &[Option<Settled<Choice>>],
+    reads: Reads,
+) -> Vec<usize> {
+    (0..rules.len())
+        .filter(|&index| settled[index].is_none() && rules[index].reads() == reads)
+        .collect()
+}
+
+/// The successors of one state. While a step rule is open, it projects the state once, and each
+/// successor once, and checks the open step rules on each step.
+fn expand<M: Model>(
+    model: &M,
+    rules: &[Rule<M::Projection>],
+    open_step_rules: &[usize],
+    pending: &Pending<M::State>,
+) -> Vec<Successor<M::Choice, M::State>> {
+    let before = (!open_step_rules.is_empty()).then(|| model.project(&pending.state));
     model
         .choices(&pending.state)
         .into_iter()
         .filter_map(|choice| {
             let state = model.apply(&pending.state, &choice)?;
+            let settled_step_rules = match &before {
+                Some(before) => {
+                    let after = model.project(&state);
+                    open_step_rules
+                        .iter()
+                        .copied()
+                        .filter(|&index| rules[index].is_settled_by_step(before, &after))
+                        .collect()
+                }
+                None => Vec::new(),
+            };
             Some(Successor {
                 parent: pending.fingerprint,
                 fingerprint: fingerprint(&model.canonical(&state)),
                 choice,
                 state,
+                settled_step_rules,
             })
         })
         .collect()
 }
 
-/// True when some state in `states` has a successor the search has not seen.
-fn has_unseen_successor<M: Model>(
-    model: &M,
-    states: &[Pending<M::State>],
-    seen: &FingerprintMap<Origin<M::Choice>>,
-) -> bool {
-    states.par_iter().any(|pending| {
-        model.choices(&pending.state).iter().any(|choice| {
-            model
-                .apply(&pending.state, choice)
-                .is_some_and(|state| !seen.contains_key(&fingerprint(&model.canonical(&state))))
-        })
-    })
-}
-
-/// Checks every state at a new depth against the rules that are not settled. For each rule, it
-/// records the first of these states that settles the rule.
-fn check_rules<M: Model>(
+/// Checks every state at a new depth against the state rules that are not settled. For each
+/// rule, it records the first of these states that settles the rule.
+fn check_state_rules<M: Model>(
     model: &M,
     rules: &[Rule<M::Projection>],
     states: &[Pending<M::State>],
-    settled: &mut [Option<u64>],
+    settled: &mut [Option<Settled<M::Choice>>],
 ) {
-    let open: Vec<usize> = (0..rules.len())
-        .filter(|&index| settled[index].is_none())
-        .collect();
+    let open = open_rules(rules, settled, Reads::State);
     if open.is_empty() || states.is_empty() {
         return;
     }
@@ -206,18 +239,32 @@ fn check_rules<M: Model>(
         .collect();
     for (pending, rule_indexes) in states.iter().zip(settled_by_state) {
         for index in rule_indexes {
-            settled[index].get_or_insert(pending.fingerprint);
+            settled[index].get_or_insert(Settled::State(pending.fingerprint));
         }
     }
 }
 
-/// Rebuilds the path to the state with the fingerprint `target`. It replays the choices of the
-/// path from the initial state.
+/// Rebuilds the path to the state or step that settled a rule. It replays the choices of the path
+/// from the initial state. The path to a step ends with the step.
 fn shortest_path<M: Model>(
     model: &M,
     seen: &FingerprintMap<Origin<M::Choice>>,
-    target: u64,
+    settled: Settled<M::Choice>,
 ) -> ShortestPath<M> {
+    let (target, last_step) = match settled {
+        Settled::State(target) => (target, None),
+        Settled::Step { parent, choice } => (parent, Some(choice)),
+    };
+    let mut path = path_to(model, seen, target);
+    if let Some(choice) = last_step {
+        push_step(model, &mut path, choice);
+    }
+    let projection = format!("{:#?}", model.project(path.end_state()));
+    ShortestPath { path, projection }
+}
+
+/// Rebuilds the path to the state with the fingerprint `target`.
+fn path_to<M: Model>(model: &M, seen: &FingerprintMap<Origin<M::Choice>>, target: u64) -> Path<M> {
     let mut choices = Vec::new();
     let mut current = target;
     let initial_index = loop {
@@ -239,16 +286,19 @@ fn shortest_path<M: Model>(
         .expect("Model::initial_states must return the same states every time");
     let mut path = Path::new(initial);
     for choice in choices {
-        let next = model
-            .apply(path.end_state(), &choice)
-            .expect("Model::apply must be deterministic: a rebuilt path has an impossible choice");
-        path.push(model, choice, next);
+        push_step(model, &mut path, choice);
     }
     assert_eq!(
         fingerprint(&model.canonical(path.end_state())),
         target,
         "Model::apply must be deterministic: replaying a recorded path ends in another state"
     );
-    let projection = format!("{:#?}", model.project(path.end_state()));
-    ShortestPath { path, projection }
+    path
+}
+
+fn push_step<M: Model>(model: &M, path: &mut Path<M>, choice: M::Choice) {
+    let next = model
+        .apply(path.end_state(), &choice)
+        .expect("Model::apply must be deterministic: a rebuilt path has an impossible choice");
+    path.push(model, choice, next);
 }

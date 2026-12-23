@@ -72,6 +72,25 @@ fn failed_attempts_stay_in_range_fails_for_an_off_by_one_bug() {
     check_door_with_off_by_one();
 }
 
+/// A door whose keypad ignores the right code never unlocks. The unreachable exception says that
+/// `right_code_unlocks_door` must not be reached for this door. So the rule can tell a door that
+/// unlocks from a door that does not.
+#[test]
+fn right_code_unlocks_door_is_not_reached_for_a_door_that_never_unlocks() {
+    fn handle_without_unlock(door: &Door, input: &DoorInput) -> Door {
+        match (door, input) {
+            (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => door.clone(),
+            _ => door.handle(input),
+        }
+    }
+
+    let world = World::single(Door::Closed, handle_without_unlock).state_as_projection();
+    Checker::new(world)
+        .rules(DoorRules::all_rules().with_unreachable_exception(DoorRules::RightCodeUnlocksDoor))
+        .run()
+        .assert_all_pass();
+}
+
 /// The paused clock skips the second that each move of the motor takes.
 #[tokio::test(start_paused = true)]
 async fn the_motor_door_follows_the_world() {

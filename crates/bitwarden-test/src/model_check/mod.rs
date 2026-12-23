@@ -18,9 +18,10 @@ pub use bitwarden_test_macro::Finite;
 /// and the function `all_rules`, which returns a [`RuleSet`].
 ///
 /// The first line names the enum and the projection type. Each rule has a kind (`always` or
-/// `sometimes`), a snake case name, and a check. The doc comment of each rule becomes its
-/// decision. So you cannot declare a rule without a decision. The variant of a rule is its
-/// name in camel case, and reports show the snake case name.
+/// `sometimes`), a snake case name, and a check. A step rule has the marker `step` after its
+/// kind, and its check takes the projection before and after a step. The doc comment of each
+/// rule becomes its decision. So you cannot declare a rule without a decision. The variant of
+/// a rule is its name in camel case, and reports show the snake case name.
 ///
 /// ```
 /// use bitwarden_test::model_check::{RuleId, rules};
@@ -65,7 +66,7 @@ pub use real_world::RealWorld;
 pub use real_world::{Counterpart, Counterparts};
 pub use replay::{Mismatch, MismatchKind, ReplayReport, Replayer, System};
 pub use report::{CheckReport, LimitReached, Outcome, Path, RuleResult, ShortestPath, Step};
-pub use rule::{Expectation, Rule, RuleId, RuleKind, RuleSet};
+pub use rule::{Expectation, Reads, Rule, RuleId, RuleKind, RuleSet};
 pub use trace::{Trace, TraceFile, TraceStep};
 pub use world::{Component, ComponentId, Environment, World, WorldView};
 #[doc(hidden)]

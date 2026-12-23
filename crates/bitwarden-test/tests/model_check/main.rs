@@ -9,6 +9,7 @@ mod lossy_channel;
 mod real_world;
 mod replay;
 mod rules_macro;
+mod step_rules;
 mod symmetric;
 mod trace;
 mod world;

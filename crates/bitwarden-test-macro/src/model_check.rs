@@ -86,8 +86,10 @@ fn combinations(harness: &TokenStream, constructor: TokenStream, fields: &Fields
 /// ```text
 /// /// Optional docs of the rule set.
 /// pub DoorRules for Door;
-/// /// The decision of the rule.
+/// /// The decision of a state rule.
 /// sometimes door_locked: |s| *s == Door::Locked;
+/// /// The decision of a step rule.
+/// sometimes step door_unlocked: |before, after| *before == Door::Locked && *after == Door::Closed;
 /// ```
 pub(crate) struct RulesInput {
     attributes: Vec<Attribute>,
@@ -101,14 +103,21 @@ pub(crate) struct RulesInput {
 struct RuleDeclaration {
     docs: Vec<Attribute>,
     kind: RuleKind,
+    reads: Reads,
     name: Ident,
     check: Expr,
 }
 
-/// Whether a rule must hold in every reachable state or in at least one.
+/// Whether a rule must hold everywhere or in at least one place.
 enum RuleKind {
     Always,
     Sometimes,
+}
+
+/// Whether a rule reads one state or one step. A step rule has the marker `step` after its kind.
+enum Reads {
+    State,
+    Step,
 }
 
 impl Parse for RulesInput {
@@ -137,7 +146,15 @@ impl Parse for RuleDeclaration {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let docs = input.call(Attribute::parse_outer)?;
         let kind_name: Ident = input.parse()?;
-        let name: Ident = input.parse()?;
+        let mut name: Ident = input.parse()?;
+        // `step` is the marker of a step rule when a rule name follows it. A rule can also have
+        // the name `step`: then a colon follows it.
+        let reads = if name == "step" && input.peek(Ident) {
+            name = input.parse()?;
+            Reads::Step
+        } else {
+            Reads::State
+        };
         let kind = match kind_name.to_string().as_str() {
             "always" => RuleKind::Always,
             "sometimes" => RuleKind::Sometimes,
@@ -154,6 +171,7 @@ impl Parse for RuleDeclaration {
         Ok(Self {
             docs,
             kind,
+            reads,
             name,
             check,
         })
@@ -179,9 +197,11 @@ pub(crate) fn rules(input: RulesInput) -> syn::Result<TokenStream> {
     for rule in &rules {
         let decision = decision(rule)?;
         let rule_name = rule.name.to_string();
-        let constructor = match rule.kind {
-            RuleKind::Always => quote!(always),
-            RuleKind::Sometimes => quote!(sometimes),
+        let constructor = match (&rule.kind, &rule.reads) {
+            (RuleKind::Always, Reads::State) => quote!(always),
+            (RuleKind::Always, Reads::Step) => quote!(always_step),
+            (RuleKind::Sometimes, Reads::State) => quote!(sometimes),
+            (RuleKind::Sometimes, Reads::Step) => quote!(sometimes_step),
         };
         let check = &rule.check;
         constructors.push(quote! {
