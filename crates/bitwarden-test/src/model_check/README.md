@@ -38,11 +38,13 @@ This README uses each word below for one thing only.
 
 ## A first check: the door
 
-The example `crates/bitwarden-test/examples/model_check_door/` checks a door with a lock and a
-keypad. The keypad blocks after too many wrong codes. The door is a component with three states:
+The example [`model_check_door/`](../../examples/model_check_door/) checks a door with a lock and a
+keypad. The keypad blocks after too many wrong codes. The door is a component with three states.
+This is the door, its rules, and the check:
 
 ```rust
-# use bitwarden_test::model_check::Finite;
+use bitwarden_test::model_check::{Checker, Finite, World, rules};
+
 const MAX_FAILED_ATTEMPTS: u8 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -87,39 +89,7 @@ impl Door {
         }
     }
 }
-```
 
-`Door::handle` is the step function of the door. The harness calls it the step function. In your
-code, it can have any name. It returns `None` when the door cannot take the input, for example a
-code after the keypad blocks.
-
-The world, the rules, and the check:
-
-```rust
-# use bitwarden_test::model_check::{Checker, Finite, World, rules};
-# const MAX_FAILED_ATTEMPTS: u8 = 3;
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock(Code) }
-# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
-# enum Code { Right, Wrong }
-# impl Door {
-#     fn handle(&self, input: &DoorInput) -> Option<Door> {
-#         match (self, input) {
-#             (Door::Closed, DoorInput::Open) => Some(Door::Open),
-#             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
-#             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
-#                 if *failed_attempts >= MAX_FAILED_ATTEMPTS => None,
-#             (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
-#             (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
-#                 Some(Door::Locked { failed_attempts: failed_attempts + 1 })
-#             }
-#             _ => None,
-#         }
-#     }
-# }
 rules! {
     DoorRules for Door;
     /// A locked door counts at most `MAX_FAILED_ATTEMPTS` failed attempts. The type allows any
@@ -143,10 +113,18 @@ Checker::new(world)
     .assert_all_pass();
 ```
 
+`Door::handle` is the step function of the door. The harness calls it the step function. In your
+code, it can have any name. It returns `None` when the door cannot take the input, for example a
+code after the keypad blocks.
+
 [`World::single`] makes a world with one component. Every input can arrive in every state, so the
 input type must derive [`Finite`]. [`World::state_as_projection`] makes the state of the door the
 projection, so the rules read `Door`. The search finds six states: closed, open, and locked with 0
 to 3 failed attempts.
+
+In the example, the door is in [`door.rs`](../../examples/model_check_door/door.rs), the rules are
+in [`tests/rules.rs`](../../examples/model_check_door/tests/rules.rs), and the world is in
+[`tests/world.rs`](../../examples/model_check_door/tests/world.rs).
 
 ### Design the states first
 
@@ -161,74 +139,11 @@ possible.
 
 ## A world with environment parts: the retrying sender
 
-The example `crates/bitwarden-test/examples/model_check_retrying_sender/` checks two peers that send
-messages over a network that can lose frames. A peer sends a message again until it gets an
-acknowledgement. The world has two components and three environment parts:
-
-```rust
-# use bitwarden_test::model_check::{Checker, ComponentId, Environment, World, WorldView};
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Peer { Idle }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct Input;
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct Output;
-# impl Peer {
-#     fn handle(&self, _input: &Input) -> Option<(Peer, Vec<Output>)> { None }
-# }
-# #[derive(Debug)]
-# struct AppProjection { delivered: Vec<u8> }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct Delivery { message: u8 }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct AppState { deliveries: Vec<Delivery> }
-# struct AppCall;
-# fn send(_from: ComponentId, _to: ComponentId, _message: u8) -> AppCall { AppCall }
-# struct AppScript;
-# impl AppScript {
-#     fn new(_calls: impl IntoIterator<Item = AppCall>) -> Self { AppScript }
-# }
-# struct LossyNetwork;
-# impl LossyNetwork {
-#     fn new(_capacity: usize) -> Self { LossyNetwork }
-# }
-# struct RetryTimers;
-# const MESSAGES: [u8; 2] = [1, 2];
-# const NETWORK_CAPACITY: usize = 2;
-# macro_rules! no_choices {
-#     ($part:ty, $state:ty, $initial:expr) => {
-#         impl Environment for $part {
-#             type Input = Input;
-#             type Output = Output;
-#             type State = $state;
-#             type Choice = ();
-#             fn initial_state(&self) -> $state { $initial }
-#             fn choices(&self, _state: &$state) -> Vec<()> { Vec::new() }
-#             fn apply(&self, _state: &mut $state, _choice: &()) -> Option<Vec<(ComponentId, Input)>> {
-#                 None
-#             }
-#         }
-#     };
-# }
-# no_choices!(LossyNetwork, (), ());
-# no_choices!(RetryTimers, (), ());
-# no_choices!(AppScript, AppState, AppState { deliveries: Vec::new() });
-fn project(world: &WorldView<'_, Peer>) -> AppProjection {
-    let app = world.environment::<AppScript>();
-    AppProjection {
-        delivered: app.deliveries.iter().map(|delivery| delivery.message).collect(),
-    }
-}
-
-let world = World::new(Peer::handle)
-    .component("a", Peer::Idle)
-    .component("b", Peer::Idle)
-    .environment(LossyNetwork::new(NETWORK_CAPACITY))
-    .environment(RetryTimers)
-    .environment(AppScript::new(MESSAGES.map(|message| send("a", "b", message))))
-    .project_with(project);
-# assert_eq!(Checker::new(world).run().states, 1);
-```
+The example [`model_check_retrying_sender/`](../../examples/model_check_retrying_sender/) checks two
+peers that send messages over a network that can lose frames. A peer sends a message again until it
+gets an acknowledgement. The world has two components and three environment parts.
+[`tests/world/mod.rs`](../../examples/model_check_retrying_sender/tests/world/mod.rs) builds the
+world: the two peers, the network, the retry timers, the app, and the projection function.
 
 [`World::new`] takes the step function of the components. It returns the next state and a list of
 outputs. In each state, the choices of the world are the choices of all environment parts. When a
@@ -325,14 +240,20 @@ its job. The retrying sender has all three:
 
 [`rules!`] declares a set of rules for one projection type. The doc comment of each rule is its
 decision, so you cannot declare a rule without one. The doc comment of a `sometimes` rule names the
-`always` rules that it supports:
+`always` rules that it supports. These are the projection and the rules of the retrying sender, from
+[`tests/rules.rs`](../../examples/model_check_retrying_sender/tests/rules.rs):
 
 ```rust
 use std::collections::HashSet;
 
 use bitwarden_test::model_check::{RuleId, rules};
-# #[derive(Debug)]
-# struct AppProjection { delivered: Vec<u8>, copies_received: u8 }
+
+#[derive(Debug, PartialEq)]
+struct AppProjection {
+    messages: Vec<u8>,
+    delivered: Vec<u8>,
+    copies_received: u8,
+}
 
 rules! {
     AppRules for AppProjection;
@@ -341,13 +262,17 @@ rules! {
     /// A resent copy of a message can reach the receiver. Without this,
     /// `no_message_delivered_twice` could hold only because the receiver never sees a copy.
     sometimes copy_reaches_receiver: |s| s.copies_received > 0;
+    /// Every message that the app sends can reach the app at the other peer. Without this, a
+    /// duplicate check that drops too much passes the test, for example a check that drops every
+    /// frame after the first.
+    sometimes all_messages_delivered: |s| s.delivered == s.messages;
 }
 
 assert_eq!(AppRules::NoMessageDeliveredTwice.name(), "no_message_delivered_twice");
 ```
 
 The macro declares an enum with one variant for each rule, and the function `all_rules`, which
-returns a [`RuleSet`]. The [`RuleSet`] docs show the same rule set without the macro.
+returns a [`RuleSet`]. The [`RuleSet`] docs show a rule set written without the macro.
 
 More guidance:
 
@@ -375,50 +300,33 @@ peer.
 
 The enum of a rule set names its rules, so an exception can name only a rule of its own set. A run
 can take more than one rule set. Call `rules` once for each set. All sets read the same projection
-type:
+type. In this toy world, the projection is a light, and each press of the switch turns the light on
+or off:
 
 ```rust
-# use bitwarden_test::model_check::{Checker, Finite, World, rules};
-# const MAX_FAILED_ATTEMPTS: u8 = 3;
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock(Code) }
-# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
-# enum Code { Right, Wrong }
-# impl Door {
-#     fn handle(&self, input: &DoorInput) -> Option<Door> {
-#         match (self, input) {
-#             (Door::Closed, DoorInput::Open) => Some(Door::Open),
-#             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
-#             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
-#                 if *failed_attempts >= MAX_FAILED_ATTEMPTS => None,
-#             (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
-#             (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
-#                 Some(Door::Locked { failed_attempts: failed_attempts + 1 })
-#             }
-#             _ => None,
-#         }
-#     }
-# }
-rules! {
-    LockRules for Door;
-    /// Someone can lock the door.
-    sometimes door_locked: |s| matches!(s, Door::Locked { .. });
+use bitwarden_test::model_check::{Checker, World, rules};
+
+fn press(on: &bool, _press: &()) -> Option<bool> {
+    Some(!*on)
 }
 
 rules! {
-    OpeningRules for Door;
-    /// The door is never open. The door can open, so this rule must fail.
-    always never_open: |s| *s != Door::Open;
+    SwitchRules for bool;
+    /// Someone can turn the light on.
+    sometimes light_on: |s| *s;
 }
 
-let world = World::single(Door::Closed, Door::handle).state_as_projection();
+rules! {
+    DarkRules for bool;
+    /// The light is never on. The light can turn on, so this rule must fail.
+    always never_on: |s| !*s;
+}
+
+let world = World::single(false, press).state_as_projection();
 
 Checker::new(world)
-    .rules(LockRules::all_rules())
-    .rules(OpeningRules::all_rules().with_failing_exception(OpeningRules::NeverOpen))
+    .rules(SwitchRules::all_rules())
+    .rules(DarkRules::all_rules().with_failing_exception(DarkRules::NeverOn))
     .run()
     .assert_all_pass();
 ```
@@ -481,61 +389,20 @@ step and after each step. So it shows that the async layer adds no behavior of i
 The [`Replayer`] has the same shape as the checker:
 
 ```rust
-# use bitwarden_test::model_check::{Finite, Model, RealWorld, Replayer, System, World};
-# const MAX_FAILED_ATTEMPTS: u8 = 3;
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock(Code) }
-# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
-# enum Code { Right, Wrong }
-# impl Door {
-#     fn handle(&self, input: &DoorInput) -> Option<Door> {
-#         match (self, input) {
-#             (Door::Closed, DoorInput::Open) => Some(Door::Open),
-#             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
-#             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
-#                 if *failed_attempts >= MAX_FAILED_ATTEMPTS => None,
-#             (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
-#             (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
-#                 Some(Door::Locked { failed_attempts: failed_attempts + 1 })
-#             }
-#             _ => None,
-#         }
-#     }
-# }
-# struct MotorDoor { door: Door }
-# impl MotorDoor {
-#     async fn run(&mut self, input: DoorInput) {
-#         if let Some(next) = self.door.handle(&input) { self.door = next; }
-#     }
-#     async fn open(&mut self) { self.run(DoorInput::Open).await }
-#     async fn close(&mut self) { self.run(DoorInput::Close).await }
-#     async fn lock(&mut self) { self.run(DoorInput::Lock).await }
-#     async fn unlock(&mut self, code: Code) { self.run(DoorInput::Unlock(code)).await }
-#     fn state(&self) -> Door { self.door.clone() }
-# }
-fn real_door<Checked: Model<Projection = Door>>() -> impl System<Checked> {
-    RealWorld::new(async || MotorDoor { door: Door::Closed })
-        .handle_input(async |door, input: &DoorInput| match input {
-            DoorInput::Open => door.open().await,
-            DoorInput::Close => door.close().await,
-            DoorInput::Lock => door.lock().await,
-            DoorInput::Unlock(code) => door.unlock(*code).await,
-        })
-        .project_with(async |door| door.state())
-}
+use bitwarden_test::model_check::{Model, Replayer, System};
 
-let world = World::single(Door::Closed, Door::handle).state_as_projection();
-# futures::executor::block_on(async {
-Replayer::new(world, real_door())
-    .max_depth(12)
-    .run()
-    .await
-    .assert_all_match();
-# });
+async fn replay<Checked: Model>(world: Checked, real: impl System<Checked>) {
+    Replayer::new(world, real)
+        .max_depth(12)
+        .run()
+        .await
+        .assert_all_match();
+}
 ```
+
+The door example replays its world against a motor door, which takes a second for each move.
+[`tests/replay.rs`](../../examples/model_check_door/tests/replay.rs) builds the real system, and
+`replay_door` in [`tests/mod.rs`](../../examples/model_check_door/tests/mod.rs) runs the replay.
 
 ### The real system of a world
 
@@ -548,46 +415,22 @@ Replayer::new(world, real_door())
 | Projection        | A function that reads the projection from the real system ([`RealWorld::project_with`]).                         |
 
 For a world from [`World::single`], [`RealWorld::handle_input`] says how the real system takes one
-input, as in the door above. For a world with environment parts, add one counterpart for each part.
-The function gets the real system and the choice, in the choice type of the part:
-
-```rust
-# use bitwarden_test::model_check::{ComponentId, Environment, RealWorld};
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# struct Frame;
-# struct LossyNetwork;
-# impl Environment for LossyNetwork {
-#     type Input = ();
-#     type Output = ();
-#     type State = ();
-#     type Choice = Frame;
-#     fn initial_state(&self) {}
-#     fn choices(&self, _state: &()) -> Vec<Frame> { Vec::new() }
-#     fn apply(&self, _state: &mut (), _frame: &Frame) -> Option<Vec<(ComponentId, ())>> { None }
-# }
-# struct RealPeers;
-# impl RealPeers {
-#     fn start() -> Self { RealPeers }
-#     async fn network(&mut self, _frame: &Frame) {}
-#     fn projection(&self) -> u8 { 0 }
-# }
-# let _real =
-RealWorld::new(async || RealPeers::start())
-    .environment::<LossyNetwork>(async |peers, choice| peers.network(choice).await)
-    .project_with(async |peers| peers.projection())
-# ;
-```
+input, as in [`tests/replay.rs`](../../examples/model_check_door/tests/replay.rs) of the door. For a
+world with environment parts, add one counterpart for each part. The function gets the real system
+and the choice, in the choice type of the part.
 
 Each counterpart returns when the projection can see all effects of the choice. A function that
 builds the real system returns `impl System<Checked>` for a type parameter `Checked`. Then the same
 real system replays every world with the same projection type.
 
-The retrying sender has a full real system in `tests/replay/mod.rs`. Each peer runs in a driver
-task, and the counterparts are a test network, test timers, and calls to the drivers. The test
-network holds the frames that the drivers send, until the replay delivers or loses one. A paused
-tokio clock cannot replace the test timers: the world can fire any running timer next, but real
-timers fire in the order of their deadlines. So a driver gets its timer from outside, and the replay
-fires a test timer.
+The retrying sender has a full real system in
+[`tests/replay/mod.rs`](../../examples/model_check_retrying_sender/tests/replay/mod.rs), with one
+counterpart for each of its three environment parts. Each peer runs in a driver task, and the
+counterparts are a test network, test timers, and calls to the drivers. The test network holds the
+frames that the drivers send, until the replay delivers or loses one. A paused tokio clock cannot
+replace the test timers: the world can fire any running timer next, but real timers fire in the
+order of their deadlines. So a driver gets its timer from outside, and the replay fires a test
+timer.
 
 ### Choosing the paths
 
@@ -660,23 +503,15 @@ a test, build the runtime with `start_paused(true)`, as `main` of the door examp
 ```rust
 use std::time::Duration;
 
-# use bitwarden_test::model_check::{Checker, Finite, World};
-# const MAX_FAILED_ATTEMPTS: u8 = 3;
-# #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
-# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock(Code) }
-# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
-# enum Code { Right, Wrong }
-# impl Door {
-#     fn handle(&self, _input: &DoorInput) -> Option<Door> { None }
-# }
-# let world = World::single(Door::Closed, Door::handle).state_as_projection();
-Checker::new(world)
-    .max_depth(12)                       // steps from the first state
-    .max_states(200_000)                 // distinct states
-    .time_budget(Duration::from_secs(5)) // checked between depths
-    .run();
+use bitwarden_test::model_check::{Checker, Model};
+
+fn check(world: impl Model) {
+    Checker::new(world)
+        .max_depth(12)                       // steps from the first state
+        .max_states(200_000)                 // distinct states
+        .time_budget(Duration::from_secs(5)) // checked between depths
+        .run();
+}
 ```
 
 With no limits set, the only limit is [`Limits::DEFAULT_MAX_STATES`] (one million states). So the
@@ -697,9 +532,14 @@ have the same fingerprint is less than one in a million.
 written by hand can use it for its choices. Derive it:
 
 ```rust
-# use bitwarden_test::model_check::Finite;
-# #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum Peer { A, B }
+use bitwarden_test::model_check::Finite;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
+enum Peer {
+    A,
+    B,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 enum Choice {
     Deliver { to: Peer, lose: bool },
