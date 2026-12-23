@@ -161,6 +161,9 @@ Projection (- model, + real system):
         ],
         copies_received: 0,
         rejected: [],
+        acknowledged: [
+            1,
+        ],
         gave_up: [],
     }
 "
@@ -168,14 +171,17 @@ Projection (- model, + real system):
 }
 
 /// The production timer of the driver: when no acknowledgement comes, the peer sends the message
-/// again after [`RETRY_AFTER`]. The paused clock skips the wait.
+/// again after each [`RETRY_AFTER`]. After [`MAX_ATTEMPTS`] attempts, it gives up, and `send`
+/// returns `GaveUp`. The paused clock skips the wait.
+///
+/// [`MAX_ATTEMPTS`]: crate::peer::MAX_ATTEMPTS
 #[tokio::test(start_paused = true)]
-async fn a_real_timer_sends_the_message_again() {
+async fn a_real_timer_sends_the_message_again_until_the_peer_gives_up() {
     use tokio::sync::mpsc;
 
     use crate::{
-        peer::{Frame, Peer},
-        peer_driver::{Outputs, PeerDriver, RETRY_AFTER, TokioTimer},
+        peer::{Frame, MAX_ATTEMPTS, Peer},
+        peer_driver::{Outputs, PeerDriver, RETRY_AFTER, SendError, TokioTimer},
     };
 
     let (network, mut frames) = mpsc::unbounded_channel();
@@ -192,12 +198,14 @@ async fn a_real_timer_sends_the_message_again() {
         },
     );
 
-    peer.send("b", 1).await.unwrap();
     let sent = tokio::time::Instant::now();
-    let first = frames.recv().await.unwrap();
-    let second = frames.recv().await.unwrap();
+    let result = peer.send("b", 1).await;
 
-    assert_eq!(first, second);
-    assert_eq!(second.frame, Frame::Data(1));
-    assert_eq!(sent.elapsed(), RETRY_AFTER);
+    assert_eq!(result, Err(SendError::GaveUp));
+    assert_eq!(sent.elapsed(), RETRY_AFTER * u32::from(MAX_ATTEMPTS));
+    for _ in 0..MAX_ATTEMPTS {
+        let frame = frames.try_recv().expect("the peer sent a frame");
+        assert_eq!(frame.frame, Frame::Data(1));
+    }
+    assert!(frames.try_recv().is_err(), "the peer sent no more frames");
 }

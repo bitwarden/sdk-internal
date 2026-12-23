@@ -19,7 +19,9 @@ pub struct AppProjection {
     pub copies_received: u8,
     /// The messages of the sends that a peer rejected, in order.
     pub rejected: Vec<u8>,
-    /// The messages that a peer stopped sending, because no acknowledgement came, in order.
+    /// The messages of the sends that the other peer acknowledged, in order.
+    pub acknowledged: Vec<u8>,
+    /// The messages of the sends that a peer gave up, because no acknowledgement came, in order.
     pub gave_up: Vec<u8>,
 }
 
@@ -44,9 +46,19 @@ rules! {
     /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
     /// `rejected_message_delivered` could hold only because no peer rejects a send.
     sometimes send_rejected: |s| !s.rejected.is_empty();
-    /// When everything has settled, each message reached the app, or a peer rejected its send,
-    /// or the peer gave up.
+    /// A send that returns `Ok` delivered its message: the other peer acknowledges only a message
+    /// that it gave to the app.
+    always acknowledged_means_delivered: |s| s.acknowledged.iter().all(|message| s.delivered.contains(message));
+    /// The other peer can acknowledge a send. Without this, `acknowledged_means_delivered` could
+    /// hold only because no send ends with an acknowledgement.
+    sometimes send_acknowledged: |s| !s.acknowledged.is_empty();
+    /// A peer can give up a send after `MAX_ATTEMPTS` attempts. Without this,
+    /// `every_send_has_an_outcome` could hold only because every send ends with an
+    /// acknowledgement or a rejection.
+    sometimes send_gave_up: |s| !s.gave_up.is_empty();
+    /// When everything has settled, every send has an outcome: the other peer acknowledged it, or
+    /// a peer rejected it, or the peer gave it up. So no caller of `send` waits forever.
     at_end every_send_has_an_outcome: |s| s.messages.iter().all(|message| {
-        s.delivered.contains(message) || s.rejected.contains(message) || s.gave_up.contains(message)
+        s.acknowledged.contains(message) || s.rejected.contains(message) || s.gave_up.contains(message)
     });
 }

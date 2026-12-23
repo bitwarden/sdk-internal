@@ -191,6 +191,19 @@ second copy to the app. The rule `message_delivered_twice` fails, and the report
 path to the failure (see [Reading a report](#reading-a-report)). A second version,
 `DeduplicatingPeer`, fixes the bug, and every rule passes.
 
+### A caller that waits for an outcome
+
+The app calls `PeerDriver::send` in
+[`peer_driver.rs`](../../examples/model_check_retrying_sender/peer_driver.rs), and the call returns
+when the outcome of the send is known. The outcome arrives later, after other steps: the peer
+returns the output `Acknowledged` when the acknowledgement arrives, or `GiveUp` after its last
+attempt. Until then, the driver keeps the reply channel of the caller. A rejected send returns at
+once. IPC's RPC works in the same way: the caller waits for the response. IPC's plain send returns
+when the message is written. In the world, the app part records each outcome in the projection. In
+replay, the app counterpart returns when the peer took the send, and the projection reads the
+outcome of each waiting send after each step. So replay checks that the real `send` returns the same
+result after the same step.
+
 ### Writing an environment part
 
 The [`Environment`] docs list the items of an environment part.
@@ -277,12 +290,12 @@ that it found before. For a step rule, a report shows a shortest path that ends 
 
 When a result must hold once everything has settled, write an `at_end` rule. It reads the end
 states: the states where no choice leads to a next state. For example, the retrying sender has
-`every_send_has_an_outcome`: in an end state, each message reached the app, or a peer rejected its
-send, or the peer gave up. Reports, exceptions, and assertions treat an `at_end` rule as an `always`
-rule. When the search finds every reachable state and no end state, the rule checks nothing, and
-[`CheckReport::assert_all_pass`] fails. A search that stops at a limit can stop before any end
-state. Then the report says "no end state within limits", and the assertion passes. A state that the
-search did not expand, because it stopped at a limit, is not an end state.
+`every_send_has_an_outcome`: in an end state, the other peer acknowledged each send, or a peer
+rejected it, or the peer gave it up. Reports, exceptions, and assertions treat an `at_end` rule as
+an `always` rule. When the search finds every reachable state and no end state, the rule checks
+nothing, and [`CheckReport::assert_all_pass`] fails. A search that stops at a limit can stop before
+any end state. Then the report says "no end state within limits", and the assertion passes. A state
+that the search did not expand, because it stopped at a limit, is not an end state.
 
 An `always` or `never` rule also holds when its situation never happens. For example, "no message is
 delivered twice" holds in a world where no message is delivered at all. So for each such rule, add
@@ -296,7 +309,9 @@ its job. The retrying sender has all three:
 | `all_messages_delivered`  | `sometimes` | The job gets done: every message can reach the app.             |
 
 It also has `rejected_message_delivered`, a `never` rule, and `send_rejected`, the `sometimes` rule
-that shows that a peer can reject a send.
+that shows that a peer can reject a send. For the outcome of a send, it has
+`acknowledged_means_delivered`, an `always` rule, and `every_send_has_an_outcome`, an `at_end` rule.
+The `sometimes` rules `send_acknowledged` and `send_gave_up` show that both outcomes happen.
 
 [`rules!`] declares a set of rules for one projection type. The doc comment of each rule is its
 decision, so you cannot declare a rule without one. The doc comment of a `sometimes` rule names the
@@ -314,6 +329,7 @@ struct AppProjection {
     delivered: Vec<u8>,
     copies_received: u8,
     rejected: Vec<u8>,
+    acknowledged: Vec<u8>,
     gave_up: Vec<u8>,
 }
 
@@ -333,10 +349,20 @@ rules! {
     /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
     /// `rejected_message_delivered` could hold only because no peer rejects a send.
     sometimes send_rejected: |s| !s.rejected.is_empty();
-    /// When everything has settled, each message reached the app, or a peer rejected its send,
-    /// or the peer gave up.
+    /// A send that returns `Ok` delivered its message: the other peer acknowledges only a message
+    /// that it gave to the app.
+    always acknowledged_means_delivered: |s| s.acknowledged.iter().all(|message| s.delivered.contains(message));
+    /// The other peer can acknowledge a send. Without this, `acknowledged_means_delivered` could
+    /// hold only because no send ends with an acknowledgement.
+    sometimes send_acknowledged: |s| !s.acknowledged.is_empty();
+    /// A peer can give up a send after `MAX_ATTEMPTS` attempts. Without this,
+    /// `every_send_has_an_outcome` could hold only because every send ends with an
+    /// acknowledgement or a rejection.
+    sometimes send_gave_up: |s| !s.gave_up.is_empty();
+    /// When everything has settled, every send has an outcome: the other peer acknowledged it, or
+    /// a peer rejected it, or the peer gave it up. So no caller of `send` waits forever.
     at_end every_send_has_an_outcome: |s| s.messages.iter().all(|message| {
-        s.delivered.contains(message) || s.rejected.contains(message) || s.gave_up.contains(message)
+        s.acknowledged.contains(message) || s.rejected.contains(message) || s.gave_up.contains(message)
     });
 }
 
@@ -411,7 +437,7 @@ of the first version of the retrying sender:
 ```text
 Model check: 1402 states, depth 20, 5.5ms.
 The search found every reachable state.
-  message_delivered_twice     FAILS
+  message_delivered_twice       FAILS
     Decision: The app gets no message twice.
     Shortest failing path (4 steps):
       1. the app asks a to send 1 to b
@@ -430,13 +456,17 @@ The search found every reachable state.
           ],
           copies_received: 1,
           rejected: [],
+          acknowledged: [],
           gave_up: [],
       }
-  copy_reaches_receiver       reached
-  all_messages_delivered      reached
-  rejected_message_delivered  holds
-  send_rejected               reached
-  every_send_has_an_outcome   holds
+  copy_reaches_receiver         reached
+  all_messages_delivered        reached
+  rejected_message_delivered    holds
+  send_rejected                 reached
+  acknowledged_means_delivered  holds
+  send_acknowledged             reached
+  send_gave_up                  reached
+  every_send_has_an_outcome     holds
 ```
 
 - **states** is the number of distinct states that the search found. **depth** is the number of
@@ -548,6 +578,9 @@ Projection (- model, + real system):
         ],
         copies_received: 0,
         rejected: [],
+        acknowledged: [
+            1,
+        ],
         gave_up: [],
     }
 ```

@@ -47,6 +47,8 @@ pub enum Output {
     StopTimer,
     /// Give `message` to the app.
     Deliver(Message),
+    /// Tell the app that the other peer acknowledged `message`.
+    Acknowledged(Message),
     /// Tell the app that `message` did not arrive after `MAX_ATTEMPTS` attempts.
     GiveUp(Message),
     /// Tell the app that the peer does not send `message`, because it still waits for the
@@ -107,7 +109,10 @@ impl Peer {
                     frame: Frame::Ack(acknowledged),
                     ..
                 },
-            ) if acknowledged == message => (Peer::Idle, vec![Output::StopTimer]),
+            ) if acknowledged == message => (
+                Peer::Idle,
+                vec![Output::StopTimer, Output::Acknowledged(*message)],
+            ),
             // An acknowledgement of a message that the peer does not wait for, for example a late
             // acknowledgement of a message that the peer already gave up.
             (

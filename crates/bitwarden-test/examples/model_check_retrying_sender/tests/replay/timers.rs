@@ -10,6 +10,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use tokio::sync::Notify;
+
 use crate::{
     peer::Address,
     peer_driver::{Fire, RetryTimer},
@@ -19,6 +21,8 @@ use crate::{
 #[derive(Clone, Default)]
 pub struct TestTimers {
     running: Arc<Mutex<BTreeMap<Address, Fire>>>,
+    /// Tells the waiters when a timer starts.
+    starts: Arc<Notify>,
 }
 
 impl TestTimers {
@@ -28,6 +32,11 @@ impl TestTimers {
             peer,
             timers: self.clone(),
         })
+    }
+
+    /// Tells the waiters of the returned value each time a timer starts.
+    pub fn starts(&self) -> Arc<Notify> {
+        Arc::clone(&self.starts)
     }
 
     /// Fires the timer of `peer`. Returns when the driver performed the outputs of the timeout.
@@ -59,6 +68,7 @@ impl RetryTimer for TestTimer {
             .lock()
             .expect("no thread panics while it holds the lock")
             .insert(self.peer, fire);
+        self.timers.starts.notify_waiters();
     }
 
     fn stop(&mut self) {

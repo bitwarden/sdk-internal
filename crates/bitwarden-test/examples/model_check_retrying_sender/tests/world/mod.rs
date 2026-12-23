@@ -38,6 +38,7 @@ pub fn two_peers() -> impl Model<Projection = AppProjection> {
             delivered: world.environment::<AppScript>().delivered_messages(),
             copies_received: world.environment::<LossyNetwork>().copies_received(),
             rejected: world.environment::<AppScript>().rejected.clone(),
+            acknowledged: world.environment::<AppScript>().acknowledged.clone(),
             gave_up: world.environment::<AppScript>().gave_up.clone(),
         })
 }
@@ -57,6 +58,7 @@ pub fn two_deduplicating_peers() -> impl Model<Projection = AppProjection> {
             delivered: world.environment::<AppScript>().delivered_messages(),
             copies_received: world.environment::<LossyNetwork>().copies_received(),
             rejected: world.environment::<AppScript>().rejected.clone(),
+            acknowledged: world.environment::<AppScript>().acknowledged.clone(),
             gave_up: world.environment::<AppScript>().gave_up.clone(),
         })
 }

@@ -6,13 +6,17 @@
 //! - The peers: two drivers of `peer_driver.rs`, each with a real peer of `peer.rs` in its task.
 //! - The network: the test network of `replay/network.rs`.
 //! - The retry timers: the test timers of `replay/timers.rs`.
-//! - The app: calls to the drivers, and the channel where the drivers tell the app.
-//! - The projection: read from the app channel and the test network.
+//! - The app: calls to the drivers, the sends that wait for their outcome, and the channel where
+//!   the drivers tell the app.
+//! - The projection: read from the outcomes of the sends, the app channel, and the test network.
 
 pub mod network;
 pub mod timers;
 
+use std::sync::Arc;
+
 use bitwarden_test::model_check::{Model, RealWorld, System};
+use futures::{FutureExt, future::BoxFuture};
 use tokio::sync::mpsc;
 
 use self::{
@@ -21,7 +25,7 @@ use self::{
 };
 use crate::{
     peer::{Address, DeduplicatingPeer, Message, Peer},
-    peer_driver::{AppEvent, Busy, Outputs, PeerDriver},
+    peer_driver::{AppEvent, Outputs, PeerDriver, SendError},
     tests::{
         rules::AppProjection,
         world::{
@@ -42,15 +46,23 @@ pub enum Version {
     DeduplicatingPeer,
 }
 
+/// A call of `PeerDriver::send` that waits for its outcome.
+struct Sending {
+    message: Message,
+    outcome: BoxFuture<'static, Result<(), SendError>>,
+}
+
 /// The real peers `a` and `b`, and the test doubles around them.
 pub struct RealPeers {
-    a: PeerDriver,
-    b: PeerDriver,
+    a: Arc<PeerDriver>,
+    b: Arc<PeerDriver>,
     network: TestNetwork,
     timers: TestTimers,
     app: mpsc::UnboundedReceiver<AppEvent>,
+    sending: Vec<Sending>,
     delivered: Vec<Message>,
     rejected: Vec<Message>,
+    acknowledged: Vec<Message>,
     gave_up: Vec<Message>,
 }
 
@@ -76,18 +88,20 @@ impl RealPeers {
             ),
         };
         RealPeers {
-            a: start("a"),
-            b: start("b"),
+            a: Arc::new(start("a")),
+            b: Arc::new(start("b")),
             network,
             timers,
             app,
+            sending: Vec::new(),
             delivered: Vec::new(),
             rejected: Vec::new(),
+            acknowledged: Vec::new(),
             gave_up: Vec::new(),
         }
     }
 
-    fn driver(&self, peer: Address) -> &PeerDriver {
+    fn driver(&self, peer: Address) -> &Arc<PeerDriver> {
         match peer {
             "a" => &self.a,
             "b" => &self.b,
@@ -107,25 +121,50 @@ impl RealPeers {
         }
     }
 
-    /// Makes the next call of the app. Keeps the message when the peer rejects the send.
+    /// Makes the next call of the app. Returns when the peer rejected the send, or took it.
+    ///
+    /// A send that the peer takes returns only at its outcome, after later steps. So the call
+    /// waits for the first of two events: the outcome, or the start of a retry timer. A peer
+    /// starts its timer when it takes a send, so the start shows that the peer took it. The send
+    /// then waits in `sending`, and `projection` reads its outcome after each step.
     async fn app(&mut self, call: &AppCall) {
-        if let Err(Busy) = self.driver(call.from).send(call.to, call.message).await {
-            self.rejected.push(call.message);
+        let driver = Arc::clone(self.driver(call.from));
+        let (to, message) = (call.to, call.message);
+        let mut outcome = async move { driver.send(to, message).await }.boxed();
+        let starts = self.timers.starts();
+        let timer_started = starts.notified();
+        tokio::select! {
+            biased;
+            result = &mut outcome => self.record(message, result),
+            () = timer_started => self.sending.push(Sending { message, outcome }),
+        }
+    }
+
+    /// Keeps the outcome of the send of `message`.
+    fn record(&mut self, message: Message, result: Result<(), SendError>) {
+        match result {
+            Ok(()) => self.acknowledged.push(message),
+            Err(SendError::Busy) => self.rejected.push(message),
+            Err(SendError::GaveUp) => self.gave_up.push(message),
         }
     }
 
     fn projection(&mut self) -> AppProjection {
-        while let Ok(event) = self.app.try_recv() {
-            match event {
-                AppEvent::Delivered { message, .. } => self.delivered.push(message),
-                AppEvent::GaveUp { message, .. } => self.gave_up.push(message),
+        for mut send in std::mem::take(&mut self.sending) {
+            match (&mut send.outcome).now_or_never() {
+                Some(result) => self.record(send.message, result),
+                None => self.sending.push(send),
             }
+        }
+        while let Ok(AppEvent::Delivered { message, .. }) = self.app.try_recv() {
+            self.delivered.push(message);
         }
         AppProjection {
             messages: MESSAGES.to_vec(),
             delivered: self.delivered.clone(),
             copies_received: self.network.copies_received(),
             rejected: self.rejected.clone(),
+            acknowledged: self.acknowledged.clone(),
             gave_up: self.gave_up.clone(),
         }
     }

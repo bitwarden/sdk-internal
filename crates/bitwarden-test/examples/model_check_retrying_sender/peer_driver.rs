@@ -1,7 +1,7 @@
 //! The driver: the async layer around a peer. Each peer runs in its own task. The task takes the
 //! inputs of the peer from a channel, calls the handle function of `peer.rs`, and performs
 //! the outputs: it sends frames to the network, starts and stops the retry timer, and tells the
-//! app.
+//! app. The app waits in `PeerDriver::send` until the outcome of the send is known.
 //!
 //! In a real crate, this file is production code, like `peer.rs`.
 
@@ -32,18 +32,23 @@ pub struct Outgoing {
     pub frame: Frame,
 }
 
-/// What a peer tells the app.
+/// What a peer tells the app, besides the outcome of a send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppEvent {
     /// The peer `at` got `message`.
     Delivered { at: Address, message: Message },
-    /// The peer `at` stopped sending `message`, because no acknowledgement came.
-    GaveUp { at: Address, message: Message },
 }
 
-/// The app asked a peer to send while the peer still waits for an acknowledgement.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Busy;
+/// Why a send did not succeed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendError {
+    /// The peer rejected the send, because it still waits for the acknowledgement of an earlier
+    /// message.
+    Busy,
+    /// The peer stopped sending the message, because no acknowledgement came after
+    /// `MAX_ATTEMPTS` attempts.
+    GaveUp,
+}
 
 /// The retry timer of one peer.
 pub trait RetryTimer: Send {
@@ -90,10 +95,21 @@ pub struct Outputs {
     pub timer: Box<dyn RetryTimer>,
 }
 
-/// One input for the peer, and the channel that tells the caller the result.
-struct Request {
-    input: Input,
-    handled: oneshot::Sender<Result<(), Busy>>,
+/// What a driver gets from the app, the network, or the retry timer.
+enum Request {
+    /// The app asks the peer to send `message` to `to`. The driver keeps `outcome` until the
+    /// outcome of the send is known.
+    Send {
+        to: Address,
+        message: Message,
+        outcome: oneshot::Sender<Result<(), SendError>>,
+    },
+    /// Another input for the peer. The driver tells `handled` when it performed the outputs of
+    /// the input.
+    Other {
+        input: Input,
+        handled: oneshot::Sender<()>,
+    },
 }
 
 /// Fires the retry timer of one peer: it gives the peer a timeout.
@@ -105,7 +121,7 @@ impl Fire {
     /// Gives the peer a timeout. Returns when the driver performed the outputs of the timeout.
     pub async fn fire(self) {
         if let Some(requests) = self.requests.upgrade() {
-            let _ = handle(&requests, Input::Timeout).await;
+            handle(&requests, Input::Timeout).await;
         }
     }
 }
@@ -131,32 +147,51 @@ impl PeerDriver {
             state: initial,
             outputs,
             fire: requests.downgrade(),
+            waiting: Vec::new(),
         };
         tokio::spawn(task.run(receiver));
         PeerDriver { requests }
     }
 
-    /// The app asks the peer to send `message` to the peer `to`. Returns when the peer sent the
-    /// first frame. Returns `Busy` when the peer rejects the send, because it still waits for an
-    /// acknowledgement.
-    pub async fn send(&self, to: Address, message: Message) -> Result<(), Busy> {
-        handle(&self.requests, Input::Send { to, message }).await
+    /// The app asks the peer to send `message` to the peer `to`. Returns when the outcome of the
+    /// send is known:
+    ///
+    /// - `Ok(())` when the other peer acknowledges the message.
+    /// - `Err(SendError::GaveUp)` when no acknowledgement comes after `MAX_ATTEMPTS` attempts.
+    /// - `Err(SendError::Busy)` at once, when the peer still waits for the acknowledgement of an
+    ///   earlier message.
+    pub async fn send(&self, to: Address, message: Message) -> Result<(), SendError> {
+        let (outcome, result) = oneshot::channel();
+        self.requests
+            .send(Request::Send {
+                to,
+                message,
+                outcome,
+            })
+            .expect("the task of the peer runs");
+        result.await.expect("the task of the peer replies")
     }
 
     /// The network gives the peer `frame` from the peer `from`. Returns when the driver performed
     /// the outputs of the frame.
     pub async fn receive(&self, from: Address, frame: Frame) {
-        let _ = handle(&self.requests, Input::Receive { from, frame }).await;
+        handle(&self.requests, Input::Receive { from, frame }).await;
     }
 }
 
-/// Gives `input` to the task of a peer, and waits for the result.
-async fn handle(requests: &mpsc::UnboundedSender<Request>, input: Input) -> Result<(), Busy> {
+/// Gives `input` to the task of a peer, and waits until the task performed its outputs.
+async fn handle(requests: &mpsc::UnboundedSender<Request>, input: Input) {
     let (handled, result) = oneshot::channel();
     requests
-        .send(Request { input, handled })
+        .send(Request::Other { input, handled })
         .expect("the task of the peer runs");
-    result.await.expect("the task of the peer replies")
+    result.await.expect("the task of the peer replies");
+}
+
+/// A send that waits for its outcome.
+struct Waiting {
+    message: Message,
+    outcome: oneshot::Sender<Result<(), SendError>>,
 }
 
 /// The task of one peer.
@@ -166,32 +201,64 @@ struct Task<State> {
     state: State,
     outputs: Outputs,
     fire: mpsc::WeakUnboundedSender<Request>,
+    /// The sends that the peer took, and that wait for their outcome.
+    waiting: Vec<Waiting>,
 }
 
 impl<State> Task<State> {
     async fn run(mut self, mut requests: mpsc::UnboundedReceiver<Request>) {
-        while let Some(Request { input, handled }) = requests.recv().await {
-            let _ = handled.send(self.take(&input));
+        while let Some(request) = requests.recv().await {
+            match request {
+                Request::Send {
+                    to,
+                    message,
+                    outcome,
+                } => self.send(to, message, outcome),
+                Request::Other { input, handled } => {
+                    self.take(&input);
+                    let _ = handled.send(());
+                }
+            }
         }
         self.outputs.timer.stop();
     }
 
-    /// Gives `input` to the peer and performs its outputs. Returns `Busy` when the peer rejects a
-    /// send.
-    fn take(&mut self, input: &Input) -> Result<(), Busy> {
-        let (next, outputs) = (self.handle)(&self.state, input);
-        self.state = next;
-        let mut result = Ok(());
+    /// Gives a send to the peer and performs its outputs. When the peer rejects the send, the
+    /// caller gets `Busy` at once. Otherwise, the send waits for its outcome.
+    fn send(
+        &mut self,
+        to: Address,
+        message: Message,
+        outcome: oneshot::Sender<Result<(), SendError>>,
+    ) {
+        let outputs = self.step(&Input::Send { to, message });
+        let rejected = outputs.contains(&Output::Rejected(message));
         for output in outputs {
-            if let Err(busy) = self.perform(output) {
-                result = Err(busy);
-            }
+            self.perform(output);
         }
-        result
+        if rejected {
+            let _ = outcome.send(Err(SendError::Busy));
+        } else {
+            self.waiting.push(Waiting { message, outcome });
+        }
     }
 
-    /// Performs one output. Returns `Busy` for a rejected send: the caller of `send` gets it.
-    fn perform(&mut self, output: Output) -> Result<(), Busy> {
+    /// Gives `input` to the peer and performs its outputs.
+    fn take(&mut self, input: &Input) {
+        for output in self.step(input) {
+            self.perform(output);
+        }
+    }
+
+    /// Runs the handle function of the peer, and keeps the next state.
+    fn step(&mut self, input: &Input) -> Vec<Output> {
+        let (next, outputs) = (self.handle)(&self.state, input);
+        self.state = next;
+        outputs
+    }
+
+    /// Performs one output.
+    fn perform(&mut self, output: Output) {
         let address = self.address;
         match output {
             Output::SendFrame { to, frame } => {
@@ -211,14 +278,17 @@ impl<State> Task<State> {
                     message,
                 });
             }
-            Output::GiveUp(message) => {
-                let _ = self.outputs.app.send(AppEvent::GaveUp {
-                    at: address,
-                    message,
-                });
-            }
-            Output::Rejected(_) => return Err(Busy),
+            Output::Acknowledged(message) => self.resolve(message, Ok(())),
+            Output::GiveUp(message) => self.resolve(message, Err(SendError::GaveUp)),
+            // The send that the peer rejects gets `Busy` in `Task::send`.
+            Output::Rejected(_) => {}
         }
-        Ok(())
+    }
+
+    /// Gives `result` to the first send of `message` that waits for its outcome.
+    fn resolve(&mut self, message: Message, result: Result<(), SendError>) {
+        if let Some(index) = self.waiting.iter().position(|send| send.message == message) {
+            let _ = self.waiting.remove(index).outcome.send(result);
+        }
     }
 }
