@@ -2,14 +2,15 @@ use std::{fmt::Debug, hash::Hash};
 
 use super::world::EnvironmentChoice;
 
-/// A component written as a plain state machine, together with its environment.
+/// Anything that the checker can explore: the components and their environment.
 ///
 /// The checker starts from [`initial_states`](Model::initial_states). In each state, it gets the
 /// [`choices`](Model::choices) and calls [`apply`](Model::apply) to get the next state.
 ///
-/// A test usually implements this trait on a small configuration struct, for example "two peers,
-/// two sends each, and the network can drop frames". Its [`apply`](Model::apply) calls the step
-/// function of the real component.
+/// Most tests build a [`World`](super::World), which implements this trait. Implement it by hand
+/// only in the cases that "A world or a model written by hand" in the module docs lists, for
+/// example components of different types. Then [`apply`](Model::apply) calls the step function of
+/// the real component.
 ///
 /// The checker calls [`choices`](Model::choices), [`apply`](Model::apply), and
 /// [`project`](Model::project) on many threads at the same time, so the model must be `Sync`.
