@@ -223,16 +223,16 @@ the network is full.
 Production code is at the top of each example folder. Everything that exists only for the check is
 in `tests/`:
 
-| File                              | Contents                                                                                   |
-| --------------------------------- | ------------------------------------------------------------------------------------------ |
-| `door.rs`, `peer.rs`              | The component: its state, input, and output types, and its step function. Production code. |
-| `motor_door.rs`, `peer_driver.rs` | The async layer around the component, for example a task for each peer. Production code.   |
-| `tests/rules.rs`                  | The rules, and the projection type. It depends only on the projection type.                |
-| `tests/world.rs`                  | The world: the components, the environment parts, and the projection function.             |
-| `tests/world/`                    | One file for each environment part. Only the retrying sender has them.                     |
-| `tests/replay.rs`                 | The real system behind the world, for replay.                                              |
-| `tests/replay/`                   | One file for each test double of an environment part. Only the retrying sender has them.   |
-| `tests/mod.rs`                    | The `#[test]` functions, and the functions that `main` calls.                              |
+| File                              | Contents                                                                                     |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| `door.rs`, `peer.rs`              | The component: its state, input, and output types, and its step function. Production code.   |
+| `motor_door.rs`, `peer_driver.rs` | The async layer around the component, for example a task for each peer. Production code.     |
+| `tests/rules.rs`                  | The rules, and the projection type. It depends only on the projection type.                  |
+| `tests/world.rs`                  | The world: the components, the environment parts, and the projection function.               |
+| `tests/world/`                    | In the retrying sender: `mod.rs` holds the world, and one file holds each environment part.  |
+| `tests/replay.rs`                 | The real system behind the world, for replay.                                                |
+| `tests/replay/`                   | In the retrying sender: `mod.rs` holds the real system, and one file holds each test double. |
+| `tests/mod.rs`                    | The `#[test]` functions, and the functions that `main` calls.                                |
 
 To run an example:
 
@@ -520,12 +520,12 @@ Each counterpart returns when the projection can see all effects of the choice. 
 builds the real system returns `impl System<Checked>` for a type parameter `Checked`. Then the same
 real system replays every world with the same projection type.
 
-The retrying sender has a full real system in `tests/replay.rs`. Each peer runs in a driver task,
-and the counterparts are a test network, test timers, and calls to the drivers. The test network
-holds the frames that the drivers send, until the replay delivers or loses one. A paused tokio clock
-cannot replace the test timers: the world can fire any running timer next, but real timers fire in
-the order of their deadlines. So a driver gets its timer from outside, and the replay fires a test
-timer.
+The retrying sender has a full real system in `tests/replay/mod.rs`. Each peer runs in a driver
+task, and the counterparts are a test network, test timers, and calls to the drivers. The test
+network holds the frames that the drivers send, until the replay delivers or loses one. A paused
+tokio clock cannot replace the test timers: the world can fire any running timer next, but real
+timers fire in the order of their deadlines. So a driver gets its timer from outside, and the replay
+fires a test timer.
 
 ### Choosing the paths
 

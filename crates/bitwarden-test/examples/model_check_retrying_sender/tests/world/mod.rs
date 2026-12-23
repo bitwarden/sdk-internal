@@ -1,5 +1,5 @@
 //! The worlds that the checker explores: two peers, the network between them, their retry
-//! timers, and the app. The files in `world/` are the environment parts.
+//! timers, and the app. The other files in this folder are the environment parts.
 
 pub mod app;
 pub mod network;

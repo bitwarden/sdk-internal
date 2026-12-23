@@ -5,10 +5,10 @@
 //!   Production code.
 //! - `peer_driver.rs`: the async layer around a peer. Production code.
 //! - `tests/rules.rs`: the projection and the rules of the peers.
-//! - `tests/world.rs`: the worlds that the checker explores.
-//! - `tests/world/`: the environment parts of the worlds: the network, the timers, and the app.
-//! - `tests/replay.rs`: the real system behind the worlds, for replay.
-//! - `tests/replay/`: the test doubles of the network and the timers.
+//! - `tests/world/mod.rs`: the worlds that the checker explores. The other files in `tests/world/`
+//!   are the environment parts: the network, the timers, and the app.
+//! - `tests/replay/mod.rs`: the real system behind the worlds, for replay. The other files in
+//!   `tests/replay/` are the test doubles of the network and the timers.
 //! - `tests/mod.rs`: the tests, and the functions that `main` calls.
 //!
 //! Run with:

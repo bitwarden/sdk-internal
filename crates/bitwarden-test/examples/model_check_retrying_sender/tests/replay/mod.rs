@@ -1,5 +1,5 @@
-//! The real system behind the worlds in `world.rs`, for replay. The files in `replay/` are the
-//! test doubles of the environment parts.
+//! The real system behind the worlds in `world/`, for replay. The other files in this folder are
+//! the test doubles of the environment parts.
 //!
 //! The real system has one piece for each part of the world:
 //!
