@@ -6,14 +6,15 @@ In each state, it checks your rules. So it finds bugs that need a rare order of 
 a timer that fires while an acknowledgement is still on the network. A unit test tries only the
 orders that you think of.
 
-Use it in tests only. The harness is behind the `model-check` feature of `bitwarden-test`:
+Use it in tests only. Add the crate to the dev-dependencies:
 
 ```toml
 [dev-dependencies]
-bitwarden-test = { workspace = true, features = ["model-check"] }
+bitwarden-model-check = { workspace = true }
 ```
 
-All public items are in one module: `use bitwarden_model_check::{...}`.
+All public items are in the crate root: `use bitwarden_model_check::{...}`. A production type that
+derives `Finite` needs a different setup, which [`Finite`](#finite) shows.
 
 ## Key terms
 
@@ -40,9 +41,9 @@ This README uses each word below for one thing only.
 
 ## A first check: the door
 
-The example [`model_check_door/`](../../examples/model_check_door/) checks a door with a lock and a
-keypad. The keypad blocks after too many wrong codes. The door is a component with three states.
-This is the door, its rules, and the check:
+The example [`door/`](examples/door/) checks a door with a lock and a keypad. The keypad blocks
+after too many wrong codes. The door is a component with three states. This is the door, its rules,
+and the check:
 
 ```rust
 use bitwarden_model_check::{Checker, Finite, World, rules};
@@ -151,9 +152,9 @@ step is the input of the step, so the step rules can read `DoorInput`. The first
 set names both types. The search finds six states: closed, open, and locked with 0 to 3 failed
 attempts.
 
-In the example, the door is in [`door.rs`](../../examples/model_check_door/door.rs), the rules are
-in [`tests/rules.rs`](../../examples/model_check_door/tests/rules.rs), and the world is in
-[`tests/world.rs`](../../examples/model_check_door/tests/world.rs).
+In the example, the door is in [`door.rs`](examples/door/door.rs), the rules are in
+[`tests/rules.rs`](examples/door/tests/rules.rs), and the world is in
+[`tests/world.rs`](examples/door/tests/world.rs).
 
 ### Design the states first
 
@@ -168,11 +169,11 @@ possible.
 
 ## A world with environment parts: the retrying sender
 
-The example [`model_check_retrying_sender/`](../../examples/model_check_retrying_sender/) checks two
-peers that send messages over a network that can lose frames. A peer sends a message again until it
-gets an acknowledgement. The world has two components and three environment parts.
-[`tests/world/mod.rs`](../../examples/model_check_retrying_sender/tests/world/mod.rs) builds the
-world: the two peers, the network, the retry timers, the app, and the projection function.
+The example [`retrying_sender/`](examples/retrying_sender/) checks two peers that send messages over
+a network that can lose frames. A peer sends a message again until it gets an acknowledgement. The
+world has two components and three environment parts.
+[`tests/world/mod.rs`](examples/retrying_sender/tests/world/mod.rs) builds the world: the two peers,
+the network, the retry timers, the app, and the projection function.
 
 [`World::new`] takes the step function of the components. It returns the next state and a list of
 outputs. In each state, the choices of the world are the choices of all environment parts. When a
@@ -207,16 +208,15 @@ path to the failure (see [Reading a report](#reading-a-report)). A second versio
 
 ### A caller that waits for an outcome
 
-The app calls `PeerDriver::send` in
-[`peer_driver.rs`](../../examples/model_check_retrying_sender/peer_driver.rs), and the call returns
-when the outcome of the send is known. The outcome arrives later, after other steps: the peer
-returns the output `Acknowledged` when the acknowledgement arrives, or `GiveUp` after its last
-attempt. Until then, the driver keeps the reply channel of the caller. A rejected send returns at
-once. IPC's RPC works in the same way: the caller waits for the response. IPC's plain send returns
-when the message is written. In the world, the app part records each outcome in the projection. In
-replay, the app counterpart returns when the peer took the send, and the projection reads the
-outcome of each waiting send after each step. So replay checks that the real `send` returns the same
-result after the same step.
+The app calls `PeerDriver::send` in [`peer_driver.rs`](examples/retrying_sender/peer_driver.rs), and
+the call returns when the outcome of the send is known. The outcome arrives later, after other
+steps: the peer returns the output `Acknowledged` when the acknowledgement arrives, or `GiveUp`
+after its last attempt. Until then, the driver keeps the reply channel of the caller. A rejected
+send returns at once. IPC's RPC works in the same way: the caller waits for the response. IPC's
+plain send returns when the message is written. In the world, the app part records each outcome in
+the projection. In replay, the app counterpart returns when the peer took the send, and the
+projection reads the outcome of each waiting send after each step. So replay checks that the real
+`send` returns the same result after the same step.
 
 ### Writing an environment part
 
@@ -246,13 +246,14 @@ in `tests/`:
 | `tests/replay/`                   | In the retrying sender: `mod.rs` holds the real system, and one file holds each test double. |
 | `tests/mod.rs`                    | The `#[test]` functions, and the functions that `main` calls.                                |
 
-To run an example:
+To run the examples:
 
 ```sh
+cargo run --example door -p bitwarden-model-check
 cargo run --example retrying_sender -p bitwarden-model-check
 ```
 
-`cargo test -p bitwarden-test --features model-check` runs the tests in the examples.
+`cargo test -p bitwarden-model-check` runs the tests in the examples.
 
 ### A world or a model written by hand
 
@@ -339,7 +340,7 @@ decision, so you cannot declare a rule without one. When a step rule reads the c
 the first line also names the choice projection type, as in `DoorRules for Door, DoorInput;`. The
 doc comment of a `sometimes` rule names the `always` rules that it supports. These are the
 projection and the rules of the retrying sender, from
-[`tests/rules.rs`](../../examples/model_check_retrying_sender/tests/rules.rs):
+[`tests/rules.rs`](examples/retrying_sender/tests/rules.rs):
 
 ```rust
 use std::collections::HashSet;
@@ -565,8 +566,8 @@ async fn replay<Checked: Model>(world: Checked, real: impl System<Checked>) {
 ```
 
 The door example replays its world against a motor door, which takes a second for each move.
-[`tests/replay.rs`](../../examples/model_check_door/tests/replay.rs) builds the real system, and
-`replay_door` in [`tests/mod.rs`](../../examples/model_check_door/tests/mod.rs) runs the replay.
+[`tests/replay.rs`](examples/door/tests/replay.rs) builds the real system, and `replay_door` in
+[`tests/mod.rs`](examples/door/tests/mod.rs) runs the replay.
 
 ### The real system of a world
 
@@ -579,22 +580,21 @@ The door example replays its world against a motor door, which takes a second fo
 | Projection        | A function that reads the projection from the real system ([`RealWorld::project_with`]).                         |
 
 For a world from [`World::single`], [`RealWorld::handle_input`] says how the real system takes one
-input, as in [`tests/replay.rs`](../../examples/model_check_door/tests/replay.rs) of the door. For a
-world with environment parts, add one counterpart for each part. The function gets the real system
-and the choice, in the choice type of the part.
+input, as in [`tests/replay.rs`](examples/door/tests/replay.rs) of the door. For a world with
+environment parts, add one counterpart for each part. The function gets the real system and the
+choice, in the choice type of the part.
 
 Each counterpart returns when the projection can see all effects of the choice. A function that
 builds the real system returns `impl System<Checked>` for a type parameter `Checked`. Then the same
 real system replays every world with the same projection type.
 
 The retrying sender has a full real system in
-[`tests/replay/mod.rs`](../../examples/model_check_retrying_sender/tests/replay/mod.rs), with one
-counterpart for each of its three environment parts. Each peer runs in a driver task, and the
-counterparts are a test network, test timers, and calls to the drivers. The test network holds the
-frames that the drivers send, until the replay delivers or loses one. A paused tokio clock cannot
-replace the test timers: the world can fire any running timer next, but real timers fire in the
-order of their deadlines. So a driver gets its timer from outside, and the replay fires a test
-timer.
+[`tests/replay/mod.rs`](examples/retrying_sender/tests/replay/mod.rs), with one counterpart for each
+of its three environment parts. Each peer runs in a driver task, and the counterparts are a test
+network, test timers, and calls to the drivers. The test network holds the frames that the drivers
+send, until the replay delivers or loses one. A paused tokio clock cannot replace the test timers:
+the world can fire any running timer next, but real timers fire in the order of their deadlines. So
+a driver gets its timer from outside, and the replay fires a test timer.
 
 ### Choosing the paths
 
@@ -657,7 +657,7 @@ read the report as data: [`ReplayReport`] has the number of paths and each [`Mis
 
 For a model written by hand, build the real system with [`RealModel`]. It has the shape of
 [`RealWorld`], with one function for every choice of the model: [`RealModel::handle_choice`]. The
-tests in `crates/bitwarden-test/tests/model_check/replay.rs` show this.
+tests in [`tests/model_check/replay.rs`](tests/model_check/replay.rs) show this.
 
 ### Async runtimes
 
@@ -727,7 +727,35 @@ The derive lists the variants in declaration order. For each variant, it lists e
 the field values, and the first field changes slowest. `bool`, `()`, `Option`, and tuples of up to
 four `Finite` types also implement the trait.
 
-Production code must not depend on the harness in a production build. When a production type must
-derive [`Finite`], derive it only in test builds: `#[cfg_attr(test, derive(Finite))]`. The door
-example uses a plain derive, because its `main` also runs the checker, and `cargo run` does not
-build with `cfg(test)`.
+A production build must not contain the checker. The `checker` feature of this crate holds the
+checker, the rules, and replay, and it adds their dependencies, for example rayon. The feature is on
+by default. Without it, the crate has only [`Finite`] and its derive. So a production crate that
+derives [`Finite`] depends on this crate without the default features, behind a feature of its own.
+Its tests use the checker through a dev-dependency:
+
+```toml
+[features]
+model-check = ["dep:bitwarden-model-check"]
+
+[dependencies]
+bitwarden-model-check = { workspace = true, default-features = false, optional = true }
+
+[dev-dependencies]
+bitwarden-model-check = { workspace = true }
+```
+
+Then derive [`Finite`] only when the feature is on:
+
+```rust
+#[derive(Clone)]
+#[cfg_attr(feature = "model-check", derive(bitwarden_model_check::Finite))]
+enum Phase {
+    Idle,
+    Waiting,
+}
+```
+
+A test in another crate turns on the `model-check` feature of the production crate. When only the
+unit tests of the production crate check the type, the dev-dependency is enough:
+`#[cfg_attr(test, derive(bitwarden_model_check::Finite))]`. The door example uses a plain derive,
+because its `main` also runs the checker, and `cargo run` does not build with `cfg(test)`.

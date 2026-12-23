@@ -1,5 +1,5 @@
 //! Checks a door with a lock, and replays the paths of the check against a real door. The
-//! model-check README explains the layout of an example.
+//! crate README explains the layout of an example.
 //!
 //! - `door.rs`: the door, a plain state machine. Production code.
 //! - `motor_door.rs`: the motor door, the real door around the state machine. Production code.

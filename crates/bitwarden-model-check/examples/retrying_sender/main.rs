@@ -1,5 +1,5 @@
 //! Checks two peers that send messages over a network that can lose frames, and replays the paths
-//! of the check against async drivers. The model-check README explains the layout of an example.
+//! of the check against async drivers. The crate README explains the layout of an example.
 //!
 //! - `peer.rs`: the peer, and a second version that gives each message to the app only once.
 //!   Production code.
