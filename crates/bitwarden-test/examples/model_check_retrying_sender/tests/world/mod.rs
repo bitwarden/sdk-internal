@@ -30,6 +30,8 @@ pub fn two_peers() -> impl Model<Projection = AppProjection> {
         .component("b", Peer::Idle)
         .environment(LossyNetwork::new(NETWORK_CAPACITY))
         .environment(RetryTimers)
+        // The scenario: the app at `a` sends the messages 1 and 2 to `b`. The checker tries every
+        // point at which the app can make each call.
         .environment(AppScript::new(
             MESSAGES.map(|message| send("a", "b", message)),
         ))
@@ -50,6 +52,8 @@ pub fn two_deduplicating_peers() -> impl Model<Projection = AppProjection> {
         .component("b", DeduplicatingPeer::default())
         .environment(LossyNetwork::new(NETWORK_CAPACITY))
         .environment(RetryTimers)
+        // The scenario: the app at `a` sends the messages 1 and 2 to `b`. The checker tries every
+        // point at which the app can make each call.
         .environment(AppScript::new(
             MESSAGES.map(|message| send("a", "b", message)),
         ))
