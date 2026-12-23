@@ -57,6 +57,8 @@ pub(super) fn run<M: Model>(
     let mut seen: FingerprintMap<Origin<M::Choice>> = FingerprintMap::default();
     // For each rule, in the order of the rules: the first state or step that settled the rule.
     let mut settled: Vec<Option<Settled<M::Choice>>> = rules.iter().map(|_| None).collect();
+    // The number of expanded states with no successor.
+    let mut end_states = 0;
     let mut limit_reached = None;
     let state_limit = limits.max_states.unwrap_or(usize::MAX);
 
@@ -90,11 +92,12 @@ pub(super) fn run<M: Model>(
         let at_depth_limit = limits.max_depth == Some(depth);
 
         // Compute the successors in parallel. `collect` keeps the order of `current`.
-        let open_step_rules = open_rules(rules, &settled, Reads::Step);
+        let open_step_rules = open_rules(rules, &settled, |rule| rule.reads() == Reads::Step);
         let successors: Vec<Vec<Successor<M::Choice, M::State>>> = current
             .par_iter()
             .map(|pending| expand(model, rules, &open_step_rules, pending))
             .collect();
+        end_states += check_end_states(model, rules, &current, &successors, &mut settled);
 
         // Add the successors in order, so that the first path to each state, and the first step
         // that settles each step rule, are the same in every run.
@@ -154,6 +157,11 @@ pub(super) fn run<M: Model>(
                     Outcome::Reached(shortest_path(model, &seen, settled))
                 }
                 (RuleKind::Sometimes, None) => Outcome::NotReached,
+                (RuleKind::AtEnd, None) if end_states == 0 => Outcome::NoEndState,
+                (RuleKind::AtEnd, None) => Outcome::Holds,
+                (RuleKind::AtEnd, Some(settled)) => {
+                    Outcome::Fails(shortest_path(model, &seen, settled))
+                }
             },
         })
         .collect();
@@ -161,6 +169,7 @@ pub(super) fn run<M: Model>(
     CheckReport {
         states: seen.len(),
         depth,
+        end_states,
         elapsed: started.elapsed(),
         limits,
         limit_reached,
@@ -168,14 +177,14 @@ pub(super) fn run<M: Model>(
     }
 }
 
-/// The indexes of the rules that read `reads` and that no state or step settled yet.
+/// The indexes of the rules that match `wanted` and that no state or step settled yet.
 fn open_rules<Projection, Choice>(
     rules: &[Rule<Projection>],
     settled: &[Option<Settled<Choice>>],
-    reads: Reads,
+    wanted: impl Fn(&Rule<Projection>) -> bool,
 ) -> Vec<usize> {
     (0..rules.len())
-        .filter(|&index| settled[index].is_none() && rules[index].reads() == reads)
+        .filter(|&index| settled[index].is_none() && wanted(&rules[index]))
         .collect()
 }
 
@@ -223,7 +232,42 @@ fn check_state_rules<M: Model>(
     states: &[Pending<M::State>],
     settled: &mut [Option<Settled<M::Choice>>],
 ) {
-    let open = open_rules(rules, settled, Reads::State);
+    let open = open_rules(rules, settled, |rule| {
+        rule.reads() == Reads::State && rule.kind() != RuleKind::AtEnd
+    });
+    let states: Vec<&Pending<M::State>> = states.iter().collect();
+    settle_by_states(model, rules, &open, &states, settled);
+}
+
+/// Finds the end states among `states`: the expanded states with no successor. Checks them
+/// against the `at_end` rules that are not settled, and returns their number.
+fn check_end_states<M: Model>(
+    model: &M,
+    rules: &[Rule<M::Projection>],
+    states: &[Pending<M::State>],
+    successors: &[Vec<Successor<M::Choice, M::State>>],
+    settled: &mut [Option<Settled<M::Choice>>],
+) -> usize {
+    let end_states: Vec<&Pending<M::State>> = states
+        .iter()
+        .zip(successors)
+        .filter(|(_, successors)| successors.is_empty())
+        .map(|(pending, _)| pending)
+        .collect();
+    let open = open_rules(rules, settled, |rule| rule.kind() == RuleKind::AtEnd);
+    settle_by_states(model, rules, &open, &end_states, settled);
+    end_states.len()
+}
+
+/// Checks `states` against the state rules `open`. For each rule, it records the first of these
+/// states that settles the rule.
+fn settle_by_states<M: Model>(
+    model: &M,
+    rules: &[Rule<M::Projection>],
+    open: &[usize],
+    states: &[&Pending<M::State>],
+    settled: &mut [Option<Settled<M::Choice>>],
+) {
     if open.is_empty() || states.is_empty() {
         return;
     }

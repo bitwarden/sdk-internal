@@ -31,6 +31,7 @@ This README uses each word below for one thing only.
 | **Projection**       | The part of a state that the rules read, for example the messages that reached the app.                                                |
 | **Rule**             | A check of the projection. A state rule reads one state, and a step rule reads the states before and after one step.                   |
 | **Decision**         | What the spec says that a rule checks, in plain words. It is the doc comment of the rule.                                              |
+| **End state**        | A state where no choice leads to a next state, for example when the app made all its calls and nothing is in flight.                   |
 | **Path**             | A list of choices from the first state. A report shows a shortest path to each failure.                                                |
 | **Model**            | Anything that the checker can explore: the [`Model`] trait. A world is a model. You can also write a model by hand.                    |
 | **System**           | The real code that a model describes, with test doubles for its environment. The text calls it the real system.                        |
@@ -265,6 +266,7 @@ unlock are the same state, so only a step rule can see the unlock.
 | `always step`    | For every step that the search takes.         |
 | `sometimes step` | For at least one step.                        |
 | `never step`     | For no step. The check names the bad step.    |
+| `at_end`         | In every end state.                           |
 
 When a bad outcome must never occur, write a `never` rule, and let its check name the bad outcome:
 `never message_delivered_twice: |s| ...`. A `never` rule is an `always` rule with the opposite
@@ -272,6 +274,15 @@ check. Reports, exceptions, and assertions treat it as an `always` rule.
 
 The search checks a step rule on every step, also on a step back to the same state or to a state
 that it found before. For a step rule, a report shows a shortest path that ends with the step.
+
+When a result must hold once everything has settled, write an `at_end` rule. It reads the end
+states: the states where no choice leads to a next state. For example, the retrying sender has
+`every_send_has_an_outcome`: in an end state, each message reached the app, or a peer rejected its
+send, or the peer gave up. Reports, exceptions, and assertions treat an `at_end` rule as an `always`
+rule. When the search finds every reachable state and no end state, the rule checks nothing, and
+[`CheckReport::assert_all_pass`] fails. A search that stops at a limit can stop before any end
+state. Then the report says "no end state within limits", and the assertion passes. A state that the
+search did not expand, because it stopped at a limit, is not an end state.
 
 An `always` or `never` rule also holds when its situation never happens. For example, "no message is
 delivered twice" holds in a world where no message is delivered at all. So for each such rule, add
@@ -303,6 +314,7 @@ struct AppProjection {
     delivered: Vec<u8>,
     copies_received: u8,
     rejected: Vec<u8>,
+    gave_up: Vec<u8>,
 }
 
 rules! {
@@ -321,6 +333,11 @@ rules! {
     /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
     /// `rejected_message_delivered` could hold only because no peer rejects a send.
     sometimes send_rejected: |s| !s.rejected.is_empty();
+    /// When everything has settled, each message reached the app, or a peer rejected its send,
+    /// or the peer gave up.
+    at_end every_send_has_an_outcome: |s| s.messages.iter().all(|message| {
+        s.delivered.contains(message) || s.rejected.contains(message) || s.gave_up.contains(message)
+    });
 }
 
 assert_eq!(AppRules::MessageDeliveredTwice.name(), "message_delivered_twice");
@@ -392,7 +409,7 @@ A test that passes prints its report. To see it, run `cargo test -- --nocapture`
 of the first version of the retrying sender:
 
 ```text
-Model check: 769 states, depth 18, 4.6ms.
+Model check: 1402 states, depth 20, 5.5ms.
 The search found every reachable state.
   message_delivered_twice     FAILS
     Decision: The app gets no message twice.
@@ -413,11 +430,13 @@ The search found every reachable state.
           ],
           copies_received: 1,
           rejected: [],
+          gave_up: [],
       }
   copy_reaches_receiver       reached
   all_messages_delivered      reached
   rejected_message_delivered  holds
   send_rejected               reached
+  every_send_has_an_outcome   holds
 ```
 
 - **states** is the number of distinct states that the search found. **depth** is the number of
@@ -428,6 +447,8 @@ The search found every reachable state.
   decision, a shortest path to a state that breaks the rule, and the projection at the end of the
   path.
 - A `sometimes` rule is **reached** or **NOT REACHED**.
+- An `at_end` rule **holds** or **FAILS**, like an `always` rule. When the search found no end
+  state, it says **NO END STATE**.
 
 Read a failing path one step at a time, and ask what each component knows after each step. In the
 path above, the timer of `a` fires before the acknowledgement of `b` arrives. So `a` sends message 1
@@ -527,6 +548,7 @@ Projection (- model, + real system):
         ],
         copies_received: 0,
         rejected: [],
+        gave_up: [],
     }
 ```
 

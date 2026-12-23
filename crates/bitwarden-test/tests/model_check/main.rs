@@ -1,6 +1,7 @@
 //! Tests for the model-check harness. They use the harness in the same way as the tests of a
 //! component.
 
+mod at_end;
 mod counter;
 mod determinism;
 mod finite;

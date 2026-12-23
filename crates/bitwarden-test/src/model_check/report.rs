@@ -178,6 +178,8 @@ pub enum Outcome<M: Model> {
     Reached(ShortestPath<M>),
     /// A `sometimes` rule was false in every state that the search found.
     NotReached,
+    /// An `at_end` rule checked nothing, because the search found no end state.
+    NoEndState,
 }
 
 impl<M: Model> Outcome<M> {
@@ -186,7 +188,7 @@ impl<M: Model> Outcome<M> {
     pub fn shortest_path(&self) -> Option<&ShortestPath<M>> {
         match self {
             Outcome::Fails(shortest) | Outcome::Reached(shortest) => Some(shortest),
-            Outcome::Holds | Outcome::NotReached => None,
+            Outcome::Holds | Outcome::NotReached | Outcome::NoEndState => None,
         }
     }
 }
@@ -198,6 +200,7 @@ impl<M: Model> Clone for Outcome<M> {
             Outcome::Fails(shortest) => Outcome::Fails(shortest.clone()),
             Outcome::Reached(shortest) => Outcome::Reached(shortest.clone()),
             Outcome::NotReached => Outcome::NotReached,
+            Outcome::NoEndState => Outcome::NoEndState,
         }
     }
 }
@@ -205,7 +208,9 @@ impl<M: Model> Clone for Outcome<M> {
 impl<M: Model> PartialEq for Outcome<M> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Outcome::Holds, Outcome::Holds) | (Outcome::NotReached, Outcome::NotReached) => true,
+            (Outcome::Holds, Outcome::Holds)
+            | (Outcome::NotReached, Outcome::NotReached)
+            | (Outcome::NoEndState, Outcome::NoEndState) => true,
             (Outcome::Fails(left), Outcome::Fails(right))
             | (Outcome::Reached(left), Outcome::Reached(right)) => left == right,
             _ => false,
@@ -220,6 +225,7 @@ impl<M: Model> fmt::Debug for Outcome<M> {
             Outcome::Fails(shortest) => formatter.debug_tuple("Fails").field(shortest).finish(),
             Outcome::Reached(shortest) => formatter.debug_tuple("Reached").field(shortest).finish(),
             Outcome::NotReached => formatter.write_str("NotReached"),
+            Outcome::NoEndState => formatter.write_str("NoEndState"),
         }
     }
 }
@@ -228,7 +234,7 @@ impl<M: Model> fmt::Debug for Outcome<M> {
 pub struct RuleResult<M: Model> {
     /// The rule's name.
     pub name: String,
-    /// Whether the rule must hold in every reachable state or in at least one.
+    /// Where the rule must hold: everywhere, in at least one place, or in every end state.
     pub kind: RuleKind,
     /// The decision that the rule checks.
     pub decision: String,
@@ -306,6 +312,10 @@ pub struct CheckReport<M: Model> {
     pub states: usize,
     /// The number of steps from an initial state to the deepest state that the search found.
     pub depth: usize,
+    /// The number of end states that the search found: states where no choice leads to a next
+    /// state. A state that the search did not expand, because it stopped at a limit, is not an
+    /// end state.
+    pub end_states: usize,
     /// How long the search took.
     pub elapsed: Duration,
     /// The limits of the search.
@@ -329,7 +339,13 @@ impl<M: Model> CheckReport<M> {
     }
 
     /// Asserts that every rule passes, except the rules with an exception. A rule passes when it
-    /// is an `always` rule that holds, or a `sometimes` rule that is reached.
+    /// is an `always`, `never`, or `at_end` rule that holds, or a `sometimes` rule that is
+    /// reached.
+    ///
+    /// An `at_end` rule also fails the assertion when the search found every reachable state and
+    /// no end state: then the rule checks nothing. When the search stopped at a limit, the
+    /// report shows the missing end states, but the assertion passes. A limit can stop the search
+    /// before it reaches any end state.
     ///
     /// An exception is a "must". Add it to a [`RuleSet`](super::RuleSet) before the run:
     ///
@@ -413,6 +429,16 @@ impl<M: Model> CheckReport<M> {
                     "`{name}` is not reached: no state that the search found satisfies it.\n  \
                      Decision: {decision}"
                 )),
+                (Outcome::NoEndState, Expectation::Pass) if self.is_complete() => {
+                    problems.push(format!(
+                        "`{name}` checks nothing: the search found no end state.\n  \
+                         Decision: {decision}"
+                    ));
+                }
+                (Outcome::NoEndState, Expectation::Fail) => problems.push(format!(
+                    "Expected `{name}` to fail, but the search found no end state.\n  \
+                     Decision: {decision}"
+                )),
                 (Outcome::Reached(shortest), Expectation::NotReached) => problems.push(format!(
                     "Expected `{name}` not to be reached, but it is reached.\n  \
                      Decision: {decision}\n  Shortest path:\n{}",
@@ -431,6 +457,7 @@ impl<M: Model> fmt::Debug for CheckReport<M> {
             .debug_struct("CheckReport")
             .field("states", &self.states)
             .field("depth", &self.depth)
+            .field("end_states", &self.end_states)
             .field("elapsed", &self.elapsed)
             .field("limits", &self.limits)
             .field("limit_reached", &self.limit_reached)
@@ -467,6 +494,8 @@ impl<M: Model> fmt::Display for CheckReport<M> {
                 (Outcome::Reached(_), _) => "reached",
                 (Outcome::NotReached, None) => "NOT REACHED",
                 (Outcome::NotReached, Some(_)) => "NOT REACHED within limits",
+                (Outcome::NoEndState, None) => "NO END STATE: the rule checks nothing",
+                (Outcome::NoEndState, Some(_)) => "no end state within limits",
             };
             writeln!(
                 formatter,

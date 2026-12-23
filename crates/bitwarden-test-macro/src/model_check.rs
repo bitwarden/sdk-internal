@@ -108,12 +108,13 @@ struct RuleDeclaration {
     check: Expr,
 }
 
-/// Whether a rule must hold everywhere or in at least one place. A `never` rule is an `always`
-/// rule whose check names the bad outcome.
+/// Where a rule must hold: everywhere, in at least one place, or in every end state. A `never`
+/// rule is an `always` rule whose check names the bad outcome.
 enum RuleKind {
     Always,
     Sometimes,
     Never,
+    AtEnd,
 }
 
 /// Whether a rule reads one state or one step. A step rule has the marker `step` after its kind.
@@ -161,15 +162,25 @@ impl Parse for RuleDeclaration {
             "always" => RuleKind::Always,
             "sometimes" => RuleKind::Sometimes,
             "never" => RuleKind::Never,
+            "at_end" => RuleKind::AtEnd,
             other => {
                 return Err(syn::Error::new_spanned(
                     &kind_name,
                     format!(
-                        "rule `{name}`: expected `always`, `sometimes`, or `never`, found `{other}`"
+                        "rule `{name}`: expected `always`, `sometimes`, `never`, or `at_end`, \
+                         found `{other}`"
                     ),
                 ));
             }
         };
+        if let (RuleKind::AtEnd, Reads::Step) = (&kind, &reads) {
+            return Err(syn::Error::new_spanned(
+                &name,
+                format!(
+                    "rule `{name}`: an `at_end` rule reads one state, so it cannot be a step rule"
+                ),
+            ));
+        }
         input.parse::<Token![:]>()?;
         let check = input.parse()?;
         input.parse::<Token![;]>()?;
@@ -209,6 +220,10 @@ pub(crate) fn rules(input: RulesInput) -> syn::Result<TokenStream> {
             (RuleKind::Sometimes, Reads::Step) => quote!(sometimes_step),
             (RuleKind::Never, Reads::State) => quote!(never),
             (RuleKind::Never, Reads::Step) => quote!(never_step),
+            (RuleKind::AtEnd, Reads::State) => quote!(at_end),
+            (RuleKind::AtEnd, Reads::Step) => {
+                unreachable!("the parser rejects an `at_end` step rule")
+            }
         };
         let check = &rule.check;
         constructors.push(quote! {

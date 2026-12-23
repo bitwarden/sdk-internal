@@ -219,8 +219,8 @@ fn the_assertion_panics_when_an_unreachable_exception_is_reached() {
 
 #[test]
 #[should_panic(
-    expected = "`with_failing_exception` needs an `always` rule, and `reaches_bound` is a \
-                `sometimes` rule"
+    expected = "`with_failing_exception` needs an `always`, `never`, or `at_end` rule, and \
+                `reaches_bound` is a `sometimes` rule"
 )]
 fn a_failing_exception_on_a_sometimes_rule_panics() {
     let _rules = counter_rules(2).with_failing_exception(CounterRules::ReachesBound);
@@ -229,7 +229,7 @@ fn a_failing_exception_on_a_sometimes_rule_panics() {
 #[test]
 #[should_panic(
     expected = "`with_unreachable_exception` needs a `sometimes` rule, and `within_bound` is an \
-                `always` rule"
+                `always` or `never` rule"
 )]
 fn an_unreachable_exception_on_an_always_rule_panics() {
     let _rules = counter_rules(2).with_unreachable_exception(CounterRules::WithinBound);

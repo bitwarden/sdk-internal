@@ -1,15 +1,19 @@
 use std::{fmt, marker::PhantomData, sync::Arc};
 
-/// Whether a rule must hold everywhere or in at least one place. For a state rule, a place is a
-/// reachable state. For a step rule, it is a step that the search takes.
+/// Where a rule must hold: everywhere, in at least one place, or in every end state. For a state
+/// rule, a place is a reachable state. For a step rule, it is a step that the search takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuleKind {
-    /// The check must be true in every reachable state, or for every step.
+    /// The check must be true in every reachable state, or for every step. A `never` rule is an
+    /// `always` rule too.
     Always,
     /// The check must be true in at least one reachable state, or for at least one step. A
     /// `sometimes` rule shows that the search reaches the interesting states. Without such a rule,
     /// an `always` rule can hold only because nothing happens.
     Sometimes,
+    /// The check must be true in every end state: a state where no choice leads to a next state.
+    /// Only a state rule can have this kind.
+    AtEnd,
 }
 
 /// What a run must show for one rule.
@@ -20,9 +24,11 @@ pub enum RuleKind {
 /// does what its expectation says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Expectation {
-    /// The rule must pass: an `always` rule holds, or a `sometimes` rule is reached.
+    /// The rule must pass: an `always`, `never`, or `at_end` rule holds, or a `sometimes` rule is
+    /// reached.
     Pass,
-    /// A failing exception: the `always` rule must fail. See [`RuleSet::with_failing_exception`].
+    /// A failing exception: the `always`, `never`, or `at_end` rule must fail. See
+    /// [`RuleSet::with_failing_exception`].
     Fail,
     /// An unreachable exception: the `sometimes` rule must not be reached. See
     /// [`RuleSet::with_unreachable_exception`].
@@ -134,6 +140,16 @@ impl<Projection> Rule<Projection> {
         Self::always_step(name, decision, move |before, after| !check(before, after))
     }
 
+    /// A state rule whose check must be true in every end state: a state where no choice leads to a
+    /// next state.
+    pub fn at_end(
+        name: impl Into<String>,
+        decision: impl Into<String>,
+        check: impl Fn(&Projection) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self::new(RuleKind::AtEnd, name, decision, check)
+    }
+
     /// A step rule whose check must be true for every step that the search takes. The check gets
     /// the projection before the step and the projection after it.
     pub fn always_step(
@@ -194,7 +210,7 @@ impl<Projection> Rule<Projection> {
         &self.name
     }
 
-    /// Whether the rule must hold in every reachable state or in at least one.
+    /// Where the rule must hold: everywhere, in at least one place, or in every end state.
     pub fn kind(&self) -> RuleKind {
         self.kind
     }
@@ -246,7 +262,8 @@ impl<Projection> Rule<Projection> {
     }
 
     /// True when the projection of a state settles this state rule. A projection settles an
-    /// `always` rule when it breaks the rule, and a `sometimes` rule when it satisfies the rule.
+    /// `always` or `at_end` rule when it breaks the rule, and a `sometimes` rule when it satisfies
+    /// the rule.
     pub(super) fn is_settled_by(&self, projection: &Projection) -> bool {
         self.settles(self.check(projection))
     }
@@ -258,7 +275,7 @@ impl<Projection> Rule<Projection> {
 
     fn settles(&self, check_passed: bool) -> bool {
         match self.kind {
-            RuleKind::Always => !check_passed,
+            RuleKind::Always | RuleKind::AtEnd => !check_passed,
             RuleKind::Sometimes => check_passed,
         }
     }
@@ -384,15 +401,15 @@ impl<Projection, Id: RuleId> RuleSet<Projection, Id> {
         &self.rules
     }
 
-    /// Adds a failing exception: the `always` rule `rule` must fail. When it holds,
-    /// [`CheckReport::assert_all_pass`](super::CheckReport::assert_all_pass) panics.
+    /// Adds a failing exception: the `always`, `never`, or `at_end` rule `rule` must fail. When
+    /// it holds, [`CheckReport::assert_all_pass`](super::CheckReport::assert_all_pass) panics.
     ///
     /// # Panics
     ///
     /// Panics when `rule` is a `sometimes` rule, or when the set has no rule with its name.
     #[track_caller]
     pub fn with_failing_exception(self, rule: Id) -> Self {
-        self.with_exception(rule, RuleKind::Always, Expectation::Fail)
+        self.with_exception(rule, Expectation::Fail)
     }
 
     /// Adds an unreachable exception: the `sometimes` rule `rule` must not be reached. When it is
@@ -400,26 +417,41 @@ impl<Projection, Id: RuleId> RuleSet<Projection, Id> {
     ///
     /// # Panics
     ///
-    /// Panics when `rule` is an `always` rule, or when the set has no rule with its name.
+    /// Panics when `rule` is not a `sometimes` rule, or when the set has no rule with its name.
     #[track_caller]
     pub fn with_unreachable_exception(self, rule: Id) -> Self {
-        self.with_exception(rule, RuleKind::Sometimes, Expectation::NotReached)
+        self.with_exception(rule, Expectation::NotReached)
     }
 
     #[track_caller]
-    fn with_exception(mut self, rule: Id, kind: RuleKind, expectation: Expectation) -> Self {
+    fn with_exception(mut self, rule: Id, expectation: Expectation) -> Self {
         let name = rule.name();
         let Some(found) = self.rules.iter_mut().find(|known| known.name == name) else {
             panic!("the rule set has no rule named `{name}`");
         };
-        if found.kind != kind {
-            let (method, wanted, actual) = match kind {
-                RuleKind::Always => ("with_failing_exception", "an `always`", "a `sometimes`"),
-                RuleKind::Sometimes => {
-                    ("with_unreachable_exception", "a `sometimes`", "an `always`")
+        let fits = match (expectation, found.kind) {
+            (Expectation::Fail, RuleKind::Always | RuleKind::AtEnd)
+            | (Expectation::NotReached, RuleKind::Sometimes) => true,
+            (Expectation::Fail, RuleKind::Sometimes)
+            | (Expectation::NotReached, RuleKind::Always | RuleKind::AtEnd)
+            | (Expectation::Pass, _) => false,
+        };
+        if !fits {
+            let (method, wanted) = match expectation {
+                Expectation::Fail => (
+                    "with_failing_exception",
+                    "an `always`, `never`, or `at_end` rule",
+                ),
+                Expectation::NotReached | Expectation::Pass => {
+                    ("with_unreachable_exception", "a `sometimes` rule")
                 }
             };
-            panic!("`{method}` needs {wanted} rule, and `{name}` is {actual} rule");
+            let actual = match found.kind {
+                RuleKind::Always => "an `always` or `never` rule",
+                RuleKind::Sometimes => "a `sometimes` rule",
+                RuleKind::AtEnd => "an `at_end` rule",
+            };
+            panic!("`{method}` needs {wanted}, and `{name}` is {actual}");
         }
         found.expectation = expectation;
         self

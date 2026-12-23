@@ -19,6 +19,8 @@ pub struct AppProjection {
     pub copies_received: u8,
     /// The messages of the sends that a peer rejected, in order.
     pub rejected: Vec<u8>,
+    /// The messages that a peer stopped sending, because no acknowledgement came, in order.
+    pub gave_up: Vec<u8>,
 }
 
 rules! {
@@ -42,4 +44,9 @@ rules! {
     /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
     /// `rejected_message_delivered` could hold only because no peer rejects a send.
     sometimes send_rejected: |s| !s.rejected.is_empty();
+    /// When everything has settled, each message reached the app, or a peer rejected its send,
+    /// or the peer gave up.
+    at_end every_send_has_an_outcome: |s| s.messages.iter().all(|message| {
+        s.delivered.contains(message) || s.rejected.contains(message) || s.gave_up.contains(message)
+    });
 }

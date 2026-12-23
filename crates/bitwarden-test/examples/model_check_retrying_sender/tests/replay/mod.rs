@@ -51,6 +51,7 @@ pub struct RealPeers {
     app: mpsc::UnboundedReceiver<AppEvent>,
     delivered: Vec<Message>,
     rejected: Vec<Message>,
+    gave_up: Vec<Message>,
 }
 
 impl RealPeers {
@@ -82,6 +83,7 @@ impl RealPeers {
             app,
             delivered: Vec::new(),
             rejected: Vec::new(),
+            gave_up: Vec::new(),
         }
     }
 
@@ -114,8 +116,9 @@ impl RealPeers {
 
     fn projection(&mut self) -> AppProjection {
         while let Ok(event) = self.app.try_recv() {
-            if let AppEvent::Delivered { message, .. } = event {
-                self.delivered.push(message);
+            match event {
+                AppEvent::Delivered { message, .. } => self.delivered.push(message),
+                AppEvent::GaveUp { message, .. } => self.gave_up.push(message),
             }
         }
         AppProjection {
@@ -123,6 +126,7 @@ impl RealPeers {
             delivered: self.delivered.clone(),
             copies_received: self.network.copies_received(),
             rejected: self.rejected.clone(),
+            gave_up: self.gave_up.clone(),
         }
     }
 }

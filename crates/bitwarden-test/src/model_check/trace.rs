@@ -85,8 +85,8 @@ impl TraceFile {
 }
 
 impl<M: Model> CheckReport<M> {
-    /// One trace for each failing `always` rule and for each reached `sometimes` rule, in the
-    /// order of the rules. The id of each trace is the name of its rule.
+    /// One trace for each failing `always`, `never`, or `at_end` rule and for each reached
+    /// `sometimes` rule, in the order of the rules. The id of each trace is the name of its rule.
     pub fn traces(&self) -> TraceFile {
         let traces = self
             .rules
@@ -96,7 +96,7 @@ impl<M: Model> CheckReport<M> {
                 let title = match (&rule.outcome, rule.kind) {
                     (Outcome::Fails(_), _) => format!("{} fails", rule.name),
                     (_, RuleKind::Sometimes) => format!("{} is reached", rule.name),
-                    (_, RuleKind::Always) => rule.name.clone(),
+                    (_, RuleKind::Always | RuleKind::AtEnd) => rule.name.clone(),
                 };
                 let mut trace = Trace::from_path(rule.name.clone(), title, &shortest.path);
                 trace
