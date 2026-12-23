@@ -140,6 +140,7 @@ impl<S: Suite> CentralLog<S> {
         }
     }
 
+    /// Moves the queued entries into the epoch after the published one.
     fn create_proposal(&mut self, now: DateTime<Utc>) {
         let (last, old_tree) = match &self.published {
             Some(version) => (Some(version.signed.epoch), version.tree.clone()),
