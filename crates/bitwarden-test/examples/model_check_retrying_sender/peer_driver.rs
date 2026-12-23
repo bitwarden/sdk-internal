@@ -22,7 +22,7 @@ use crate::peer::{Address, Frame, Input, Message, Output};
 pub const RETRY_AFTER: Duration = Duration::from_secs(1);
 
 /// The handle function of a peer version, for example `Peer::handle`.
-pub type HandleFn<State> = fn(&State, &Input) -> Option<(State, Vec<Output>)>;
+pub type HandleFn<State> = fn(&State, &Input) -> (State, Vec<Output>);
 
 /// A frame that a peer sends, with the address of the sender and of the receiver.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,15 +93,7 @@ pub struct Outputs {
 /// One input for the peer, and the channel that tells the caller the result.
 struct Request {
     input: Input,
-    handled: oneshot::Sender<Handled>,
-}
-
-/// The result of one input.
-enum Handled {
-    /// The peer took the input, and the driver performed its outputs.
-    Taken,
-    /// The peer cannot take the input in its state.
-    Refused,
+    handled: oneshot::Sender<Result<(), Busy>>,
 }
 
 /// Fires the retry timer of one peer: it gives the peer a timeout.
@@ -145,12 +137,10 @@ impl PeerDriver {
     }
 
     /// The app asks the peer to send `message` to the peer `to`. Returns when the peer sent the
-    /// first frame.
+    /// first frame. Returns `Busy` when the peer rejects the send, because it still waits for an
+    /// acknowledgement.
     pub async fn send(&self, to: Address, message: Message) -> Result<(), Busy> {
-        match handle(&self.requests, Input::Send { to, message }).await {
-            Handled::Taken => Ok(()),
-            Handled::Refused => Err(Busy),
-        }
+        handle(&self.requests, Input::Send { to, message }).await
     }
 
     /// The network gives the peer `frame` from the peer `from`. Returns when the driver performed
@@ -161,7 +151,7 @@ impl PeerDriver {
 }
 
 /// Gives `input` to the task of a peer, and waits for the result.
-async fn handle(requests: &mpsc::UnboundedSender<Request>, input: Input) -> Handled {
+async fn handle(requests: &mpsc::UnboundedSender<Request>, input: Input) -> Result<(), Busy> {
     let (handled, result) = oneshot::channel();
     requests
         .send(Request { input, handled })
@@ -186,18 +176,22 @@ impl<State> Task<State> {
         self.outputs.timer.stop();
     }
 
-    fn take(&mut self, input: &Input) -> Handled {
-        let Some((next, outputs)) = (self.handle)(&self.state, input) else {
-            return Handled::Refused;
-        };
+    /// Gives `input` to the peer and performs its outputs. Returns `Busy` when the peer rejects a
+    /// send.
+    fn take(&mut self, input: &Input) -> Result<(), Busy> {
+        let (next, outputs) = (self.handle)(&self.state, input);
         self.state = next;
+        let mut result = Ok(());
         for output in outputs {
-            self.perform(output);
+            if let Err(busy) = self.perform(output) {
+                result = Err(busy);
+            }
         }
-        Handled::Taken
+        result
     }
 
-    fn perform(&mut self, output: Output) {
+    /// Performs one output. Returns `Busy` for a rejected send: the caller of `send` gets it.
+    fn perform(&mut self, output: Output) -> Result<(), Busy> {
         let address = self.address;
         match output {
             Output::SendFrame { to, frame } => {
@@ -223,6 +217,8 @@ impl<State> Task<State> {
                     message,
                 });
             }
+            Output::Rejected(_) => return Err(Busy),
         }
+        Ok(())
     }
 }

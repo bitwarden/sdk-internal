@@ -6,9 +6,9 @@ use bitwarden_test::model_check::{
 
 use crate::counter::Counter;
 
-/// A counter that counts up to 2.
-fn count(count: &u8, _up: &Up) -> Option<u8> {
-    (*count < 2).then(|| count + 1)
+/// A counter that counts up to 2, and then ignores `Up`.
+fn count(count: &u8, _up: &Up) -> u8 {
+    (*count + 1).min(2)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
@@ -37,7 +37,7 @@ impl RealCounter {
     fn up(&mut self) {
         match self.variant {
             Variant::StuckAt(stuck) if self.count >= stuck => {}
-            _ => self.count += 1,
+            _ => self.count = (self.count + 1).min(2),
         }
     }
 }
@@ -77,7 +77,7 @@ fn a_mismatch_names_the_step_and_shows_the_diff() {
     assert_eq!(
         mismatch.to_string(),
         "The real system and the model disagree after step 2.\n\
-         Path:\n  1. Up\n  2. Up\n\
+         Path:\n  1. Up\n  2. Up\n  3. Up\n  4. Up\n\
          Projection (- model, + real system):\n  - 2\n  + 1\n"
     );
 }
@@ -119,7 +119,7 @@ fn a_single_world_without_handle_input_names_the_missing_call() {
 
 #[test]
 fn a_part_with_no_counterpart_names_the_part() {
-    let world = World::new(|count: &u8, up: &Up| self::count(count, up).map(|next| (next, vec![])))
+    let world = World::new(|count: &u8, up: &Up| (self::count(count, up), vec![]))
         .component("counter", 0)
         .environment(Pusher)
         .project_with(|world| *world.component("counter"));

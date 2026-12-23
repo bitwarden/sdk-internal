@@ -46,11 +46,11 @@ pub(super) trait RunningSystem<M: Model> {
 /// #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 /// struct Press;
 ///
-/// fn toggle(light: &Light, _press: &Press) -> Option<Light> {
-///     Some(match light {
+/// fn toggle(light: &Light, _press: &Press) -> Light {
+///     match light {
 ///         Light::Off => Light::On,
 ///         Light::On => Light::Off,
-///     })
+///     }
 /// }
 ///
 /// /// The real light: a switch that the user presses.

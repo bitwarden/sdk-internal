@@ -17,6 +17,8 @@ pub struct AppProjection {
     pub delivered: Vec<u8>,
     /// The number of data frames that a peer got for a message that it got before.
     pub copies_received: u8,
+    /// The messages of the sends that a peer rejected, in order.
+    pub rejected: Vec<u8>,
 }
 
 rules! {
@@ -35,4 +37,9 @@ rules! {
     /// duplicate check that drops too much passes the test, for example a check that drops every
     /// frame after the first.
     sometimes all_messages_delivered: |s| s.delivered == s.messages;
+    /// The app gets no message whose send a peer rejected. A rejected send has no effect.
+    always rejected_message_not_delivered: |s| !s.rejected.iter().any(|message| s.delivered.contains(message));
+    /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
+    /// `rejected_message_not_delivered` could hold only because no peer rejects a send.
+    sometimes send_rejected: |s| !s.rejected.is_empty();
 }

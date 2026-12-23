@@ -34,7 +34,7 @@ impl MotorDoor {
     }
 
     /// Enters `code` on the keypad. The right code unlocks a locked door, and a wrong code counts
-    /// as a failed attempt. After [`MAX_FAILED_ATTEMPTS`] failed attempts, the keypad takes no
+    /// as a failed attempt. After [`MAX_FAILED_ATTEMPTS`] failed attempts, the keypad ignores every
     /// code.
     ///
     /// [`MAX_FAILED_ATTEMPTS`]: crate::door::MAX_FAILED_ATTEMPTS
@@ -47,9 +47,10 @@ impl MotorDoor {
         self.door.clone()
     }
 
-    /// Runs the motor when the door can take `input`.
+    /// Runs the motor when `input` changes the state of the door.
     async fn move_to(&mut self, input: DoorInput) {
-        if let Some(next) = self.door.handle(&input) {
+        let next = self.door.handle(&input);
+        if next != self.door {
             tokio::time::sleep(MOVE_TIME).await;
             self.door = next;
         }

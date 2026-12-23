@@ -6,7 +6,7 @@
 use bitwarden_test::model_check::Finite;
 
 /// The number of wrong codes after which the keypad blocks. A locked door with this many failed
-/// attempts takes no code, not even the right one.
+/// attempts ignores every code, also the right one.
 pub const MAX_FAILED_ATTEMPTS: u8 = 3;
 
 /// A door with a lock and a keypad. The door is in exactly one of three states. No value of this
@@ -45,25 +45,24 @@ pub enum Code {
 }
 
 impl Door {
-    /// The step function of the door. Returns the next state, or `None` when the door cannot take
-    /// `input` in this state.
-    pub fn handle(&self, input: &DoorInput) -> Option<Door> {
+    /// The step function of the door. Returns the next state. The door ignores an input that it
+    /// does not act on in this state, for example `Open` on a locked door: the state stays the
+    /// same.
+    pub fn handle(&self, input: &DoorInput) -> Door {
         match (self, input) {
-            (Door::Closed, DoorInput::Open) => Some(Door::Open),
-            (Door::Open, DoorInput::Close) => Some(Door::Closed),
-            (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
+            (Door::Closed, DoorInput::Open) => Door::Open,
+            (Door::Open, DoorInput::Close) => Door::Closed,
+            (Door::Closed, DoorInput::Lock) => Door::Locked { failed_attempts: 0 },
             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
                 if *failed_attempts >= MAX_FAILED_ATTEMPTS =>
             {
-                None
+                self.clone()
             }
-            (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
-            (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
-                Some(Door::Locked {
-                    failed_attempts: failed_attempts + 1,
-                })
-            }
-            _ => None,
+            (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Door::Closed,
+            (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => Door::Locked {
+                failed_attempts: failed_attempts + 1,
+            },
+            _ => self.clone(),
         }
     }
 }

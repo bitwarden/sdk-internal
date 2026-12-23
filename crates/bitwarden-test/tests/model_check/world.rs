@@ -2,10 +2,14 @@
 
 use bitwarden_test::model_check::{Checker, ComponentId, Environment, Model, World};
 
-/// A counter that counts up on `Up` and reports each new count with an output. It refuses to count
-/// past 2.
-fn count(count: &u8, _up: &Up) -> Option<(u8, Vec<Counted>)> {
-    (*count < 2).then(|| (count + 1, vec![Counted(count + 1)]))
+/// A counter that counts up on `Up` and reports each new count with an output. It ignores `Up`
+/// at 2.
+fn count(count: &u8, _up: &Up) -> (u8, Vec<Counted>) {
+    if *count < 2 {
+        (count + 1, vec![Counted(count + 1)])
+    } else {
+        (*count, Vec::new())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -75,18 +79,25 @@ fn every_environment_part_handles_every_output() {
         .project_with(|world| world.environment::<Log>().clone());
     let state = &world.initial_states()[0];
     let choice = world.choices(state).remove(0);
-    let next = world.apply(state, &choice).expect("the counter counts up");
+    let next = world.apply(state, &choice).expect("the pusher pushes");
     assert_eq!(world.project(&next), vec![("counter", 1)]);
 }
 
 #[test]
-fn a_choice_is_impossible_when_a_component_refuses_its_input() {
+fn a_component_that_ignores_its_input_keeps_its_state() {
     let world = World::new(count)
         .component("counter", 0)
         .environment(Pusher { to: "counter" })
         .project_with(|world| *world.only());
+    let state = &world.initial_states()[0];
+    let choice = world.choices(state).remove(0);
+    let mut state = world.apply(state, &choice).expect("the pusher pushes");
+    state = world.apply(&state, &choice).expect("the pusher pushes");
+    let ignored = world.apply(&state, &choice).expect("the pusher pushes");
+    assert_eq!(ignored, state);
+
     let report = Checker::new(world).run();
-    // The counts 0, 1, and 2. The counter refuses a third `Up`.
+    // The counts 0, 1, and 2. The counter ignores a third `Up`.
     assert_eq!(report.states, 3);
     assert!(report.is_complete());
 }

@@ -27,13 +27,12 @@ pub trait Component: Sync {
     type Output: Clone + Eq + Hash + Debug + Send + Sync;
 
     /// The step function. Returns the next state and the outputs after `input` arrives in
-    /// `state`, or `None` when the component cannot take `input` in `state`. Must be pure and
-    /// deterministic.
-    fn step(
-        &self,
-        state: &Self::State,
-        input: &Self::Input,
-    ) -> Option<(Self::State, Vec<Self::Output>)>;
+    /// `state`. Must be pure and deterministic.
+    ///
+    /// A component takes every input that its callers pass, so the step function decides an
+    /// outcome for each one. To ignore an input, return the same state and no outputs. To reject
+    /// it, return an output that tells the caller.
+    fn step(&self, state: &Self::State, input: &Self::Input) -> (Self::State, Vec<Self::Output>);
 }
 
 /// A part of the environment around the components, for example a network, timers, or the app.
@@ -118,7 +117,7 @@ pub struct StepFn<Step, State, Input, Output> {
 
 impl<Step, State, Input, Output> Component for StepFn<Step, State, Input, Output>
 where
-    Step: Fn(&State, &Input) -> Option<(State, Vec<Output>)> + Sync,
+    Step: Fn(&State, &Input) -> (State, Vec<Output>) + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
     Input: Clone + Eq + Hash + Debug + Send + Sync,
     Output: Clone + Eq + Hash + Debug + Send + Sync,
@@ -127,7 +126,7 @@ where
     type Input = Input;
     type Output = Output;
 
-    fn step(&self, state: &State, input: &Input) -> Option<(State, Vec<Output>)> {
+    fn step(&self, state: &State, input: &Input) -> (State, Vec<Output>) {
         (self.step)(state, input)
     }
 }
@@ -142,7 +141,7 @@ pub struct StepFnWithoutOutputs<Step, State, Input> {
 
 impl<Step, State, Input> Component for StepFnWithoutOutputs<Step, State, Input>
 where
-    Step: Fn(&State, &Input) -> Option<State> + Sync,
+    Step: Fn(&State, &Input) -> State + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
     Input: Clone + Eq + Hash + Debug + Send + Sync,
 {
@@ -150,8 +149,8 @@ where
     type Input = Input;
     type Output = Infallible;
 
-    fn step(&self, state: &State, input: &Input) -> Option<(State, Vec<Infallible>)> {
-        (self.step)(state, input).map(|next| (next, Vec::new()))
+    fn step(&self, state: &State, input: &Input) -> (State, Vec<Infallible>) {
+        ((self.step)(state, input), Vec::new())
     }
 }
 
@@ -501,11 +500,11 @@ where
 /// #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
 /// struct Press;
 ///
-/// fn toggle(light: &Light, _press: &Press) -> Option<Light> {
-///     Some(match light {
+/// fn toggle(light: &Light, _press: &Press) -> Light {
+///     match light {
 ///         Light::Off => Light::On,
 ///         Light::On => Light::Off,
-///     })
+///     }
 /// }
 ///
 /// let world = World::single(Light::Off, toggle).state_as_projection();
@@ -520,7 +519,8 @@ where
 /// 2. Each component handles its inputs, in order, and gives outputs.
 /// 3. Every environment part handles every output, in the order the parts were added.
 ///
-/// When a component cannot handle an input, the choice cannot happen in that state.
+/// Only the environment parts decide what can happen: a choice can happen when its part lists it
+/// and its part can apply it. A component takes every input that it gets.
 ///
 /// The checker can explore a world only after the world has a projection. Call
 /// [`project_with`](World::project_with), or [`state_as_projection`](World::state_as_projection)
@@ -538,7 +538,7 @@ pub struct World<Components: Component, Environments, Projector> {
 
 impl<Step, State, Input, Output> World<StepFn<Step, State, Input, Output>, (), NoProjection>
 where
-    Step: Fn(&State, &Input) -> Option<(State, Vec<Output>)> + Sync,
+    Step: Fn(&State, &Input) -> (State, Vec<Output>) + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
     Input: Clone + Eq + Hash + Debug + Send + Sync,
     Output: Clone + Eq + Hash + Debug + Send + Sync,
@@ -556,13 +556,13 @@ where
 impl<Step, State, Input>
     World<StepFnWithoutOutputs<Step, State, Input>, SingleParts<Input>, NoProjection>
 where
-    Step: Fn(&State, &Input) -> Option<State> + Sync,
+    Step: Fn(&State, &Input) -> State + Sync,
     State: Clone + Eq + Hash + Debug + Send + Sync,
     Input: Finite + Clone + Eq + Hash + Debug + Send + Sync + 'static,
 {
     /// A world with one component that starts in `initial`, and no other environment. Every
     /// input can arrive in every state, so the input type must be [`Finite`]. `step` returns the
-    /// next state, or `None` when the component cannot take the input.
+    /// next state. To ignore an input, it returns the same state.
     ///
     /// Before the checker can explore the world, call
     /// [`state_as_projection`](World::state_as_projection) or
@@ -706,7 +706,7 @@ where
         let inputs = self.environments.apply(&mut next.environments, choice)?;
         for (id, input) in inputs {
             let index = index_of(&self.ids, id);
-            let (component, outputs) = self.component.step(&next.components[index], &input)?;
+            let (component, outputs) = self.component.step(&next.components[index], &input);
             next.components[index] = component;
             for output in &outputs {
                 self.environments

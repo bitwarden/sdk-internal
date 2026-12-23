@@ -69,23 +69,21 @@ enum Code {
 }
 
 impl Door {
-    fn handle(&self, input: &DoorInput) -> Option<Door> {
+    fn handle(&self, input: &DoorInput) -> Door {
         match (self, input) {
-            (Door::Closed, DoorInput::Open) => Some(Door::Open),
-            (Door::Open, DoorInput::Close) => Some(Door::Closed),
-            (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
+            (Door::Closed, DoorInput::Open) => Door::Open,
+            (Door::Open, DoorInput::Close) => Door::Closed,
+            (Door::Closed, DoorInput::Lock) => Door::Locked { failed_attempts: 0 },
             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
                 if *failed_attempts >= MAX_FAILED_ATTEMPTS =>
             {
-                None
+                self.clone()
             }
-            (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
-            (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
-                Some(Door::Locked {
-                    failed_attempts: failed_attempts + 1,
-                })
-            }
-            _ => None,
+            (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Door::Closed,
+            (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => Door::Locked {
+                failed_attempts: failed_attempts + 1,
+            },
+            _ => self.clone(),
         }
     }
 }
@@ -114,8 +112,8 @@ Checker::new(world)
 ```
 
 `Door::handle` is the step function of the door. The harness calls it the step function. In your
-code, it can have any name. It returns `None` when the door cannot take the input, for example a
-code after the keypad blocks.
+code, it can have any name. It returns the next state. When the door does not act on an input, for
+example a code after the keypad blocks, it returns the same state.
 
 [`World::single`] makes a world with one component. Every input can arrive in every state, so the
 input type must derive [`Finite`]. [`World::state_as_projection`] makes the state of the door the
@@ -155,8 +153,17 @@ choice happens:
 3. Every environment part handles every output, in the order the parts were added. Each part keeps
    the outputs that it cares about. For example, the network keeps "send frame".
 
-When a component cannot take its input, the choice cannot happen in that state. For example, the app
-cannot ask a peer to send while the peer waits for an acknowledgement.
+A component accepts whatever its callers pass, so its step function always decides an outcome:
+
+- Ignore the input: return the same state and no outputs. For example, a peer ignores an
+  acknowledgement of a message that it does not wait for.
+- Reject the input: return an output that tells the caller. For example, a peer that waits for an
+  acknowledgement rejects a send, and the app part records the rejection.
+
+Only the environment parts decide what cannot happen: their choices, and their `apply`, which
+returns `None` for a choice that cannot happen in a state. For example, a retry timer fires only
+while it runs. A step function that returns no next state would hide a branch from everything that
+the checker proves.
 
 The projection function gets a [`WorldView`]. It reads the state of a component by name, and the
 state of an environment part by the type of the part. Keep only the data that the rules need, so the
@@ -238,6 +245,9 @@ its job. The retrying sender has all three:
 | `copy_reaches_receiver`      | `sometimes` | The risky moment occurs: a resent copy can reach the receiver.  |
 | `all_messages_delivered`     | `sometimes` | The job gets done: every message can reach the app.             |
 
+It also has `rejected_message_not_delivered`, an `always` rule, and `send_rejected`, the `sometimes`
+rule that shows that a peer can reject a send.
+
 [`rules!`] declares a set of rules for one projection type. The doc comment of each rule is its
 decision, so you cannot declare a rule without one. The doc comment of a `sometimes` rule names the
 `always` rules that it supports. These are the projection and the rules of the retrying sender, from
@@ -253,6 +263,7 @@ struct AppProjection {
     messages: Vec<u8>,
     delivered: Vec<u8>,
     copies_received: u8,
+    rejected: Vec<u8>,
 }
 
 rules! {
@@ -266,6 +277,11 @@ rules! {
     /// duplicate check that drops too much passes the test, for example a check that drops every
     /// frame after the first.
     sometimes all_messages_delivered: |s| s.delivered == s.messages;
+    /// The app gets no message whose send a peer rejected. A rejected send has no effect.
+    always rejected_message_not_delivered: |s| !s.rejected.iter().any(|message| s.delivered.contains(message));
+    /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
+    /// `rejected_message_not_delivered` could hold only because no peer rejects a send.
+    sometimes send_rejected: |s| !s.rejected.is_empty();
 }
 
 assert_eq!(AppRules::NoMessageDeliveredTwice.name(), "no_message_delivered_twice");
@@ -306,8 +322,8 @@ or off:
 ```rust
 use bitwarden_test::model_check::{Checker, World, rules};
 
-fn press(on: &bool, _press: &()) -> Option<bool> {
-    Some(!*on)
+fn press(on: &bool, _press: &()) -> bool {
+    !*on
 }
 
 rules! {
@@ -337,9 +353,9 @@ A test that passes prints its report. To see it, run `cargo test -- --nocapture`
 of the first version of the retrying sender:
 
 ```text
-Model check: 723 states, depth 18, 5.6ms.
+Model check: 769 states, depth 18, 4.6ms.
 The search found every reachable state.
-  no_message_delivered_twice  FAILS
+  no_message_delivered_twice      FAILS
     Decision: The app gets no message twice.
     Shortest failing path (4 steps):
       1. the app asks a to send 1 to b
@@ -357,9 +373,12 @@ The search found every reachable state.
               1,
           ],
           copies_received: 1,
+          rejected: [],
       }
-  copy_reaches_receiver       reached
-  all_messages_delivered      reached
+  copy_reaches_receiver           reached
+  all_messages_delivered          reached
+  rejected_message_not_delivered  holds
+  send_rejected                   reached
 ```
 
 - **states** is the number of distinct states that the search found. **depth** is the number of
@@ -435,7 +454,7 @@ timer.
 ### Choosing the paths
 
 The [`Replayer`] docs list the methods that choose the paths. The number of paths grows fast with
-the depth: the retrying sender has 189 paths of up to 6 steps, and 14,512 of up to 10 steps. So the
+the depth: the retrying sender has 459 paths of up to 6 steps, and 19,446 of up to 10 steps. So the
 replayer has a depth limit by default, [`Replayer::DEFAULT_MAX_DEPTH`], and the checker does not.
 Replay the paths of the checker report too, with [`Replayer::paths_from`]. Then the real system must
 show each failure that the checker found.
@@ -448,7 +467,7 @@ disagree, the path, and a line diff of the two projections. This is the start of
 test network with a planted fault, which loses the second data frame:
 
 ```text
-Replay: the real system and the model disagree on 15 of 65 paths. The first one:
+Replay: the real system and the model disagree on 23 of 144 paths. The first one:
 The real system and the model disagree after step 5.
 Path:
   1. the app asks a to send 1 to b
@@ -467,6 +486,7 @@ Projection (- model, + real system):
   -         2,
         ],
         copies_received: 0,
+        rejected: [],
     }
 ```
 
@@ -474,11 +494,11 @@ Then the report lists up to 10 other paths where the two disagree, one line for 
 
 ```text
 The other paths where they disagree:
-  - after step 4: 1. the app asks a to send 1 to b; 2. the network delivers Data(1) from a to b; 3. the retry timer of a fires; 4. the network delivers Data(1) from a to b; 5. the network delivers Ack(1) from b to a
+  - after step 5: 1. the app asks a to send 1 to b; 2. the network delivers Data(1) from a to b; 3. the network loses Ack(1) from b to a; 4. the retry timer of a fires; 5. the network delivers Data(1) from a to b
 ```
 
 When every path matches, the assertion prints one line, for example "Replay: the real system matches
-the model on all 1628 paths."
+the model on all 3516 paths."
 
 A panic in the real system is a mismatch too. For example, a test double panics when it cannot make
 a choice of the path happen. The report then shows the step and the panic message. A test can also

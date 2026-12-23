@@ -1,5 +1,6 @@
 //! The app: a fixed list of sends, in order. The app makes each send at any point between the
-//! other steps. The app also keeps the messages that the peers deliver to it.
+//! other steps. The app also keeps the messages that the peers deliver to it, and the sends that
+//! a peer rejects.
 
 use bitwarden_test::model_check::{ComponentId, Environment};
 
@@ -32,6 +33,9 @@ pub struct AppState {
     pub calls_made: usize,
     /// The messages that the peers gave to the app, in order.
     pub deliveries: Vec<Delivery>,
+    /// The messages of the sends that a peer rejected, in order. The app does not send them
+    /// again.
+    pub rejected: Vec<Message>,
 }
 
 impl AppState {
@@ -68,6 +72,7 @@ impl Environment for AppScript {
         AppState {
             calls_made: 0,
             deliveries: Vec::new(),
+            rejected: Vec::new(),
         }
     }
 
@@ -91,11 +96,16 @@ impl Environment for AppScript {
     }
 
     fn handle_output(&self, app: &mut AppState, from: ComponentId, output: &Output) {
-        if let Output::Deliver(message) = output {
-            app.deliveries.push(Delivery {
+        match output {
+            Output::Deliver(message) => app.deliveries.push(Delivery {
                 at: from,
                 message: *message,
-            });
+            }),
+            Output::Rejected(message) => app.rejected.push(*message),
+            Output::SendFrame { .. }
+            | Output::StartTimer
+            | Output::StopTimer
+            | Output::GiveUp(_) => {}
         }
     }
 

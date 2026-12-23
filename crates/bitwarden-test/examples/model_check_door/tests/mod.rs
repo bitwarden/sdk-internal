@@ -21,17 +21,17 @@ pub fn check_door() {
 /// The step function of a door with an off-by-one bug. It copies the keypad arms of
 /// `Door::handle`, but checks the count with `>` where `Door::handle` checks it with `>=`. So a
 /// door with `MAX_FAILED_ATTEMPTS` failed attempts takes one more code.
-fn handle_with_off_by_one(door: &Door, input: &DoorInput) -> Option<Door> {
+fn handle_with_off_by_one(door: &Door, input: &DoorInput) -> Door {
     match (door, input) {
         (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
             if *failed_attempts > MAX_FAILED_ATTEMPTS =>
         {
-            None
+            door.clone()
         }
-        (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
-        (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => Some(Door::Locked {
+        (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Door::Closed,
+        (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => Door::Locked {
             failed_attempts: failed_attempts + 1,
-        }),
+        },
         _ => door.handle(input),
     }
 }
@@ -48,12 +48,15 @@ pub fn check_door_with_off_by_one() {
         .assert_all_pass();
 }
 
-/// Replays every path of up to 12 steps against the motor door. After each step, the state of the
+/// Replays every path of up to 6 steps against the motor door. After each step, the state of the
 /// motor door must be the state of the door in the world. The assertion prints the first path
 /// where they disagree, and the difference.
+///
+/// Every input can arrive in every state, so the door has 5 to the power of the depth paths. Six
+/// steps are enough to block the keypad and enter one more code.
 pub async fn replay_door() {
     Replayer::new(door(), real_door())
-        .max_depth(12)
+        .max_depth(6)
         .run()
         .await
         .assert_all_match();

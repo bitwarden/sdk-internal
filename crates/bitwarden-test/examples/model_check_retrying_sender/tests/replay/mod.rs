@@ -21,7 +21,7 @@ use self::{
 };
 use crate::{
     peer::{Address, DeduplicatingPeer, Message, Peer},
-    peer_driver::{AppEvent, Outputs, PeerDriver},
+    peer_driver::{AppEvent, Busy, Outputs, PeerDriver},
     tests::{
         rules::AppProjection,
         world::{
@@ -50,6 +50,7 @@ pub struct RealPeers {
     timers: TestTimers,
     app: mpsc::UnboundedReceiver<AppEvent>,
     delivered: Vec<Message>,
+    rejected: Vec<Message>,
 }
 
 impl RealPeers {
@@ -80,6 +81,7 @@ impl RealPeers {
             timers,
             app,
             delivered: Vec::new(),
+            rejected: Vec::new(),
         }
     }
 
@@ -103,12 +105,11 @@ impl RealPeers {
         }
     }
 
-    /// Makes the next call of the app.
+    /// Makes the next call of the app. Keeps the message when the peer rejects the send.
     async fn app(&mut self, call: &AppCall) {
-        self.driver(call.from)
-            .send(call.to, call.message)
-            .await
-            .expect("the real peer takes every send that the peer of the world takes");
+        if let Err(Busy) = self.driver(call.from).send(call.to, call.message).await {
+            self.rejected.push(call.message);
+        }
     }
 
     fn projection(&mut self) -> AppProjection {
@@ -121,6 +122,7 @@ impl RealPeers {
             messages: MESSAGES.to_vec(),
             delivered: self.delivered.clone(),
             copies_received: self.network.copies_received(),
+            rejected: self.rejected.clone(),
         }
     }
 }

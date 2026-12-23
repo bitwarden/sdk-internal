@@ -160,6 +160,7 @@ Projection (- model, + real system):
   -         2,
         ],
         copies_received: 0,
+        rejected: [],
     }
 "
     );
