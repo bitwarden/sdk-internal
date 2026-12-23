@@ -16,6 +16,8 @@ use crate::{
     wire::{LogModel, MalformedSignatureError, SubmissionModel},
 };
 
+const HASH_SIZE: usize = 32;
+
 /// A stored trust log cannot be read.
 #[derive(Debug, Error)]
 enum MalformedRecordError {
@@ -45,7 +47,7 @@ register_repository_item!(String => TrustLogRecord, "TrustLogRecord");
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PinModel {
     sequence: u64,
-    hash: ByteArray<32>,
+    hash: ByteArray<HASH_SIZE>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

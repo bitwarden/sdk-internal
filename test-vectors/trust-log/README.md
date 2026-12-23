@@ -175,6 +175,8 @@ valid and the `reason`:
 | `wrongActor`         | The log belongs to another actor                                        |
 | `pinMismatch`        | The log does not contain the pinned link                                |
 
+If a link breaks several rules, any of their reasons is correct.
+
 ## tree.json
 
 | Cases       | Input                                                                                                    | Expected                                                                                                                           |

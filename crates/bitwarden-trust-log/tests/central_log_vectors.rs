@@ -2147,7 +2147,7 @@ fn epochs_are_signed() {
 
 /// Runs the server with the recorded entries and signatures.
 #[test]
-fn server_creates_epochs_and_proofs() {
+fn server_creates_proofs() {
     let vectors = vectors();
     let setup = &vectors.setup;
 

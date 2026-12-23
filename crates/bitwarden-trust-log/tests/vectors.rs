@@ -32,6 +32,15 @@ const FLAG_BODY: &[u8] = b"flag";
 const MEMBER_BODY: &[u8] = b"member";
 const PUBLIC: u8 = 0;
 
+const INVALID_CASES: [&str; 7] = [
+    "revokedSigner",
+    "selfRevocation",
+    "invalidSignature",
+    "brokenChain",
+    "visibilityMismatch",
+    "innerMismatch",
+    "invalidEncoding",
+];
 const VECTORS: &str = include_str!("../../../test-vectors/trust-log/ml-dsa.json");
 
 #[derive(Serialize, Deserialize)]
@@ -376,7 +385,11 @@ fn valid_log_verifies_sparsely() {
 
 #[test]
 fn invalid_links_are_rejected() {
-    for case in vectors().cases.invalid {
+    let cases = vectors().cases.invalid;
+    let names: Vec<_> = cases.iter().map(|case| case.name.as_str()).collect();
+    assert_eq!(names, INVALID_CASES);
+
+    for case in cases {
         let mut links = valid_log();
         links.push(parse_link(&case.input.link));
 
@@ -452,6 +465,7 @@ fn generate() {
     let mut vectors = vectors();
     vectors.head_hash = hex::encode(log.head().hash.as_bytes());
     vectors.links = links.iter().map(format_link).collect();
+    assert_eq!(vectors.cases.invalid.len(), invalid.len());
     for (case, (name, link)) in vectors.cases.invalid.iter_mut().zip(&invalid) {
         assert_eq!(case.name, *name);
         case.input.link = format_link(link);

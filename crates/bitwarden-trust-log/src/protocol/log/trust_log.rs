@@ -36,6 +36,7 @@ impl<S: Suite> TrustLog<S> {
         let mut keys = KeySet::default();
         keys.add::<S>(&add_key, GENESIS_SEQUENCE)?;
 
+        let signer_id = add_key.key_id;
         let body = Body {
             message: Message::AddKey(add_key),
             genesis_actor: Some(actor),
@@ -44,7 +45,13 @@ impl<S: Suite> TrustLog<S> {
             sequence: GENESIS_SEQUENCE,
             previous: LinkHash::ZERO,
         };
-        let (hash, link) = sign_link(position, &body, Visibility::Public, signer, now)?;
+        let (hash, link) = sign_link(
+            position,
+            &body,
+            Visibility::Public,
+            (signer, signer_id),
+            now,
+        )?;
 
         let log = Self {
             head: Pin {
@@ -95,7 +102,7 @@ impl<S: Suite> TrustLog<S> {
             sequence,
             previous: self.head.hash,
         };
-        let (hash, link) = sign_link(position, &body, visibility, signer, now)?;
+        let (hash, link) = sign_link(position, &body, visibility, (signer, signer_id), now)?;
 
         self.head = Pin {
             sequence,
@@ -168,12 +175,13 @@ struct Position {
     previous: LinkHash,
 }
 
-/// Builds and signs the link carrying `body`.
+/// Builds and signs the link carrying `body`. Returns an error if the signature is not made by the
+/// key `signer_id`.
 fn sign_link<S: Suite>(
     position: Position,
     body: &Body,
     visibility: Visibility,
-    signer: &impl Signer<S>,
+    (signer, signer_id): (&impl Signer<S>, KeyId),
     now: DateTime<Utc>,
 ) -> Result<(LinkHash, EncodedLink<S>), AppendError> {
     let message_type: MessageType = body.message.message_type();
@@ -195,6 +203,9 @@ fn sign_link<S: Suite>(
 
     let hash = outer_link_hash::<S>(&outer);
     let signature = signer.sign(Purpose::TrustLogLink, hash.as_bytes())?;
+    if S::signed_by(&signature) != Some(signer_id) {
+        return Err(AppendError::SignerNotValid);
+    }
 
     let link = EncodedLink {
         outer,

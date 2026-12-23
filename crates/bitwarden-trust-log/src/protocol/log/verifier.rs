@@ -185,8 +185,7 @@ impl<S: Suite> Verification<'_, S> {
         let creation_time = inner.as_ref().map(|inner| inner.creation_time);
         let body = match inner {
             Some(inner) => Some(
-                decode_body(inner.message_type, inner.body)
-                    .filter(has_known_algorithm::<S>)
+                decode_body::<S>(inner.message_type, inner.body)
                     .ok_or(VerifyErrorReason::InvalidBody)?,
             ),
             None if outer.visibility <= self.verifier.entitlement => {
@@ -368,15 +367,6 @@ impl<S: Suite> Verification<'_, S> {
 /// Converts Unix time in milliseconds. Returns `None` if it is out of range.
 fn to_date_time(milliseconds: u64) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp_millis(i64::try_from(milliseconds).ok()?)
-}
-
-/// Returns whether the suite defines the algorithm of an added key. Other messages have none.
-fn has_known_algorithm<S: Suite>(body: &Body) -> bool {
-    let Message::AddKey(add_key) = &body.message else {
-        return true;
-    };
-
-    [S::SIGNATURE_ALGORITHM, S::ENCRYPTION_ALGORITHM].contains(&add_key.algorithm)
 }
 
 /// Decodes the inner message, if served, and checks that the outer link commits to it.

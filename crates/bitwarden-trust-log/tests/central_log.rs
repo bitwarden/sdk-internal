@@ -8,7 +8,7 @@ use std::sync::{
 };
 
 use bitwarden_trust_log::protocol::{
-    Purpose,
+    KeyId, Purpose,
     central::{
         AuditError, AuditStorageError, AuditorState, AuditorStorage, EntryKey, EntryValue, Epoch,
         EpochHash, InsertError, LogId, Lookup, Progress, QuorumError, RootHash, SubmitError,
@@ -33,6 +33,7 @@ const AUDITORS: u8 = 4;
 /// The first key of the auditors that no one trusts.
 const STRANGERS: u32 = 100;
 const DISHONEST: usize = 1;
+const OTHER_KEY_ID: KeyId = KeyId::from_bytes([9; 16]);
 
 const EPOCH_BYTES: &str = "860150010101010101010101010101010101010558200303030303030303030303030303030303030303030303030303030303030303582004040404040404040404040404040404040404040404040404040404040404041903e8";
 const EPOCH_HASH: &str = "1f42bf9988ee85d16bc4342f89ffb00250b4cef888dce12e40fd554bd3cfa068";
@@ -363,6 +364,13 @@ async fn counts_each_auditor_once() {
     assert!(!is_met(vec![]));
     assert!(!is_met(vec![sign(0), sign(1)]));
     assert!(!is_met(vec![sign(0), sign(1), sign(1), sign(0)]));
+    let renamed = world.keys[0].with_id(OTHER_KEY_ID);
+    let again = renamed.sign(
+        Purpose::CentralLogEpoch,
+        epoch.hash::<TestSuite>().as_bytes(),
+    );
+    assert_ne!(again, sign(0));
+    assert!(!is_met(vec![sign(0), sign(1), again]));
     assert!(is_met(vec![sign(0), sign(1), sign(3)]));
 }
 

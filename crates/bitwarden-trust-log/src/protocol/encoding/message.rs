@@ -85,9 +85,11 @@ pub(crate) fn encode_body(body: &Body) -> Vec<u8> {
     }
 }
 
-pub(crate) fn decode_body(message_type: MessageType, bytes: Vec<u8>) -> Option<Body> {
+/// Decodes the body of a message. Returns `None` if it is malformed, or adds a key with an
+/// algorithm that the suite does not define.
+pub(crate) fn decode_body<S: Suite>(message_type: MessageType, bytes: Vec<u8>) -> Option<Body> {
     match message_type {
-        MessageType::ADD_KEY => decode_add_key(&bytes),
+        MessageType::ADD_KEY => decode_add_key::<S>(&bytes),
         MessageType::REVOKE_KEY => {
             let (key_id, reason): RevokeKeyWire = decode(&bytes)?;
 
@@ -109,8 +111,13 @@ pub(crate) fn decode_body(message_type: MessageType, bytes: Vec<u8>) -> Option<B
     }
 }
 
-fn decode_add_key(bytes: &[u8]) -> Option<Body> {
+fn decode_add_key<S: Suite>(bytes: &[u8]) -> Option<Body> {
     let (key_id, thumbprint, key_type, algorithm, scope, actor): AddKeyWire = decode(bytes)?;
+    let algorithm = KeyAlgorithm(algorithm);
+    if ![S::SIGNATURE_ALGORITHM, S::ENCRYPTION_ALGORITHM].contains(&algorithm) {
+        return None;
+    }
+
     let genesis_actor = match actor {
         Some(actor) => Some(decode_actor(actor)?),
         None => None,
@@ -121,7 +128,7 @@ fn decode_add_key(bytes: &[u8]) -> Option<Body> {
             key_id: KeyId::from_bytes(key_id.into_array()),
             thumbprint: Thumbprint::from_bytes(thumbprint.into_array()),
             key_type: key_type.try_into().ok()?,
-            algorithm: KeyAlgorithm(algorithm),
+            algorithm,
             scope: scope.try_into().ok()?,
         }),
         genesis_actor,

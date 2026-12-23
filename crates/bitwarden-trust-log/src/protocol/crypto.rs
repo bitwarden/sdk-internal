@@ -22,15 +22,20 @@ pub trait Suite: Clone + Debug + PartialEq + Send + Sync + 'static {
     fn hash(parts: &[&[u8]]) -> [u8; HASH_SIZE];
 
     /// Returns how a log refers to the key. `None` if the key cannot sign trust logs.
+    ///
+    /// The thumbprint must be collision resistant and cover the key material.
     fn identify(key: &Self::VerifyingKey) -> Option<KeyIdentity>;
 
     /// Encodes a key for the server.
     fn encode_key(key: &Self::VerifyingKey) -> Vec<u8>;
 
-    /// Decodes a key. Returns `None` if the bytes are malformed.
+    /// Decodes a key. Returns `None` if the bytes are malformed. A key has the same identity after
+    /// it is encoded and decoded.
     fn decode_key(bytes: &[u8]) -> Option<Self::VerifyingKey>;
 
     /// Returns the id of the key that claims to have made the signature. It is not verified.
+    ///
+    /// For signatures of [`Signer::sign`], this is the id from [`Suite::identify`].
     fn signed_by(signature: &Self::Signature) -> Option<KeyId>;
 
     /// Verifies that the holder of `key` signed `digest` for `purpose`.
@@ -42,7 +47,7 @@ pub trait Suite: Clone + Debug + PartialEq + Send + Sync + 'static {
     ) -> Result<(), InvalidSignatureError>;
 }
 
-/// A view of a signing key. The key itself stays where it is.
+/// A view of a signing key. The key itself stays where it is. Both functions use the same key.
 pub trait Signer<S: Suite> {
     /// Returns the public key.
     fn verifying_key(&self) -> Result<S::VerifyingKey, SignError>;

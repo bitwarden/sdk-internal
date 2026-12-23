@@ -128,7 +128,7 @@ impl Message {
     /// Returns the message of a link signed by this device.
     pub(crate) fn of<S: Suite>(link: &EncodedLink<S>) -> Option<Self> {
         let inner = decode_inner_message(link.inner.as_ref()?).ok()?;
-        let body = decode_body(inner.message_type, inner.body)?;
+        let body = decode_body::<S>(inner.message_type, inner.body)?;
         Some(body.message)
     }
 }

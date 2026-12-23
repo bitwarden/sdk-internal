@@ -822,6 +822,26 @@
         }
       },
       {
+        "name": "sameAuditorRenamed",
+        "description": "One auditor signed twice, the second time with another key id. Both signatures are valid.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "09090909090909090909090909090909f3e3ab1ab55419cf14f3f41b602b481183ef809b48fe181a5e4ddb74c021089c"
+          ]
+        },
+        "expected": {
+          "isMet": false
+        }
+      },
+      {
         "name": "otherSigner",
         "description": "One signature is made by a key that is not an auditor.",
         "input": {

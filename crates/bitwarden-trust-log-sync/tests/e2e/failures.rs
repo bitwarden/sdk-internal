@@ -74,7 +74,7 @@ async fn resend_after_lost_answer() {
 /// Another device appended after the link whose answer was lost, or instead of a link that did not
 /// arrive.
 #[tokio::test]
-async fn append_of_another_device_before_recovery() {
+async fn other_append_before_recovery() {
     for (fault, is_stored) in [(Fault::LostAnswer, true), (UNAVAILABLE, false)] {
         let emulator = Emulator::start().await;
         let keys = account_keys();

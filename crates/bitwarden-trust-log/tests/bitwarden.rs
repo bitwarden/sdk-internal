@@ -18,15 +18,15 @@ use bitwarden_trust_log::{
     Verifier, VerifyError, VerifyErrorReason, Visibility,
     central::{
         AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, LogId, Progress,
-        Quorum, QuorumError,
+        Quorum, QuorumError, SignedEpoch,
     },
     encryption_key,
     protocol::{InvalidSignatureError, Purpose, Suite},
     signature_key,
     sync::{
         Assurance, CentralPolicy, Draft, FetchRequest, Fetched, Reader, RemoteError, ServedLog,
-        SessionError, StorageError, StorageRepository, StoredLog, Submission, SubmitOutcome,
-        SyncEngine, SyncError, SyncRemote, entry_key, entry_value,
+        StorageError, StorageRepository, StoredLog, Submission, SubmitOutcome, SyncEngine,
+        SyncError, SyncRemote, entry_key, entry_value,
     },
 };
 use chrono::{TimeDelta, Utc};
@@ -156,7 +156,7 @@ fn other_namespaces_are_refused() {
 
 /// Flips one bit in every part of an encoded signature.
 #[test]
-fn corrupted_signatures_are_refused() {
+fn corrupted_signature_fails() {
     let (store, key) = store_with(SignatureAlgorithm::MlDsa44);
     let purpose = Purpose::TrustLogLink;
     let signature = StoreKey::new(&store, USER_KEY)
@@ -457,24 +457,78 @@ impl Signer<Bitwarden> for ReplacedKey {
     }
 }
 
+impl ReplacedKey {
+    fn new(before: SigningKey) -> Self {
+        Self {
+            before,
+            after: SigningKey::make(SignatureAlgorithm::MlDsa44),
+        }
+    }
+}
+
+#[test]
+fn replaced_key_cannot_append() {
+    let before = SigningKey::make(SignatureAlgorithm::MlDsa44);
+    let store = KeyStore::<SimIds>::default();
+    let mut ctx = store.context_mut();
+    let slot = ctx.add_local_signing_key(before.clone());
+    let signer = ReplacedKey::new(before);
+    let now = Utc::now();
+
+    let created = TrustLog::create(ACTOR, &signer, now);
+    assert!(matches!(created, Err(AppendError::SignerNotValid)));
+
+    let (mut log, _) = TrustLog::create(ACTOR, &ContextKey::new(&ctx, slot), now).unwrap();
+    let unchanged = log.clone();
+    let appended = log.append(message(), &signer, now, &registry());
+    assert!(matches!(appended, Err(AppendError::SignerNotValid)));
+    assert_eq!(log, unchanged);
+}
+
 #[tokio::test]
 async fn replaced_key_is_noticed() {
-    let [before, after] = [(); 2].map(|_| SigningKey::make(SignatureAlgorithm::MlDsa44));
+    let before = SigningKey::make(SignatureAlgorithm::MlDsa44);
     let (server, _) = server(vec![before.to_verifying_key()]);
     let storage = Memory::<Option<StoredLog>>::default();
     let engine = SyncEngine::new(server.clone(), storage.clone(), registry());
 
-    let signer = ReplacedKey { before, after };
+    let signer = ReplacedKey::new(before);
     let error = engine
         .append(ACTOR, Draft::Genesis, &signer)
         .await
         .unwrap_err();
 
-    let SyncError::Session(SessionError::Verify(error)) = error else {
-        panic!("Unexpected error {error:?}");
-    };
-    assert_eq!(error.reason, VerifyErrorReason::SignerNotValid);
+    assert!(matches!(
+        error,
+        SyncError::Append(AppendError::SignerNotValid)
+    ));
     assert!(server.0.lock().unwrap().log.links.is_empty());
     let stored = storage.0.lock().unwrap();
     assert!(stored.as_ref().is_none_or(|log| log.pending.is_none()));
+}
+
+/// ML-DSA signatures are randomized, so an auditor can make several for one epoch.
+#[test]
+fn counts_each_auditor_once() {
+    let store = KeyStore::<SimIds>::default();
+    let keys = AUDITOR_KEYS.map(|slot| add_key(&store, slot, SignatureAlgorithm::MlDsa44));
+    let quorum = Quorum::new(keys.into(), 0).unwrap();
+    let epoch = CentralLog::new(LOG_ID, quorum.clone())
+        .propose(Utc::now())
+        .epoch;
+    let sign = |slot| {
+        StoreKey::new(&store, slot)
+            .sign(
+                Purpose::CentralLogEpoch,
+                epoch.hash::<Bitwarden>().as_bytes(),
+            )
+            .unwrap()
+    };
+    let is_met = |signatures| quorum.is_met(&SignedEpoch { epoch, signatures });
+
+    let [first, second, _] = AUDITOR_KEYS;
+    let twice = vec![sign(first), sign(first)];
+    assert_ne!(twice[0], twice[1]);
+    assert!(!is_met(twice));
+    assert!(is_met(vec![sign(first), sign(second)]));
 }

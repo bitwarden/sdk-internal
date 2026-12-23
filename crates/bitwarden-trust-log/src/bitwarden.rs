@@ -156,7 +156,7 @@ impl<Ids: KeySlotIds> Signer<Bitwarden> for ContextKey<'_, Ids> {
 /// A signing key in a key store. Opens a context for each call, so it can be held across an
 /// `await`.
 ///
-/// If the key in the slot is replaced while a link is created, the link does not verify.
+/// An append fails if the key in the slot is replaced between reading its public key and signing.
 pub struct StoreKey<'a, Ids: KeySlotIds> {
     store: &'a KeyStore<Ids>,
     key: Ids::Signing,

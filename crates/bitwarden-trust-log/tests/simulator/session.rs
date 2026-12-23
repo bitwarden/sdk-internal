@@ -3,22 +3,25 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use bitwarden_trust_log::protocol::{
-    Suite,
+    KeyAlgorithm, Suite,
     log::{AddKeyBody, KeyScope, Message, Replay, Visibility},
     sync::{Outbox, Reader, SessionError, SubmitOutcome},
 };
 
 use crate::{
     common::{
-        Command, Draft, Event, Fetched, ServedLog, Session, StoredLog, Submission, Synced,
-        TrustLog,
+        Command, Draft, EncodedLink, Event, Fetched, ServedLog, Session, StoredLog, Submission,
+        Synced, TrustLog,
         suite::{TestKey, TestSuite},
     },
     server::Request,
+    wire,
     world::{SET_FLAG, World, now, registry},
 };
 
 const HISTORY_LENGTH: usize = 8;
+const PUBLIC: u8 = 0;
+const UNKNOWN_ALGORITHM: KeyAlgorithm = KeyAlgorithm(99);
 
 fn message() -> Message {
     Message::Application {
@@ -260,12 +263,38 @@ fn bad_signature_is_not_sent() {
 
 #[test]
 fn unreadable_pending_link() {
-    let mut world = World::with_history(0, HISTORY_LENGTH);
-    let actor = world.actor;
+    let world = World::with_history(0, HISTORY_LENGTH);
     let mut link = world.server.links[0].clone();
     link.outer = Vec::new();
     link.inner = None;
 
+    assert_invalid_pending(world, link);
+}
+
+/// The stored link adds a key with an algorithm that the suite does not define.
+#[test]
+fn pending_unknown_algorithm() {
+    let world = World::with_history(0, HISTORY_LENGTH);
+    let key = world.keys[0].key;
+    let body = AddKeyBody {
+        algorithm: UNKNOWN_ALGORITHM,
+        ..AddKeyBody::signature_key::<TestSuite>(&key.to_verifying_key(), KeyScope::Default)
+            .unwrap()
+    };
+    let link = wire::forge(
+        &world.server.links,
+        wire::ADD_KEY,
+        PUBLIC,
+        wire::add_key_body(&body, None),
+        &key,
+    );
+
+    assert_invalid_pending(world, link);
+}
+
+/// Pulls with `link` as the stored pending link.
+fn assert_invalid_pending(mut world: World, link: EncodedLink) {
+    let actor = world.actor;
     let mut driver = Driver::new(&mut world);
     driver.stored = Some(StoredLog {
         pin: None,
@@ -277,6 +306,7 @@ fn unreadable_pending_link() {
         }),
         central: None,
     });
+
     let start = Session::pull(actor, full_reader(), Arc::new(registry()));
     assert_eq!(driver.run(start), Err(SessionError::InvalidPending));
 }

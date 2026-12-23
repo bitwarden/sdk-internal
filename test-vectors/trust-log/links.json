@@ -1394,6 +1394,36 @@
         }
       },
       {
+        "name": "unknownAlgorithm",
+        "description": "The added key has algorithm 99, which the suite does not define.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a582090bd5109e1eee6177396bc4ce5cf3502db84ddbf8f82351c3e3b0378610333820000",
+              "signature": "b847335164fdcc2248ab5cd5159f166bd729e42f67d21bd3c5b7a343076f67ab63f4b06d470fab683c9a0a30199cf85b",
+              "inner": "850101001b000001a3185c5000583986506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf01186300f6"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "invalidBody"
+        }
+      },
+      {
         "name": "revokesItself",
         "description": "A key signs its own revocation.",
         "input": {

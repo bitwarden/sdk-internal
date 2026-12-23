@@ -6,6 +6,9 @@ use std::{fs, path::Path};
 
 const PROTOCOL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/protocol");
 const CRYPTO: &str = "bitwarden_crypto";
+/// The suite of Bitwarden, which only unit tests may use.
+const SUITE: &str = "Bitwarden";
+const UNIT_TESTS: &str = "#[cfg(test)]\nmod tests {";
 /// CBOR, and the prefix of the hash domains.
 const FORMAT: [&str; 3] = ["ciborium", "serde_bytes", "b\"bitwarden-"];
 
@@ -32,11 +35,15 @@ fn protocol_has_no_cryptography() {
 
     for (path, content) in sources {
         assert!(!content.contains(CRYPTO), "{path} uses {CRYPTO}");
+
+        let content = content.replace("\r\n", "\n");
+        let code = content.split(UNIT_TESTS).next().unwrap();
+        assert!(!code.contains(SUITE), "{path} uses {SUITE}");
     }
 }
 
 #[test]
-fn only_encoding_knows_the_format() {
+fn only_encoding_knows_format() {
     let encoding = Path::new(PROTOCOL).join("encoding");
 
     for (path, content) in sources(Path::new(PROTOCOL)) {

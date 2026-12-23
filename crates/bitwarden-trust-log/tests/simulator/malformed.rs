@@ -460,7 +460,7 @@ fn append_checks_the_key_id() {
 }
 
 #[test]
-fn an_encryption_key_can_be_added() {
+fn encryption_key_can_be_added() {
     let mut world = World::new(0);
     let signer = world.keys[0].key;
     let key_id = KeyId::from_bytes([7; 16]);

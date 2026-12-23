@@ -7,8 +7,8 @@ use bitwarden_trust_log::protocol::{
     KeyId, KeyIdentity, Purpose, Thumbprint,
     central::{CentralLog, EntryKey, EntryValue, Epoch, EpochProof, LogId, Quorum, RootHash},
     log::{
-        AddKeyBody, EncodedLink, KeyScope, LinkHash, Message, MessageType, RevocationReason,
-        RevokeKeyBody,
+        AddKeyBody, EncodedLink, KeyScope, KeyType, LinkHash, Message, MessageType,
+        RevocationReason, RevokeKeyBody,
     },
     sync::{entry_key, entry_value},
 };
@@ -66,6 +66,8 @@ const SECOND_KEY: u32 = 2;
 const INVITE_KEY: u32 = 3;
 const AUDITORS: [u32; 3] = [10, 11, 12];
 const OTHER_KEY: u32 = 20;
+const RENAMED_KEY_ID: [u8; 16] = [9; 16];
+const UNKNOWN_ALGORITHM: u8 = 99;
 
 const LINK_TIME: i64 = 1_800_000_000_000;
 const EPOCH_TIME: i64 = LINK_TIME + HOUR;
@@ -229,6 +231,18 @@ fn revocation_body(key_id: KeyId) -> Vec<u8> {
     encode(&(ByteArray::new(*key_id.as_bytes()), ROTATION))
 }
 
+/// The body of an `add_key` message for a signature key of scope `default`.
+fn addition_body(key: &TestKey, algorithm: u8) -> Vec<u8> {
+    encode(&(
+        ByteArray::new(*key.id().as_bytes()),
+        ByteArray::new(*key.thumbprint().as_bytes()),
+        u8::from(KeyType::Signature),
+        algorithm,
+        u8::from(KeyScope::Default),
+        None::<()>,
+    ))
+}
+
 fn full_read(links: Vec<Link>) -> links::ReadInput {
     links::ReadInput {
         keys: public_keys([FIRST_KEY, SECOND_KEY, INVITE_KEY]),
@@ -325,6 +339,8 @@ fn invalid_link_cases() -> Vec<Case<links::ReadInput, links::Failure>> {
     let revocation = |key: &TestKey| {
         after_genesis(MessageType::REVOKE_KEY.0).seal(&revocation_body(key.id()), &first)
     };
+    let unknown_algorithm = after_genesis(MessageType::ADD_KEY.0)
+        .seal(&addition_body(&second, UNKNOWN_ALGORITHM), &first);
     let for_epoch = first.sign(Purpose::CentralLogEpoch, &link_hash(&flag.outer));
 
     let cases = [
@@ -398,6 +414,12 @@ fn invalid_link_cases() -> Vec<Case<links::ReadInput, links::Failure>> {
             "revokesUnknownKey",
             "The revoked key was never added.",
             revocation(&second),
+            Reason::InvalidBody,
+        ),
+        (
+            "unknownAlgorithm",
+            "The added key has algorithm 99, which the suite does not define.",
+            unknown_algorithm,
             Reason::InvalidBody,
         ),
         (
@@ -1119,6 +1141,12 @@ fn signature_cases() -> Vec<Case<epochs::SignaturesInput, epochs::SignaturesOutp
     let [epoch, other_epoch] = two_epochs();
     let [a, b, c] = AUDITORS;
     let by = |auditor| sign_epoch(&epoch, auditor);
+    let renamed = TestKey::new(a)
+        .with_id(KeyId::from_bytes(RENAMED_KEY_ID))
+        .sign(
+            Purpose::CentralLogEpoch,
+            epoch.hash::<TestSuite>().as_bytes(),
+        );
     let as_link = TestKey::new(b).sign(Purpose::TrustLogLink, epoch.hash::<TestSuite>().as_bytes());
 
     let inputs = [
@@ -1138,6 +1166,12 @@ fn signature_cases() -> Vec<Case<epochs::SignaturesInput, epochs::SignaturesOutp
             "sameAuditor",
             "One auditor signed twice.",
             vec![by(a), by(a)],
+            false,
+        ),
+        (
+            "sameAuditorRenamed",
+            "One auditor signed twice, the second time with another key id. Both signatures are valid.",
+            vec![by(a), renamed],
             false,
         ),
         (
@@ -1663,6 +1697,8 @@ fn files() -> [(&'static str, &'static str, String); 4] {
 #[test]
 fn files_are_reproduced() {
     for (name, stored, generated) in files() {
+        // Git can check out the files with CRLF on Windows.
+        let stored = stored.replace("\r\n", "\n");
         assert!(stored == generated, "{name} differs");
     }
 }
