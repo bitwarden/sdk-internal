@@ -254,7 +254,10 @@ a struct that holds the configuration, and give it to [`World::of`].
 Write a [`Model`] by hand in these cases:
 
 - The components have different types, for example an IPC client and an RPC handler.
-- You need symmetry reduction with [`Model::canonical`]. A world does not support it.
+- You need symmetry reduction. When components are identical and the world treats them the same,
+  mirror-image states (`a` waits and `b` is idle, or `b` waits and `a` is idle) lead to the same
+  results. [`Model::canonical`] merges them into one state. [`World`] cannot do this yet, so a world
+  with such symmetry explores every mirror image.
 - The search must start from more than one state.
 
 The [`Model`] docs list its items. In `apply`, call the real step function of the component. Then
