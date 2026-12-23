@@ -26,9 +26,9 @@ pub(crate) struct LoginApiRequest<T: Serialize + DeserializeOwned + Debug> {
     pub scope: String,
 
     // Custom fields BW uses for user token requests
-    /// The device type making the request.
+    /// The numeric device type making the request (converted from [`DeviceType`]).
     #[serde(rename = "deviceType")]
-    pub device_type: DeviceType,
+    pub device_type: u8,
 
     /// The identifier of the device.
     #[serde(rename = "deviceIdentifier")]
@@ -76,7 +76,7 @@ impl<T: Serialize + DeserializeOwned + Debug> LoginApiRequest<T> {
             client_id,
             grant_type,
             scope: scopes_to_string(STANDARD_USER_SCOPES),
-            device_type,
+            device_type: device_type as u8,
             device_identifier,
             device_name,
             device_push_token,
@@ -144,7 +144,7 @@ mod tests {
         // Verify all constructor parameters are set correctly
         assert_eq!(request.client_id, TEST_CLIENT_ID);
         assert_eq!(request.grant_type, GrantType::Password);
-        assert_eq!(request.device_type, DeviceType::SDK);
+        assert_eq!(request.device_type, DeviceType::SDK as u8);
         assert_eq!(request.device_identifier, TEST_DEVICE_IDENTIFIER);
         assert_eq!(request.device_name, TEST_DEVICE_NAME);
         assert_eq!(
@@ -206,8 +206,10 @@ mod tests {
 
         // Verify Bitwarden custom fields use camelCase
         assert!(
-            serialized.contains("deviceType="),
-            "device_type should serialize as deviceType"
+            serialized
+                .split('&')
+                .any(|pair| pair == format!("deviceType={}", DeviceType::SDK as u8)),
+            "device_type should serialize as numeric deviceType, got: {serialized}"
         );
         assert!(
             serialized.contains("deviceIdentifier="),
@@ -367,5 +369,47 @@ mod tests {
         // Override scope for a custom auth flow
         request.scope = "custom_scope".to_string();
         assert_eq!(request.scope, "custom_scope");
+    }
+
+    #[test]
+    fn test_device_type_serializes_as_numeric_value() {
+        let cases = [
+            (DeviceType::Android, "0"),
+            (DeviceType::LinuxDesktop, "8"),
+            (DeviceType::ChromeBrowser, "9"),
+            (DeviceType::SDK, "21"),
+        ];
+
+        for (device_type, expected_value) in cases {
+            let mock_fields = MockLoginMechanismFields {
+                username: "user@example.com".to_string(),
+                password: "hashed-password".to_string(),
+            };
+
+            let request = LoginApiRequest::new(
+                TEST_CLIENT_ID.to_string(),
+                GrantType::Password,
+                device_type,
+                TEST_DEVICE_IDENTIFIER.to_string(),
+                TEST_DEVICE_NAME.to_string(),
+                None,
+                mock_fields,
+            );
+
+            let serialized =
+                serde_urlencoded::to_string(&request).expect("Failed to serialize LoginApiRequest");
+            let expected_pair = format!("deviceType={expected_value}");
+            let variant_name_pair = format!("deviceType={device_type:?}");
+
+            assert!(
+                serialized.split('&').any(|pair| pair == expected_pair),
+                "Expected {expected_pair} for {device_type:?}, got: {serialized}"
+            );
+            assert!(
+                !serialized.contains(&variant_name_pair),
+                "deviceType must not serialize as enum variant name ({variant_name_pair}), got: \
+                 {serialized}"
+            );
+        }
     }
 }
