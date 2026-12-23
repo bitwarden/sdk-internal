@@ -1753,6 +1753,51 @@ dependencies = [
 [[package]]
 name = "bitwarden-trust-log"
 version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "bitwarden-crypto",
+ "bitwarden-crypto-primitives",
+ "bitwarden-encoding",
+ "chrono",
+ "ciborium",
+ "hex",
+ "rand 0.10.3",
+ "rand_chacha 0.10.0",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "bitwarden-trust-log-sync"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "bitwarden-api-base",
+ "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-crypto-primitives",
+ "bitwarden-encoding",
+ "bitwarden-state",
+ "bitwarden-test",
+ "bitwarden-trust-log",
+ "chrono",
+ "ciborium",
+ "data-encoding",
+ "reqwest",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "wiremock",
+]
 
 [[package]]
 name = "bitwarden-uniffi"
