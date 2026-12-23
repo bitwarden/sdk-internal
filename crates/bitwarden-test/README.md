@@ -6,13 +6,6 @@ This crate should only be used in tests and should not be included in production
 
 Contains test utilities for Bitwarden.
 
-## Model check
-
-The model-check harness checks components that are written as pure step functions. It tries every
-order of events, up to the limits that you set, and it checks rules in every state. Replay then
-drives the same paths through the real async system. The harness is behind the `model-check`
-feature. See [`src/model_check/README.md`](src/model_check/README.md).
-
 ## Play Framework
 
 The Play framework provides scene-based E2E testing with automatic test isolation and cleanup. Using

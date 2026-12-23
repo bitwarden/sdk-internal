@@ -1,0 +1,51 @@
+[package]
+name = "bitwarden-model-check"
+description = """
+Internal crate for the bitwarden crate. Do not use.
+"""
+
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
+keywords.workspace = true
+
+[features]
+default = ["checker"]
+# The checker, the rules, and replay. Without it, the crate has only the `Finite` trait and its
+# derive, which production types can implement without the checker's dependencies.
+checker = ["dep:futures", "dep:rayon", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+bitwarden-model-check-macro = { workspace = true }
+futures = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
+
+[[test]]
+name = "model_check"
+path = "tests/model_check/main.rs"
+required-features = ["checker"]
+
+[[example]]
+name = "door"
+path = "examples/door/main.rs"
+required-features = ["checker"]
+test = true
+
+[[example]]
+name = "retrying_sender"
+path = "examples/retrying_sender/main.rs"
+required-features = ["checker"]
+test = true
+
+[lints]
+workspace = true

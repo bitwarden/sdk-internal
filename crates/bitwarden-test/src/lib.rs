@@ -10,6 +10,3 @@ mod persisted_value;
 pub use persisted_value::*;
 
 pub mod play;
-
-#[cfg(feature = "model-check")]
-pub mod model_check;

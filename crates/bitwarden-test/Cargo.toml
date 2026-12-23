@@ -14,10 +14,6 @@ repository.workspace = true
 license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
 keywords.workspace = true
 
-[features]
-# The model-check harness in `src/model_check`, for tests only.
-model-check = ["dep:rayon"]
-
 [dependencies]
 async-trait = { workspace = true }
 bitwarden-api-api.workspace = true
@@ -25,7 +21,6 @@ bitwarden-crypto = { workspace = true }
 bitwarden-state = { workspace = true }
 bitwarden-test-macro = { workspace = true }
 futures = { workspace = true }
-rayon = { workspace = true, optional = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -34,26 +29,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 wiremock = { workspace = true }
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
-
-[[test]]
-name = "model_check"
-path = "tests/model_check/main.rs"
-required-features = ["model-check"]
-
-[[example]]
-name = "model_check_door"
-path = "examples/model_check_door/main.rs"
-required-features = ["model-check"]
-test = true
-
-[[example]]
-name = "model_check_retrying_sender"
-path = "examples/model_check_retrying_sender/main.rs"
-required-features = ["model-check"]
-test = true
 
 [lints]
 workspace = true
