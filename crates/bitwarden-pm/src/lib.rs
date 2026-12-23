@@ -11,13 +11,7 @@ pub mod debug;
 use std::sync::Arc;
 
 use bitwarden_auth::AuthClientExt as _;
-#[cfg(not(target_arch = "wasm32"))]
-use bitwarden_core::ClientCertificate;
-use bitwarden_core::{
-    ClientBuilder, FromClient,
-    auth::{ClientManagedTokenHandler, ClientManagedTokens},
-    client::tracing_middleware::ReqwestTracingMiddleware,
-};
+use bitwarden_core::{FromClient, auth::ClientManagedTokens};
 use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClientExt as _;
 #[cfg(not(target_arch = "wasm32"))]
 use bitwarden_crypto_sync_handler::CryptoSyncHandler;
@@ -111,41 +105,16 @@ impl PasswordManagerClient {
         tokens: Arc<dyn ClientManagedTokens>,
         managed_settings: &ManagedSettingsClient,
     ) -> Self {
-        let client = Self::client_tokens_builder(settings, tokens, managed_settings).build();
-        #[cfg(feature = "wasm")]
-        bitwarden_encrypted_migrator::setup_encrypted_migrator(&client);
-        Self(client)
-    }
-
-    /// Like [`new_with_client_tokens`](Self::new_with_client_tokens), and presents
-    /// `client_certificate` when the identity or API server requests client authentication.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn new_with_client_tokens_and_certificate(
-        settings: Option<bitwarden_core::ClientSettings>,
-        tokens: Arc<dyn ClientManagedTokens>,
-        managed_settings: &ManagedSettingsClient,
-        client_certificate: Option<Arc<ClientCertificate>>,
-    ) -> Self {
-        let mut builder = Self::client_tokens_builder(settings, tokens, managed_settings);
-        if let Some(certificate) = client_certificate {
-            builder = builder.with_client_certificate(certificate);
-        }
-        Self(builder.build())
-    }
-
-    fn client_tokens_builder(
-        settings: Option<bitwarden_core::ClientSettings>,
-        tokens: Arc<dyn ClientManagedTokens>,
-        managed_settings: &ManagedSettingsClient,
-    ) -> ClientBuilder {
-        let mut builder = ClientBuilder::new()
-            .with_token_handler(ClientManagedTokenHandler::new(tokens))
-            .with_middleware(vec![Arc::new(ReqwestTracingMiddleware)])
-            .with_managed_profile(managed_settings.cell());
+        let mut builder = PasswordManagerClientBuilder::new()
+            .with_client_managed_tokens(tokens)
+            .with_managed_settings(managed_settings);
         if let Some(s) = settings {
             builder = builder.with_settings(s);
         }
-        builder
+        let client = builder.build();
+        #[cfg(feature = "wasm")]
+        bitwarden_encrypted_migrator::setup_encrypted_migrator(&client.0);
+        client
     }
 
     /// Initialize a new instance of the SDK client with SDK managed state and sync handlers

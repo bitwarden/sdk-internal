@@ -51,6 +51,7 @@ fn test_callback_happy_path() {
         None,
         Arc::new(ManagedSettingsBindingClient::new()),
         None,
+        None,
     );
 
     // Trigger SDK logging

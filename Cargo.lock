@@ -572,6 +572,7 @@ dependencies = [
 name = "bitwarden-api-base"
 version = "4.0.0"
 dependencies = [
+ "async-trait",
  "bitwarden-uniffi-error",
  "http",
  "reqwest",
@@ -582,10 +583,12 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "tracing",
  "uniffi",
  "url",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

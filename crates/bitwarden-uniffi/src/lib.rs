@@ -5,7 +5,9 @@ uniffi::setup_scaffolding!();
 use std::sync::{Arc, Once};
 
 use auth::AuthClient;
-use bitwarden_core::{ClientCertificate, ClientSettings, auth::ClientManagedTokens};
+use bitwarden_core::{
+    ClientCertificate, ClientSettings, LocalNetworkCallback, auth::ClientManagedTokens,
+};
 
 #[allow(missing_docs)]
 pub mod auth;
@@ -60,12 +62,17 @@ impl Client {
     ///
     /// `client_certificate` is presented when the Bitwarden server requests client authentication
     /// (mTLS).
-    #[uniffi::constructor(default(client_certificate = None))]
+    ///
+    /// `local_network_callback` is awaited before the SDK connects to the Bitwarden server at a
+    /// local-network address. Returning `false` fails the request at once instead of letting it
+    /// time out.
+    #[uniffi::constructor(default(client_certificate = None, local_network_callback = None))]
     pub fn new(
         token_provider: Arc<dyn ClientManagedTokens>,
         settings: Option<ClientSettings>,
         managed_settings: Arc<ManagedSettingsBindingClient>,
         client_certificate: Option<Arc<ClientCertificate>>,
+        local_network_callback: Option<Arc<dyn LocalNetworkCallback>>,
     ) -> Self {
         init_logger(None, None, true);
         setup_error_converter();
@@ -73,14 +80,19 @@ impl Client {
         #[cfg(target_os = "android")]
         android_support::init();
 
-        Self(
-            bitwarden_pm::PasswordManagerClient::new_with_client_tokens_and_certificate(
-                settings,
-                token_provider,
-                &managed_settings.0,
-                client_certificate,
-            ),
-        )
+        let mut builder = bitwarden_pm::PasswordManagerClient::builder()
+            .with_client_managed_tokens(token_provider)
+            .with_managed_settings(&managed_settings.0);
+        if let Some(settings) = settings {
+            builder = builder.with_settings(settings);
+        }
+        if let Some(certificate) = client_certificate {
+            builder = builder.with_client_certificate(certificate);
+        }
+        if let Some(callback) = local_network_callback {
+            builder = builder.with_local_network_callback(callback);
+        }
+        Self(builder.build())
     }
 
     /// Crypto operations
@@ -416,6 +428,7 @@ mod tests {
             Arc::new(MockTokenProvider),
             None,
             Arc::new(ManagedSettingsBindingClient::new()),
+            None,
             None,
         );
 

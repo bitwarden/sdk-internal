@@ -48,6 +48,7 @@ fn test_callback_receives_logs_without_platform_logger() {
         None,
         Arc::new(ManagedSettingsBindingClient::new()),
         None,
+        None,
     );
 
     tracing::info!("platform logger disabled message");

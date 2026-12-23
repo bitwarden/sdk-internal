@@ -53,6 +53,7 @@ fn test_message_visitor_captures_message_field() {
         None,
         Arc::new(ManagedSettingsBindingClient::new()),
         None,
+        None,
     );
 
     // Emit logs at different levels with message text
