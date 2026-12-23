@@ -30,9 +30,12 @@ thiserror = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+bitwarden-crypto-primitives = { workspace = true }
 bitwarden-test = { workspace = true }
 chrono = { workspace = true }
-tokio = { workspace = true, features = ["rt"] }
+ciborium = { workspace = true }
+data-encoding = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
 wiremock = { workspace = true }
 
 [lints]

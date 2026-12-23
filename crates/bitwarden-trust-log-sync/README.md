@@ -56,3 +56,9 @@ let synced = engine.pull(actor, reader).await?;
 - The size of a response is not limited.
 - While uploads fail with a status such as `404`, nothing can be appended. There is no way to
   discard the pending link.
+
+## Tests
+
+- `tests/sync.rs` checks the wire format against a mock.
+- `tests/e2e` runs devices against an emulated server with these endpoints, a central log and
+  auditors.
