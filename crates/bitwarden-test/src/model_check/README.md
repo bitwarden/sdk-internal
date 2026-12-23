@@ -38,16 +38,18 @@ This README uses each word below for one thing only.
 
 ## A first check: the door
 
-The example `crates/bitwarden-test/examples/model_check_door/` checks a door with a lock. The door
-is a component with three states:
+The example `crates/bitwarden-test/examples/model_check_door/` checks a door with a lock and a
+keypad. The keypad blocks after too many wrong codes. The door is a component with three states:
 
 ```rust
 # use bitwarden_test::model_check::Finite;
+const MAX_FAILED_ATTEMPTS: u8 = 3;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Door {
     Closed,
     Open,
-    Locked,
+    Locked { failed_attempts: u8 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
@@ -55,7 +57,13 @@ enum DoorInput {
     Open,
     Close,
     Lock,
-    Unlock,
+    Unlock(Code),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
+enum Code {
+    Right,
+    Wrong,
 }
 
 impl Door {
@@ -63,8 +71,18 @@ impl Door {
         match (self, input) {
             (Door::Closed, DoorInput::Open) => Some(Door::Open),
             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-            (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
-            (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
+            (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
+            (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
+                if *failed_attempts >= MAX_FAILED_ATTEMPTS =>
+            {
+                None
+            }
+            (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
+            (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
+                Some(Door::Locked {
+                    failed_attempts: failed_attempts + 1,
+                })
+            }
             _ => None,
         }
     }
@@ -72,33 +90,49 @@ impl Door {
 ```
 
 `Door::handle` is the step function of the door. The harness calls it the step function. In your
-code, it can have any name. It returns `None` when the door cannot take the input. No value of
-`Door` is a door that is open and locked. A state that the type makes impossible needs no rule. So
-design the state as an enum first, and then write rules for the states that are still possible.
+code, it can have any name. It returns `None` when the door cannot take the input, for example a
+code after the keypad blocks.
 
 The world, the rules, and the check:
 
 ```rust
 # use bitwarden_test::model_check::{Checker, Finite, World, rules};
+# const MAX_FAILED_ATTEMPTS: u8 = 3;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked }
+# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock(Code) }
+# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
+# enum Code { Right, Wrong }
 # impl Door {
 #     fn handle(&self, input: &DoorInput) -> Option<Door> {
 #         match (self, input) {
 #             (Door::Closed, DoorInput::Open) => Some(Door::Open),
 #             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
-#             (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
+#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
+#             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
+#                 if *failed_attempts >= MAX_FAILED_ATTEMPTS => None,
+#             (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
+#             (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
+#                 Some(Door::Locked { failed_attempts: failed_attempts + 1 })
+#             }
 #             _ => None,
 #         }
 #     }
 # }
 rules! {
     DoorRules for Door;
-    /// Someone can lock the door.
-    sometimes door_locked: |s| *s == Door::Locked;
+    /// A locked door counts at most `MAX_FAILED_ATTEMPTS` failed attempts. The type allows any
+    /// `u8`, so only the logic of `Door::handle` keeps the count in range.
+    always failed_attempts_stay_in_range: |s| match s {
+        Door::Locked { failed_attempts } => *failed_attempts <= MAX_FAILED_ATTEMPTS,
+        Door::Closed | Door::Open => true,
+    };
+    /// The door can reach the maximum of failed attempts. Without this,
+    /// `failed_attempts_stay_in_range` could hold only because no one enters enough wrong codes.
+    sometimes maximum_failed_attempts_reached: |s| {
+        *s == Door::Locked { failed_attempts: MAX_FAILED_ATTEMPTS }
+    };
 }
 
 let world = World::single(Door::Closed, Door::handle).state_as_projection();
@@ -111,7 +145,19 @@ Checker::new(world)
 
 [`World::single`] makes a world with one component. Every input can arrive in every state, so the
 input type must derive [`Finite`]. [`World::state_as_projection`] makes the state of the door the
-projection, so the rules read `Door`.
+projection, so the rules read `Door`. The search finds six states: closed, open, and locked with 0
+to 3 failed attempts.
+
+### Design the states first
+
+No value of `Door` is a door that is open and locked. The type makes this state impossible, so it
+needs no rule. The count of failed attempts is a `u8`, so the type allows values that the door must
+never reach. Only the logic of `Door::handle` keeps the count in range, and the rule
+`failed_attempts_stay_in_range` checks this logic. The example also checks a copy of the step
+function with an off-by-one bug, and there the rule fails. A stricter type, for example an enum of
+attempts, could make a count out of range impossible too. But real code usually uses an integer for
+a counter. So design the state with enums first, and then write rules for the states that are still
+possible.
 
 ## A world with environment parts: the retrying sender
 
@@ -333,17 +379,25 @@ type:
 
 ```rust
 # use bitwarden_test::model_check::{Checker, Finite, World, rules};
+# const MAX_FAILED_ATTEMPTS: u8 = 3;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked }
+# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock(Code) }
+# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
+# enum Code { Right, Wrong }
 # impl Door {
 #     fn handle(&self, input: &DoorInput) -> Option<Door> {
 #         match (self, input) {
 #             (Door::Closed, DoorInput::Open) => Some(Door::Open),
 #             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
-#             (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
+#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
+#             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
+#                 if *failed_attempts >= MAX_FAILED_ATTEMPTS => None,
+#             (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
+#             (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
+#                 Some(Door::Locked { failed_attempts: failed_attempts + 1 })
+#             }
 #             _ => None,
 #         }
 #     }
@@ -351,7 +405,7 @@ type:
 rules! {
     LockRules for Door;
     /// Someone can lock the door.
-    sometimes door_locked: |s| *s == Door::Locked;
+    sometimes door_locked: |s| matches!(s, Door::Locked { .. });
 }
 
 rules! {
@@ -428,17 +482,25 @@ The [`Replayer`] has the same shape as the checker:
 
 ```rust
 # use bitwarden_test::model_check::{Finite, Model, RealWorld, Replayer, System, World};
+# const MAX_FAILED_ATTEMPTS: u8 = 3;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked }
+# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock(Code) }
+# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
+# enum Code { Right, Wrong }
 # impl Door {
 #     fn handle(&self, input: &DoorInput) -> Option<Door> {
 #         match (self, input) {
 #             (Door::Closed, DoorInput::Open) => Some(Door::Open),
 #             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
-#             (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
+#             (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
+#             (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
+#                 if *failed_attempts >= MAX_FAILED_ATTEMPTS => None,
+#             (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
+#             (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
+#                 Some(Door::Locked { failed_attempts: failed_attempts + 1 })
+#             }
 #             _ => None,
 #         }
 #     }
@@ -451,7 +513,7 @@ The [`Replayer`] has the same shape as the checker:
 #     async fn open(&mut self) { self.run(DoorInput::Open).await }
 #     async fn close(&mut self) { self.run(DoorInput::Close).await }
 #     async fn lock(&mut self) { self.run(DoorInput::Lock).await }
-#     async fn unlock(&mut self) { self.run(DoorInput::Unlock).await }
+#     async fn unlock(&mut self, code: Code) { self.run(DoorInput::Unlock(code)).await }
 #     fn state(&self) -> Door { self.door.clone() }
 # }
 fn real_door<Checked: Model<Projection = Door>>() -> impl System<Checked> {
@@ -460,7 +522,7 @@ fn real_door<Checked: Model<Projection = Door>>() -> impl System<Checked> {
             DoorInput::Open => door.open().await,
             DoorInput::Close => door.close().await,
             DoorInput::Lock => door.lock().await,
-            DoorInput::Unlock => door.unlock().await,
+            DoorInput::Unlock(code) => door.unlock(*code).await,
         })
         .project_with(async |door| door.state())
 }
@@ -599,10 +661,13 @@ a test, build the runtime with `start_paused(true)`, as `main` of the door examp
 use std::time::Duration;
 
 # use bitwarden_test::model_check::{Checker, Finite, World};
+# const MAX_FAILED_ATTEMPTS: u8 = 3;
 # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-# enum Door { Closed, Open, Locked }
+# enum Door { Closed, Open, Locked { failed_attempts: u8 } }
 # #[derive(Clone, Debug, PartialEq, Eq, Hash, Finite)]
-# enum DoorInput { Open, Close, Lock, Unlock }
+# enum DoorInput { Open, Close, Lock, Unlock(Code) }
+# #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
+# enum Code { Right, Wrong }
 # impl Door {
 #     fn handle(&self, _input: &DoorInput) -> Option<Door> { None }
 # }

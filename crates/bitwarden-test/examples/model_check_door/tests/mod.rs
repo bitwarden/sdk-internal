@@ -4,15 +4,46 @@ pub mod replay;
 pub mod rules;
 pub mod world;
 
-use bitwarden_test::model_check::{Checker, Replayer};
+use bitwarden_test::model_check::{Checker, Replayer, World};
 
 use self::{replay::real_door, rules::DoorRules, world::door};
+use crate::door::{Code, Door, DoorInput, MAX_FAILED_ATTEMPTS};
 
 /// Finds every reachable state of the door and checks that every rule passes. The assertion
 /// prints the report.
 pub fn check_door() {
     Checker::new(door())
         .rules(DoorRules::all_rules())
+        .run()
+        .assert_all_pass();
+}
+
+/// The step function of a door with an off-by-one bug. It copies the keypad arms of
+/// `Door::handle`, but checks the count with `>` where `Door::handle` checks it with `>=`. So a
+/// door with `MAX_FAILED_ATTEMPTS` failed attempts takes one more code.
+fn handle_with_off_by_one(door: &Door, input: &DoorInput) -> Option<Door> {
+    match (door, input) {
+        (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
+            if *failed_attempts > MAX_FAILED_ATTEMPTS =>
+        {
+            None
+        }
+        (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
+        (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => Some(Door::Locked {
+            failed_attempts: failed_attempts + 1,
+        }),
+        _ => door.handle(input),
+    }
+}
+
+/// Checks a door with the off-by-one bug of [`handle_with_off_by_one`]. The checker finds the bug:
+/// `failed_attempts_stay_in_range` fails, and the failing exception says that it must. This also
+/// shows that the rule can fail at all: a rule that never fails, even on code with a bug, proves
+/// nothing. The assertion prints the report.
+pub fn check_door_with_off_by_one() {
+    let world = World::single(Door::Closed, handle_with_off_by_one).state_as_projection();
+    Checker::new(world)
+        .rules(DoorRules::all_rules().with_failing_exception(DoorRules::FailedAttemptsStayInRange))
         .run()
         .assert_all_pass();
 }
@@ -31,6 +62,11 @@ pub async fn replay_door() {
 #[test]
 fn door_rules_pass() {
     check_door();
+}
+
+#[test]
+fn failed_attempts_stay_in_range_fails_for_an_off_by_one_bug() {
+    check_door_with_off_by_one();
 }
 
 /// The paused clock skips the second that each move of the motor takes.

@@ -16,8 +16,9 @@ mod motor_door;
 mod tests;
 
 fn main() {
-    // The assertion in `check_door` prints the report.
+    // The assertions in `check_door` and `check_door_with_off_by_one` print the reports.
     tests::check_door();
+    tests::check_door_with_off_by_one();
 
     // A paused clock skips the time that the motor takes.
     tokio::runtime::Builder::new_current_thread()

@@ -1,18 +1,25 @@
 //! The door: a plain state machine with one step function, `Door::handle`.
 //!
 //! In a real crate, this file is production code. It uses the harness only for the `Finite`
-//! derive on `DoorInput`.
+//! derive on `DoorInput` and `Code`.
 
 use bitwarden_test::model_check::Finite;
 
-/// A door with a lock. The door is in exactly one of three states. No value of this type is a
-/// door that is open and locked.
+/// The number of wrong codes after which the keypad blocks. A locked door with this many failed
+/// attempts takes no code, not even the right one.
+pub const MAX_FAILED_ATTEMPTS: u8 = 3;
+
+/// A door with a lock and a keypad. The door is in exactly one of three states. No value of this
+/// type is a door that is open and locked.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Door {
     #[default]
     Closed,
     Open,
-    Locked,
+    /// The door is locked. `failed_attempts` counts the wrong codes since the door locked.
+    Locked {
+        failed_attempts: u8,
+    },
 }
 
 /// What a person can do to the door: an input of the door.
@@ -26,7 +33,15 @@ pub enum DoorInput {
     Open,
     Close,
     Lock,
-    Unlock,
+    /// Enters a code on the keypad.
+    Unlock(Code),
+}
+
+/// A code that a person enters on the keypad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Finite)]
+pub enum Code {
+    Right,
+    Wrong,
 }
 
 impl Door {
@@ -36,8 +51,18 @@ impl Door {
         match (self, input) {
             (Door::Closed, DoorInput::Open) => Some(Door::Open),
             (Door::Open, DoorInput::Close) => Some(Door::Closed),
-            (Door::Closed, DoorInput::Lock) => Some(Door::Locked),
-            (Door::Locked, DoorInput::Unlock) => Some(Door::Closed),
+            (Door::Closed, DoorInput::Lock) => Some(Door::Locked { failed_attempts: 0 }),
+            (Door::Locked { failed_attempts }, DoorInput::Unlock(_))
+                if *failed_attempts >= MAX_FAILED_ATTEMPTS =>
+            {
+                None
+            }
+            (Door::Locked { .. }, DoorInput::Unlock(Code::Right)) => Some(Door::Closed),
+            (Door::Locked { failed_attempts }, DoorInput::Unlock(Code::Wrong)) => {
+                Some(Door::Locked {
+                    failed_attempts: failed_attempts + 1,
+                })
+            }
             _ => None,
         }
     }

@@ -18,7 +18,7 @@ pub fn real_door<Checked: Model<Projection = Door>>() -> impl System<Checked> {
             DoorInput::Open => door.open().await,
             DoorInput::Close => door.close().await,
             DoorInput::Lock => door.lock().await,
-            DoorInput::Unlock => door.unlock().await,
+            DoorInput::Unlock(code) => door.unlock(*code).await,
         })
         .project_with(async |door| door.state())
 }

@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use crate::door::{Door, DoorInput};
+use crate::door::{Code, Door, DoorInput};
 
 /// The time that the motor takes for one move.
 pub const MOVE_TIME: Duration = Duration::from_secs(1);
@@ -33,9 +33,13 @@ impl MotorDoor {
         self.move_to(DoorInput::Lock).await;
     }
 
-    /// Unlocks the door. Only a locked door unlocks.
-    pub async fn unlock(&mut self) {
-        self.move_to(DoorInput::Unlock).await;
+    /// Enters `code` on the keypad. The right code unlocks a locked door, and a wrong code counts
+    /// as a failed attempt. After [`MAX_FAILED_ATTEMPTS`] failed attempts, the keypad takes no
+    /// code.
+    ///
+    /// [`MAX_FAILED_ATTEMPTS`]: crate::door::MAX_FAILED_ATTEMPTS
+    pub async fn unlock(&mut self, code: Code) {
+        self.move_to(DoorInput::Unlock(code)).await;
     }
 
     /// The state of the door.
