@@ -102,3 +102,16 @@ fn an_input_for_an_unknown_component_panics() {
     let choice = world.choices(state).remove(0);
     world.apply(state, &choice);
 }
+
+#[test]
+#[should_panic(
+    expected = "the world already has an environment part of type `Pusher`. A world \
+                           can have one part of each type."
+)]
+fn a_second_part_of_one_type_panics() {
+    let _world = World::new(count)
+        .component("first", 0)
+        .component("second", 0)
+        .environment(Pusher { to: "first" })
+        .environment(Pusher { to: "second" });
+}

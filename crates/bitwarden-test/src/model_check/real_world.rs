@@ -88,6 +88,13 @@ where
 impl<Real, Start, Parts, Projection> RealWorld<Real, Start, Parts, Projection> {
     /// Adds the real counterpart of the environment part `Part`. `apply` makes one choice of the
     /// part happen in the real system, and returns when the projection can see all of its effects.
+    ///
+    /// A real world has one counterpart for each part type, like the world has one part of each
+    /// type. Replay finds the counterpart of a choice by the type of its part.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the real world already has a counterpart for the part type `Part`.
     #[expect(
         clippy::type_complexity,
         reason = "the type of `apply` must stay in the signature, so that a test can write \
@@ -97,7 +104,15 @@ impl<Real, Start, Parts, Projection> RealWorld<Real, Start, Parts, Projection> {
         self,
         apply: impl AsyncFn(&mut Real, &Part::Choice),
     ) -> WithCounterpart<Real, Start, Parts, Part, impl AsyncFn(&mut Real, &Part::Choice), Projection>
+    where
+        Parts: Counterparts<Real>,
     {
+        assert!(
+            !self.parts.has_part(TypeId::of::<Part>()),
+            "the real world already has a counterpart for the environment part `{}`. A real world \
+             can have one counterpart for each part type.",
+            short_type_name(std::any::type_name::<Part>())
+        );
         RealWorld {
             start: self.start,
             parts: (
@@ -127,6 +142,7 @@ impl<Real, Start, Parts, Projection> RealWorld<Real, Start, Parts, Projection> {
         Projection,
     >
     where
+        Parts: Counterparts<Real>,
         AllInputs<Input>: Environment<Choice = Input>,
     {
         self.environment::<AllInputs<Input>>(apply)
@@ -164,10 +180,17 @@ pub trait Counterparts<Real> {
         system: &mut Real,
         choice: &EnvironmentChoice<'_>,
     ) -> impl Future<Output = bool>;
+
+    /// True when the list has a counterpart for the part type `part`.
+    fn has_part(&self, part: TypeId) -> bool;
 }
 
 impl<Real> Counterparts<Real> for () {
     async fn apply(&self, _system: &mut Real, _choice: &EnvironmentChoice<'_>) -> bool {
+        false
+    }
+
+    fn has_part(&self, _part: TypeId) -> bool {
         false
     }
 }
@@ -188,6 +211,10 @@ where
             .expect("a choice has the choice type of its environment part");
         (self.1.apply)(system, choice).await;
         true
+    }
+
+    fn has_part(&self, part: TypeId) -> bool {
+        part == TypeId::of::<Part>() || self.0.has_part(part)
     }
 }
 
@@ -261,7 +288,7 @@ fn missing_counterpart(kind: PartKind) -> String {
 
 /// Removes the module path from each type in `type_name`, including the type arguments. For
 /// example, `a::Network<b::Frame>` becomes `Network<Frame>`.
-fn short_type_name(type_name: &str) -> String {
+pub(super) fn short_type_name(type_name: &str) -> String {
     let mut short = String::new();
     let mut path = String::new();
     for character in type_name.chars() {

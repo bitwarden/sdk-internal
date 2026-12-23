@@ -8,7 +8,7 @@ use std::{
     marker::PhantomData,
 };
 
-use super::{Finite, Model};
+use super::{Finite, Model, real_world::short_type_name};
 
 /// The name of a component in a [`World`].
 pub type ComponentId = &'static str;
@@ -213,6 +213,8 @@ pub trait EnvironmentList<Input, Output>: Sync {
     ) -> EnvironmentChoice<'choice>;
     /// Adds the state of each part, with the type of the part, to `parts`.
     fn parts<'state>(&self, state: &'state Self::State, parts: &mut Vec<(TypeId, &'state dyn Any)>);
+    /// True when the list has a part of the type `part`.
+    fn has_part(&self, part: TypeId) -> bool;
 }
 
 /// A choice of a [`World`], with the environment part that it belongs to. Replay uses it to find
@@ -251,6 +253,10 @@ impl<Input, Output> EnvironmentList<Input, Output> for () {
     }
 
     fn parts<'state>(&self, _state: &'state (), _parts: &mut Vec<(TypeId, &'state dyn Any)>) {}
+
+    fn has_part(&self, _part: TypeId) -> bool {
+        false
+    }
 }
 
 /// The choice of a world with environment parts: a choice of the last part, or of a part before
@@ -337,6 +343,10 @@ where
         self.0.parts(&state.0, parts);
         parts.push((TypeId::of::<Last>(), &state.1));
     }
+
+    fn has_part(&self, part: TypeId) -> bool {
+        part == TypeId::of::<Last>() || self.0.has_part(part)
+    }
 }
 
 /// The state of a [`World`]: the state of each component, in the order they were added, and the
@@ -403,6 +413,15 @@ impl<'world, State> WorldView<'world, State> {
                 )
             })
     }
+}
+
+/// The message when a world or a real world gets a second environment part of the type `Part`.
+pub(super) fn duplicate_part_message<Part>() -> String {
+    format!(
+        "the world already has an environment part of type `{}`. A world can have one part of \
+         each type.",
+        short_type_name(std::any::type_name::<Part>())
+    )
 }
 
 fn index_of(ids: &[ComponentId], id: ComponentId) -> usize {
@@ -617,10 +636,23 @@ impl<Components: Component, Environments, Projector> World<Components, Environme
     }
 
     /// Adds an environment part.
+    ///
+    /// A world has one part of each type. The projection function and replay find a part by its
+    /// type, so they cannot tell two parts of the same type apart.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the world already has an environment part of the type `Last`.
     pub fn environment<Last>(self, part: Last) -> World<Components, (Environments, Last), Projector>
     where
+        Environments: EnvironmentList<Components::Input, Components::Output>,
         Last: Environment<Input = Components::Input, Output = Components::Output>,
     {
+        assert!(
+            !self.environments.has_part(TypeId::of::<Last>()),
+            "{}",
+            duplicate_part_message::<Last>()
+        );
         World {
             component: self.component,
             ids: self.ids,

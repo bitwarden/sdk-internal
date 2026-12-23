@@ -146,3 +146,14 @@ fn a_model_written_by_hand_is_a_mismatch() {
 
     assert!(panic_message(&report).starts_with("`RealWorld` replays only a `World`"));
 }
+
+#[test]
+#[should_panic(
+    expected = "the real world already has a counterpart for the environment part \
+                           `Pusher`. A real world can have one counterpart for each part type."
+)]
+fn a_second_counterpart_for_one_part_type_panics() {
+    let _real = RealWorld::new(async || RealCounter::start(Variant::Correct))
+        .environment::<Pusher>(async |counter, _choice| counter.up())
+        .environment::<Pusher>(async |counter, _choice| counter.up());
+}
