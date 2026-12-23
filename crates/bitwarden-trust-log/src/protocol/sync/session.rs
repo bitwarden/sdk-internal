@@ -1,6 +1,5 @@
 use std::{collections::BTreeSet, mem, sync::Arc};
 
-use bitwarden_crypto::{CoseSerializable, VerifyingKey};
 use chrono::{DateTime, Utc};
 
 use super::{
@@ -8,6 +7,7 @@ use super::{
     Reader, ServedLog, SessionError, StoredLog, Submission, SubmitOutcome, Synced,
 };
 use crate::protocol::{
+    Suite,
     central::EpochProof,
     log::{
         ActorId, EncodedLink, Message, Pin, Registry, Replay, TrustLog, Verifier, VerifyError,
@@ -18,7 +18,7 @@ use crate::protocol::{
 /// What the driver of a [`Session`] does next.
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
-pub enum Command {
+pub enum Command<S: Suite> {
     /// Load the stored log. Answer with [`Event::Loaded`].
     Load,
     /// Fetch the log. Answer with [`Event::Fetched`].
@@ -26,33 +26,33 @@ pub enum Command {
     /// Sign the draft as the next link of the log. Answer with [`Event::Signed`].
     Sign {
         /// The log to append to. `None` for a genesis link.
-        log: Option<TrustLog>,
+        log: Option<TrustLog<S>>,
         /// What to sign.
-        draft: Draft,
+        draft: Draft<S>,
     },
     /// Save the log. Answer with [`Event::Saved`].
-    Save(StoredLog),
+    Save(StoredLog<S>),
     /// Upload the link. Answer with [`Event::Submitted`] or [`Event::SubmitFailed`].
-    Submit(Submission),
+    Submit(Submission<S>),
     /// The session is complete.
-    Done(Synced),
+    Done(Synced<S>),
 }
 
 /// The result of a [`Command`].
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
-pub enum Event {
+pub enum Event<S: Suite> {
     /// The stored log. `None` if nothing is stored.
-    Loaded(Option<StoredLog>),
+    Loaded(Option<StoredLog<S>>),
     /// The log as served.
     Fetched {
         /// What the server answered.
-        fetched: Fetched,
+        fetched: Fetched<S>,
         /// The current time.
         now: DateTime<Utc>,
     },
     /// The signed link.
-    Signed(Submission),
+    Signed(Submission<S>),
     /// The log was saved.
     Saved,
     /// The server answered the upload.
@@ -76,16 +76,16 @@ pub enum Event {
 ///
 /// A session that returned an error accepts no further events.
 #[derive(Debug)]
-pub struct Session {
+pub struct Session<S: Suite> {
     actor: ActorId,
     registry: Arc<Registry>,
-    operation: Operation,
+    operation: Operation<S>,
     stage: Stage,
-    stored: StoredLog,
-    log: Option<TrustLog>,
+    stored: StoredLog<S>,
+    log: Option<TrustLog<S>>,
     /// The log as it will be once the server accepts the pending link.
-    extended: Option<(ServedLog, TrustLog)>,
-    policy: Option<CentralPolicy>,
+    extended: Option<(ServedLog<S>, TrustLog<S>)>,
+    policy: Option<CentralPolicy<S>>,
     assurance: Assurance,
     /// How the stored log was read, until this session saves another one.
     stored_reader: Option<Reader>,
@@ -94,10 +94,10 @@ pub struct Session {
 }
 
 #[derive(Debug)]
-enum Operation {
+enum Operation<S: Suite> {
     Pull,
     /// The draft is taken when it is signed.
-    Append(Option<Box<Draft>>),
+    Append(Option<Box<Draft<S>>>),
 }
 
 #[derive(Debug)]
@@ -143,9 +143,9 @@ enum Pending {
     Overtaken(Message),
 }
 
-impl Session {
+impl<S: Suite> Session<S> {
     /// Starts reading a log. Uploads the pending link, if there is one.
-    pub fn pull(actor: ActorId, reader: Reader, registry: Arc<Registry>) -> (Self, Command) {
+    pub fn pull(actor: ActorId, reader: Reader, registry: Arc<Registry>) -> (Self, Command<S>) {
         Self::start(actor, reader, registry, Operation::Pull)
     }
 
@@ -153,9 +153,9 @@ impl Session {
     /// again. A new log is read sparsely.
     pub fn append(
         actor: ActorId,
-        draft: Draft,
+        draft: Draft<S>,
         registry: Arc<Registry>,
-    ) -> Result<(Self, Command), SessionError> {
+    ) -> Result<(Self, Command<S>), SessionError> {
         if !draft.has_matching_key() {
             return Err(SessionError::KeyMismatch);
         }
@@ -171,7 +171,7 @@ impl Session {
     }
 
     /// Compares the log with a central log.
-    pub fn with_central_log(self, policy: CentralPolicy) -> Self {
+    pub fn with_central_log(self, policy: CentralPolicy<S>) -> Self {
         Self {
             policy: Some(policy),
             ..self
@@ -182,8 +182,8 @@ impl Session {
         actor: ActorId,
         reader: Reader,
         registry: Arc<Registry>,
-        operation: Operation,
-    ) -> (Self, Command) {
+        operation: Operation<S>,
+    ) -> (Self, Command<S>) {
         let session = Self {
             actor,
             registry,
@@ -207,7 +207,7 @@ impl Session {
     }
 
     /// Returns the command that follows `event`.
-    pub fn step(&mut self, event: Event) -> Result<Command, SessionError> {
+    pub fn step(&mut self, event: Event<S>) -> Result<Command<S>, SessionError> {
         let stage = mem::replace(&mut self.stage, Stage::Finished);
 
         match (stage, event) {
@@ -227,7 +227,7 @@ impl Session {
         }
     }
 
-    fn restore(&mut self, stored: Option<StoredLog>) {
+    fn restore(&mut self, stored: Option<StoredLog<S>>) {
         let Some(stored) = stored else {
             return;
         };
@@ -240,7 +240,7 @@ impl Session {
         self.stored = StoredLog { reader, ..stored };
     }
 
-    fn fetch(&mut self, attempt: Attempt) -> Command {
+    fn fetch(&mut self, attempt: Attempt) -> Command<S> {
         self.stage = Stage::Fetching(attempt);
         let stored = self.stored.central.as_ref();
         let policy = self.policy.as_ref();
@@ -252,14 +252,18 @@ impl Session {
         })
     }
 
-    fn save(&mut self, next: Next) -> Command {
+    fn save(&mut self, next: Next) -> Command<S> {
         self.stored_reader = None;
         self.stage = Stage::Saving(next);
         Command::Save(self.stored.clone())
     }
 
     /// Verifies the served log, and saves it before anything else happens.
-    fn receive(&mut self, fetched: Fetched, attempt: Attempt) -> Result<Command, SessionError> {
+    fn receive(
+        &mut self,
+        fetched: Fetched<S>,
+        attempt: Attempt,
+    ) -> Result<Command<S>, SessionError> {
         let Fetched { log: served, proof } = fetched;
         let log = self.verify(&served)?;
         if let Err(error) = self.compare(&served, proof.as_ref()) {
@@ -279,8 +283,8 @@ impl Session {
     /// Compares the served log with the central log.
     fn compare(
         &mut self,
-        served: &ServedLog,
-        proof: Option<&EpochProof>,
+        served: &ServedLog<S>,
+        proof: Option<&EpochProof<S>>,
     ) -> Result<(), CentralLogError> {
         let Some(policy) = &self.policy else {
             return Ok(());
@@ -319,7 +323,7 @@ impl Session {
     }
 
     /// Keeps the stored log, but remembers the epoch that contradicts the served one.
-    fn refuse(&mut self, error: CentralLogError) -> Command {
+    fn refuse(&mut self, error: CentralLogError) -> Command<S> {
         if let Some(reader) = self.stored_reader.take() {
             self.stored.reader = reader;
         }
@@ -397,7 +401,7 @@ impl Session {
         Next::Finish(Ok(outbox))
     }
 
-    fn proceed(&mut self, next: Next) -> Result<Command, SessionError> {
+    fn proceed(&mut self, next: Next) -> Result<Command<S>, SessionError> {
         match next {
             Next::Sign => {
                 let Operation::Append(draft) = &mut self.operation else {
@@ -430,13 +434,13 @@ impl Session {
     }
 
     /// Saves the signed link before it is uploaded, so that it is not signed twice.
-    fn hold(&mut self, submission: Submission) -> Result<Command, SessionError> {
+    fn hold(&mut self, submission: Submission<S>) -> Result<Command<S>, SessionError> {
         self.extended = Some(self.extend(&submission)?);
         self.stored.pending = Some(submission);
         Ok(self.save(Next::Submit))
     }
 
-    fn conclude(&mut self, outcome: SubmitOutcome) -> Result<Command, SessionError> {
+    fn conclude(&mut self, outcome: SubmitOutcome) -> Result<Command<S>, SessionError> {
         match outcome {
             SubmitOutcome::Accepted => {
                 let message = self.pending_message()?;
@@ -454,7 +458,7 @@ impl Session {
         }
     }
 
-    fn leave_pending(&mut self) -> Result<Command, SessionError> {
+    fn leave_pending(&mut self) -> Result<Command<S>, SessionError> {
         match self.operation {
             Operation::Pull => {
                 let message = self.pending_message()?;
@@ -464,7 +468,7 @@ impl Session {
         }
     }
 
-    fn set_log(&mut self, served: ServedLog, log: Option<TrustLog>) {
+    fn set_log(&mut self, served: ServedLog<S>, log: Option<TrustLog<S>>) {
         self.stored.pin = log.as_ref().map(TrustLog::head);
         self.stored.served = served;
         self.log = log;
@@ -499,7 +503,10 @@ impl Session {
     }
 
     /// Verifies the log with the submission as its last link.
-    fn extend(&self, submission: &Submission) -> Result<(ServedLog, TrustLog), VerifyError> {
+    fn extend(
+        &self,
+        submission: &Submission<S>,
+    ) -> Result<(ServedLog<S>, TrustLog<S>), VerifyError> {
         let mut served = self.stored.served.clone();
         served.links.push(submission.link.clone());
         served.keys.extend(submission.new_key.clone());
@@ -514,7 +521,7 @@ impl Session {
         Ok((served, log))
     }
 
-    fn verify(&self, served: &ServedLog) -> Result<Option<TrustLog>, VerifyError> {
+    fn verify(&self, served: &ServedLog<S>) -> Result<Option<TrustLog<S>>, VerifyError> {
         verify_served(
             self.actor,
             served,
@@ -526,13 +533,13 @@ impl Session {
 }
 
 /// Verifies a log that may not exist. It must exist if there is a pin.
-pub(super) fn verify_served(
+pub(super) fn verify_served<S: Suite>(
     actor: ActorId,
-    served: &ServedLog,
+    served: &ServedLog<S>,
     reader: &Reader,
     registry: &Registry,
     pin: Option<Pin>,
-) -> Result<Option<TrustLog>, VerifyError> {
+) -> Result<Option<TrustLog<S>>, VerifyError> {
     if served.links.is_empty() && pin.is_none() {
         return Ok(None);
     }
@@ -546,20 +553,20 @@ pub(super) fn verify_served(
     verify_links(actor, served, reader, registry, pin).map(Some)
 }
 
-fn verify_links(
+fn verify_links<S: Suite>(
     actor: ActorId,
-    served: &ServedLog,
+    served: &ServedLog<S>,
     reader: &Reader,
     registry: &Registry,
     pin: Option<Pin>,
-) -> Result<TrustLog, VerifyError> {
+) -> Result<TrustLog<S>, VerifyError> {
     // A key that cannot be decoded fails verification only if it signed a link.
-    let keys: Vec<VerifyingKey> = served
+    let keys: Vec<S::VerifyingKey> = served
         .keys
         .iter()
-        .filter_map(|key| VerifyingKey::from_cose(key).ok())
+        .filter_map(|key| S::decode_key(key))
         .collect();
-    let links: &[EncodedLink] = &served.links;
+    let links: &[EncodedLink<S>] = &served.links;
 
     Verifier {
         actor,

@@ -2,15 +2,14 @@
 
 use std::{cell::RefCell, collections::BTreeSet, io::Write, sync::Once};
 
-use bitwarden_crypto::{KeyStore, SignatureAlgorithm, SigningKey};
-use bitwarden_trust_log::{AddKeyBody, KeyScope, Message, Pin, Visibility};
+use bitwarden_trust_log::protocol::log::{AddKeyBody, KeyScope, Message, Pin, Visibility};
 use tracing::Level;
 use tracing_subscriber::{
     Layer, filter::dynamic_filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
 };
 
 use crate::{
-    common::SimIds,
+    common::suite::TestSuite,
     server::Request,
     world::{PRIVATE_NOTE, SET_FLAG, World, revoke},
 };
@@ -67,23 +66,22 @@ fn logged(level: Level, run: impl FnOnce()) -> Vec<String> {
 }
 
 /// Appends a private note, a second key, and the revocation of the first key.
-fn world(store: &KeyStore<SimIds>) -> World<'_> {
-    let mut world = World::new(store, 0);
-    let first = world.keys[0].slot;
+fn world() -> World {
+    let mut world = World::new(0);
+    let first = world.keys[0].key;
     let note = Message::Application {
         message_type: PRIVATE_NOTE,
         body: vec![222, 173, 190, 239],
     };
     world.append(0, note, first).unwrap();
 
-    let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
-    let public_key = key.to_verifying_key();
-    let body = AddKeyBody::signature_key(&public_key, KeyScope::Default).unwrap();
-    let second = world.ctx.add_local_signing_key(key);
+    let second = world.new_key();
+    let public_key = second.to_verifying_key();
+    let body = AddKeyBody::signature_key::<TestSuite>(&public_key, KeyScope::Default).unwrap();
     world.append(0, Message::AddKey(body), first).unwrap();
     world.server.keys.push(public_key);
 
-    let revocation = revoke(world.keys[0].id.clone());
+    let revocation = revoke(world.keys[0].id);
     world.append(0, revocation, second).unwrap();
     world
 }
@@ -96,8 +94,7 @@ fn assert_contains(line: &str, parts: &[&str]) {
 
 #[test]
 fn full_replay_logs_every_event() {
-    let store = KeyStore::default();
-    let world = world(&store);
+    let world = world();
     let lines = logged(Level::DEBUG, || {
         world
             .verify(&Request::Full, Visibility::Private, None)
@@ -132,8 +129,7 @@ fn full_replay_logs_every_event() {
 /// Bodies can be private, and are not logged in any format.
 #[test]
 fn bodies_are_not_logged() {
-    let store = KeyStore::default();
-    let world = world(&store);
+    let world = world();
     let lines = logged(Level::TRACE, || {
         world
             .verify(&Request::Full, Visibility::Private, None)
@@ -146,8 +142,7 @@ fn bodies_are_not_logged() {
 
 #[test]
 fn sparse_replay_traces_skips() {
-    let store = KeyStore::default();
-    let world = world(&store);
+    let world = world();
     let request = Request::Sparse(BTreeSet::from([SET_FLAG]));
     let run = || {
         world.verify(&request, Visibility::Private, None).unwrap();
@@ -167,8 +162,7 @@ fn sparse_replay_traces_skips() {
 
 #[test]
 fn withheld_message_is_logged() {
-    let store = KeyStore::default();
-    let world = world(&store);
+    let world = world();
     let lines = logged(Level::DEBUG, || {
         world
             .verify(&Request::Full, Visibility::Public, None)
@@ -182,8 +176,7 @@ fn withheld_message_is_logged() {
 
 #[test]
 fn rejection_is_logged() {
-    let store = KeyStore::default();
-    let world = world(&store);
+    let world = world();
     let mut links = world.server.serve(&Request::Full, Visibility::Private);
     links[2].signature = None;
     let lines = logged(Level::DEBUG, || {

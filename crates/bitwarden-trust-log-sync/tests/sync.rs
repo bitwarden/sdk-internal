@@ -13,7 +13,7 @@ use bitwarden_encoding::B64;
 use bitwarden_state::repository::Repository;
 use bitwarden_test::MemoryRepository;
 use bitwarden_trust_log::{
-    ActorId, ActorKind, Message, MessageType, Registry, Replay, Visibility,
+    ActorId, ActorKind, Message, MessageType, Registry, Replay, StoreKey, Visibility,
     central::{
         AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EpochProof, LogId,
         Quorum,
@@ -158,7 +158,11 @@ impl Setup {
 
     async fn append(&self, draft: Draft) -> Result<(), SyncError> {
         self.engine
-            .append(ACTOR, draft, TestSigningKey::Account, &self.keys)
+            .append(
+                ACTOR,
+                draft,
+                &StoreKey::new(&self.keys, TestSigningKey::Account),
+            )
             .await
             .map(|_| ())
     }
@@ -400,8 +404,7 @@ async fn proofs() {
         .audit(
             &[proposal],
             Utc::now(),
-            TestSigningKey::Auditor,
-            &setup.keys,
+            &StoreKey::new(&setup.keys, TestSigningKey::Auditor),
         )
         .await
         .unwrap();

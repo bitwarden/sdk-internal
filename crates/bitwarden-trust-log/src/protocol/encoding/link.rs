@@ -5,7 +5,7 @@ use super::{
     domain::{HashDomain, hash},
 };
 use crate::protocol::{
-    bytes::HASH_SIZE,
+    HASH_SIZE, Suite,
     log::{InnerHash, LinkHash, MessageType, OuterLink, Visibility},
 };
 
@@ -46,6 +46,6 @@ pub(crate) fn decode_outer_link(bytes: &[u8]) -> Result<OuterLink, DecodeError> 
     })
 }
 
-pub(crate) fn outer_link_hash(encoded: &[u8]) -> LinkHash {
-    LinkHash::from_bytes(hash(HashDomain::OuterLink, &[encoded]))
+pub(crate) fn outer_link_hash<S: Suite>(encoded: &[u8]) -> LinkHash {
+    LinkHash::from_bytes(hash::<S>(HashDomain::OuterLink, &[encoded]))
 }

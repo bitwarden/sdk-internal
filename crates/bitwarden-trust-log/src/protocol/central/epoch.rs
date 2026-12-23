@@ -1,8 +1,10 @@
-use bitwarden_crypto::SignedObject;
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{EpochHash, LogId, RootHash};
-use crate::protocol::encoding::{decode_epoch, encode_epoch, epoch_hash};
+use crate::protocol::{
+    Suite,
+    encoding::{decode_epoch, encode_epoch, epoch_hash},
+};
 
 /// How far the clock of the server may be ahead of the clock of an auditor.
 pub(crate) const MAX_CLOCK_SKEW: TimeDelta = TimeDelta::minutes(5);
@@ -24,8 +26,8 @@ pub struct Epoch {
 
 impl Epoch {
     /// Returns the hash auditors sign.
-    pub fn hash(&self) -> EpochHash {
-        epoch_hash(self)
+    pub fn hash<S: Suite>(&self) -> EpochHash {
+        epoch_hash::<S>(self)
     }
 
     /// Encodes the epoch as a deterministic CBOR array.
@@ -42,11 +44,11 @@ impl Epoch {
 /// An epoch with the signatures of auditors. Check them with
 /// [`Quorum::is_met`](super::Quorum::is_met).
 #[derive(Clone, Debug, PartialEq)]
-pub struct SignedEpoch {
+pub struct SignedEpoch<S: Suite> {
     /// The epoch.
     pub epoch: Epoch,
     /// Signatures over the hash of the epoch.
-    pub signatures: Vec<SignedObject>,
+    pub signatures: Vec<S::Signature>,
 }
 
 /// Returns the time in milliseconds since the Unix epoch.

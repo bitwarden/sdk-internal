@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
-mod protocol;
+mod bitwarden;
+pub mod protocol;
 
-pub use protocol::{central, log::*, sync};
+pub use bitwarden::*;

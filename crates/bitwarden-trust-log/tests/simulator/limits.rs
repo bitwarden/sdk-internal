@@ -1,13 +1,15 @@
 //! Attacks the protocol does not prevent. Each scenario asserts that the attack succeeds, so a
 //! protocol change that prevents it fails the scenario.
 
-use bitwarden_crypto::{KeyStore, SignatureAlgorithm, SigningKey};
-use bitwarden_trust_log::{
-    AddKeyBody, EncodedLink, KeyScope, KeyType, Message, Registry, TrustLog, VerifyErrorReason,
-    Visibility,
+use bitwarden_trust_log::protocol::log::{
+    AddKeyBody, KeyScope, KeyType, Message, Registry, VerifyErrorReason, Visibility,
 };
 
 use crate::{
+    common::{
+        EncodedLink, TrustLog,
+        suite::{TestKey, TestSuite},
+    },
     server::Request,
     wire::{self, Outer},
     world::{ADD_MEMBER, SET_FLAG, World, now, revoke},
@@ -23,23 +25,19 @@ fn flag(body: u8) -> Message {
     }
 }
 
-fn signature_key_body(key: &SigningKey) -> AddKeyBody {
-    AddKeyBody::signature_key(&key.to_verifying_key(), KeyScope::Default).unwrap()
+fn signature_key_body(key: &TestKey) -> AddKeyBody {
+    AddKeyBody::signature_key::<TestSuite>(&key.to_verifying_key(), KeyScope::Default).unwrap()
 }
 
 /// Without a pin, nothing connects the genesis key to the actor. The server invents a whole log.
 #[test]
 fn fabricated_log_passes() {
-    let store = KeyStore::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let honest_head = world.verify(&Request::Full, OWNER, None).unwrap().head();
 
-    let attacker = world.ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
-    let (fabricated, genesis) = TrustLog::create(world.actor, attacker, now(), &world.ctx).unwrap();
-    world
-        .server
-        .keys
-        .push(world.ctx.get_verifying_key(attacker).unwrap());
+    let attacker = world.new_key();
+    let (fabricated, genesis) = TrustLog::create(world.actor, &attacker, now()).unwrap();
+    world.server.keys.push(attacker.to_verifying_key());
 
     let read = world
         .verify_links(std::slice::from_ref(&genesis), &Request::Full, OWNER, None)
@@ -56,15 +54,14 @@ fn fabricated_log_passes() {
 /// keeps both, and a fork needs no stolen key.
 #[test]
 fn concurrent_appends_fork() {
-    let store = KeyStore::default();
-    let world = World::with_history(&store, 1, HISTORY_LENGTH);
-    let signer = world.valid_signers()[0].slot;
+    let world = World::with_history(1, HISTORY_LENGTH);
+    let signer = world.valid_signers()[0].key;
     let synced = world.verify(&Request::Full, OWNER, None).unwrap();
 
     let fork = |body: u8| {
         let mut device = synced.clone();
         let link = device
-            .append(flag(body), signer, now(), &world.registry, &world.ctx)
+            .append(flag(body), &signer, now(), &world.registry)
             .unwrap();
         let links: Vec<EncodedLink> = [world.server.links.clone(), vec![link]].concat();
         (device, links)
@@ -93,11 +90,9 @@ fn concurrent_appends_fork() {
 /// revocation occupy the same position.
 #[test]
 fn stale_device_hides_revocation() {
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 2);
-    let first = (world.keys[0].slot, world.keys[0].id.clone());
-    let second = SigningKey::make(SignatureAlgorithm::MlDsa44);
-    let second_slot = world.ctx.add_local_signing_key(second.clone());
+    let mut world = World::new(2);
+    let first = (world.keys[0].key, world.keys[0].id);
+    let second = world.new_key();
     world.server.keys.push(second.to_verifying_key());
     world
         .append(0, Message::AddKey(signature_key_body(&second)), first.0)
@@ -105,12 +100,10 @@ fn stale_device_hides_revocation() {
 
     let mut offline = world.verify(&Request::Full, OWNER, None).unwrap();
     let before_revocation = world.server.links.clone();
-    world
-        .append(0, revoke(first.1.clone()), second_slot)
-        .unwrap();
+    world.append(0, revoke(first.1), second).unwrap();
 
     let stale_link = offline
-        .append(flag(1), first.0, now(), &world.registry, &world.ctx)
+        .append(flag(1), &first.0, now(), &world.registry)
         .unwrap();
     let hidden = [before_revocation, vec![stale_link]].concat();
 
@@ -123,14 +116,11 @@ fn stale_device_hides_revocation() {
 /// Revoking a stolen key leaves the keys that the thief added with it.
 #[test]
 fn thief_survives_revocation() {
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 3);
-    let stolen = (world.keys[0].slot, world.keys[0].id.clone());
+    let mut world = World::new(3);
+    let stolen = (world.keys[0].key, world.keys[0].id);
 
-    let thief = SigningKey::make(SignatureAlgorithm::MlDsa44);
-    let thief_slot = world.ctx.add_local_signing_key(thief.clone());
-    let replacement = SigningKey::make(SignatureAlgorithm::MlDsa44);
-    let replacement_slot = world.ctx.add_local_signing_key(replacement.clone());
+    let thief = world.new_key();
+    let replacement = world.new_key();
     world
         .server
         .keys
@@ -143,7 +133,7 @@ fn thief_survives_revocation() {
     let mut owner = world.verify(&Request::Full, OWNER, None).unwrap();
     let mut push = |world: &mut World, message: Message, signer| {
         let link = owner
-            .append(message, signer, now(), &world.registry, &world.ctx)
+            .append(message, &signer, now(), &world.registry)
             .unwrap();
         world.server.links.push(link);
     };
@@ -152,18 +142,18 @@ fn thief_survives_revocation() {
         Message::AddKey(signature_key_body(&replacement)),
         stolen.0,
     );
-    push(&mut world, revoke(stolen.1), replacement_slot);
+    push(&mut world, revoke(stolen.1), replacement);
 
     // The thief's key locks the owner out.
     let replacement_id = signature_key_body(&replacement).key_id;
-    push(&mut world, revoke(replacement_id), thief_slot);
+    push(&mut world, revoke(replacement_id), thief);
 
     let read = world.verify(&Request::Full, OWNER, None).unwrap();
     let valid: Vec<_> = read
         .keys()
         .iter()
         .filter(|key| key.key_type == KeyType::Signature && key.revoked.is_none())
-        .map(|key| key.key_id.clone())
+        .map(|key| key.key_id)
         .collect();
     assert_eq!(valid, [signature_key_body(&thief).key_id]);
 }
@@ -171,11 +161,9 @@ fn thief_survives_revocation() {
 /// Without a proof of possession, an actor can claim a key of another actor.
 #[test]
 fn foreign_key_can_be_claimed() {
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 4);
-    let other_store = KeyStore::default();
-    let other = World::new(&other_store, 5);
-    let signer = world.keys[0].slot;
+    let mut world = World::new(4);
+    let other = World::new(5);
+    let signer = world.keys[0].key;
     let claimed = signature_key_body(&other.keys[0].key);
 
     world
@@ -195,9 +183,8 @@ fn withheld_message_is_guessed() {
     const CLOCK_WINDOW_MS: u64 = 500;
     let member = [42u8; 16];
 
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 6);
-    let signer = world.keys[0].slot;
+    let mut world = World::new(6);
+    let signer = world.keys[0].key;
     let message = Message::Application {
         message_type: ADD_MEMBER,
         body: member.to_vec(),
@@ -230,9 +217,8 @@ fn withheld_message_is_guessed() {
 /// A client without a newer message type in its registry rejects the log, including its key events.
 #[test]
 fn new_type_blocks_old_client() {
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 7);
-    let signer = world.keys[0].slot;
+    let mut world = World::new(7);
+    let signer = world.keys[0].key;
     world.append(0, flag(1), signer).unwrap();
     world.registry = Registry::new();
 
@@ -246,9 +232,8 @@ fn new_type_blocks_old_client() {
 /// entitlement.
 #[test]
 fn withholding_is_not_reported() {
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 8);
-    let signer = world.keys[0].slot;
+    let mut world = World::new(8);
+    let signer = world.keys[0].key;
     let message = Message::Application {
         message_type: ADD_MEMBER,
         body: vec![],
@@ -265,9 +250,8 @@ fn withholding_is_not_reported() {
 /// administrator of one organization cannot read the log of a member of two.
 #[test]
 fn entitlement_is_not_scoped() {
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 9);
-    let signer = world.keys[0].slot;
+    let mut world = World::new(9);
+    let signer = world.keys[0].key;
     for organization in [1, 2] {
         let message = Message::Application {
             message_type: ADD_MEMBER,

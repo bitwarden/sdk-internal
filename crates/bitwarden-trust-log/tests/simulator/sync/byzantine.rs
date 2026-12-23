@@ -8,8 +8,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use bitwarden_crypto::CoseKeyBytes;
-
 use super::*;
 
 const SEEDS: u64 = 12;
@@ -23,7 +21,7 @@ struct Liar {
     rng: ChaCha8Rng,
     /// Every state that can be served. Each is validly signed.
     states: Vec<Vec<EncodedLink>>,
-    keys: Vec<CoseKeyBytes>,
+    keys: Vec<Vec<u8>>,
     last_served: usize,
     /// The links of each device, in the order they were received.
     received: Vec<Vec<EncodedLink>>,
@@ -90,7 +88,7 @@ struct LiarRemote {
 }
 
 #[async_trait::async_trait]
-impl SyncRemote for LiarRemote {
+impl SyncRemote<TestSuite> for LiarRemote {
     async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError> {
         Ok(Fetched {
             log: self.liar.get().serve(&request.replay),
@@ -120,7 +118,7 @@ struct Observer {
 }
 
 impl Observer {
-    fn new(device: usize, liar: &Shared<Liar>) -> Self {
+    fn new(device: usize, liar: &Shared<Liar>, clock: Clock) -> Self {
         let storage = Shared::<Option<StoredLog>>::default();
         let remote = LiarRemote {
             liar: liar.clone(),
@@ -132,7 +130,7 @@ impl Observer {
         };
 
         Self {
-            engine: SyncEngine::new(remote, local, registry()),
+            engine: SyncEngine::new(remote, local, registry()).with_clock(move || clock.read()),
             storage,
             chain: Vec::new(),
             published: Vec::new(),
@@ -228,7 +226,7 @@ async fn step(
     observer: &Observer,
     rng: &mut ChaCha8Rng,
     message: Message,
-    keys: &KeyStore<SimIds>,
+    key: &TestKey,
     totals: &mut Totals,
 ) -> Told {
     if rng.random_bool(0.5) {
@@ -261,7 +259,7 @@ async fn step(
             new_key: None,
         }
     };
-    match observer.engine.append(ACTOR, draft, FIRST_KEY, keys).await {
+    match observer.engine.append(ACTOR, draft, key).await {
         Ok(_) => Told::Published,
         Err(error) => told(error, totals),
     }
@@ -276,7 +274,7 @@ async fn devices_survive_any_lie() {
         let liar = Shared(Arc::new(Mutex::new(Liar::new(seed))));
         let mut rng = ChaCha8Rng::seed_from_u64(SEEDS + seed);
         let mut observers: Vec<_> = (0..DEVICES)
-            .map(|device| Observer::new(device, &liar))
+            .map(|device| Observer::new(device, &liar, account.clock.clone()))
             .collect();
 
         for id in 0..STEPS {
@@ -284,7 +282,14 @@ async fn devices_survive_any_lie() {
             let observer = &mut observers[device];
             let message = flag(u8::try_from(id).unwrap());
 
-            let told = step(observer, &mut rng, message, &account.keys, &mut totals).await;
+            let told = step(
+                observer,
+                &mut rng,
+                message,
+                &account.keys[FIRST_KEY],
+                &mut totals,
+            )
+            .await;
             match told {
                 Told::Nothing => {}
                 Told::Published => totals.published += 1,

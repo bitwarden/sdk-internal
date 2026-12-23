@@ -1,6 +1,6 @@
 //! Stand-ins for the messages of organizations. Only their sizes are realistic.
 
-use bitwarden_trust_log::{Message, MessageType, Registry, Visibility};
+use bitwarden_trust_log::protocol::log::{Message, MessageType, Registry, Visibility};
 
 pub const JOIN_TEAM: MessageType = MessageType(2000);
 pub const LEAVE_TEAM: MessageType = MessageType(2001);

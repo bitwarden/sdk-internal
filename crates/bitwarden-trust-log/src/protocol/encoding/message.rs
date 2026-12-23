@@ -1,4 +1,3 @@
-use bitwarden_crypto::CoseKeyThumbprint;
 use serde_bytes::{ByteArray, ByteBuf};
 use uuid::Uuid;
 
@@ -7,14 +6,13 @@ use super::{
     domain::{HashDomain, hash},
 };
 use crate::protocol::{
-    bytes::HASH_SIZE,
+    HASH_SIZE, KEY_ID_SIZE, KeyAlgorithm, KeyId, Suite, Thumbprint,
     log::{
         ActorId, AddKeyBody, Body, InnerHash, InnerMessage, Message, MessageType, RevokeKeyBody,
     },
 };
 
 const VERSION: u64 = 1;
-const KEY_ID_SIZE: usize = 16;
 
 /// Version, sequence number, message type, creation time and encoded body.
 type InnerMessageWire = (u64, u64, u16, u64, ByteBuf);
@@ -58,8 +56,8 @@ pub(crate) fn decode_inner_message(bytes: &[u8]) -> Result<InnerMessage, DecodeE
     })
 }
 
-pub(crate) fn inner_message_hash(encoded: &[u8]) -> InnerHash {
-    InnerHash::from_bytes(hash(HashDomain::InnerMessage, &[encoded]))
+pub(crate) fn inner_message_hash<S: Suite>(encoded: &[u8]) -> InnerHash {
+    InnerHash::from_bytes(hash::<S>(HashDomain::InnerMessage, &[encoded]))
 }
 
 /// Encodes the body of a message. Applications encode their bodies themselves.
@@ -67,10 +65,10 @@ pub(crate) fn encode_body(body: &Body) -> Vec<u8> {
     match &body.message {
         Message::AddKey(add) => {
             let wire: AddKeyWire = (
-                ByteArray::new(add.key_id.clone().into()),
+                ByteArray::new(*add.key_id.as_bytes()),
                 ByteArray::new(*add.thumbprint.as_bytes()),
                 add.key_type.into(),
-                add.algorithm.into(),
+                add.algorithm.0,
                 add.scope.into(),
                 body.genesis_actor.map(actor_wire),
             );
@@ -78,7 +76,7 @@ pub(crate) fn encode_body(body: &Body) -> Vec<u8> {
         }
         Message::RevokeKey(revoke) => {
             let wire: RevokeKeyWire = (
-                ByteArray::new(revoke.key_id.clone().into()),
+                ByteArray::new(*revoke.key_id.as_bytes()),
                 revoke.reason.into(),
             );
             encode(&wire)
@@ -95,7 +93,7 @@ pub(crate) fn decode_body(message_type: MessageType, bytes: Vec<u8>) -> Option<B
 
             Some(Body {
                 message: Message::RevokeKey(RevokeKeyBody {
-                    key_id: key_id.into_array().into(),
+                    key_id: KeyId::from_bytes(key_id.into_array()),
                     reason: reason.try_into().ok()?,
                 }),
                 genesis_actor: None,
@@ -120,10 +118,10 @@ fn decode_add_key(bytes: &[u8]) -> Option<Body> {
 
     Some(Body {
         message: Message::AddKey(AddKeyBody {
-            key_id: key_id.into_array().into(),
-            thumbprint: CoseKeyThumbprint::from_bytes(thumbprint.into_array()),
+            key_id: KeyId::from_bytes(key_id.into_array()),
+            thumbprint: Thumbprint::from_bytes(thumbprint.into_array()),
             key_type: key_type.try_into().ok()?,
-            algorithm: algorithm.try_into().ok()?,
+            algorithm: KeyAlgorithm(algorithm),
             scope: scope.try_into().ok()?,
         }),
         genesis_actor,

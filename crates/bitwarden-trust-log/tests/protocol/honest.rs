@@ -1,8 +1,8 @@
 //! Nobody lies, but requests, storage and auditors fail.
 
-use bitwarden_trust_log::{
-    ActorId, ActorKind,
+use bitwarden_trust_log::protocol::{
     central::Progress,
+    log::{ActorId, ActorKind},
     sync::{Assurance, SessionError, SyncError, UnprovenReason},
 };
 use chrono::TimeDelta;
@@ -11,7 +11,7 @@ use rand_chacha::ChaCha8Rng;
 use uuid::Uuid;
 
 use crate::{
-    client::{Client, account_keys},
+    client::{AccountKeys, Client, account_keys},
     messages::{JOIN_TEAM, message},
     network::{AUDITORS, Conduct, HONEST_VIEW, Network},
     observations::Observations,
@@ -32,7 +32,7 @@ async fn random_faults() {
 struct Device {
     owner: ActorId,
     client: Client,
-    keys: bitwarden_crypto::KeyStore<crate::common::SimIds>,
+    keys: AccountKeys,
 }
 
 async fn run(seed: u64) {
@@ -51,14 +51,14 @@ async fn run(seed: u64) {
         .collect();
     let mut devices = Vec::new();
     for owner in &users {
-        let keys = account_keys();
+        let keys = account_keys(*owner);
         for _ in 0..DEVICES {
             let client = Client::new(&network, &keys);
             client.faults.set(rng.random(), FAULT_PROBABILITY);
             devices.push(Device {
                 owner: *owner,
                 client,
-                keys: keys.clone(),
+                keys,
             });
         }
     }

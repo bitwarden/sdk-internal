@@ -1,6 +1,5 @@
-use bitwarden_crypto::KeyId;
-
-use super::{AddKeyBody, KeyAlgorithm, KeyScope, KeyState, KeyType, Message, RevokeKeyBody};
+use super::{AddKeyBody, KeyScope, KeyState, KeyType, Message, RevokeKeyBody};
+use crate::protocol::{KeyId, Suite};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum KeySetError {
@@ -33,23 +32,27 @@ impl KeySet {
     }
 
     /// Applies the message at `sequence`, signed by the key `signer`.
-    pub(crate) fn apply(
+    pub(crate) fn apply<S: Suite>(
         &mut self,
         message: &Message,
         sequence: u64,
         signer: &KeyId,
     ) -> Result<(), KeySetError> {
         match message {
-            Message::AddKey(body) => self.add(body, sequence),
+            Message::AddKey(body) => self.add::<S>(body, sequence),
             Message::RevokeKey(body) => self.revoke(body, sequence, signer),
             Message::Application { .. } => Ok(()),
         }
     }
 
-    pub(crate) fn add(&mut self, body: &AddKeyBody, sequence: u64) -> Result<(), KeySetError> {
+    pub(crate) fn add<S: Suite>(
+        &mut self,
+        body: &AddKeyBody,
+        sequence: u64,
+    ) -> Result<(), KeySetError> {
         let algorithm = match body.key_type {
-            KeyType::Signature => KeyAlgorithm::MlDsa,
-            KeyType::PublicKeyEncryption => KeyAlgorithm::Rsa,
+            KeyType::Signature => S::SIGNATURE_ALGORITHM,
+            KeyType::PublicKeyEncryption => S::ENCRYPTION_ALGORITHM,
         };
         if body.algorithm != algorithm {
             return Err(KeySetError::UnsupportedKey);
@@ -65,8 +68,8 @@ impl KeySet {
         }
 
         self.0.push(KeyState {
-            key_id: body.key_id.clone(),
-            thumbprint: body.thumbprint.clone(),
+            key_id: body.key_id,
+            thumbprint: body.thumbprint,
             key_type: body.key_type,
             algorithm: body.algorithm,
             scope: body.scope,

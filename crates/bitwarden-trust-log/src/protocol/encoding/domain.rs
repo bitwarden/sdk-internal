@@ -1,6 +1,4 @@
-use bitwarden_crypto_primitives::sha256;
-
-use crate::protocol::bytes::HASH_SIZE;
+use crate::protocol::{HASH_SIZE, Suite};
 
 /// Separates the hashes of different structures.
 #[derive(Clone, Copy)]
@@ -29,7 +27,7 @@ impl HashDomain {
     }
 }
 
-/// Returns `SHA-256(domain || parts)`.
-pub(super) fn hash(domain: HashDomain, parts: &[&[u8]]) -> [u8; HASH_SIZE] {
-    sha256::digest(&[domain.prefix(), &parts.concat()].concat())
+/// Returns the hash of `domain || parts`.
+pub(super) fn hash<S: Suite>(domain: HashDomain, parts: &[&[u8]]) -> [u8; HASH_SIZE] {
+    S::hash(&[&[domain.prefix()], parts].concat())
 }

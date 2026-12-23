@@ -1,6 +1,6 @@
-use bitwarden_crypto::{CryptoError, KeySlotIds, KeyStore, SignedObject, SigningNamespace};
+use std::marker::PhantomData;
+
 use chrono::{DateTime, Utc};
-use serde_bytes::ByteArray;
 use thiserror::Error;
 use tokio::sync::Mutex;
 
@@ -9,6 +9,7 @@ use super::{
     epoch::{MAX_CLOCK_SKEW, to_timestamp},
     tree::Tree,
 };
+use crate::protocol::{Purpose, SignError, Signer, Suite};
 
 type Source = Box<dyn std::error::Error + Send + Sync>;
 
@@ -50,7 +51,7 @@ pub enum AuditError {
     Storage(#[from] AuditStorageError),
     /// The epoch could not be signed.
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Sign(#[from] SignError),
 }
 
 /// The last epoch an auditor checked.
@@ -87,19 +88,21 @@ pub trait AuditorStorage: Send + Sync {
 /// Checks that a central log only grows, and signs its epochs.
 ///
 /// It keeps the last root, not the tree. It learns no more about the entries than their hashes.
-pub struct Auditor<S> {
+pub struct Auditor<S, St> {
     log_id: LogId,
-    storage: S,
+    storage: St,
     lock: Mutex<()>,
+    suite: PhantomData<S>,
 }
 
-impl<S: AuditorStorage> Auditor<S> {
+impl<S: Suite, St: AuditorStorage> Auditor<S, St> {
     /// Creates an auditor of one central log. Use one auditor per storage.
-    pub fn new(log_id: LogId, storage: S) -> Self {
+    pub fn new(log_id: LogId, storage: St) -> Self {
         Self {
             log_id,
             storage,
             lock: Mutex::new(()),
+            suite: PhantomData,
         }
     }
 
@@ -111,27 +114,25 @@ impl<S: AuditorStorage> Auditor<S> {
     /// Checks every proposal since the last checked epoch, and signs the newest.
     ///
     /// Signs the same epoch again if it is asked to, in case the first signature was lost.
-    pub async fn audit<Ids: KeySlotIds>(
+    pub async fn audit(
         &self,
-        proposals: &[Proposal],
+        proposals: &[Proposal<S>],
         now: DateTime<Utc>,
-        key: Ids::Signing,
-        store: &KeyStore<Ids>,
-    ) -> Result<SignedObject, AuditError> {
-        let result = self.check_and_sign(proposals, now, key, store).await;
+        signer: &(impl Signer<S> + Sync),
+    ) -> Result<S::Signature, AuditError> {
+        let result = self.check_and_sign(proposals, now, signer).await;
         if let Err(error) = &result {
             tracing::warn!(%error, "Refused to sign an epoch");
         }
         result
     }
 
-    async fn check_and_sign<Ids: KeySlotIds>(
+    async fn check_and_sign(
         &self,
-        proposals: &[Proposal],
+        proposals: &[Proposal<S>],
         now: DateTime<Utc>,
-        key: Ids::Signing,
-        store: &KeyStore<Ids>,
-    ) -> Result<SignedObject, AuditError> {
+        signer: &(impl Signer<S> + Sync),
+    ) -> Result<S::Signature, AuditError> {
         let _guard = self.lock.lock().await;
 
         let saved = self.storage.load().await?;
@@ -150,11 +151,7 @@ impl<S: AuditorStorage> Auditor<S> {
             self.storage.replace(saved.as_ref(), &state).await?;
         }
         tracing::debug!(number = state.number, root = ?state.root, "Signing epoch");
-        let signature = store.context().sign(
-            key,
-            &ByteArray::new(*state.hash.as_bytes()),
-            &SigningNamespace::CentralLogEpoch,
-        )?;
+        let signature = signer.sign(Purpose::CentralLogEpoch, state.hash.as_bytes())?;
         Ok(signature)
     }
 
@@ -162,7 +159,7 @@ impl<S: AuditorStorage> Auditor<S> {
     fn check(
         &self,
         state: Option<AuditorState>,
-        proposal: &Proposal,
+        proposal: &Proposal<S>,
         now: DateTime<Utc>,
     ) -> Result<AuditorState, AuditError> {
         let epoch = &proposal.epoch;
@@ -172,7 +169,7 @@ impl<S: AuditorStorage> Auditor<S> {
         }
 
         if let Some(state) = state.filter(|state| number <= state.number) {
-            if number == state.number && epoch.hash() != state.hash {
+            if number == state.number && epoch.hash::<S>() != state.hash {
                 return Err(AuditError::Fork(number));
             }
             return Ok(state);
@@ -191,7 +188,7 @@ impl<S: AuditorStorage> Auditor<S> {
             return Err(AuditError::InvalidTime(number));
         }
 
-        let old_root = state.map_or_else(|| Tree::default().root(), |state| state.root);
+        let old_root = state.map_or_else(|| Tree::<S>::default().root(), |state| state.root);
         let new_root = proposal.proof.root_after(&proposal.entries);
         let is_extended = proposal.proof.root() == old_root && new_root == Ok(epoch.root);
         if !is_extended {
@@ -200,7 +197,7 @@ impl<S: AuditorStorage> Auditor<S> {
 
         Ok(AuditorState {
             number,
-            hash: epoch.hash(),
+            hash: epoch.hash::<S>(),
             root: epoch.root,
             timestamp: epoch.timestamp,
         })

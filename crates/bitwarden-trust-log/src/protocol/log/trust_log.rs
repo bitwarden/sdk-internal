@@ -1,37 +1,40 @@
-use bitwarden_crypto::{KeyId, KeySlotIds, KeyStoreContext, SigningNamespace};
+use std::marker::PhantomData;
+
 use chrono::{DateTime, Utc};
-use serde_bytes::ByteArray;
 
 use super::{
     ActorId, AddKeyBody, AppendError, Body, EncodedLink, InnerMessage, KeyScope, KeyState,
     LinkHash, Message, MessageType, OuterLink, Pin, Registry, Visibility, key_set::KeySet,
 };
-use crate::protocol::encoding::{
-    encode_body, encode_inner_message, encode_outer_link, inner_message_hash, outer_link_hash,
+use crate::protocol::{
+    KeyId, Purpose, Signer, Suite,
+    encoding::{
+        encode_body, encode_inner_message, encode_outer_link, inner_message_hash, outer_link_hash,
+    },
 };
 
 const GENESIS_SEQUENCE: u64 = 0;
 
 /// The verified state of a trust log.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TrustLog {
+pub struct TrustLog<S: Suite> {
     head: Pin,
     keys: KeySet,
     messages: Vec<(u64, Message)>,
+    suite: PhantomData<S>,
 }
 
-impl TrustLog {
-    /// Creates the trust log of `actor`, with `key` as its first signature key.
-    pub fn create<Ids: KeySlotIds>(
+impl<S: Suite> TrustLog<S> {
+    /// Creates the trust log of `actor`, with the key of `signer` as its first signature key.
+    pub fn create(
         actor: ActorId,
-        key: Ids::Signing,
+        signer: &impl Signer<S>,
         now: DateTime<Utc>,
-        ctx: &KeyStoreContext<Ids>,
-    ) -> Result<(Self, EncodedLink), AppendError> {
-        let add_key = AddKeyBody::signature_key(&ctx.get_verifying_key(key)?, KeyScope::Default)?;
+    ) -> Result<(Self, EncodedLink<S>), AppendError> {
+        let add_key = AddKeyBody::signature_key::<S>(&signer.verifying_key()?, KeyScope::Default)?;
 
         let mut keys = KeySet::default();
-        keys.add(&add_key, GENESIS_SEQUENCE)?;
+        keys.add::<S>(&add_key, GENESIS_SEQUENCE)?;
 
         let body = Body {
             message: Message::AddKey(add_key),
@@ -41,7 +44,7 @@ impl TrustLog {
             sequence: GENESIS_SEQUENCE,
             previous: LinkHash::ZERO,
         };
-        let (hash, link) = sign_link(position, &body, Visibility::Public, key, now, ctx)?;
+        let (hash, link) = sign_link(position, &body, Visibility::Public, signer, now)?;
 
         let log = Self {
             head: Pin {
@@ -51,6 +54,7 @@ impl TrustLog {
             },
             keys,
             messages: vec![(GENESIS_SEQUENCE, body.message)],
+            suite: PhantomData,
         };
         Ok((log, link))
     }
@@ -60,28 +64,28 @@ impl TrustLog {
             head,
             keys,
             messages,
+            suite: PhantomData,
         }
     }
 
-    /// Appends `message`, signed by `key`, and returns the link to upload. The log is unchanged if
-    /// an error is returned.
+    /// Appends `message`, signed by `signer`, and returns the link to upload. The log is unchanged
+    /// if an error is returned.
     ///
     /// Keep a copy of the log from before the append until the server accepts the link. If it is
     /// refused, sync and append again from that copy.
-    pub fn append<Ids: KeySlotIds>(
+    pub fn append(
         &mut self,
         message: Message,
-        key: Ids::Signing,
+        signer: &impl Signer<S>,
         now: DateTime<Utc>,
         registry: &Registry,
-        ctx: &KeyStoreContext<Ids>,
-    ) -> Result<EncodedLink, AppendError> {
+    ) -> Result<EncodedLink<S>, AppendError> {
         let visibility = visibility(&message, registry)?;
-        let signer = self.signer(key, ctx)?;
+        let signer_id = self.signer_id(signer)?;
         let sequence = self.head.sequence + 1;
 
         let mut keys = self.keys.clone();
-        keys.apply(&message, sequence, &signer)?;
+        keys.apply::<S>(&message, sequence, &signer_id)?;
 
         let body = Body {
             message,
@@ -91,7 +95,7 @@ impl TrustLog {
             sequence,
             previous: self.head.hash,
         };
-        let (hash, link) = sign_link(position, &body, visibility, key, now, ctx)?;
+        let (hash, link) = sign_link(position, &body, visibility, signer, now)?;
 
         self.head = Pin {
             sequence,
@@ -130,13 +134,9 @@ impl TrustLog {
         &self.messages
     }
 
-    /// Returns the id of `key` if it may sign the next link.
-    fn signer<Ids: KeySlotIds>(
-        &self,
-        key: Ids::Signing,
-        ctx: &KeyStoreContext<Ids>,
-    ) -> Result<KeyId, AppendError> {
-        let key = AddKeyBody::signature_key(&ctx.get_verifying_key(key)?, KeyScope::Default)?;
+    /// Returns the key id of `signer` if it may sign the next link.
+    fn signer_id(&self, signer: &impl Signer<S>) -> Result<KeyId, AppendError> {
+        let key = AddKeyBody::signature_key::<S>(&signer.verifying_key()?, KeyScope::Default)?;
 
         // Verifiers find the signer by the key id in the signature, then check its thumbprint.
         if self.keys.signer(&key.key_id)?.thumbprint != key.thumbprint {
@@ -169,14 +169,13 @@ struct Position {
 }
 
 /// Builds and signs the link carrying `body`.
-fn sign_link<Ids: KeySlotIds>(
+fn sign_link<S: Suite>(
     position: Position,
     body: &Body,
     visibility: Visibility,
-    key: Ids::Signing,
+    signer: &impl Signer<S>,
     now: DateTime<Utc>,
-    ctx: &KeyStoreContext<Ids>,
-) -> Result<(LinkHash, EncodedLink), AppendError> {
+) -> Result<(LinkHash, EncodedLink<S>), AppendError> {
     let message_type: MessageType = body.message.message_type();
 
     let inner = encode_inner_message(&InnerMessage {
@@ -189,17 +188,13 @@ fn sign_link<Ids: KeySlotIds>(
     let outer = encode_outer_link(&OuterLink {
         sequence_number: position.sequence,
         previous_outer_link_hash: position.previous,
-        inner_message_hash: inner_message_hash(&inner),
+        inner_message_hash: inner_message_hash::<S>(&inner),
         message_type,
         visibility,
     });
 
-    let hash = outer_link_hash(&outer);
-    let signature = ctx.sign(
-        key,
-        &ByteArray::new(*hash.as_bytes()),
-        &SigningNamespace::TrustLog,
-    )?;
+    let hash = outer_link_hash::<S>(&outer);
+    let signature = signer.sign(Purpose::TrustLogLink, hash.as_bytes())?;
 
     let link = EncodedLink {
         outer,

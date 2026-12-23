@@ -7,9 +7,9 @@
 //!               users read the logs of organizations and other users
 //! ```
 //!
-//! The complete system is not part of the normal test run. It prints sizes and times:
+//! The complete system prints sizes and times:
 //!
-//! `cargo test -p bitwarden-trust-log --test protocol thousands -- --ignored --nocapture`
+//! `cargo test -p bitwarden-trust-log --test protocol thousands -- --nocapture`
 
 use std::{
     future::Future,
@@ -19,19 +19,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bitwarden_crypto::{CoseSerializable, CoseSign1Bytes, KeyStore};
-use bitwarden_trust_log::{
-    ActorId, ActorKind, Message, Replay,
-    central::SignedEpoch,
-    sync::{Assurance, FetchRequest, Fetched, SessionError, SyncError, UnprovenReason},
+use bitwarden_trust_log::protocol::{
+    log::{ActorId, ActorKind, Message, Replay},
+    sync::{Assurance, FetchRequest, SessionError, SyncError, UnprovenReason},
 };
 use rand::{RngExt, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use uuid::Uuid;
 
 use crate::{
-    client::{Client, FIRST_KEY, SECOND_KEY, account_keys},
-    common::{SimIds, SimSigningKey},
+    client::{AccountKeys, Client, FIRST_KEY, SECOND_KEY, account_keys},
+    common::{Fetched, ML_DSA_44_SIGNATURE_SIZE, SignedEpoch},
     messages::{
         ADD_MEMBER, JOIN_TEAM, LEAVE_TEAM, REMOVE_MEMBER, SET_SECURITY_FLAG, SHARE_KEY, message,
     },
@@ -76,9 +74,9 @@ const LARGE: Scale = Scale {
 
 struct User {
     actor: ActorId,
-    keys: KeyStore<SimIds>,
+    keys: AccountKeys,
     devices: [Client; 2],
-    key: SimSigningKey,
+    key: usize,
     organization: usize,
     membership: Membership,
     rng: ChaCha8Rng,
@@ -107,9 +105,10 @@ fn actor(kind: ActorKind, id: usize) -> ActorId {
 
 impl User {
     fn new(network: &Network, id: usize, organizations: usize) -> Self {
-        let keys = account_keys();
+        let actor = actor(ActorKind::User, id);
+        let keys = account_keys(actor);
         Self {
-            actor: actor(ActorKind::User, id),
+            actor,
             devices: [Client::new(network, &keys), Client::new(network, &keys)],
             keys,
             key: FIRST_KEY,
@@ -185,9 +184,10 @@ impl User {
 
 impl Organization {
     fn new(network: &Network, id: usize) -> Self {
+        let actor = actor(ActorKind::Organization, id);
         Self {
-            actor: actor(ActorKind::Organization, id),
-            admin: Client::new(network, &account_keys()),
+            actor,
+            admin: Client::new(network, &account_keys(actor)),
             requests: Vec::new(),
         }
     }
@@ -257,7 +257,6 @@ fn hundreds_of_users() {
 }
 
 #[test]
-#[ignore = "Takes minutes of CPU time"]
 fn thousands_of_users() {
     simulate(&LARGE);
 }
@@ -393,11 +392,7 @@ fn attack(network: &Network, fork: usize, users: &mut [User]) {
 }
 
 fn epoch_size(signed: &SignedEpoch) -> usize {
-    let signatures = signed.signatures.iter().map(|signature| {
-        let bytes: CoseSign1Bytes = signature.to_cose();
-        bytes.as_ref().len()
-    });
-    signed.epoch.to_bytes().len() + signatures.sum::<usize>()
+    signed.epoch.to_bytes().len() + signed.signatures.len() * ML_DSA_44_SIGNATURE_SIZE
 }
 
 #[allow(clippy::print_stdout)]

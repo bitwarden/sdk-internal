@@ -1,9 +1,9 @@
 //! Measures the bytes transferred by full and sparse replay.
 
-use bitwarden_crypto::{CoseSerializable, KeyStore};
-use bitwarden_trust_log::{EncodedLink, Message, Visibility};
+use bitwarden_trust_log::protocol::log::{Message, Visibility};
 
 use crate::{
+    common::{EncodedLink, ML_DSA_44_SIGNATURE_SIZE},
     server::Request,
     world::{ADD_MEMBER, World},
 };
@@ -25,7 +25,7 @@ impl Transfer {
         let signature_size = |link: &EncodedLink| {
             link.signature
                 .as_ref()
-                .map_or(0, |signature| signature.to_cose().as_ref().len())
+                .map_or(0, |_| ML_DSA_44_SIGNATURE_SIZE)
         };
 
         Self {
@@ -46,9 +46,8 @@ impl Transfer {
 /// An organization log with one `add_member` per member.
 #[test]
 fn sparse_transfer_is_small() {
-    let store = KeyStore::default();
-    let mut world = World::new(&store, 0);
-    let signer = world.keys[0].slot;
+    let mut world = World::new(0);
+    let signer = world.keys[0].key;
     for _ in 0..MEMBERS {
         let message = Message::Application {
             message_type: ADD_MEMBER,

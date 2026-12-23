@@ -1,14 +1,17 @@
 //! A malicious server, alone or with a stolen signing key.
 
-use bitwarden_crypto::{
-    CoseSerializable, CoseSign1Bytes, KeyStore, SignedObject, SigningKey, SigningNamespace,
+use bitwarden_trust_log::protocol::{
+    Purpose,
+    log::{KeyScope, LinkHash, Pin, VerifyErrorReason, Visibility},
 };
-use bitwarden_trust_log::{EncodedLink, KeyScope, Pin, TrustLog, VerifyErrorReason, Visibility};
 use ciborium::Value;
 use rand::RngExt;
-use serde_bytes::ByteArray;
 
 use crate::{
+    common::{
+        EncodedLink, TrustLog,
+        suite::{TestKey, TestSignature},
+    },
     honest::all_requests,
     server::{Request, serve},
     wire::{self, ADD_KEY, Outer, REVOKE_KEY},
@@ -24,8 +27,7 @@ const OWNER: Visibility = Visibility::Private;
 /// Runs `scenario` on several random histories that contain a revoked signature key.
 fn for_each_world(scenario: impl Fn(&mut World)) {
     for seed in 0..SEEDS {
-        let store = KeyStore::default();
-        let mut world = World::with_history(&store, seed, HISTORY_LENGTH);
+        let mut world = World::with_history(seed, HISTORY_LENGTH);
         while world.revoked_signers().is_empty() {
             world.step();
         }
@@ -68,8 +70,8 @@ fn position_of(links: &[EncodedLink], message_type: u16) -> usize {
         .unwrap()
 }
 
-fn valid_key(world: &World) -> SigningKey {
-    world.valid_signers()[0].key.clone()
+fn valid_key(world: &World) -> TestKey {
+    world.valid_signers()[0].key
 }
 
 #[test]
@@ -125,12 +127,12 @@ fn replayed_link() {
 #[test]
 fn link_of_another_log() {
     for_each_world(|world| {
-        let signer = world.keys[0].slot;
+        let signer = world.keys[0].key;
         let later = now() + chrono::Duration::seconds(1);
-        let (mut other, _) = TrustLog::create(world.actor, signer, later, &world.ctx).unwrap();
+        let (mut other, _) = TrustLog::create(world.actor, &signer, later).unwrap();
         let message = world.random_application_message();
         let link = other
-            .append(message, signer, later, &world.registry, &world.ctx)
+            .append(message, &signer, later, &world.registry)
             .unwrap();
 
         let links = [world.server.links[0].clone(), link];
@@ -144,25 +146,20 @@ fn signature_of_other_namespace() {
     for_each_world(|world| {
         let key = valid_key(world);
         let index = world.server.links.len();
-        for namespace in [
-            SigningNamespace::SignedPublicKey,
-            SigningNamespace::SecurityState,
-        ] {
-            let mut links = world.server.links.clone();
-            let mut link = wire::forge(&links, SET_FLAG.0, PUBLIC, vec![], &key);
-            let hash = ByteArray::new(wire::outer_hash(&link.outer));
-            link.signature = Some(key.sign(&hash, &namespace).unwrap());
-            links.push(link);
+        let mut links = world.server.links.clone();
+        let mut link = wire::forge(&links, SET_FLAG.0, PUBLIC, vec![], &key);
+        let hash = wire::outer_hash(&link.outer);
+        link.signature = Some(key.sign(Purpose::CentralLogEpoch, &hash));
+        links.push(link);
 
-            assert_always_rejected(world, &links, index, VerifyErrorReason::InvalidSignature);
-        }
+        assert_always_rejected(world, &links, index, VerifyErrorReason::InvalidSignature);
     });
 }
 
 #[test]
 fn link_signed_by_unknown_key() {
     for_each_world(|world| {
-        let attacker = SigningKey::make(bitwarden_crypto::SignatureAlgorithm::MlDsa44);
+        let attacker = world.new_key();
         let mut links = world.server.links.clone();
         let index = links.len();
         links.push(wire::forge(&links, SET_FLAG.0, PUBLIC, vec![], &attacker));
@@ -282,7 +279,7 @@ fn inner_sequence_mismatch() {
 #[test]
 fn revoked_key_cannot_extend() {
     for_each_world(|world| {
-        let stolen = world.revoked_signers()[0].key.clone();
+        let stolen = world.revoked_signers()[0].key;
         let mut links = world.server.links.clone();
         let index = links.len();
         links.push(wire::forge(&links, SET_FLAG.0, PUBLIC, vec![], &stolen));
@@ -322,8 +319,7 @@ fn invite_key_cannot_sign() {
             .iter()
             .find(|key| key.scope == KeyScope::InviteLink)
             .unwrap()
-            .key
-            .clone();
+            .key;
 
         let mut links = world.server.links.clone();
         let index = links.len();
@@ -355,8 +351,7 @@ fn second_genesis_body() {
 #[test]
 fn log_of_another_actor() {
     for_each_world(|world| {
-        let store = KeyStore::default();
-        let other = World::with_history(&store, SEEDS, HISTORY_LENGTH);
+        let other = World::with_history(SEEDS, HISTORY_LENGTH);
         world.server.keys = other
             .keys
             .iter()
@@ -392,26 +387,21 @@ fn unknown_version_or_type() {
 #[test]
 fn random_corruption() {
     for_each_world(|world| {
-        let honest = world.verify(&Request::Full, OWNER, None).unwrap();
-
         for index in 0..world.server.links.len() {
             for part in 0..3 {
                 let mut links = world.server.links.clone();
-                let Some(link) = corrupt(&links[index], part, world) else {
-                    continue;
-                };
-                links[index] = link;
+                links[index] = corrupt(&links[index], part, world);
 
-                if let Ok(log) = world.verify_links(&links, &Request::Full, OWNER, None) {
-                    assert_eq!(log, honest);
-                }
+                world
+                    .verify_links(&links, &Request::Full, OWNER, None)
+                    .unwrap_err();
             }
         }
     });
 }
 
-/// Flips one random bit in one part of a link. Returns `None` if the part no longer parses.
-fn corrupt(link: &EncodedLink, part: usize, world: &mut World) -> Option<EncodedLink> {
+/// Flips one random bit in one part of a link.
+fn corrupt(link: &EncodedLink, part: usize, world: &mut World) -> EncodedLink {
     let mut flip = |mut bytes: Vec<u8>| {
         let index = world.rng.random_range(0..bytes.len());
         bytes[index] ^= 1 << world.rng.random_range(0..8);
@@ -423,11 +413,11 @@ fn corrupt(link: &EncodedLink, part: usize, world: &mut World) -> Option<Encoded
         0 => link.outer = flip(link.outer),
         1 => link.inner = link.inner.map(flip),
         _ => {
-            let bytes = flip(link.signature?.to_cose().as_ref().to_vec());
-            link.signature = Some(SignedObject::from_cose(&CoseSign1Bytes::from(bytes)).ok()?);
+            let bytes = flip(link.signature.unwrap().0.to_vec());
+            link.signature = Some(TestSignature(bytes.try_into().unwrap()));
         }
     }
-    Some(link)
+    link
 }
 
 /// Truncation is only detected by a reader that pinned a later position.
@@ -475,9 +465,7 @@ fn fork_needs_a_pin() {
             let revocation = Pin {
                 actor: world.actor,
                 sequence: revoked_at as u64,
-                hash: bitwarden_trust_log::LinkHash::from_bytes(wire::outer_hash(
-                    &world.server.links[revoked_at].outer,
-                )),
+                hash: LinkHash::from_bytes(wire::outer_hash(&world.server.links[revoked_at].outer)),
             };
             let error = world
                 .verify_links(&served, &request, OWNER, Some(revocation))
@@ -493,7 +481,7 @@ fn fork_needs_a_pin() {
 #[test]
 fn sparse_skips_bad_link() {
     for_each_world(|world| {
-        let stolen = world.revoked_signers()[0].key.clone();
+        let stolen = world.revoked_signers()[0].key;
         let mut links = world.server.links.clone();
         let index = links.len();
         links.push(wire::forge(&links, SET_FLAG.0, PUBLIC, vec![], &stolen));
@@ -520,8 +508,7 @@ fn sparse_skips_bad_link() {
 
 #[test]
 fn an_empty_log_is_rejected() {
-    let store = KeyStore::default();
-    let world = World::new(&store, 0);
+    let world = World::new(0);
     let error = world
         .verify_links(&[], &Request::Full, OWNER, None)
         .unwrap_err();

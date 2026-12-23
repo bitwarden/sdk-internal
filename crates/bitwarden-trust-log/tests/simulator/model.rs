@@ -1,12 +1,12 @@
 //! A reference model of a trust log. It keeps the plain history and derives everything from it by
 //! searching, without hashes or signatures.
 
-use bitwarden_crypto::KeyId;
-use bitwarden_trust_log::{
-    KeyScope, KeyState, KeyType, Message, MessageType, TrustLog, Visibility,
+use bitwarden_trust_log::protocol::{
+    KeyId,
+    log::{KeyScope, KeyState, KeyType, Message, MessageType, Visibility},
 };
 
-use crate::{server::Request, world::registered_visibility};
+use crate::{common::TrustLog, server::Request, world::registered_visibility};
 
 #[derive(Default)]
 pub struct Model {
@@ -88,8 +88,8 @@ impl Model {
             });
 
         KeyState {
-            key_id: body.key_id.clone(),
-            thumbprint: body.thumbprint.clone(),
+            key_id: body.key_id,
+            thumbprint: body.thumbprint,
             key_type: body.key_type,
             algorithm: body.algorithm,
             scope: body.scope,

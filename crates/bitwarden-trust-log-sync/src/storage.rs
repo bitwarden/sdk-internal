@@ -3,7 +3,7 @@ use std::sync::Arc;
 use bitwarden_encoding::B64;
 use bitwarden_state::{register_repository_item, repository::Repository};
 use bitwarden_trust_log::{
-    ActorId, LinkHash, MessageType, Pin, Replay, Visibility,
+    ActorId, Bitwarden, LinkHash, MessageType, Pin, Replay, Visibility,
     central::{EpochHash, LogId},
     sync::{CentralState, Reader, SeenEpoch, StorageError, StorageRepository, StoredLog},
 };
@@ -169,7 +169,7 @@ impl SdkStorage {
 }
 
 #[async_trait::async_trait]
-impl StorageRepository for SdkStorage {
+impl StorageRepository<Bitwarden> for SdkStorage {
     async fn load(&self, actor: ActorId) -> Result<Option<StoredLog>, StorageError> {
         let record = self
             .repository

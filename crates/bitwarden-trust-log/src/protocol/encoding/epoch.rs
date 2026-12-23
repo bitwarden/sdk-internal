@@ -5,7 +5,7 @@ use super::{
     domain::{HashDomain, hash},
 };
 use crate::protocol::{
-    bytes::HASH_SIZE,
+    HASH_SIZE, Suite,
     central::{Epoch, EpochHash, LOG_ID_SIZE, LogId, RootHash},
 };
 
@@ -48,6 +48,6 @@ pub(crate) fn decode_epoch(bytes: &[u8]) -> Option<Epoch> {
     })
 }
 
-pub(crate) fn epoch_hash(epoch: &Epoch) -> EpochHash {
-    EpochHash::from_bytes(hash(HashDomain::Epoch, &[&encode_epoch(epoch)]))
+pub(crate) fn epoch_hash<S: Suite>(epoch: &Epoch) -> EpochHash {
+    EpochHash::from_bytes(hash::<S>(HashDomain::Epoch, &[&encode_epoch(epoch)]))
 }

@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use bitwarden_crypto::VerifyingKey;
-use bitwarden_trust_log::{EncodedLink, MessageType, Visibility};
+use bitwarden_trust_log::protocol::log::{MessageType, Visibility};
 
-use crate::wire::{ADD_KEY, Outer, REVOKE_KEY};
+use crate::{
+    common::{EncodedLink, suite::TestVerifyingKey},
+    wire::{ADD_KEY, Outer, REVOKE_KEY},
+};
 
 /// What a reader asks the server for.
 #[derive(Clone)]
@@ -18,7 +20,7 @@ pub enum Request {
 #[derive(Default)]
 pub struct Server {
     pub links: Vec<EncodedLink>,
-    pub keys: Vec<VerifyingKey>,
+    pub keys: Vec<TestVerifyingKey>,
 }
 
 impl Server {
@@ -46,10 +48,7 @@ pub fn serve(
 
             EncodedLink {
                 outer: link.outer.clone(),
-                signature: link
-                    .signature
-                    .clone()
-                    .filter(|_| is_requested || index == head),
+                signature: link.signature.filter(|_| is_requested || index == head),
                 inner: link.inner.clone().filter(|_| is_requested && is_entitled),
             }
         })

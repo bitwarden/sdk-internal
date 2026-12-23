@@ -5,13 +5,14 @@ use std::{
     sync::Mutex,
 };
 
-use bitwarden_trust_log::{
-    ActorId, EncodedLink,
-    sync::{Assurance, StoredLog},
-};
+use bitwarden_trust_log::protocol::{log::ActorId, sync::Assurance};
 use chrono::{DateTime, Utc};
 
-use crate::{network::MAX_AGE, wire::outer_hash};
+use crate::{
+    common::{EncodedLink, StoredLog},
+    network::MAX_AGE,
+    wire::outer_hash,
+};
 
 #[derive(Default)]
 struct Observed {

@@ -8,26 +8,22 @@ use std::{
     },
 };
 
-use bitwarden_crypto::{
-    CoseKeyBytes, CryptoError, KeyStore, SignatureAlgorithm, SignedObject, SigningNamespace,
-    VerifyingKey,
-};
-use bitwarden_trust_log::{
-    ActorId, EncodedLink, LinkHash, Replay, Visibility,
+use bitwarden_trust_log::protocol::{
+    Purpose,
     central::{
-        AuditError, AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog,
-        EpochHash, LogId, Progress, Proposal, Quorum,
+        AuditError, AuditStorageError, AuditorState, AuditorStorage, EpochHash, LogId, Progress,
     },
-    sync::{
-        CentralPolicy, FetchRequest, Fetched, ServedLog, Submission, SubmitOutcome, entry_key,
-        entry_value,
-    },
+    log::{ActorId, LinkHash, Replay, Visibility},
+    sync::{FetchRequest, SubmitOutcome, entry_key, entry_value},
 };
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_bytes::ByteArray;
 
 use crate::{
-    common::{SimIds, SimSigningKey},
+    common::{
+        Auditor, CentralLog, CentralPolicy, EncodedLink, Fetched, Proposal, Quorum, ServedLog,
+        Submission,
+        suite::{TestKey, TestSignature, TestSuite},
+    },
     server::{Request, serve},
     wire::{Outer, outer_hash},
 };
@@ -42,6 +38,8 @@ pub const MAX_DELAY: TimeDelta = TimeDelta::hours(3);
 pub const HONEST_VIEW: usize = 0;
 
 const START: i64 = 1_800_000_000_000;
+/// The key of the first auditor. The keys of accounts are below it.
+const AUDITOR_KEYS: u32 = 1_000_000_000;
 
 #[derive(Clone)]
 pub struct Clock(Arc<AtomicI64>);
@@ -64,7 +62,7 @@ impl Clock {
 #[derive(Clone, Default)]
 pub struct StoredActor {
     pub links: Vec<EncodedLink>,
-    pub keys: Vec<CoseKeyBytes>,
+    pub keys: Vec<Vec<u8>>,
 }
 
 type Tamper = Arc<dyn Fn(&FetchRequest, Fetched) -> Fetched + Send + Sync>;
@@ -87,7 +85,7 @@ impl View {
             proof: request.prove_from.and_then(|from| {
                 let links = self.links(request.actor).len() as u64;
                 let keys: Vec<_> = (from..=links)
-                    .map(|sequence| entry_key(request.actor, sequence))
+                    .map(|sequence| entry_key::<TestSuite>(request.actor, sequence))
                     .collect();
                 self.central.prove(&keys)
             }),
@@ -142,7 +140,7 @@ impl View {
         let sequence = Outer::parse(&link.outer).sequence;
         let hash = LinkHash::from_bytes(outer_hash(&link.outer));
         self.central
-            .insert(entry_key(actor, sequence), entry_value(hash))
+            .insert(entry_key::<TestSuite>(actor, sequence), entry_value(hash))
             .unwrap();
     }
 
@@ -227,7 +225,7 @@ pub struct SimAuditor {
     auditor: Auditor<AuditorDisk>,
     pub disk: AuditorDisk,
     pub conduct: Conduct,
-    key: SimSigningKey,
+    key: TestKey,
 }
 
 pub struct Network {
@@ -237,13 +235,13 @@ pub struct Network {
     pub server: Server,
     pub auditors: Vec<SimAuditor>,
     pub quorum: Quorum,
-    store: KeyStore<SimIds>,
 }
 
 impl Network {
     pub fn new() -> Self {
-        let store = KeyStore::default();
-        let keys = (0..AUDITORS).map(|id| add_key(&store, slot(id))).collect();
+        let keys = (0..AUDITORS)
+            .map(|id| auditor_key(id).to_verifying_key())
+            .collect();
         let quorum = Quorum::new(keys, DISHONEST).unwrap();
         let view = View {
             actors: HashMap::new(),
@@ -258,7 +256,7 @@ impl Network {
                     auditor: Auditor::new(LOG_ID, disk.clone()),
                     disk,
                     conduct: Conduct::Honest,
-                    key: slot(id),
+                    key: auditor_key(id),
                 }
             })
             .collect();
@@ -269,7 +267,6 @@ impl Network {
             server: Server(Arc::new(RwLock::new(vec![view]))),
             auditors,
             quorum,
-            store,
         }
     }
 
@@ -304,7 +301,7 @@ impl Network {
     }
 
     /// Asks one auditor to sign the last epoch of a view.
-    pub async fn ask(&self, id: usize, view: usize) -> Result<SignedObject, AuditError> {
+    pub async fn ask(&self, id: usize, view: usize) -> Result<TestSignature, AuditError> {
         let auditor = &self.auditors[id];
         let checked = auditor.auditor.state().await?;
         let next = checked.map_or(0, |state| state.number);
@@ -327,21 +324,21 @@ impl Network {
         match auditor.conduct {
             Conduct::Honest => {
                 let now = self.clock.now();
-                auditor
-                    .auditor
-                    .audit(&proposals, now, auditor.key, &self.store)
-                    .await
+                auditor.auditor.audit(&proposals, now, &auditor.key).await
             }
             Conduct::Offline => Err(AuditError::Storage(AuditStorageError::new("offline"))),
-            Conduct::Colluding => Ok(self.sign(id, proposals.last().unwrap().epoch.hash())?),
+            Conduct::Colluding => {
+                let epoch = proposals.last().unwrap().epoch;
+                Ok(self.sign(id, epoch.hash::<TestSuite>()))
+            }
         }
     }
 
     /// Signs an epoch with the key of an auditor, without any check.
-    pub fn sign(&self, id: usize, epoch: EpochHash) -> Result<SignedObject, CryptoError> {
-        let hash = ByteArray::new(*epoch.as_bytes());
-        let ctx = self.store.context();
-        ctx.sign(slot(id), &hash, &SigningNamespace::CentralLogEpoch)
+    pub fn sign(&self, id: usize, epoch: EpochHash) -> TestSignature {
+        self.auditors[id]
+            .key
+            .sign(Purpose::CentralLogEpoch, epoch.as_bytes())
     }
 
     /// Restarts an auditor with what it stored.
@@ -351,14 +348,6 @@ impl Network {
     }
 }
 
-fn slot(id: usize) -> SimSigningKey {
-    SimSigningKey::Account(u8::try_from(id).unwrap())
-}
-
-/// Creates a signature key.
-pub fn add_key(store: &KeyStore<SimIds>, slot: SimSigningKey) -> VerifyingKey {
-    let mut ctx = store.context_mut();
-    let key = ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
-    ctx.persist_signing_key(key, slot).unwrap();
-    ctx.get_verifying_key(slot).unwrap()
+fn auditor_key(id: usize) -> TestKey {
+    TestKey::new(AUDITOR_KEYS + u32::try_from(id).unwrap())
 }

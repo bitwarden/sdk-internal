@@ -3,19 +3,18 @@
 //! The first scenarios assert that the device notices. The scenarios under "Not prevented" assert
 //! that the attack succeeds, so a protocol change that prevents it fails the scenario.
 
-use bitwarden_trust_log::{AppendError, Pin, RevocationReason, RevokeKeyBody, Verifier};
+use bitwarden_trust_log::protocol::log::{AppendError, Pin, RevocationReason, RevokeKeyBody};
 
 use super::*;
+use crate::common::Verifier;
 
 fn add_second_key(account: &Account) -> Draft {
-    let key = account
-        .keys
-        .context()
-        .get_verifying_key(SECOND_KEY)
-        .unwrap();
+    let key = account.keys[SECOND_KEY].to_verifying_key();
 
     Draft::Message {
-        message: Message::AddKey(AddKeyBody::signature_key(&key, KeyScope::Default).unwrap()),
+        message: Message::AddKey(
+            AddKeyBody::signature_key::<TestSuite>(&key, KeyScope::Default).unwrap(),
+        ),
         new_key: Some(key),
     }
 }
@@ -29,14 +28,14 @@ async fn with_two_keys() -> Account {
     account
 }
 
-async fn append(device: &Device, draft: Draft, key: SimSigningKey) -> Result<TrustLog, SyncError> {
-    let result = device.engine.append(ACTOR, draft, key, &device.keys).await;
+async fn append(device: &Device, draft: Draft, key: usize) -> Result<TrustLog, SyncError> {
+    let result = device.engine.append(ACTOR, draft, &device.keys[key]).await;
     result.map(|appended| appended.log)
 }
 
-fn revoke(account: &Account, key: SimSigningKey) -> Draft {
-    let key = account.keys.context().get_verifying_key(key).unwrap();
-    let body = AddKeyBody::signature_key(&key, KeyScope::Default).unwrap();
+fn revoke(account: &Account, key: usize) -> Draft {
+    let key = account.keys[key].to_verifying_key();
+    let body = AddKeyBody::signature_key::<TestSuite>(&key, KeyScope::Default).unwrap();
 
     Draft::Message {
         message: Message::RevokeKey(RevokeKeyBody {
@@ -62,9 +61,9 @@ fn read(account: &Account, links: &[EncodedLink], pin: Option<Pin>) -> TrustLog 
     .unwrap()
 }
 
-fn is_valid(log: &TrustLog, account: &Account, key: SimSigningKey) -> bool {
-    let key = account.keys.context().get_verifying_key(key).unwrap();
-    let body = AddKeyBody::signature_key(&key, KeyScope::Default).unwrap();
+fn is_valid(log: &TrustLog, account: &Account, key: usize) -> bool {
+    let key = account.keys[key].to_verifying_key();
+    let body = AddKeyBody::signature_key::<TestSuite>(&key, KeyScope::Default).unwrap();
     log.key_at(&body.key_id, log.head().sequence).is_some()
 }
 
@@ -317,7 +316,8 @@ async fn refused_link_forks_the_log() {
 /// although its own key is not on it, and refuses the real log from then on.
 #[tokio::test]
 async fn first_lie_is_permanent() {
-    let attacker = Account::with_log().await;
+    let attacker = Account::with_keys([3, 4]);
+    attacker.device().create().await.unwrap();
     let account = Account::new();
     let device = account.device();
     // Load, fetch, save, save, submit.

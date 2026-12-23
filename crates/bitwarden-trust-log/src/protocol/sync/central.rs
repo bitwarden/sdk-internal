@@ -12,6 +12,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use thiserror::Error;
 
 use crate::protocol::{
+    Suite,
     central::{EpochHash, EpochProof, LogId, Lookup, Quorum},
     encoding::{entry_key, entry_value, outer_link_hash},
     log::{ActorId, EncodedLink},
@@ -19,11 +20,11 @@ use crate::protocol::{
 
 /// Which central log to compare with, and when to warn.
 #[derive(Clone, Debug)]
-pub struct CentralPolicy {
+pub struct CentralPolicy<S: Suite> {
     /// The central log of the server.
     pub log_id: LogId,
     /// The trusted auditors.
-    pub quorum: Quorum,
+    pub quorum: Quorum<S>,
     /// How old the last epoch can be. Must be longer than the time between epochs.
     pub max_age: TimeDelta,
     /// How long a link can be missing from new epochs. Must be longer than the time between
@@ -98,7 +99,7 @@ pub struct CentralState {
 
 impl CentralState {
     /// Records when links were first seen.
-    pub(super) fn note_links(&mut self, links: &[EncodedLink], now: DateTime<Utc>) {
+    pub(super) fn note_links<S: Suite>(&mut self, links: &[EncodedLink<S>], now: DateTime<Utc>) {
         let proven = usize::try_from(self.proven).unwrap_or(usize::MAX);
         let waiting = links.len().saturating_sub(proven);
         let now = now.timestamp_millis();
@@ -117,7 +118,7 @@ impl CentralState {
     }
 }
 
-impl CentralPolicy {
+impl<S: Suite> CentralPolicy<S> {
     /// Returns the stored state, or an empty one if it belongs to another central log.
     pub(super) fn state(&self, stored: Option<&CentralState>) -> CentralState {
         let stored = stored.filter(|state| state.log_id == self.log_id);
@@ -135,8 +136,8 @@ impl CentralPolicy {
     pub(super) fn check(
         &self,
         actor: ActorId,
-        links: &[EncodedLink],
-        proof: Option<&EpochProof>,
+        links: &[EncodedLink<S>],
+        proof: Option<&EpochProof<S>>,
         now: DateTime<Utc>,
         state: &mut CentralState,
     ) -> Result<Assurance, CentralLogError> {
@@ -151,7 +152,7 @@ impl CentralPolicy {
         let epoch = &proof.epoch.epoch;
         let seen = SeenEpoch {
             number: epoch.number,
-            hash: epoch.hash(),
+            hash: epoch.hash::<S>(),
         };
         let is_fork = |last: SeenEpoch| last.number == seen.number && last.hash != seen.hash;
         if state.epoch.is_some_and(is_fork) {
@@ -191,7 +192,7 @@ impl CentralPolicy {
         })
     }
 
-    fn is_authentic(&self, proof: &EpochProof) -> bool {
+    fn is_authentic(&self, proof: &EpochProof<S>) -> bool {
         proof.epoch.epoch.log_id == self.log_id
             && proof.epoch.epoch.root == proof.tree.root()
             && self.quorum.is_met(&proof.epoch)
@@ -200,14 +201,14 @@ impl CentralPolicy {
 
 /// Returns how many links are proven, given that the first `proven` are. `None` if the proof leaves
 /// out where the log ends.
-fn count_proven(
+fn count_proven<S: Suite>(
     actor: ActorId,
-    links: &[EncodedLink],
-    proof: &EpochProof,
+    links: &[EncodedLink<S>],
+    proof: &EpochProof<S>,
     mut proven: u64,
 ) -> Result<Option<u64>, CentralLogError> {
     loop {
-        let entry = match proof.tree.get(&entry_key(actor, proven)) {
+        let entry = match proof.tree.get(&entry_key::<S>(actor, proven)) {
             Lookup::Present(entry) => entry,
             Lookup::Absent => return Ok(Some(proven)),
             Lookup::NotCovered => return Ok(None),
@@ -217,7 +218,7 @@ fn count_proven(
             .ok()
             .and_then(|sequence| links.get(sequence))
             .ok_or(CentralLogError::HiddenLink(proven))?;
-        if entry_value(outer_link_hash(&link.outer)) != entry {
+        if entry_value(outer_link_hash::<S>(&link.outer)) != entry {
             return Err(CentralLogError::ForkedLink(proven));
         }
         proven += 1;

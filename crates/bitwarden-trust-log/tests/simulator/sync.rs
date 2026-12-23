@@ -1,33 +1,43 @@
 //! Several devices of one account, each with its own storage, syncing through one server.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{
+    Arc, Mutex, MutexGuard,
+    atomic::{AtomicI64, Ordering},
+};
 
-use bitwarden_crypto::{CoseSerializable, KeyStore, SignatureAlgorithm, SigningKey, VerifyingKey};
-use bitwarden_trust_log::{
-    ActorId, ActorKind, AddKeyBody, EncodedLink, KeyScope, Message, Registry, Replay, TrustLog,
-    VerifyErrorReason, Visibility,
+use bitwarden_trust_log::protocol::{
+    Suite,
+    log::{
+        ActorId, ActorKind, AddKeyBody, KeyScope, Message, Registry, Replay, VerifyErrorReason,
+        Visibility,
+    },
     sync::{
-        Draft, FetchRequest, Fetched, Outbox, Reader, RemoteError, ServedLog, SessionError,
-        StorageError, StorageRepository, StoredLog, Submission, SubmitOutcome, SyncEngine,
-        SyncError, SyncRemote, Synced,
+        FetchRequest, Outbox, Reader, RemoteError, SessionError, StorageError, StorageRepository,
+        SubmitOutcome, SyncError, SyncRemote,
     },
 };
+use chrono::{DateTime, Utc};
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use uuid::Uuid;
 
 use crate::{
-    common::{SimIds, SimSigningKey},
+    common::{
+        Draft, EncodedLink, Fetched, ServedLog, StoredLog, Submission, SyncEngine, Synced,
+        TrustLog,
+        suite::{TestKey, TestSuite},
+    },
     server::{Request, Server},
     wire::{Outer, outer_hash},
-    world::{SET_FLAG, registry},
+    world::{SET_FLAG, now, registry},
 };
 
 mod byzantine;
 mod hostile;
 
-const FIRST_KEY: SimSigningKey = SimSigningKey::Account(0);
-const SECOND_KEY: SimSigningKey = SimSigningKey::Account(1);
+/// The positions of the keys in [`Account::keys`].
+const FIRST_KEY: usize = 0;
+const SECOND_KEY: usize = 1;
 const ACTOR: ActorId = ActorId {
     kind: ActorKind::User,
     id: Uuid::from_u128(1),
@@ -103,6 +113,27 @@ impl<T> Shared<T> {
     }
 }
 
+/// Counts the milliseconds since [`now`]. Advances by `step` whenever it is read.
+#[derive(Clone)]
+struct Clock {
+    elapsed: Arc<AtomicI64>,
+    step: i64,
+}
+
+impl Clock {
+    fn new(step: i64) -> Self {
+        Self {
+            elapsed: Arc::default(),
+            step,
+        }
+    }
+
+    fn read(&self) -> DateTime<Utc> {
+        let elapsed = self.elapsed.fetch_add(self.step, Ordering::Relaxed);
+        now() + chrono::Duration::milliseconds(elapsed)
+    }
+}
+
 /// Runs an operation, which fails if the device's faults say so.
 async fn attempt<T>(faults: &Shared<Faults>, operation: impl FnOnce() -> T) -> Result<T, String> {
     // Lets the other devices run.
@@ -138,7 +169,7 @@ impl Backend {
         };
         ServedLog {
             links: self.server.serve(&request, Visibility::Private),
-            keys: self.server.keys.iter().map(|key| key.to_cose()).collect(),
+            keys: self.server.keys.iter().map(TestSuite::encode_key).collect(),
         }
     }
 
@@ -182,7 +213,7 @@ impl Backend {
         let new_key = submission.new_key.as_ref();
         self.server
             .keys
-            .extend(new_key.map(|key| VerifyingKey::from_cose(key).unwrap()));
+            .extend(new_key.map(|key| TestSuite::decode_key(key).unwrap()));
         SubmitOutcome::Accepted
     }
 }
@@ -193,7 +224,7 @@ struct SimRemote {
 }
 
 #[async_trait::async_trait]
-impl SyncRemote for SimRemote {
+impl SyncRemote<TestSuite> for SimRemote {
     async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError> {
         assert_eq!(request.actor, ACTOR);
         attempt(&self.faults, || Fetched {
@@ -222,7 +253,7 @@ struct SimStorage {
 }
 
 #[async_trait::async_trait]
-impl StorageRepository for SimStorage {
+impl StorageRepository<TestSuite> for SimStorage {
     async fn load(&self, _: ActorId) -> Result<Option<StoredLog>, StorageError> {
         attempt(&self.faults, || self.log.get().clone())
             .await
@@ -240,13 +271,13 @@ struct Device {
     engine: SyncEngine<SimRemote, SimStorage>,
     storage: Shared<Option<StoredLog>>,
     faults: Shared<Faults>,
-    keys: KeyStore<SimIds>,
+    keys: [TestKey; 2],
 }
 
 impl Device {
     async fn create(&self) -> Result<TrustLog, SyncError> {
         self.engine
-            .append(ACTOR, Draft::Genesis, FIRST_KEY, &self.keys)
+            .append(ACTOR, Draft::Genesis, &self.keys[FIRST_KEY])
             .await
             .map(|appended| appended.log)
     }
@@ -257,7 +288,7 @@ impl Device {
             new_key: None,
         };
         self.engine
-            .append(ACTOR, draft, FIRST_KEY, &self.keys)
+            .append(ACTOR, draft, &self.keys[FIRST_KEY])
             .await
             .map(|appended| appended.log)
     }
@@ -277,22 +308,21 @@ impl Device {
 
 struct Account {
     backend: Shared<Backend>,
-    keys: KeyStore<SimIds>,
+    keys: [TestKey; 2],
+    clock: Clock,
 }
 
 impl Account {
     fn new() -> Self {
-        let keys = KeyStore::default();
-        let mut ctx = keys.context_mut();
-        for slot in [FIRST_KEY, SECOND_KEY] {
-            let key = ctx.make_signing_key(SignatureAlgorithm::MlDsa44);
-            ctx.persist_signing_key(key, slot).unwrap();
-        }
-        drop(ctx);
+        Self::with_keys([1, 2])
+    }
 
+    /// Creates an account with the keys that have these numbers.
+    fn with_keys(numbers: [u32; 2]) -> Self {
         Self {
             backend: Shared::default(),
-            keys,
+            keys: numbers.map(TestKey::new),
+            clock: Clock::new(1),
         }
     }
 
@@ -318,12 +348,13 @@ impl Account {
             log: storage.clone(),
             faults: faults.clone(),
         };
+        let clock = self.clock.clone();
 
         Device {
-            engine: SyncEngine::new(remote, log, registry()),
+            engine: SyncEngine::new(remote, log, registry()).with_clock(move || clock.read()),
             storage,
             faults,
-            keys: self.keys.clone(),
+            keys: self.keys,
         }
     }
 
@@ -417,18 +448,16 @@ async fn log_must_fit_the_draft() {
 async fn added_key_can_sign() {
     let account = Account::with_log().await;
     let device = account.device();
-    let key = account
-        .keys
-        .context()
-        .get_verifying_key(SECOND_KEY)
-        .unwrap();
+    let key = account.keys[SECOND_KEY].to_verifying_key();
     let draft = Draft::Message {
-        message: Message::AddKey(AddKeyBody::signature_key(&key, KeyScope::Default).unwrap()),
+        message: Message::AddKey(
+            AddKeyBody::signature_key::<TestSuite>(&key, KeyScope::Default).unwrap(),
+        ),
         new_key: Some(key),
     };
     device
         .engine
-        .append(ACTOR, draft, FIRST_KEY, &account.keys)
+        .append(ACTOR, draft, &account.keys[FIRST_KEY])
         .await
         .unwrap();
 
@@ -438,7 +467,7 @@ async fn added_key_can_sign() {
     };
     device
         .engine
-        .append(ACTOR, draft, SECOND_KEY, &account.keys)
+        .append(ACTOR, draft, &account.keys[SECOND_KEY])
         .await
         .unwrap();
     assert_eq!(account.count(&flag(1)).await, 1);
@@ -531,16 +560,20 @@ async fn concurrent_appends() {
 /// Both devices succeed if they sign in the same millisecond, because the links are then equal.
 #[tokio::test]
 async fn concurrent_genesis() {
-    let account = Account::new();
-    let (first, second) = (account.device(), account.device());
-    let (first, second) = tokio::join!(first.create(), second.create());
+    for (step, expected) in [(0, 2), (1, 1)] {
+        let mut account = Account::new();
+        account.clock = Clock::new(step);
+        let (first, second) = (account.device(), account.device());
+        let (first, second) = tokio::join!(first.create(), second.create());
 
-    let results = [first, second];
-    assert!(results.iter().any(Result::is_ok));
-    for error in results.into_iter().filter(Result::is_err) {
-        assert_eq!(session_error(error), SessionError::Conflict);
+        let results = [first, second];
+        let successes = results.iter().filter(|result| result.is_ok()).count();
+        assert_eq!(successes, expected);
+        for error in results.into_iter().filter(Result::is_err) {
+            assert_eq!(session_error(error), SessionError::Conflict);
+        }
+        assert_eq!(account.links().len(), 1);
     }
-    assert_eq!(account.links().len(), 1);
 }
 
 /// One engine shared by two tasks runs one append after the other.
@@ -738,7 +771,7 @@ async fn nothing_is_sent_to_bad_logs() {
     let account = Account::with_log().await;
     let device = account.device();
     let sent = account.backend.get().submissions.len();
-    let other = SigningKey::make(SignatureAlgorithm::MlDsa44).to_verifying_key();
+    let other = TestKey::new(3).to_verifying_key();
     account.backend.get().server.keys = vec![other];
 
     let reason = verify_reason(device.append(flag(1)).await);
@@ -820,18 +853,16 @@ async fn sparse_outcome_is_known() {
 async fn withheld_key_keeps_the_link() {
     let account = Account::with_log().await;
     let device = account.device();
-    let key = account
-        .keys
-        .context()
-        .get_verifying_key(SECOND_KEY)
-        .unwrap();
+    let key = account.keys[SECOND_KEY].to_verifying_key();
     let draft = Draft::Message {
-        message: Message::AddKey(AddKeyBody::signature_key(&key, KeyScope::Default).unwrap()),
+        message: Message::AddKey(
+            AddKeyBody::signature_key::<TestSuite>(&key, KeyScope::Default).unwrap(),
+        ),
         new_key: Some(key),
     };
     let engine = &device.engine;
     engine
-        .append(ACTOR, draft, FIRST_KEY, &account.keys)
+        .append(ACTOR, draft, &account.keys[FIRST_KEY])
         .await
         .unwrap();
 
@@ -840,7 +871,7 @@ async fn withheld_key_keeps_the_link() {
         message: flag(1),
         new_key: None,
     };
-    let result = engine.append(ACTOR, draft, SECOND_KEY, &account.keys).await;
+    let result = engine.append(ACTOR, draft, &account.keys[SECOND_KEY]).await;
     assert_eq!(session_error(result), SessionError::Unconfirmed);
 
     account.backend.get().behavior = Behavior::Honest;

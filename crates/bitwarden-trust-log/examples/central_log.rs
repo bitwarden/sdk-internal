@@ -4,14 +4,14 @@
 
 #![allow(clippy::unwrap_used)]
 
-#[path = "../tests/common/mod.rs"]
-mod common;
+#[path = "../tests/common/slots.rs"]
+mod slots;
 
 use std::sync::{Arc, Mutex};
 
 use bitwarden_crypto::{KeyStore, SignatureAlgorithm};
 use bitwarden_trust_log::{
-    ActorId, ActorKind, Pin, Registry, Replay, Visibility,
+    ActorId, ActorKind, Bitwarden, Pin, Registry, Replay, StoreKey, Visibility,
     central::{
         AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, LogId, Quorum,
     },
@@ -22,7 +22,7 @@ use bitwarden_trust_log::{
     },
 };
 use chrono::{TimeDelta, Utc};
-use common::{SimIds, SimSigningKey};
+use slots::{SimIds, SimSigningKey};
 use tracing_subscriber::filter::LevelFilter;
 use uuid::Uuid;
 
@@ -59,7 +59,7 @@ impl AuditorStorage for Memory<Option<AuditorState>> {
 }
 
 #[async_trait::async_trait]
-impl StorageRepository for Memory<Option<StoredLog>> {
+impl StorageRepository<Bitwarden> for Memory<Option<StoredLog>> {
     async fn load(&self, _: ActorId) -> Result<Option<StoredLog>, StorageError> {
         Ok(self.0.lock().unwrap().clone())
     }
@@ -78,7 +78,7 @@ struct Server {
 }
 
 #[async_trait::async_trait]
-impl SyncRemote for Memory<Option<Server>> {
+impl SyncRemote<Bitwarden> for Memory<Option<Server>> {
     async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError> {
         let server = self.0.lock().unwrap();
         let server = server.as_ref().unwrap();
@@ -142,7 +142,7 @@ async fn main() {
 
     // Not proven: there is no epoch yet.
     let appended = device()
-        .append(ACTOR, Draft::Genesis, USER_KEY, &store)
+        .append(ACTOR, Draft::Genesis, &StoreKey::new(&store, USER_KEY))
         .await
         .unwrap();
 
@@ -170,7 +170,7 @@ async fn publish(server: &Memory<Option<Server>>, head: Pin, store: &KeyStore<Si
     };
 
     let signature = Auditor::new(LOG_ID, Memory::<Option<AuditorState>>::default())
-        .audit(&[proposal], Utc::now(), AUDITOR_KEY, store)
+        .audit(&[proposal], Utc::now(), &StoreKey::new(store, AUDITOR_KEY))
         .await
         .unwrap();
     let mut server = server.0.lock().unwrap();

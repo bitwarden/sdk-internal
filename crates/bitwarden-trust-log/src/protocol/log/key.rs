@@ -1,4 +1,4 @@
-use bitwarden_crypto::{CoseKeyThumbprint, KeyId};
+use crate::protocol::{KeyAlgorithm, KeyId, Thumbprint};
 
 /// What a key is used for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7,15 +7,6 @@ pub enum KeyType {
     PublicKeyEncryption,
     /// Signs on behalf of the actor.
     Signature,
-}
-
-/// The algorithm of a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyAlgorithm {
-    /// ML-DSA-44 signatures.
-    MlDsa,
-    /// RSA public key encryption.
-    Rsa,
 }
 
 /// Limits where a key may be used.
@@ -42,7 +33,7 @@ pub struct KeyState {
     /// The id of the key.
     pub key_id: KeyId,
     /// The thumbprint of the public key.
-    pub thumbprint: CoseKeyThumbprint,
+    pub thumbprint: Thumbprint,
     /// What the key is used for.
     pub key_type: KeyType,
     /// The algorithm of the key.

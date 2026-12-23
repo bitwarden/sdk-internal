@@ -1,10 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use bitwarden_crypto::{
-    CoseKeyThumbprintExt, KeyId, SignatureAlgorithm, SignedObject, SigningNamespace, VerifyingKey,
-};
 use chrono::{DateTime, Utc};
-use serde_bytes::ByteArray;
 
 use super::{
     ActorId, Body, EncodedLink, InnerMessage, KeyScope, KeyType, LinkHash, Message, MessageType,
@@ -12,7 +8,7 @@ use super::{
     key_set::KeySet,
 };
 use crate::protocol::{
-    bytes::HASH_SIZE,
+    KeyId, Purpose, Suite, Thumbprint,
     encoding::{
         decode_body, decode_inner_message, decode_outer_link, inner_message_hash, outer_link_hash,
     },
@@ -21,7 +17,7 @@ use crate::protocol::{
 const GENESIS_SEQUENCE: u64 = 0;
 
 /// Public keys by thumbprint.
-type VerifyingKeys<'a> = BTreeMap<[u8; HASH_SIZE], &'a VerifyingKey>;
+type VerifyingKeys<'a, S> = BTreeMap<Thumbprint, &'a <S as Suite>::VerifyingKey>;
 
 /// Which links are replayed in full.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,24 +45,28 @@ impl Replay {
 
 /// Verifies trust logs served by an untrusted server.
 #[derive(Clone, Debug)]
-pub struct Verifier<'a> {
+pub struct Verifier<'a, S: Suite> {
     /// The expected owner of the log.
     pub actor: ActorId,
     /// The message types that may occur on the log.
     pub registry: &'a Registry,
     /// The public signature keys of the actor, as served by the server.
-    pub keys: &'a [VerifyingKey],
+    pub keys: &'a [S::VerifyingKey],
     /// The most confidential visibility the reader may read.
     pub entitlement: Visibility,
     /// A position the log must contain.
     pub pin: Option<Pin>,
 }
 
-impl Verifier<'_> {
+impl<S: Suite> Verifier<'_, S> {
     /// Verifies the complete outer chain in `links` and returns the resulting state.
     ///
     /// Logs replayed links at debug level, and skipped links at trace level.
-    pub fn verify(&self, links: &[EncodedLink], replay: Replay) -> Result<TrustLog, VerifyError> {
+    pub fn verify(
+        &self,
+        links: &[EncodedLink<S>],
+        replay: Replay,
+    ) -> Result<TrustLog<S>, VerifyError> {
         tracing::debug!(
             actor = ?self.actor,
             links = links.len(),
@@ -97,7 +97,7 @@ impl Verifier<'_> {
         result
     }
 
-    fn replay(&self, links: &[EncodedLink], replay: Replay) -> Result<TrustLog, VerifyError> {
+    fn replay(&self, links: &[EncodedLink<S>], replay: Replay) -> Result<TrustLog<S>, VerifyError> {
         let mut verification = Verification {
             verifier: self,
             verifying_keys: self.verifying_keys(),
@@ -124,11 +124,10 @@ impl Verifier<'_> {
     }
 
     /// Returns the provided keys a link can be signed with, by thumbprint.
-    fn verifying_keys(&self) -> VerifyingKeys<'_> {
+    fn verifying_keys(&self) -> VerifyingKeys<'_, S> {
         self.keys
             .iter()
-            .filter(|key| key.algorithm() == SignatureAlgorithm::MlDsa44)
-            .filter_map(|key| Some((*key.thumbprint().ok()?.as_bytes(), key)))
+            .filter_map(|key| Some((S::identify(key)?.thumbprint, key)))
             .collect()
     }
 }
@@ -140,23 +139,23 @@ enum Place {
 }
 
 /// The state of a verification in progress.
-struct Verification<'a> {
-    verifier: &'a Verifier<'a>,
-    verifying_keys: VerifyingKeys<'a>,
+struct Verification<'a, S: Suite> {
+    verifier: &'a Verifier<'a, S>,
+    verifying_keys: VerifyingKeys<'a, S>,
     replay: Replay,
     head: Option<Pin>,
     keys: KeySet,
     messages: Vec<(u64, Message)>,
 }
 
-impl Verification<'_> {
+impl<S: Suite> Verification<'_, S> {
     fn apply(
         &mut self,
         sequence: u64,
-        link: &EncodedLink,
+        link: &EncodedLink<S>,
         place: Place,
     ) -> Result<(), VerifyErrorReason> {
-        let hash = outer_link_hash(&link.outer);
+        let hash = outer_link_hash::<S>(&link.outer);
         let outer = self.check_outer(sequence, link)?;
         self.check_pin(sequence, hash)?;
 
@@ -187,6 +186,7 @@ impl Verification<'_> {
         let body = match inner {
             Some(inner) => Some(
                 decode_body(inner.message_type, inner.body)
+                    .filter(has_known_algorithm::<S>)
                     .ok_or(VerifyErrorReason::InvalidBody)?,
             ),
             None if outer.visibility <= self.verifier.entitlement => {
@@ -232,7 +232,7 @@ impl Verification<'_> {
     fn check_outer(
         &self,
         sequence: u64,
-        link: &EncodedLink,
+        link: &EncodedLink<S>,
     ) -> Result<OuterLink, VerifyErrorReason> {
         let outer = decode_outer_link(&link.outer)?;
 
@@ -271,29 +271,28 @@ impl Verification<'_> {
     /// Checks that the link is signed by a key that may sign it, and returns the key's id.
     fn check_signature(
         &self,
-        link: &EncodedLink,
+        link: &EncodedLink<S>,
         hash: LinkHash,
     ) -> Result<KeyId, VerifyErrorReason> {
-        let signature: &SignedObject = link
+        let signature = link
             .signature
             .as_ref()
             .ok_or(VerifyErrorReason::MissingSignature)?;
-        let key_id = signature
-            .signed_by_id()
-            .map_err(|_| VerifyErrorReason::InvalidSignature)?;
+        let key_id = S::signed_by(signature).ok_or(VerifyErrorReason::InvalidSignature)?;
 
         let signer = self.keys.signer(&key_id)?;
         let verifying_key = self
             .verifying_keys
-            .get(signer.thumbprint.as_bytes())
+            .get(&signer.thumbprint)
             .ok_or(VerifyErrorReason::UnknownKey)?;
 
-        let signed_hash: ByteArray<HASH_SIZE> = signature
-            .verify_and_unwrap(verifying_key, &SigningNamespace::TrustLog)
-            .map_err(|_| VerifyErrorReason::InvalidSignature)?;
-        if signed_hash.into_array() != *hash.as_bytes() {
-            return Err(VerifyErrorReason::InvalidSignature);
-        }
+        S::verify(
+            verifying_key,
+            signature,
+            Purpose::TrustLogLink,
+            hash.as_bytes(),
+        )
+        .map_err(|_| VerifyErrorReason::InvalidSignature)?;
 
         Ok(key_id)
     }
@@ -317,7 +316,7 @@ impl Verification<'_> {
             return Err(VerifyErrorReason::InvalidBody);
         }
 
-        self.keys.add(add_key, GENESIS_SEQUENCE)?;
+        self.keys.add::<S>(add_key, GENESIS_SEQUENCE)?;
         Ok(())
     }
 
@@ -331,7 +330,7 @@ impl Verification<'_> {
             return Err(VerifyErrorReason::InvalidBody);
         }
 
-        self.keys.apply(&body.message, sequence, signer)?;
+        self.keys.apply::<S>(&body.message, sequence, signer)?;
         Ok(())
     }
 
@@ -343,7 +342,7 @@ impl Verification<'_> {
         });
     }
 
-    fn finish(self) -> Result<TrustLog, VerifyError> {
+    fn finish(self) -> Result<TrustLog<S>, VerifyError> {
         let Some(head) = self.head else {
             return Err(VerifyError {
                 sequence: GENESIS_SEQUENCE,
@@ -371,16 +370,25 @@ fn to_date_time(milliseconds: u64) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp_millis(i64::try_from(milliseconds).ok()?)
 }
 
+/// Returns whether the suite defines the algorithm of an added key. Other messages have none.
+fn has_known_algorithm<S: Suite>(body: &Body) -> bool {
+    let Message::AddKey(add_key) = &body.message else {
+        return true;
+    };
+
+    [S::SIGNATURE_ALGORITHM, S::ENCRYPTION_ALGORITHM].contains(&add_key.algorithm)
+}
+
 /// Decodes the inner message, if served, and checks that the outer link commits to it.
-fn check_inner(
+fn check_inner<S: Suite>(
     outer: &OuterLink,
-    link: &EncodedLink,
+    link: &EncodedLink<S>,
 ) -> Result<Option<InnerMessage>, VerifyErrorReason> {
     let Some(encoded) = &link.inner else {
         return Ok(None);
     };
 
-    if inner_message_hash(encoded) != outer.inner_message_hash {
+    if inner_message_hash::<S>(encoded) != outer.inner_message_hash {
         return Err(VerifyErrorReason::InnerMismatch);
     }
 

@@ -4,18 +4,18 @@
 
 #![allow(clippy::unwrap_used)]
 
-#[path = "../tests/common/mod.rs"]
-mod common;
+#[path = "../tests/common/slots.rs"]
+mod slots;
 
 use std::collections::BTreeSet;
 
 use bitwarden_crypto::{KeyStore, SignatureAlgorithm, SigningKey};
 use bitwarden_trust_log::{
-    ActorId, ActorKind, AddKeyBody, KeyScope, Message, MessageType, Registry, Replay,
-    RevocationReason, RevokeKeyBody, TrustLog, Verifier, Visibility,
+    ActorId, ActorKind, ContextKey, KeyScope, Message, MessageType, Registry, Replay,
+    RevocationReason, RevokeKeyBody, TrustLog, Verifier, Visibility, signature_key,
 };
 use chrono::Utc;
-use common::SimIds;
+use slots::SimIds;
 use tracing_subscriber::filter::LevelFilter;
 use uuid::Uuid;
 
@@ -40,23 +40,27 @@ fn main() {
 
     let keys = [(); 2].map(|_| SigningKey::make(SignatureAlgorithm::MlDsa44));
     let public_keys = keys.each_ref().map(|key| key.to_verifying_key());
-    let [first, second] = keys.map(|key| ctx.add_local_signing_key(key));
+    let keys = keys.map(|key| ctx.add_local_signing_key(key));
+    let [first, second] = keys.map(|key| ContextKey::new(&ctx, key));
 
-    let (mut log, genesis) = TrustLog::create(actor, first, Utc::now(), &ctx).unwrap();
+    let (mut log, genesis) = TrustLog::create(actor, &first, Utc::now()).unwrap();
     let add_member = Message::Application {
         message_type: ADD_MEMBER,
         body: vec![0; 48],
     };
-    let add_key =
-        Message::AddKey(AddKeyBody::signature_key(&public_keys[1], KeyScope::Default).unwrap());
+    let add_key = Message::AddKey(signature_key(&public_keys[1], KeyScope::Default).unwrap());
     let revoke_key = Message::RevokeKey(RevokeKeyBody {
-        key_id: log.keys()[0].key_id.clone(),
+        key_id: log.keys()[0].key_id,
         reason: RevocationReason::Rotation,
     });
 
     let mut links = vec![genesis];
-    for (message, signer) in [(add_member, first), (add_key, first), (revoke_key, second)] {
-        let link = log.append(message, signer, Utc::now(), &registry, &ctx);
+    for (message, signer) in [
+        (add_member, &first),
+        (add_key, &first),
+        (revoke_key, &second),
+    ] {
+        let link = log.append(message, signer, Utc::now(), &registry);
         links.push(link.unwrap());
     }
 

@@ -1,20 +1,15 @@
 use std::{collections::BTreeSet, sync::Arc};
 
-use bitwarden_crypto::{
-    CoseKeyThumbprintExt, CryptoError, SignatureAlgorithm, SignedObject, SigningNamespace,
-    VerifyingKey,
-};
-use serde_bytes::ByteArray;
 use thiserror::Error;
 
 use super::{Epoch, SignedEpoch};
-use crate::protocol::bytes::HASH_SIZE;
+use crate::protocol::{KeyIdentity, Purpose, Suite};
 
 /// How many signatures of an epoch are looked at.
 const MAX_SIGNATURES: usize = 64;
 
 /// The auditors cannot form a quorum.
-#[derive(Debug, Error)]
+#[derive(Debug, Error, PartialEq, Eq)]
 pub enum QuorumError {
     /// Dishonest auditors could sign two versions of an epoch, however many signatures are needed.
     #[error("There are too few auditors")]
@@ -25,12 +20,9 @@ pub enum QuorumError {
     /// An auditor is listed twice.
     #[error("An auditor is listed twice")]
     DuplicateAuditor,
-    /// Auditors sign with ML-DSA-44.
+    /// The key of an auditor cannot sign epochs.
     #[error("The key of an auditor is not supported")]
     UnsupportedKey,
-    /// A key could not be read.
-    #[error(transparent)]
-    Crypto(#[from] CryptoError),
 }
 
 /// The auditors a party trusts, and how many of them must sign an epoch.
@@ -44,30 +36,38 @@ pub enum QuorumError {
 ///  version A:  1  2  3
 ///  version B:     2  3  4     shares 2 and 3, one of which is honest
 /// ```
-#[derive(Clone, Debug)]
-pub struct Quorum {
-    auditors: Arc<[VerifyingKey]>,
+#[derive(Debug)]
+pub struct Quorum<S: Suite> {
+    auditors: Arc<[S::VerifyingKey]>,
     threshold: usize,
 }
 
-impl Quorum {
+// A derive would require that the keys can be cloned.
+impl<S: Suite> Clone for Quorum<S> {
+    fn clone(&self) -> Self {
+        Self {
+            auditors: self.auditors.clone(),
+            threshold: self.threshold,
+        }
+    }
+}
+
+impl<S: Suite> Quorum<S> {
     /// Creates a quorum that stays safe while at most `dishonest` auditors sign anything they are
     /// asked to.
-    pub fn new(auditors: Vec<VerifyingKey>, dishonest: usize) -> Result<Self, QuorumError> {
+    pub fn new(auditors: Vec<S::VerifyingKey>, dishonest: usize) -> Result<Self, QuorumError> {
         if dishonest >= auditors.len() {
             return Err(QuorumError::TooFewAuditors);
         }
         if auditors.len() > MAX_SIGNATURES {
             return Err(QuorumError::TooManyAuditors);
         }
-        let is_supported = |key: &VerifyingKey| key.algorithm() == SignatureAlgorithm::MlDsa44;
-        if !auditors.iter().all(is_supported) {
-            return Err(QuorumError::UnsupportedKey);
-        }
+        let identities: Option<Vec<KeyIdentity>> = auditors.iter().map(S::identify).collect();
+        let identities = identities.ok_or(QuorumError::UnsupportedKey)?;
 
         let mut thumbprints = BTreeSet::new();
-        for auditor in &auditors {
-            if !thumbprints.insert(*auditor.thumbprint()?.as_bytes()) {
+        for identity in &identities {
+            if !thumbprints.insert(identity.thumbprint) {
                 return Err(QuorumError::DuplicateAuditor);
             }
         }
@@ -89,12 +89,12 @@ impl Quorum {
     /// after the first 64.
     ///
     /// The caller also has to check [`Epoch::log_id`] and [`Epoch::timestamp`].
-    pub fn is_met(&self, signed: &SignedEpoch) -> bool {
+    pub fn is_met(&self, signed: &SignedEpoch<S>) -> bool {
         self.signers(signed).len() >= self.threshold
     }
 
     /// Returns the positions of the auditors with a valid signature.
-    pub(crate) fn signers(&self, signed: &SignedEpoch) -> BTreeSet<usize> {
+    pub(crate) fn signers(&self, signed: &SignedEpoch<S>) -> BTreeSet<usize> {
         let mut signers = BTreeSet::new();
         for signature in signed.signatures.iter().take(MAX_SIGNATURES) {
             signers.extend(self.signer(&signed.epoch, signature, &signers));
@@ -106,19 +106,23 @@ impl Quorum {
     pub(crate) fn signer(
         &self,
         epoch: &Epoch,
-        signature: &SignedObject,
+        signature: &S::Signature,
         except: &BTreeSet<usize>,
     ) -> Option<usize> {
-        let hash = epoch.hash();
+        let hash = epoch.hash::<S>();
 
         self.auditors
             .iter()
             .enumerate()
             .filter(|(position, _)| !except.contains(position))
             .find(|(_, auditor)| {
-                let signed: Result<ByteArray<HASH_SIZE>, _> =
-                    signature.verify_and_unwrap(auditor, &SigningNamespace::CentralLogEpoch);
-                signed.is_ok_and(|signed| signed.into_array() == *hash.as_bytes())
+                S::verify(
+                    auditor,
+                    signature,
+                    Purpose::CentralLogEpoch,
+                    hash.as_bytes(),
+                )
+                .is_ok()
             })
             .map(|(position, _)| position)
     }

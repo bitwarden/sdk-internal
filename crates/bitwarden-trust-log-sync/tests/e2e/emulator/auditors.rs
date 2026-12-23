@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 
 use bitwarden_crypto::{KeyStore, SignedObject, SigningNamespace};
+use bitwarden_trust_log::{Bitwarden, StoreKey};
 use chrono::{DateTime, Utc};
 use ciborium::Value;
 
@@ -64,11 +65,11 @@ impl Auditors {
     pub async fn sign(&self, history: &[Proposal], now: DateTime<Utc>) -> Vec<SignedObject> {
         let mut signatures = Vec::new();
         for (id, auditor) in self.honest.iter().enumerate() {
-            let key = E2eSigningKey::Auditor(id);
-            signatures.extend(auditor.audit(history, now, key, &self.keys).await);
+            let key = StoreKey::new(&self.keys, E2eSigningKey::Auditor(id));
+            signatures.extend(auditor.audit(history, now, &key).await);
         }
 
-        let hash = history.last().unwrap().epoch.hash();
+        let hash = history.last().unwrap().epoch.hash::<Bitwarden>();
         let signature = self.keys.context().sign(
             E2eSigningKey::Auditor(HONEST),
             &Value::Bytes(hash.as_bytes().to_vec()),

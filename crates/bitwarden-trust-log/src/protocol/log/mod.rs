@@ -12,7 +12,7 @@ mod verifier;
 
 pub use actor::{ActorId, ActorKind};
 pub use error::{AppendError, RegistryError, VerifyError, VerifyErrorReason};
-pub use key::{KeyAlgorithm, KeyScope, KeyState, KeyType, RevocationReason};
+pub use key::{KeyScope, KeyState, KeyType, RevocationReason};
 pub(crate) use link::OuterLink;
 pub use link::{EncodedLink, LinkHash, Pin};
 pub use message::{AddKeyBody, Message, MessageType, RevokeKeyBody};

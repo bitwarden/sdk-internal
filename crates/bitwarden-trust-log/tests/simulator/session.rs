@@ -2,17 +2,18 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use bitwarden_crypto::{CoseSerializable, KeyStore, SignatureAlgorithm, SigningKey};
-use bitwarden_trust_log::{
-    AddKeyBody, KeyScope, Message, Replay, TrustLog, Visibility,
-    sync::{
-        Command, Draft, Event, Fetched, Outbox, Reader, ServedLog, Session, SessionError,
-        StoredLog, Submission, SubmitOutcome, Synced,
-    },
+use bitwarden_trust_log::protocol::{
+    Suite,
+    log::{AddKeyBody, KeyScope, Message, Replay, Visibility},
+    sync::{Outbox, Reader, SessionError, SubmitOutcome},
 };
 
 use crate::{
-    common::SimIds,
+    common::{
+        Command, Draft, Event, Fetched, ServedLog, Session, StoredLog, Submission, Synced,
+        TrustLog,
+        suite::{TestKey, TestSuite},
+    },
     server::Request,
     world::{SET_FLAG, World, now, registry},
 };
@@ -41,16 +42,16 @@ fn full_reader() -> Reader {
 }
 
 /// Answers commands from a world, and records the events.
-struct Driver<'a, 'b> {
-    world: &'a mut World<'b>,
+struct Driver<'a> {
+    world: &'a mut World,
     stored: Option<StoredLog>,
     outcome: SubmitOutcome,
     commands: Vec<String>,
     events: Vec<Event>,
 }
 
-impl<'a, 'b> Driver<'a, 'b> {
-    fn new(world: &'a mut World<'b>) -> Self {
+impl<'a> Driver<'a> {
+    fn new(world: &'a mut World) -> Self {
         Self {
             world,
             stored: None,
@@ -113,7 +114,7 @@ impl<'a, 'b> Driver<'a, 'b> {
 
         ServedLog {
             links: self.world.server.serve(request, Visibility::Private),
-            keys: keys.iter().map(|key| key.to_cose()).collect(),
+            keys: keys.iter().map(TestSuite::encode_key).collect(),
         }
     }
 
@@ -121,15 +122,9 @@ impl<'a, 'b> Driver<'a, 'b> {
         let Draft::Message { message, .. } = draft else {
             unreachable!();
         };
-        let signer = self.world.valid_signers()[0].slot;
+        let signer = self.world.valid_signers()[0].key;
         let link = log
-            .append(
-                message,
-                signer,
-                now(),
-                &self.world.registry,
-                &self.world.ctx,
-            )
+            .append(message, &signer, now(), &self.world.registry)
             .unwrap();
 
         Submission {
@@ -148,8 +143,7 @@ fn names(commands: &[String]) -> Vec<&str> {
 
 #[test]
 fn recorded_events_replay() {
-    let store = KeyStore::<SimIds>::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let actor = world.actor;
     let start = || Session::append(actor, draft(), Arc::new(registry())).unwrap();
 
@@ -173,8 +167,7 @@ fn recorded_events_replay() {
 
 #[test]
 fn pull_commands() {
-    let store = KeyStore::<SimIds>::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let actor = world.actor;
     let start = || Session::pull(actor, full_reader(), Arc::new(registry()));
 
@@ -190,8 +183,7 @@ fn pull_commands() {
 /// Every event that does not answer the last command ends the session.
 #[test]
 fn unexpected_events() {
-    let store = KeyStore::<SimIds>::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let actor = world.actor;
     let start = || Session::append(actor, draft(), Arc::new(registry())).unwrap();
 
@@ -227,8 +219,7 @@ fn unexpected_events() {
 /// A server that reports a conflict without one is asked only once more.
 #[test]
 fn false_conflict_ends() {
-    let store = KeyStore::<SimIds>::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let actor = world.actor;
 
     let mut driver = Driver::new(&mut world);
@@ -249,8 +240,7 @@ fn false_conflict_ends() {
 /// The link the signer returns is verified before it is stored or uploaded.
 #[test]
 fn bad_signature_is_not_sent() {
-    let store = KeyStore::<SimIds>::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let start = Session::append(world.actor, draft(), Arc::new(registry())).unwrap();
 
     let mut driver = Driver::new(&mut world);
@@ -263,15 +253,14 @@ fn bad_signature_is_not_sent() {
     let Event::Signed(mut submission) = driver.answer(command) else {
         unreachable!();
     };
-    submission.link.signature = driver.world.server.links[0].signature.clone();
+    submission.link.signature = driver.world.server.links[0].signature;
     let result = session.step(Event::Signed(submission));
     assert!(matches!(result, Err(SessionError::Verify(_))));
 }
 
 #[test]
 fn unreadable_pending_link() {
-    let store = KeyStore::<SimIds>::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let actor = world.actor;
     let mut link = world.server.links[0].clone();
     link.outer = Vec::new();
@@ -294,11 +283,10 @@ fn unreadable_pending_link() {
 
 #[test]
 fn new_key_matches_message() {
-    let key = || SigningKey::make(SignatureAlgorithm::MlDsa44).to_verifying_key();
-    let (added, other) = (key(), key());
-    let add_key = Message::AddKey(AddKeyBody::signature_key(&added, KeyScope::Default).unwrap());
-    let store = KeyStore::<SimIds>::default();
-    let actor = World::new(&store, 0).actor;
+    let [added, other, unneeded] = [1, 2, 3].map(|number| TestKey::new(number).to_verifying_key());
+    let add_key =
+        Message::AddKey(AddKeyBody::signature_key::<TestSuite>(&added, KeyScope::Default).unwrap());
+    let actor = World::new(0).actor;
 
     let start = |message: &Message, new_key| {
         let message = message.clone();
@@ -309,15 +297,14 @@ fn new_key_matches_message() {
     let mismatch = Err(SessionError::KeyMismatch);
     assert_eq!(start(&add_key, None), mismatch);
     assert_eq!(start(&add_key, Some(other)), mismatch);
-    assert_eq!(start(&message(), Some(key())), mismatch);
+    assert_eq!(start(&message(), Some(unneeded)), mismatch);
     assert_eq!(start(&add_key, Some(added)), Ok(()));
 }
 
 /// Appending to a log that was read in full does not reduce what is stored.
 #[test]
 fn append_keeps_the_reader() {
-    let store = KeyStore::<SimIds>::default();
-    let mut world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let mut world = World::with_history(0, HISTORY_LENGTH);
     let actor = world.actor;
     let append = || Session::append(actor, draft(), Arc::new(registry())).unwrap();
 

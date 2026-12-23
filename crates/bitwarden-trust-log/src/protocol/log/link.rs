@@ -1,7 +1,6 @@
-use bitwarden_crypto::SignedObject;
-
 use super::{ActorId, InnerHash, MessageType, Visibility};
 use crate::protocol::{
+    Suite,
     bytes::{HASH_SIZE, bytes_type},
     encoding::decode_outer_link,
 };
@@ -30,16 +29,16 @@ pub struct Pin {
 
 /// A link as stored and served by the server.
 #[derive(Clone, Debug, PartialEq)]
-pub struct EncodedLink {
+pub struct EncodedLink<S: Suite> {
     /// The encoded outer link.
     pub outer: Vec<u8>,
     /// The signature over the hash of the outer link. `None` if it was not served.
-    pub signature: Option<SignedObject>,
+    pub signature: Option<S::Signature>,
     /// The encoded inner message. `None` if it was not served.
     pub inner: Option<Vec<u8>>,
 }
 
-impl EncodedLink {
+impl<S: Suite> EncodedLink<S> {
     /// Returns the sequence number, or `None` if the outer link cannot be decoded.
     pub(crate) fn sequence(&self) -> Option<u64> {
         decode_outer_link(&self.outer)

@@ -1,6 +1,6 @@
 //! The JSON form of a log, shared by the API and local storage.
 
-use bitwarden_crypto::{CoseKeyBytes, CoseSerializable, CoseSign1Bytes, SignedObject};
+use bitwarden_crypto::{CoseSerializable, CoseSign1Bytes, SignedObject};
 use bitwarden_encoding::B64;
 use bitwarden_trust_log::{
     EncodedLink,
@@ -64,7 +64,11 @@ impl From<&ServedLog> for LogModel {
     fn from(log: &ServedLog) -> Self {
         Self {
             links: log.links.iter().map(LinkModel::from).collect(),
-            verifying_keys: log.keys.iter().map(encode_key).collect(),
+            verifying_keys: log
+                .keys
+                .iter()
+                .map(|key| B64::from(key.as_slice()))
+                .collect(),
         }
     }
 }
@@ -79,8 +83,8 @@ impl TryFrom<LogModel> for ServedLog {
             links: links?,
             keys: model
                 .verifying_keys
-                .iter()
-                .map(CoseKeyBytes::from)
+                .into_iter()
+                .map(B64::into_bytes)
                 .collect(),
         })
     }
@@ -140,7 +144,7 @@ impl From<&Submission> for SubmissionModel {
     fn from(submission: &Submission) -> Self {
         Self {
             link: LinkModel::from(&submission.link),
-            verifying_key: submission.new_key.as_ref().map(encode_key),
+            verifying_key: submission.new_key.as_deref().map(B64::from),
         }
     }
 }
@@ -151,7 +155,7 @@ impl TryFrom<SubmissionModel> for Submission {
     fn try_from(model: SubmissionModel) -> Result<Self, Self::Error> {
         Ok(Self {
             link: model.link.try_into()?,
-            new_key: model.verifying_key.as_ref().map(CoseKeyBytes::from),
+            new_key: model.verifying_key.map(B64::into_bytes),
         })
     }
 }
@@ -159,8 +163,4 @@ impl TryFrom<SubmissionModel> for Submission {
 fn decode_signature(bytes: B64) -> Result<SignedObject, MalformedSignatureError> {
     SignedObject::from_cose(&CoseSign1Bytes::from(bytes.into_bytes()))
         .map_err(|_| MalformedSignatureError)
-}
-
-fn encode_key(key: &CoseKeyBytes) -> B64 {
-    B64::from(key.as_ref())
 }

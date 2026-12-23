@@ -8,7 +8,7 @@ use super::{
     message::actor_wire,
 };
 use crate::protocol::{
-    bytes::HASH_SIZE,
+    HASH_SIZE, Suite,
     central::{EntryKey, EntryValue, Node, RootHash, Side, Tree, side},
     log::{ActorId, LinkHash},
 };
@@ -18,9 +18,9 @@ const LEAF: u8 = 1;
 const INNER: u8 = 2;
 
 /// Returns the key of a link in the central log.
-pub fn entry_key(actor: ActorId, sequence: u64) -> EntryKey {
+pub fn entry_key<S: Suite>(actor: ActorId, sequence: u64) -> EntryKey {
     let encoded = encode(&(actor_wire(actor), sequence));
-    EntryKey::from_bytes(hash(HashDomain::CentralLogEntry, &[&encoded]))
+    EntryKey::from_bytes(hash::<S>(HashDomain::CentralLogEntry, &[&encoded]))
 }
 
 /// Returns the value of a link in the central log.
@@ -28,20 +28,20 @@ pub fn entry_value(link: LinkHash) -> EntryValue {
     EntryValue::from_bytes(*link.as_bytes())
 }
 
-pub(crate) fn empty_tree_hash() -> RootHash {
-    RootHash::from_bytes(hash(HashDomain::EmptyTree, &[]))
+pub(crate) fn empty_tree_hash<S: Suite>() -> RootHash {
+    RootHash::from_bytes(hash::<S>(HashDomain::EmptyTree, &[]))
 }
 
-pub(crate) fn leaf_hash(key: &EntryKey, value: &EntryValue) -> [u8; HASH_SIZE] {
-    hash(HashDomain::Leaf, &[key.as_bytes(), value.as_bytes()])
+pub(crate) fn leaf_hash<S: Suite>(key: &EntryKey, value: &EntryValue) -> [u8; HASH_SIZE] {
+    hash::<S>(HashDomain::Leaf, &[key.as_bytes(), value.as_bytes()])
 }
 
-pub(crate) fn inner_node_hash(
+pub(crate) fn inner_node_hash<S: Suite>(
     bit: u8,
     left: &[u8; HASH_SIZE],
     right: &[u8; HASH_SIZE],
 ) -> [u8; HASH_SIZE] {
-    hash(HashDomain::Node, &[&[bit], left, right])
+    hash::<S>(HashDomain::Node, &[&[bit], left, right])
 }
 
 /// Encodes the nodes in preorder. Each starts with its kind:
@@ -53,7 +53,7 @@ pub(crate) fn inner_node_hash(
 /// ```
 ///
 /// The empty tree is encoded as nothing.
-pub(crate) fn encode_tree(tree: &Tree) -> Vec<u8> {
+pub(crate) fn encode_tree<S: Suite>(tree: &Tree<S>) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut remaining: Vec<&Arc<Node>> = tree.top().into_iter().collect();
 
@@ -80,7 +80,7 @@ pub(crate) fn encode_tree(tree: &Tree) -> Vec<u8> {
 }
 
 /// Decodes a tree. Returns `None` if a node is not where its key belongs.
-pub(crate) fn decode_tree(mut bytes: &[u8]) -> Option<Tree> {
+pub(crate) fn decode_tree<S: Suite>(mut bytes: &[u8]) -> Option<Tree<S>> {
     if bytes.is_empty() {
         return Some(Tree::default());
     }
@@ -98,7 +98,7 @@ pub(crate) fn decode_tree(mut bytes: &[u8]) -> Option<Tree> {
                 if !open.iter().all(|parent| parent.accepts(&key)) {
                     return None;
                 }
-                Node::leaf(key, EntryValue::from_bytes(take(&mut bytes)?))
+                Node::leaf::<S>(key, EntryValue::from_bytes(take(&mut bytes)?))
             }
             [INNER] => {
                 let [bit] = take(&mut bytes)?;
@@ -127,7 +127,7 @@ pub(crate) fn decode_tree(mut bytes: &[u8]) -> Option<Tree> {
                 });
                 break;
             };
-            node = Node::inner(parent.bit, left, Arc::new(node));
+            node = Node::inner::<S>(parent.bit, left, Arc::new(node));
         }
     }
 }
@@ -161,7 +161,13 @@ mod tests {
     use rand_chacha::ChaCha8Rng;
 
     use super::*;
-    use crate::protocol::central::{Lookup, PrunedTree};
+    use crate::{
+        Bitwarden,
+        protocol::central::{self, Lookup},
+    };
+
+    type Tree = central::Tree<Bitwarden>;
+    type PrunedTree = central::PrunedTree<Bitwarden>;
 
     const VALUE: EntryValue = EntryValue::from_bytes([7; HASH_SIZE]);
     const STACK_SIZE: usize = 512 * 1024;

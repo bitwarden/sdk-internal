@@ -16,11 +16,11 @@
 //! Following the bits of any key ends at one leaf. The key is in the tree if that leaf has it.
 //! Ref: <https://cr.yp.to/critbit.html>
 
-use std::sync::Arc;
+use std::{marker::PhantomData, sync::Arc};
 
 use super::{EntryKey, EntryValue, RootHash};
 use crate::protocol::{
-    bytes::HASH_SIZE,
+    HASH_SIZE, Suite,
     encoding::{empty_tree_hash, inner_node_hash, leaf_hash},
 };
 
@@ -68,16 +68,16 @@ pub(crate) enum Node {
 }
 
 impl Node {
-    pub(crate) fn leaf(key: EntryKey, value: EntryValue) -> Self {
+    pub(crate) fn leaf<S: Suite>(key: EntryKey, value: EntryValue) -> Self {
         Self::Leaf {
             key,
             value,
-            hash: leaf_hash(&key, &value),
+            hash: leaf_hash::<S>(&key, &value),
         }
     }
 
-    pub(crate) fn inner(bit: u8, left: Arc<Node>, right: Arc<Node>) -> Self {
-        let hash = inner_node_hash(bit, left.hash(), right.hash());
+    pub(crate) fn inner<S: Suite>(bit: u8, left: Arc<Node>, right: Arc<Node>) -> Self {
+        let hash = inner_node_hash::<S>(bit, left.hash(), right.hash());
 
         Self::Inner {
             bit,
@@ -95,12 +95,18 @@ impl Node {
 }
 
 /// A tree, of which parts can be left out. A clone shares its nodes with the original.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Tree(Option<Arc<Node>>);
+#[derive(Clone, Debug)]
+pub(crate) struct Tree<S>(Option<Arc<Node>>, PhantomData<S>);
 
-impl Tree {
+impl<S> Default for Tree<S> {
+    fn default() -> Self {
+        Self(None, PhantomData)
+    }
+}
+
+impl<S: Suite> Tree<S> {
     pub(crate) fn new(top: Option<Arc<Node>>) -> Self {
-        Self(top)
+        Self(top, PhantomData)
     }
 
     pub(crate) fn top(&self) -> Option<&Arc<Node>> {
@@ -110,7 +116,7 @@ impl Tree {
     pub(crate) fn root(&self) -> RootHash {
         match &self.0 {
             Some(node) => RootHash::from_bytes(*node.hash()),
-            None => empty_tree_hash(),
+            None => empty_tree_hash::<S>(),
         }
     }
 
@@ -145,7 +151,7 @@ impl Tree {
         key: EntryKey,
         value: EntryValue,
     ) -> Result<(), TreeInsertError> {
-        let leaf = Arc::new(Node::leaf(key, value));
+        let leaf = Arc::new(Node::leaf::<S>(key, value));
         let Some(top) = &self.0 else {
             self.0 = Some(leaf);
             return Ok(());
@@ -181,13 +187,13 @@ impl Tree {
             },
         };
         let mut updated = match side(&key, split) {
-            Side::Left => Arc::new(Node::inner(split, leaf, displaced.clone())),
-            Side::Right => Arc::new(Node::inner(split, displaced.clone(), leaf)),
+            Side::Left => Arc::new(Node::inner::<S>(split, leaf, displaced.clone())),
+            Side::Right => Arc::new(Node::inner::<S>(split, displaced.clone(), leaf)),
         };
         for (bit, left, right) in path[..depth].iter().rev() {
             updated = Arc::new(match side(&key, *bit) {
-                Side::Left => Node::inner(*bit, updated, (*right).clone()),
-                Side::Right => Node::inner(*bit, (*left).clone(), updated),
+                Side::Left => Node::inner::<S>(*bit, updated, (*right).clone()),
+                Side::Right => Node::inner::<S>(*bit, (*left).clone(), updated),
             });
         }
 
@@ -198,7 +204,7 @@ impl Tree {
     /// Leaves out every part of the tree that is not needed to look up or insert `keys`.
     pub(crate) fn prune(&self, keys: &[EntryKey]) -> Self {
         let keys: Vec<&EntryKey> = keys.iter().collect();
-        Self(self.0.as_ref().map(|node| prune(node, keys)))
+        Self::new(self.0.as_ref().map(|node| prune(node, keys)))
     }
 }
 
@@ -254,6 +260,9 @@ mod tests {
     use rand_chacha::ChaCha8Rng;
 
     use super::*;
+    use crate::Bitwarden;
+
+    type Tree = super::Tree<Bitwarden>;
 
     const VALUE: EntryValue = EntryValue::from_bytes([7; HASH_SIZE]);
 

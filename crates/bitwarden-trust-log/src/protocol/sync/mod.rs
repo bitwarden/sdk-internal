@@ -5,7 +5,7 @@
 //! ```text
 //!             Command                      SyncRemote
 //!  Session ------------> SyncEngine -----> StorageRepository
-//!          <------------            <----- KeyStore
+//!          <------------            <----- Signer
 //!              Event
 //! ```
 

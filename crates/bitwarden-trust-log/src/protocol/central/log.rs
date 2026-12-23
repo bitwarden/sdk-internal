@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use bitwarden_crypto::SignedObject;
 use chrono::{DateTime, Utc};
 use thiserror::Error;
 
@@ -8,6 +7,7 @@ use super::{
     EntryKey, EntryValue, Epoch, EpochHash, EpochProof, LogId, Lookup, PrunedTree, Quorum,
     SignedEpoch, epoch::to_timestamp, tree::Tree,
 };
+use crate::protocol::Suite;
 
 /// An entry was not added.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -36,26 +36,26 @@ pub enum Progress {
 
 /// The next epoch, with what auditors need to check it.
 #[derive(Clone, Debug)]
-pub struct Proposal {
+pub struct Proposal<S: Suite> {
     /// The epoch.
     pub epoch: Epoch,
     /// The entries it adds.
     pub entries: Vec<(EntryKey, EntryValue)>,
     /// The part of the previous tree in which the entries are added.
-    pub proof: PrunedTree,
+    pub proof: PrunedTree<S>,
 }
 
 /// The state of an epoch: the epoch, its signatures, who made them, and its tree.
 #[derive(Clone, Debug)]
-struct Version {
-    signed: SignedEpoch,
+struct Version<S: Suite> {
+    signed: SignedEpoch<S>,
     signers: BTreeSet<usize>,
-    tree: Tree,
+    tree: Tree<S>,
 }
 
-impl Version {
+impl<S: Suite> Version<S> {
     /// Adds the signature. Returns whether it is one of a further auditor.
-    fn add(&mut self, signature: &SignedObject, quorum: &Quorum) -> bool {
+    fn add(&mut self, signature: &S::Signature, quorum: &Quorum<S>) -> bool {
         let signer = quorum.signer(&self.signed.epoch, signature, &self.signers);
         let Some(signer) = signer else {
             return false;
@@ -76,18 +76,18 @@ impl Version {
 ///                                 auditors
 /// ```
 #[derive(Clone, Debug)]
-pub struct CentralLog {
+pub struct CentralLog<S: Suite> {
     log_id: LogId,
-    quorum: Quorum,
+    quorum: Quorum<S>,
     queue: BTreeMap<EntryKey, EntryValue>,
-    proposed: Option<Version>,
-    published: Option<Version>,
-    history: Vec<Proposal>,
+    proposed: Option<Version<S>>,
+    published: Option<Version<S>>,
+    history: Vec<Proposal<S>>,
 }
 
-impl CentralLog {
+impl<S: Suite> CentralLog<S> {
     /// Creates an empty log.
-    pub fn new(log_id: LogId, quorum: Quorum) -> Self {
+    pub fn new(log_id: LogId, quorum: Quorum<S>) -> Self {
         Self {
             log_id,
             quorum,
@@ -115,7 +115,7 @@ impl CentralLog {
     ///
     /// Some auditors may have signed it already, and they do not sign another one with the same
     /// number. So it stays the same until it is published.
-    pub fn propose(&mut self, now: DateTime<Utc>) -> &Proposal {
+    pub fn propose(&mut self, now: DateTime<Utc>) -> &Proposal<S> {
         if self.proposed.is_none() {
             self.create_proposal(now);
         }
@@ -160,7 +160,7 @@ impl CentralLog {
         let epoch = Epoch {
             log_id: self.log_id,
             number: last.map_or(0, |last| last.number + 1),
-            previous: last.map_or(EpochHash::ZERO, |last| last.hash()),
+            previous: last.map_or(EpochHash::ZERO, |last| last.hash::<S>()),
             root: tree.root(),
             timestamp: last.map_or(now, |last| now.max(last.timestamp + 1)),
         };
@@ -181,7 +181,7 @@ impl CentralLog {
 
     /// Adds the signature of an auditor. Publishes the proposed epoch once there are enough.
     /// Signatures for the published epoch are added to it.
-    pub fn add_signature(&mut self, signature: SignedObject) -> Result<Progress, SubmitError> {
+    pub fn add_signature(&mut self, signature: S::Signature) -> Result<Progress, SubmitError> {
         if let Some(version) = &mut self.published
             && version.add(&signature, &self.quorum)
         {
@@ -209,19 +209,19 @@ impl CentralLog {
     }
 
     /// Returns the proposals from epoch `number` on, for an auditor that missed some.
-    pub fn proposals_from(&self, number: u64) -> &[Proposal] {
+    pub fn proposals_from(&self, number: u64) -> &[Proposal<S>] {
         let start = usize::try_from(number).unwrap_or(usize::MAX);
         self.history.get(start..).unwrap_or_default()
     }
 
     /// Returns the last published epoch.
-    pub fn published(&self) -> Option<&SignedEpoch> {
+    pub fn published(&self) -> Option<&SignedEpoch<S>> {
         self.published.as_ref().map(|version| &version.signed)
     }
 
     /// Proves for the last published epoch which of `keys` have an entry, and with which value.
     /// Returns `None` if no epoch is published yet.
-    pub fn prove(&self, keys: &[EntryKey]) -> Option<EpochProof> {
+    pub fn prove(&self, keys: &[EntryKey]) -> Option<EpochProof<S>> {
         let version = self.published.as_ref()?;
 
         Some(EpochProof {

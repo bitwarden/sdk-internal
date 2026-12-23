@@ -5,10 +5,9 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use bitwarden_crypto::KeyStore;
-use bitwarden_trust_log::{
-    ActorId, ActorKind,
-    central::{AuditError, CentralLog, EpochProof, LogId, Progress, SignedEpoch},
+use bitwarden_trust_log::protocol::{
+    central::{AuditError, LogId, Progress},
+    log::{ActorId, ActorKind},
     sync::{Assurance, CentralLogError, SessionError, SyncError, UnprovenReason, entry_key},
 };
 use chrono::TimeDelta;
@@ -17,8 +16,8 @@ use rand_chacha::ChaCha8Rng;
 use uuid::Uuid;
 
 use crate::{
-    client::{Client, account_keys, refused},
-    common::SimIds,
+    client::{AccountKeys, Client, account_keys, refused},
+    common::{CentralLog, EpochProof, SignedEpoch, suite::TestSuite},
     messages::{JOIN_TEAM, SET_SECURITY_FLAG, message},
     network::{
         AUDITORS, Conduct, EPOCH_INTERVAL, HONEST_VIEW, LOG_ID, MAX_AGE, MAX_DELAY, Network,
@@ -43,16 +42,16 @@ fn user(id: u128) -> ActorId {
 struct Scene {
     network: Network,
     actor: ActorId,
-    keys: KeyStore<SimIds>,
+    keys: AccountKeys,
     owner: Client,
 }
 
 impl Scene {
     async fn new() -> Self {
         let network = Network::new();
-        let keys = account_keys();
-        let owner = Client::new(&network, &keys);
         let actor = user(1);
+        let keys = account_keys(actor);
+        let owner = Client::new(&network, &keys);
 
         owner.create(actor).await.unwrap();
         owner.append(actor, message(JOIN_TEAM, 1)).await.unwrap();
@@ -102,7 +101,7 @@ impl Scene {
     fn proof(&self) -> EpochProof {
         let views = self.network.server.views();
         let keys: Vec<_> = (0..=LENGTH)
-            .map(|sequence| entry_key(self.actor, sequence))
+            .map(|sequence| entry_key::<TestSuite>(self.actor, sequence))
             .collect();
         views[HONEST_VIEW].central.prove(&keys).unwrap()
     }
@@ -286,7 +285,7 @@ async fn invented_entry() {
     }
     network.next_epoch().await;
 
-    let device = Client::new(network, &account_keys());
+    let device = Client::new(network, &account_keys(new_user));
     let hidden = CentralLogError::HiddenLink(0);
     assert_eq!(session_error(device.create(new_user).await), hidden.into());
 }
@@ -326,7 +325,7 @@ async fn tampered_proofs() {
 
     let other_part = {
         let views = scene.network.server.views();
-        let keys = [entry_key(user(7), 0)];
+        let keys = [entry_key::<TestSuite>(user(7), 0)];
         views[HONEST_VIEW].central.prove(&keys).unwrap().tree
     };
     // Its tree says that the actor has no log.
@@ -334,17 +333,18 @@ async fn tampered_proofs() {
         let mut other = CentralLog::new(LOG_ID, scene.network.quorum.clone());
         other.propose(scene.network.clock.now());
         for id in 0..AUDITORS {
-            let hash = other.propose(scene.network.clock.now()).epoch.hash();
-            other
-                .add_signature(scene.network.sign(id, hash).unwrap())
-                .unwrap();
+            let hash = other
+                .propose(scene.network.clock.now())
+                .epoch
+                .hash::<TestSuite>();
+            other.add_signature(scene.network.sign(id, hash)).unwrap();
         }
         other.prove(&[]).unwrap().tree
     };
-    let signature = valid.epoch.signatures[0].clone();
+    let signature = valid.epoch.signatures[0];
     let changes: [Change; 7] = [
         Box::new(|proof| proof.epoch.signatures.truncate(2)),
-        Box::new(move |proof| proof.epoch.signatures = vec![signature.clone(); 4]),
+        Box::new(move |proof| proof.epoch.signatures = vec![signature; 4]),
         Box::new(|proof| proof.epoch.epoch.timestamp += 1),
         Box::new(|proof| proof.epoch.epoch.number += 1),
         Box::new(|proof| proof.epoch.epoch.log_id = OTHER_LOG_ID),
@@ -460,7 +460,8 @@ async fn refusal_is_remembered() {
 #[tokio::test]
 async fn refused_links_are_not_seen() {
     let network = Network::new();
-    let (actor, keys) = (user(1), account_keys());
+    let actor = user(1);
+    let keys = account_keys(actor);
     let fork = network.server.fork();
     let forger = Client::new(&network, &keys);
     forger.show(fork);
@@ -683,7 +684,7 @@ async fn lie(seed: u64, counts: &mut Counts) {
     let observations = Observations::default();
     let clients: Vec<(ActorId, Client)> = (0..USERS)
         .flat_map(|id| {
-            let keys = account_keys();
+            let keys = account_keys(user(id));
             let network = &network;
             (0..DEVICES).map(move |_| (user(id), Client::new(network, &keys)))
         })

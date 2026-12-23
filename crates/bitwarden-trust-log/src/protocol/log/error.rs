@@ -1,8 +1,7 @@
-use bitwarden_crypto::CryptoError;
 use thiserror::Error;
 
 use super::{MessageType, key_set::KeySetError};
-use crate::protocol::encoding::DecodeError;
+use crate::protocol::{SignError, encoding::DecodeError};
 
 /// A message type could not be registered.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -36,9 +35,9 @@ pub enum AppendError {
     /// The creation time is before the Unix epoch.
     #[error("The creation time is before the Unix epoch")]
     InvalidTime,
-    /// A cryptographic operation failed.
+    /// The signing key could not be used.
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Sign(#[from] SignError),
 }
 
 impl From<KeySetError> for AppendError {

@@ -2,14 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use bitwarden_crypto::{
-    CoseKeyThumbprint, KeyId, KeyStore, KeyStoreContext, SignatureAlgorithm, SigningKey,
-    VerifyingKey,
-};
-use bitwarden_trust_log::{
-    ActorId, ActorKind, AddKeyBody, AppendError, KeyAlgorithm, KeyScope, KeyType, Message,
-    MessageType, Pin, Registry, Replay, RevocationReason, RevokeKeyBody, TrustLog, Verifier,
-    VerifyError, Visibility,
+use bitwarden_trust_log::protocol::{
+    KeyId, Suite, Thumbprint,
+    log::{
+        ActorId, ActorKind, AddKeyBody, AppendError, KeyScope, KeyType, Message, MessageType, Pin,
+        Registry, Replay, RevocationReason, RevokeKeyBody, VerifyError, Visibility,
+    },
 };
 use chrono::{DateTime, Utc};
 use rand::{RngExt, SeedableRng, seq::IndexedRandom};
@@ -17,7 +15,10 @@ use rand_chacha::ChaCha8Rng;
 use uuid::Uuid;
 
 use crate::{
-    common::{SimIds, SimSigningKey},
+    common::{
+        EncodedLink, TrustLog, Verifier,
+        suite::{TestKey, TestSuite},
+    },
     model::Model,
     server::{Request, Server},
 };
@@ -34,6 +35,8 @@ pub const ENTITLEMENTS: [Visibility; 3] = [
 ];
 
 const DEVICES: usize = 2;
+/// Worlds with different seeds have different keys.
+const KEYS_PER_WORLD: u32 = 1_000;
 
 pub fn registered_visibility(message_type: MessageType) -> Visibility {
     match message_type {
@@ -56,8 +59,7 @@ pub fn registry() -> Registry {
 /// A signature key held by the actor.
 pub struct HeldKey {
     pub id: KeyId,
-    pub slot: SimSigningKey,
-    pub key: SigningKey,
+    pub key: TestKey,
     pub scope: KeyScope,
 }
 
@@ -74,8 +76,7 @@ enum Action {
     InvalidReAdd,
 }
 
-pub struct World<'a> {
-    pub ctx: KeyStoreContext<'a, SimIds>,
+pub struct World {
     pub rng: ChaCha8Rng,
     pub registry: Registry,
     pub actor: ActorId,
@@ -83,23 +84,24 @@ pub struct World<'a> {
     pub model: Model,
     pub keys: Vec<HeldKey>,
     devices: Vec<TrustLog>,
+    next_key: u32,
 }
 
 pub fn now() -> DateTime<Utc> {
     DateTime::from_timestamp(1_700_000_000, 0).unwrap()
 }
 
-impl<'a> World<'a> {
-    pub fn new(store: &'a KeyStore<SimIds>, seed: u64) -> Self {
+impl World {
+    pub fn new(seed: u64) -> Self {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let mut ctx = store.context_mut();
         let actor = ActorId {
             kind: ActorKind::User,
             id: Uuid::from_bytes(rng.random()),
         };
 
-        let first = make_key(&mut ctx, KeyScope::Default);
-        let (log, link) = TrustLog::create(actor, first.slot, now(), &ctx).unwrap();
+        let number = u32::try_from(seed).unwrap() * KEYS_PER_WORLD;
+        let first = held_key(TestKey::new(number), KeyScope::Default);
+        let (log, link) = TrustLog::create(actor, &first.key, now()).unwrap();
 
         Self {
             rng,
@@ -114,17 +116,24 @@ impl<'a> World<'a> {
             },
             keys: vec![first],
             devices: vec![log; DEVICES],
-            ctx,
+            next_key: number + 1,
         }
     }
 
     /// Creates a world with a random history of `length` accepted messages.
-    pub fn with_history(store: &'a KeyStore<SimIds>, seed: u64, length: usize) -> Self {
-        let mut world = Self::new(store, seed);
+    pub fn with_history(seed: u64, length: usize) -> Self {
+        let mut world = Self::new(seed);
         while world.model.history.len() < length {
             world.step();
         }
         world
+    }
+
+    /// Returns a key that no one in this world has yet.
+    pub fn new_key(&mut self) -> TestKey {
+        let key = TestKey::new(self.next_key);
+        self.next_key += 1;
+        key
     }
 
     pub fn verify(
@@ -143,7 +152,7 @@ impl<'a> World<'a> {
 
     pub fn verify_links(
         &self,
-        links: &[bitwarden_trust_log::EncodedLink],
+        links: &[EncodedLink],
         request: &Request,
         entitlement: Visibility,
         pin: Option<Pin>,
@@ -228,7 +237,7 @@ impl<'a> World<'a> {
         let signer_index = self.rng.random_range(0..self.valid_signers().len());
         let (signer, signer_id) = {
             let key = self.valid_signers()[signer_index];
-            (key.slot, key.id.clone())
+            (key.key, key.id)
         };
 
         match action {
@@ -240,10 +249,10 @@ impl<'a> World<'a> {
             Action::AddInviteKey => self.add_signature_key(device, KeyScope::InviteLink, signer),
             Action::AddEncryptionKey => {
                 let message = Message::AddKey(AddKeyBody {
-                    key_id: KeyId::from(self.rng.random::<[u8; 16]>()),
-                    thumbprint: CoseKeyThumbprint::from_bytes(self.rng.random()),
+                    key_id: KeyId::from_bytes(self.rng.random()),
+                    thumbprint: Thumbprint::from_bytes(self.rng.random()),
                     key_type: KeyType::PublicKeyEncryption,
-                    algorithm: KeyAlgorithm::Rsa,
+                    algorithm: TestSuite::ENCRYPTION_ALGORITHM,
                     scope: KeyScope::Default,
                 });
                 self.append(device, message, signer).unwrap();
@@ -253,10 +262,10 @@ impl<'a> World<'a> {
                 let revocable: Vec<KeyId> = self.devices[device]
                     .keys()
                     .iter()
-                    .map(|key| key.key_id.clone())
+                    .map(|key| key.key_id)
                     .filter(|id| *id != signer_id && self.model.is_valid_at(id, head))
                     .collect();
-                let Some(key_id) = revocable.choose(&mut self.rng).cloned() else {
+                let Some(key_id) = revocable.choose(&mut self.rng).copied() else {
                     return;
                 };
 
@@ -271,7 +280,7 @@ impl<'a> World<'a> {
                 assert!(matches!(result, Err(AppendError::SelfRevocation)));
             }
             Action::InvalidRevokedSigner => {
-                let Some(revoked) = self.revoked_signers().first().map(|key| key.slot) else {
+                let Some(revoked) = self.revoked_signers().first().map(|key| key.key) else {
                     return;
                 };
 
@@ -287,10 +296,10 @@ impl<'a> World<'a> {
         }
     }
 
-    fn add_signature_key(&mut self, device: usize, scope: KeyScope, signer: SimSigningKey) {
-        let key = make_key(&mut self.ctx, scope);
+    fn add_signature_key(&mut self, device: usize, scope: KeyScope, signer: TestKey) {
+        let key = held_key(self.new_key(), scope);
         let verifying_key = key.key.to_verifying_key();
-        let body = AddKeyBody::signature_key(&verifying_key, scope).unwrap();
+        let body = AddKeyBody::signature_key::<TestSuite>(&verifying_key, scope).unwrap();
 
         self.append(device, Message::AddKey(body), signer).unwrap();
         self.server.keys.push(verifying_key);
@@ -312,11 +321,10 @@ impl<'a> World<'a> {
         &mut self,
         device: usize,
         message: Message,
-        signer: SimSigningKey,
+        signer: TestKey,
     ) -> Result<(), AppendError> {
         let before = self.devices[device].clone();
-        let result =
-            self.devices[device].append(message.clone(), signer, now(), &self.registry, &self.ctx);
+        let result = self.devices[device].append(message.clone(), &signer, now(), &self.registry);
 
         match result {
             Ok(link) => {
@@ -342,19 +350,10 @@ pub fn revoke(key_id: KeyId) -> Message {
     })
 }
 
-fn make_key(ctx: &mut KeyStoreContext<'_, SimIds>, scope: KeyScope) -> HeldKey {
-    let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
-
+fn held_key(key: TestKey, scope: KeyScope) -> HeldKey {
     HeldKey {
-        id: key_id(&key.to_verifying_key()),
-        slot: ctx.add_local_signing_key(key.clone()),
+        id: key.id(),
         key,
         scope,
     }
-}
-
-fn key_id(key: &VerifyingKey) -> KeyId {
-    AddKeyBody::signature_key(key, KeyScope::Default)
-        .unwrap()
-        .key_id
 }

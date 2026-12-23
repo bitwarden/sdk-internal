@@ -4,7 +4,10 @@ use super::{
     EntryKey, EntryValue, Lookup, RootHash, SignedEpoch,
     tree::{Tree, TreeInsertError},
 };
-use crate::protocol::encoding::{decode_tree, encode_tree};
+use crate::protocol::{
+    Suite,
+    encoding::{decode_tree, encode_tree},
+};
 
 /// The bytes are not the encoding of a pruned tree.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -27,10 +30,10 @@ pub struct MalformedProofError;
 ///       B    C              hash(B)  C
 /// ```
 #[derive(Clone, Debug)]
-pub struct PrunedTree(Tree);
+pub struct PrunedTree<S: Suite>(Tree<S>);
 
-impl PrunedTree {
-    pub(crate) fn new(tree: &Tree, keys: &[EntryKey]) -> Self {
+impl<S: Suite> PrunedTree<S> {
+    pub(crate) fn new(tree: &Tree<S>, keys: &[EntryKey]) -> Self {
         Self(tree.prune(keys))
     }
 
@@ -70,14 +73,14 @@ impl PrunedTree {
 /// What a server shows a client: the latest signed epoch, and the part of its tree that holds the
 /// keys the client asked for.
 #[derive(Clone, Debug)]
-pub struct EpochProof {
+pub struct EpochProof<S: Suite> {
     /// The epoch.
-    pub epoch: SignedEpoch,
+    pub epoch: SignedEpoch<S>,
     /// A part of the tree of the epoch.
-    pub tree: PrunedTree,
+    pub tree: PrunedTree<S>,
 }
 
-impl PartialEq for EpochProof {
+impl<S: Suite> PartialEq for EpochProof<S> {
     fn eq(&self, other: &Self) -> bool {
         self.epoch == other.epoch && self.tree.to_bytes() == other.tree.to_bytes()
     }

@@ -1,18 +1,9 @@
-use bitwarden_crypto::{
-    CoseKeyThumbprint, CoseKeyThumbprintExt, CoseSerializable, KeyId, PublicKey,
-    SignatureAlgorithm, VerifyingKey,
-};
-use ciborium::Value;
-
-use super::{ActorId, AppendError, EncodedLink, KeyAlgorithm, KeyScope, KeyType, RevocationReason};
+use super::{ActorId, AppendError, EncodedLink, KeyScope, KeyType, RevocationReason};
 use crate::protocol::{
+    KeyAlgorithm, KeyId, KeyIdentity, Suite, Thumbprint,
     bytes::{HASH_SIZE, bytes_type},
     encoding::{decode_body, decode_inner_message},
 };
-
-/// The label of the key id in a COSE_Key.
-/// Ref: <https://www.rfc-editor.org/rfc/rfc9052#section-7.1>
-const COSE_KEY_ID_LABEL: i64 = 2;
 
 /// Identifies the kind of action a link records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,7 +26,7 @@ pub struct AddKeyBody {
     /// The id of the key.
     pub key_id: KeyId,
     /// The thumbprint of the public key.
-    pub thumbprint: CoseKeyThumbprint,
+    pub thumbprint: Thumbprint,
     /// What the key is used for.
     pub key_type: KeyType,
     /// The algorithm of the key.
@@ -46,43 +37,31 @@ pub struct AddKeyBody {
 
 impl AddKeyBody {
     /// Describes a signature key.
-    pub fn signature_key(key: &VerifyingKey, scope: KeyScope) -> Result<Self, AppendError> {
-        if key.algorithm() != SignatureAlgorithm::MlDsa44 {
-            return Err(AppendError::UnsupportedKey);
-        }
+    pub fn signature_key<S: Suite>(
+        key: &S::VerifyingKey,
+        scope: KeyScope,
+    ) -> Result<Self, AppendError> {
+        let identity = S::identify(key).ok_or(AppendError::UnsupportedKey)?;
 
         Ok(Self {
-            key_id: verifying_key_id(key).ok_or(AppendError::UnsupportedKey)?,
-            thumbprint: key.thumbprint()?,
+            key_id: identity.key_id,
+            thumbprint: identity.thumbprint,
             key_type: KeyType::Signature,
-            algorithm: KeyAlgorithm::MlDsa,
+            algorithm: S::SIGNATURE_ALGORITHM,
             scope,
         })
     }
 
     /// Describes a public encryption key.
-    pub fn encryption_key(
-        key_id: KeyId,
-        key: &PublicKey,
-        scope: KeyScope,
-    ) -> Result<Self, AppendError> {
-        Ok(Self {
-            key_id,
-            thumbprint: key.thumbprint()?,
+    pub fn encryption_key<S: Suite>(identity: KeyIdentity, scope: KeyScope) -> Self {
+        Self {
+            key_id: identity.key_id,
+            thumbprint: identity.thumbprint,
             key_type: KeyType::PublicKeyEncryption,
-            algorithm: KeyAlgorithm::Rsa,
+            algorithm: S::ENCRYPTION_ALGORITHM,
             scope,
-        })
+        }
     }
-}
-
-/// Reads the key id from the COSE encoding of a verifying key.
-fn verifying_key_id(key: &VerifyingKey) -> Option<KeyId> {
-    let cose_key: Value = ciborium::from_reader(key.to_cose().as_ref()).ok()?;
-    let label = Value::from(COSE_KEY_ID_LABEL);
-
-    let (_, key_id) = cose_key.as_map()?.iter().find(|(key, _)| *key == label)?;
-    KeyId::try_from(key_id.as_bytes()?.as_slice()).ok()
 }
 
 /// The body of a `revoke_key` message.
@@ -147,7 +126,7 @@ impl Message {
     }
 
     /// Returns the message of a link signed by this device.
-    pub(crate) fn of(link: &EncodedLink) -> Option<Self> {
+    pub(crate) fn of<S: Suite>(link: &EncodedLink<S>) -> Option<Self> {
         let inner = decode_inner_message(link.inner.as_ref()?).ok()?;
         let body = decode_body(inner.message_type, inner.body)?;
         Some(body.message)

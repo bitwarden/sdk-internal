@@ -7,17 +7,21 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use bitwarden_crypto::{
-    KeyStore, SignatureAlgorithm, SignedObject, SigningKey, SigningNamespace, VerifyingKey,
-    key_slot_ids,
-};
-use bitwarden_trust_log::central::{
-    AuditError, AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EntryKey,
-    EntryValue, Epoch, EpochHash, InsertError, LogId, Lookup, Progress, Proposal, PrunedTree,
-    Quorum, QuorumError, RootHash, SignedEpoch, SubmitError,
+use bitwarden_trust_log::protocol::{
+    Purpose,
+    central::{
+        AuditError, AuditStorageError, AuditorState, AuditorStorage, EntryKey, EntryValue, Epoch,
+        EpochHash, InsertError, LogId, Lookup, Progress, QuorumError, RootHash, SubmitError,
+    },
 };
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_bytes::ByteArray;
+
+use self::common::{
+    Auditor, CentralLog, Proposal, PrunedTree, Quorum, SignedEpoch,
+    suite::{Kind, TestKey, TestSignature, TestSuite, TestVerifyingKey},
+};
+
+mod common;
 
 /// The previous and the new state of a write.
 type LateWrite = Arc<Mutex<Option<(Option<AuditorState>, AuditorState)>>>;
@@ -26,33 +30,12 @@ type IsExpected<'a> = &'a dyn Fn(&AuditError) -> bool;
 const LOG_ID: LogId = LogId::from_bytes([1; 16]);
 const OTHER_LOG_ID: LogId = LogId::from_bytes([2; 16]);
 const AUDITORS: u8 = 4;
+/// The first key of the auditors that no one trusts.
+const STRANGERS: u32 = 100;
 const DISHONEST: usize = 1;
 
 const EPOCH_BYTES: &str = "860150010101010101010101010101010101010558200303030303030303030303030303030303030303030303030303030303030303582004040404040404040404040404040404040404040404040404040404040404041903e8";
 const EPOCH_HASH: &str = "1f42bf9988ee85d16bc4342f89ffb00250b4cef888dce12e40fd554bd3cfa068";
-
-key_slot_ids! {
-    #[symmetric]
-    pub enum SymmetricKey {
-        #[local]
-        Local(LocalId),
-    }
-
-    #[private]
-    pub enum PrivateKey {
-        #[local]
-        Local(LocalId),
-    }
-
-    #[signing]
-    pub enum AuditorKey {
-        Auditor(u8),
-        #[local]
-        Local(LocalId),
-    }
-
-    pub AuditorIds => SymmetricKey, PrivateKey, AuditorKey;
-}
 
 /// Storage that survives a restart of the auditor.
 #[derive(Clone, Default)]
@@ -109,20 +92,27 @@ struct World {
     quorum: Quorum,
     auditors: Vec<Auditor<MemoryStorage>>,
     storages: Vec<MemoryStorage>,
-    store: KeyStore<AuditorIds>,
+    keys: Vec<TestKey>,
 }
 
 impl World {
     fn new() -> Self {
-        let store = KeyStore::<AuditorIds>::default();
-        let keys = (0..AUDITORS).map(|id| add_auditor(&store, id)).collect();
-        let quorum = Quorum::new(keys, DISHONEST).unwrap();
+        Self::with_keys_from(0)
+    }
+
+    /// Creates a world whose auditors have the keys from this number on.
+    fn with_keys_from(first: u32) -> Self {
+        let keys: Vec<_> = (0..AUDITORS)
+            .map(|id| TestKey::new(first + u32::from(id)))
+            .collect();
+        let verifying_keys = keys.iter().map(|key| key.to_verifying_key()).collect();
+        let quorum = Quorum::new(verifying_keys, DISHONEST).unwrap();
         let mut world = Self {
             log: CentralLog::new(LOG_ID, quorum.clone()),
             quorum,
             auditors: Vec::new(),
             storages: Vec::new(),
-            store,
+            keys,
         };
 
         for _ in 0..AUDITORS {
@@ -133,7 +123,7 @@ impl World {
         world
     }
 
-    async fn audit(&self, id: u8, proposals: &[Proposal]) -> Result<SignedObject, AuditError> {
+    async fn audit(&self, id: u8, proposals: &[Proposal]) -> Result<TestSignature, AuditError> {
         self.audit_at(id, proposals, time(1_000_000)).await
     }
 
@@ -142,9 +132,9 @@ impl World {
         id: u8,
         proposals: &[Proposal],
         now: DateTime<Utc>,
-    ) -> Result<SignedObject, AuditError> {
+    ) -> Result<TestSignature, AuditError> {
         self.auditors[usize::from(id)]
-            .audit(proposals, now, AuditorKey::Auditor(id), &self.store)
+            .audit(proposals, now, &self.keys[usize::from(id)])
             .await
     }
 
@@ -160,25 +150,10 @@ impl World {
         }
     }
 
-    fn sign(&self, id: u8, epoch: &Epoch, namespace: SigningNamespace) -> SignedObject {
-        let hash = ByteArray::new(*epoch.hash().as_bytes());
-        self.store
-            .context()
-            .sign(AuditorKey::Auditor(id), &hash, &namespace)
-            .unwrap()
+    fn sign(&self, id: u8, epoch: &Epoch, purpose: Purpose) -> TestSignature {
+        let hash = epoch.hash::<TestSuite>();
+        self.keys[usize::from(id)].sign(purpose, hash.as_bytes())
     }
-}
-
-fn add_auditor(store: &KeyStore<AuditorIds>, id: u8) -> VerifyingKey {
-    let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
-    let verifying_key = key.to_verifying_key();
-
-    let mut context = store.context_mut();
-    let slot = context.add_local_signing_key(key);
-    context
-        .persist_signing_key(slot, AuditorKey::Auditor(id))
-        .unwrap();
-    verifying_key
 }
 
 fn time(second: i64) -> DateTime<Utc> {
@@ -196,9 +171,9 @@ fn value(id: u8) -> EntryValue {
     EntryValue::from_bytes([id; 32])
 }
 
-fn verifying_keys(count: usize) -> Vec<VerifyingKey> {
+fn verifying_keys(count: u32) -> Vec<TestVerifyingKey> {
     (0..count)
-        .map(|_| SigningKey::make(SignatureAlgorithm::MlDsa44).to_verifying_key())
+        .map(|number| TestKey::new(number).to_verifying_key())
         .collect()
 }
 
@@ -233,7 +208,7 @@ async fn publishes_without_new_entries() {
     let second = world.log.published().unwrap().epoch;
 
     assert_eq!(second.root, first.root);
-    assert_eq!(second.previous, first.hash());
+    assert_eq!(second.previous, first.hash::<TestSuite>());
     assert!(second.timestamp > first.timestamp);
 }
 
@@ -328,15 +303,15 @@ async fn rejects_other_signatures() {
     let mut world = World::new();
     let epoch = world.log.propose(time(10)).epoch;
     let other_epoch = Epoch { number: 1, ..epoch };
-    let signature = world.sign(0, &epoch, SigningNamespace::CentralLogEpoch);
-    world.log.add_signature(signature.clone()).unwrap();
+    let signature = world.sign(0, &epoch, Purpose::CentralLogEpoch);
+    world.log.add_signature(signature).unwrap();
 
-    let stranger = World::new().sign(1, &epoch, SigningNamespace::CentralLogEpoch);
+    let stranger = World::with_keys_from(STRANGERS).sign(1, &epoch, Purpose::CentralLogEpoch);
     let invalid = [
         signature,
         stranger,
-        world.sign(1, &other_epoch, SigningNamespace::CentralLogEpoch),
-        world.sign(1, &epoch, SigningNamespace::TrustLog),
+        world.sign(1, &other_epoch, Purpose::CentralLogEpoch),
+        world.sign(1, &epoch, Purpose::TrustLogLink),
     ];
     for signature in invalid {
         assert_eq!(
@@ -351,7 +326,7 @@ async fn rejects_other_signatures() {
 async fn accepts_late_signatures() {
     let mut world = World::new();
     let first = world.log.propose(time(10)).epoch;
-    let sign = |id, epoch| world.sign(id, epoch, SigningNamespace::CentralLogEpoch);
+    let sign = |id, epoch| world.sign(id, epoch, Purpose::CentralLogEpoch);
     let signatures = [0, 1, 2, 3].map(|id| sign(id, &first));
     let [late, others @ ..] = signatures;
     for signature in others {
@@ -369,12 +344,10 @@ async fn accepts_late_signatures() {
 async fn ignores_foreign_signatures() {
     let mut world = World::new();
     let epoch = world.log.propose(time(10)).epoch;
-    let stranger = World::new();
+    let stranger = World::with_keys_from(STRANGERS);
     let signatures = [&stranger, &world]
         .into_iter()
-        .flat_map(|world| {
-            (0..AUDITORS).map(|id| world.sign(id, &epoch, SigningNamespace::CentralLogEpoch))
-        })
+        .flat_map(|world| (0..AUDITORS).map(|id| world.sign(id, &epoch, Purpose::CentralLogEpoch)))
         .collect();
 
     assert!(world.quorum.is_met(&SignedEpoch { epoch, signatures }));
@@ -384,7 +357,7 @@ async fn ignores_foreign_signatures() {
 async fn counts_each_auditor_once() {
     let mut world = World::new();
     let epoch = world.log.propose(time(10)).epoch;
-    let sign = |id| world.sign(id, &epoch, SigningNamespace::CentralLogEpoch);
+    let sign = |id| world.sign(id, &epoch, Purpose::CentralLogEpoch);
     let is_met = |signatures| world.quorum.is_met(&SignedEpoch { epoch, signatures });
 
     assert!(!is_met(vec![]));
@@ -395,9 +368,10 @@ async fn counts_each_auditor_once() {
 
 #[test]
 fn quorums_share_honest_auditor() {
-    for auditors in 1..8 {
+    for auditors in 1..8usize {
         for dishonest in 0..auditors {
-            let quorum = Quorum::new(verifying_keys(auditors), dishonest).unwrap();
+            let keys = verifying_keys(u32::try_from(auditors).unwrap());
+            let quorum = Quorum::new(keys, dishonest).unwrap();
 
             let shared = (2 * quorum.threshold()).saturating_sub(auditors);
             assert!(shared > dishonest, "{auditors} auditors, {dishonest}");
@@ -416,8 +390,7 @@ fn rejects_unsafe_quorums() {
         QuorumError::TooFewAuditors
     ));
 
-    let key = SigningKey::make(SignatureAlgorithm::MlDsa44);
-    let twice = vec![key.to_verifying_key(), key.to_verifying_key()];
+    let twice = [verifying_keys(1), verifying_keys(1)].concat();
     assert!(matches!(new(twice, 0), QuorumError::DuplicateAuditor));
 
     assert!(matches!(
@@ -425,8 +398,11 @@ fn rejects_unsafe_quorums() {
         QuorumError::TooManyAuditors
     ));
 
-    let old = SigningKey::make(SignatureAlgorithm::Ed25519).to_verifying_key();
-    assert!(matches!(new(vec![old], 0), QuorumError::UnsupportedKey));
+    let unsupported = TestKey::with_kind(0, Kind::Unsupported).to_verifying_key();
+    assert!(matches!(
+        new(vec![unsupported], 0),
+        QuorumError::UnsupportedKey
+    ));
 }
 
 #[tokio::test]
@@ -622,14 +598,14 @@ async fn rejects_rewritten_tree() {
         vec![(key(1), value(3)), (key(2), value(2))],
     ];
     for entries in rewritten {
-        let mut fake = World::new();
+        let mut fake = World::with_keys_from(STRANGERS);
         for (key, value) in entries {
             fake.log.insert(key, value).unwrap();
         }
         fake.publish(10).await;
         fake.log.insert(key(4), value(4)).unwrap();
         let mut proposal = fake.log.propose(time(20)).clone();
-        proposal.epoch.previous = first.hash();
+        proposal.epoch.previous = first.hash::<TestSuite>();
 
         assert!(matches!(
             world.audit(0, &[proposal]).await,
@@ -691,5 +667,8 @@ fn epoch_vector() {
     };
 
     assert_eq!(hex::encode(epoch.to_bytes()), EPOCH_BYTES);
-    assert_eq!(hex::encode(epoch.hash().as_bytes()), EPOCH_HASH);
+    assert_eq!(
+        hex::encode(epoch.hash::<TestSuite>().as_bytes()),
+        EPOCH_HASH
+    );
 }

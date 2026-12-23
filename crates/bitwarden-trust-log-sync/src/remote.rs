@@ -3,7 +3,7 @@ use std::sync::Arc;
 use bitwarden_api_base::{AuthRequired, process_with_json_response};
 use bitwarden_core::client::ApiConfigurations;
 use bitwarden_trust_log::{
-    ActorId, ActorKind, Replay,
+    ActorId, ActorKind, Bitwarden, Replay,
     sync::{FetchRequest, Fetched, RemoteError, Submission, SubmitOutcome, SyncRemote},
 };
 use reqwest::StatusCode;
@@ -42,7 +42,7 @@ impl HttpRemote {
 
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
-impl SyncRemote for HttpRemote {
+impl SyncRemote<Bitwarden> for HttpRemote {
     async fn fetch(&self, request: &FetchRequest) -> Result<Fetched, RemoteError> {
         let mut http_request = self
             .configurations

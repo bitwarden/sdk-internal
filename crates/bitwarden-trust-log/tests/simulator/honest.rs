@@ -1,7 +1,6 @@
 //! Random histories served by an honest server.
 
-use bitwarden_crypto::KeyStore;
-use bitwarden_trust_log::MessageType;
+use bitwarden_trust_log::protocol::log::MessageType;
 
 use crate::{
     server::Request,
@@ -30,8 +29,7 @@ pub fn all_requests() -> Vec<Request> {
 #[test]
 fn readers_match_the_model() {
     for seed in 0..SEEDS {
-        let store = KeyStore::default();
-        let world = World::with_history(&store, seed, HISTORY_LENGTH);
+        let world = World::with_history(seed, HISTORY_LENGTH);
 
         for request in all_requests() {
             for entitlement in ENTITLEMENTS {
@@ -44,8 +42,7 @@ fn readers_match_the_model() {
 
 #[test]
 fn prefixes_are_valid_pins() {
-    let store = KeyStore::default();
-    let world = World::with_history(&store, 0, HISTORY_LENGTH);
+    let world = World::with_history(0, HISTORY_LENGTH);
     let request = Request::Full;
     let entitlement = ENTITLEMENTS[2];
 

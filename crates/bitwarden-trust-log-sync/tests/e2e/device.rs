@@ -13,8 +13,8 @@ use bitwarden_core::{
 use bitwarden_crypto::KeyStore;
 use bitwarden_state::repository::{Repository, RepositoryError};
 use bitwarden_trust_log::{
-    ActorId, AddKeyBody, KeyScope, Message, MessageType, Replay, RevocationReason, RevokeKeyBody,
-    TrustLog, Visibility,
+    ActorId, KeyScope, Message, MessageType, Replay, RevocationReason, RevokeKeyBody, StoreKey,
+    TrustLog, Visibility, signature_key,
     sync::{Appended, Draft, Reader, SessionError, SyncEngine, SyncError, Synced},
 };
 use bitwarden_trust_log_sync::{HttpRemote, SdkStorage, TrustLogRecord};
@@ -149,10 +149,14 @@ impl Device {
         *self.disk.barrier.lock().unwrap() = Some(barrier.clone());
     }
 
+    fn signer(&self, key: E2eSigningKey) -> StoreKey<'_, E2eIds> {
+        StoreKey::new(&self.keys, key)
+    }
+
     /// Starts a log for `actor`.
     pub async fn create_for(&self, actor: ActorId) -> Result<Appended, SyncError> {
         self.engine
-            .append(actor, Draft::Genesis, FIRST_KEY, &self.keys)
+            .append(actor, Draft::Genesis, &self.signer(FIRST_KEY))
             .await
     }
 
@@ -174,26 +178,28 @@ impl Device {
             message,
             new_key: None,
         };
-        self.engine.append(self.owner, draft, key, &self.keys).await
+        self.engine
+            .append(self.owner, draft, &self.signer(key))
+            .await
     }
 
     /// Adds the second key.
     pub async fn add_key(&self) -> Result<Appended, SyncError> {
         let key = self.keys.context().get_verifying_key(SECOND_KEY).unwrap();
-        let body = AddKeyBody::signature_key(&key, KeyScope::Default).unwrap();
+        let body = signature_key(&key, KeyScope::Default).unwrap();
         let draft = Draft::Message {
             message: Message::AddKey(body),
             new_key: Some(key),
         };
         self.engine
-            .append(self.owner, draft, FIRST_KEY, &self.keys)
+            .append(self.owner, draft, &self.signer(FIRST_KEY))
             .await
     }
 
     /// Revokes the first key with the second one.
     pub async fn revoke_key(&self) -> Result<Appended, SyncError> {
         let key = self.keys.context().get_verifying_key(FIRST_KEY).unwrap();
-        let body = AddKeyBody::signature_key(&key, KeyScope::Default).unwrap();
+        let body = signature_key(&key, KeyScope::Default).unwrap();
         let message = Message::RevokeKey(RevokeKeyBody {
             key_id: body.key_id,
             reason: RevocationReason::Rotation,

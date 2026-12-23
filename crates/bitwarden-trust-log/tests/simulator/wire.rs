@@ -1,11 +1,14 @@
 //! An independent implementation of the wire format, used to build links the crate refuses to
 //! build.
 
-use bitwarden_crypto::{KeyId, SigningKey, SigningNamespace};
 use bitwarden_crypto_primitives::sha256;
-use bitwarden_trust_log::{ActorId, AddKeyBody, EncodedLink};
+use bitwarden_trust_log::protocol::{
+    KeyId, Purpose,
+    log::{ActorId, AddKeyBody},
+};
 use ciborium::Value;
-use serde_bytes::ByteArray;
+
+use crate::common::{EncodedLink, suite::TestKey};
 
 const VERSION: u64 = 1;
 const CREATION_TIME: u64 = 1_700_000_000_000;
@@ -91,12 +94,12 @@ pub fn encode_inner_at(
     ]))
 }
 
-pub fn sign(outer: Vec<u8>, inner: Vec<u8>, key: &SigningKey) -> EncodedLink {
-    let hash = ByteArray::new(outer_hash(&outer));
+pub fn sign(outer: Vec<u8>, inner: Vec<u8>, key: &TestKey) -> EncodedLink {
+    let hash = outer_hash(&outer);
 
     EncodedLink {
         outer,
-        signature: Some(key.sign(&hash, &SigningNamespace::TrustLog).unwrap()),
+        signature: Some(key.sign(Purpose::TrustLogLink, &hash)),
         inner: Some(inner),
     }
 }
@@ -111,10 +114,10 @@ pub fn add_key_body(body: &AddKeyBody, actor: Option<ActorId>) -> Vec<u8> {
     });
 
     encode(&Value::Array(vec![
-        Value::Bytes(body.key_id.as_slice().to_vec()),
+        Value::Bytes(body.key_id.as_bytes().to_vec()),
         Value::Bytes(body.thumbprint.as_bytes().to_vec()),
         u8::from(body.key_type).into(),
-        u8::from(body.algorithm).into(),
+        body.algorithm.0.into(),
         u8::from(body.scope).into(),
         actor,
     ]))
@@ -123,7 +126,7 @@ pub fn add_key_body(body: &AddKeyBody, actor: Option<ActorId>) -> Vec<u8> {
 /// Encodes the body of a `revoke_key` message with the reason `rotation`.
 pub fn revoke_key_body(key_id: &KeyId) -> Vec<u8> {
     encode(&Value::Array(vec![
-        Value::Bytes(key_id.as_slice().to_vec()),
+        Value::Bytes(key_id.as_bytes().to_vec()),
         0.into(),
     ]))
 }
@@ -134,7 +137,7 @@ pub fn forge(
     message_type: u16,
     visibility: u8,
     body: Vec<u8>,
-    key: &SigningKey,
+    key: &TestKey,
 ) -> EncodedLink {
     let sequence = links.len() as u64;
     let inner = encode_inner(sequence, message_type, body);

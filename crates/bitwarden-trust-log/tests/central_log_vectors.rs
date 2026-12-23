@@ -8,7 +8,8 @@
 
 #![allow(clippy::unwrap_used)]
 
-mod common;
+#[path = "common/slots.rs"]
+mod slots;
 
 use std::sync::{Arc, Mutex};
 
@@ -18,8 +19,8 @@ use bitwarden_crypto::{
 };
 use bitwarden_encoding::B64;
 use bitwarden_trust_log::{
-    ActorId, ActorKind, EncodedLink, Message, MessageType, Registry, Replay, TrustLog, Verifier,
-    Visibility,
+    ActorId, ActorKind, Bitwarden, ContextKey, EncodedLink, Message, MessageType, Registry, Replay,
+    StoreKey, TrustLog, Verifier, Visibility,
     central::{
         AuditError, AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EntryKey,
         EntryValue, Epoch, EpochProof, LogId, Progress, Proposal, PrunedTree, Quorum, SignedEpoch,
@@ -31,9 +32,9 @@ use bitwarden_trust_log::{
     },
 };
 use chrono::{DateTime, TimeDelta, Utc};
-use common::{SimIds, SimSigningKey};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteArray;
+use slots::{SimIds, SimSigningKey};
 use uuid::Uuid;
 
 const LOG_ID: LogId = LogId::from_bytes([1; 16]);
@@ -1423,7 +1424,7 @@ impl EpochModel {
 
         AuditorState {
             number: epoch.number,
-            hash: epoch.hash(),
+            hash: epoch.hash::<Bitwarden>(),
             root: epoch.root,
             timestamp: epoch.timestamp,
         }
@@ -1473,7 +1474,7 @@ impl Vectors {
 
         SeenEpoch {
             number: epoch.number,
-            hash: epoch.hash(),
+            hash: epoch.hash::<Bitwarden>(),
         }
     }
 
@@ -1504,7 +1505,7 @@ impl Vectors {
         let links = input.links.iter();
         let keys = match input.links.as_slice() {
             [] => vec![],
-            _ => vec![CoseKeyBytes::from(self.setup.verifying_key.as_bytes())],
+            _ => vec![self.setup.verifying_key.as_bytes().to_vec()],
         };
         let proof = input.proof.as_ref().map(|proof| {
             let epoch = &self.epochs[proof.epoch];
@@ -1584,8 +1585,7 @@ impl Vectors {
             .audit(
                 std::slice::from_ref(&proposal),
                 time(input.now),
-                auditor_slot(0),
-                &store,
+                &StoreKey::new(&store, auditor_slot(0)),
             )
             .await;
         match result {
@@ -1670,7 +1670,7 @@ fn assert_signed(signature: &SignedObject, auditor: &SigningKey, epoch: &Epoch) 
             &SigningNamespace::CentralLogEpoch,
         )
         .unwrap();
-    assert_eq!(signed.into_array(), *epoch.hash().as_bytes());
+    assert_eq!(signed.into_array(), *epoch.hash::<Bitwarden>().as_bytes());
 }
 
 fn vectors() -> Vectors {
@@ -1754,17 +1754,18 @@ fn record_links(setup: &Setup) -> Vec<LinkModel> {
     let store = KeyStore::<SimIds>::default();
     let mut ctx = store.context_mut();
     let key = ctx.add_local_signing_key(signing_key(&setup.signing_key));
+    let key = ContextKey::new(&ctx, key);
     let now = time(LINK_TIME);
     let append = |log: &mut TrustLog, body: &[u8]| {
         let message = Message::Application {
             message_type: SET_FLAG,
             body: body.to_vec(),
         };
-        let link = log.append(message, key, now, &registry(), &ctx).unwrap();
+        let link = log.append(message, &key, now, &registry()).unwrap();
         LinkModel::new(&link, log)
     };
 
-    let (mut log, genesis) = TrustLog::create(USER, key, now, &ctx).unwrap();
+    let (mut log, genesis) = TrustLog::create(USER, &key, now).unwrap();
     let mut fork = log.clone();
     vec![
         LinkModel::new(&genesis, &log),
@@ -1836,7 +1837,11 @@ async fn publish(
         let last = auditor.state().await.unwrap();
         let missed = log.proposals_from(last.map_or(0, |state| state.number));
         let signature = auditor
-            .audit(missed, time(now), auditor_slot(*signer), &store)
+            .audit(
+                missed,
+                time(now),
+                &StoreKey::new(&store, auditor_slot(*signer)),
+            )
             .await
             .unwrap();
 
@@ -1846,7 +1851,7 @@ async fn publish(
     assert_eq!(progress, Progress::Published);
 
     EpochModel {
-        hash: b64(proposal.epoch.hash().as_bytes()),
+        hash: b64(proposal.epoch.hash::<Bitwarden>().as_bytes()),
         root: b64(proposal.epoch.root.as_bytes()),
         proposal: ProposalModel::from(&proposal),
         signers: signers.to_vec(),
@@ -1996,7 +2001,7 @@ fn auditor_inputs(vectors: &Vectors, logs: &[CentralLog]) -> Vec<(&'static str, 
     wrong_log.epoch.log_id = OTHER_LOG_ID;
 
     let mut wrong_previous = no_entries.clone();
-    wrong_previous.epoch.previous = first.epoch.hash();
+    wrong_previous.epoch.previous = first.epoch.hash::<Bitwarden>();
 
     let mut same_time = second.clone();
     same_time.epoch.timestamp = first.epoch.timestamp;
@@ -2068,7 +2073,7 @@ fn replace_old_entry(vectors: &Vectors, log: &CentralLog) -> Proposal {
     Proposal {
         epoch: Epoch {
             number: last.number + 1,
-            previous: last.hash(),
+            previous: last.hash::<Bitwarden>(),
             ..changed.propose(time(now)).epoch
         },
         entries: vec![replacement],
@@ -2128,7 +2133,7 @@ fn epochs_are_signed() {
     for model in &vectors.epochs {
         let epoch = model.epoch();
         assert_eq!(epoch.log_id, vectors.setup.log_id());
-        assert_eq!(epoch.hash().as_bytes(), model.hash.as_bytes());
+        assert_eq!(epoch.hash::<Bitwarden>().as_bytes(), model.hash.as_bytes());
         assert_eq!(epoch.root.as_bytes(), model.root.as_bytes());
 
         let signatures: Vec<_> = model.signatures.iter().map(decode_signature).collect();
@@ -2151,7 +2156,7 @@ fn server_creates_epochs_and_proofs() {
         let epoch = model.epoch();
         let is_previous = |log: &&CentralLog| {
             log.published()
-                .is_some_and(|last| last.epoch.hash() == epoch.previous)
+                .is_some_and(|last| last.epoch.hash::<Bitwarden>() == epoch.previous)
         };
         let previous = logs.iter().find(is_previous).cloned();
         let mut log = previous.unwrap_or_else(|| CentralLog::new(setup.log_id(), setup.quorum()));
