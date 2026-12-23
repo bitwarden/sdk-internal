@@ -114,7 +114,7 @@ icu_normalizer = { version = "2.2.0", features = [
 js-sys = { version = ">=0.3.72, <0.4" }
 keepass = { version = ">=0.13.7, <0.18", default-features = false }
 ldap3 = { version = "=0.12.1", default-features = false, features = [
-    "tls-rustls-ring",
+    "tls-rustls-aws-lc-rs",
 ] }
 libc = ">=0.2.150, <0.3"
 mockall = { version = ">=0.13.1, <0.16" }
@@ -144,7 +144,7 @@ rustls = { version = "0.23.27", default-features = false, features = [
     "std",
     "tls12",
     "logging",
-    "ring",
+    "aws-lc-rs",
 ] }
 rustls-platform-verifier = "0.7.0"
 rustls-webpki = { version = "0.103.16", default-features = false }
@@ -221,6 +221,7 @@ cargo-release = { version = "1.0.0", locked = true }
 cargo-edit = { version = "0.13.6", locked = true, bins = ["cargo-set-version"] }
 cargo-dylint = { version = "6.4.0", locked = true }
 dylint-link = { version = "6.4.0", locked = true }
+cargo-zigbuild = { version = "0.24.1", locked = true }
 cross = { version = "0.2.5", git = "https://github.com/cross-rs/cross.git", rev = "185398b1b885820515a212de720a306b08e2c8c9", locked = true }
 clippy-sarif = { version = "0.4.2", git = "https://github.com/psastras/sarif-rs.git", rev = "11c33a53f6ffeaed736856b86fb6b7b09fabdfd8", locked = true }
 sarif-fmt = { version = "0.4.2", git = "https://github.com/psastras/sarif-rs.git", rev = "11c33a53f6ffeaed736856b86fb6b7b09fabdfd8", locked = true }
