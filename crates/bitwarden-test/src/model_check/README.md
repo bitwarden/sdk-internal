@@ -15,7 +15,7 @@ bitwarden-test = { workspace = true, features = ["model-check"] }
 
 All public items are in one module: `use bitwarden_test::model_check::{...}`.
 
-## Words
+## Key terms
 
 This README uses each word below for one thing only.
 
