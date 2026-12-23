@@ -1,7 +1,7 @@
 //! Static test vectors for the central log: entries, epochs, proofs, and the expected results of
 //! clients and auditors.
 //!
-//! The format is described in `crates/bitwarden-central-log/central-log.md`.
+//! The format is described in `crates/bitwarden-trust-log/central-log.md`.
 //!
 //! `cargo test -p bitwarden-trust-log --test central_log_vectors generate -- --ignored --nocapture`
 //! prints the vectors, recorded with the keys in [`VECTORS`].
@@ -12,10 +12,6 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use bitwarden_central_log::{
-    AuditError, AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EntryKey,
-    EntryValue, Epoch, EpochProof, LogId, Progress, Proposal, PrunedTree, Quorum, SignedEpoch,
-};
 use bitwarden_crypto::{
     CoseKeyBytes, CoseSerializable, CoseSign1Bytes, KeyStore, SignedObject, SigningKey,
     SigningNamespace,
@@ -24,6 +20,10 @@ use bitwarden_encoding::B64;
 use bitwarden_trust_log::{
     ActorId, ActorKind, EncodedLink, Message, MessageType, Registry, Replay, TrustLog, Verifier,
     Visibility,
+    central::{
+        AuditError, AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EntryKey,
+        EntryValue, Epoch, EpochProof, LogId, Progress, Proposal, PrunedTree, Quorum, SignedEpoch,
+    },
     sync::{
         Assurance, CentralLogError, CentralPolicy, CentralState, Command, Event, Fetched, Reader,
         SeenEpoch, ServedLog, Session, SessionError, StoredLog, UnprovenReason, entry_key,
@@ -1133,6 +1133,10 @@ struct Vectors {
     auditors: Vec<AuditorCase>,
 }
 
+/// Kind and id.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct ActorModel(u8, Uuid);
+
 /// Keys are COSE keys, and times are in milliseconds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1143,7 +1147,7 @@ struct Setup {
     dishonest: usize,
     threshold: usize,
     /// The owner of `links`.
-    user: ActorId,
+    user: ActorModel,
     signing_key: B64,
     verifying_key: B64,
     auditor_signing_keys: Vec<B64>,
@@ -1195,7 +1199,7 @@ struct ClientCase {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ClientInput {
-    actor: ActorId,
+    actor: ActorModel,
     now: i64,
     state: Option<StateModel>,
     /// Positions of the served links.
@@ -1329,6 +1333,22 @@ impl From<AuditError> for AuditorResult {
             AuditError::InvalidTree(number) => AuditorRefusal::InvalidTree(number),
             error => panic!("Unexpected error {error}"),
         })
+    }
+}
+
+impl From<ActorId> for ActorModel {
+    fn from(actor: ActorId) -> Self {
+        Self(actor.kind.into(), actor.id)
+    }
+}
+
+impl ActorModel {
+    fn decode(&self) -> ActorId {
+        let Self(kind, id) = *self;
+        ActorId {
+            kind: kind.try_into().unwrap(),
+            id,
+        }
     }
 }
 
@@ -1524,7 +1544,7 @@ impl Vectors {
             central: Some(state),
         });
 
-        let (session, _) = Session::pull(input.actor, reader, Arc::new(registry()));
+        let (session, _) = Session::pull(input.actor.decode(), reader, Arc::new(registry()));
         let mut session = session.with_central_log(self.setup.policy());
 
         let command = session.step(Event::Loaded(stored)).unwrap();
@@ -1720,7 +1740,7 @@ fn record_setup(user_key: &B64, auditors: &[B64]) -> Setup {
         max_delay: MAX_DELAY.num_milliseconds(),
         dishonest: DISHONEST,
         threshold: 0,
-        user: USER,
+        user: USER.into(),
         signing_key: encode(user_key),
         verifying_key: b64(verifying_key.to_cose().as_ref()),
         auditor_signing_keys: auditors.iter().map(encode).collect(),
@@ -1860,7 +1880,7 @@ fn client_inputs(logs: &[CentralLog]) -> Vec<(&'static str, ClientInput)> {
         })
     };
     let input = |now, state, links: &[usize], proof| ClientInput {
-        actor: USER,
+        actor: USER.into(),
         now,
         state,
         links: links.to_vec(),
@@ -1874,7 +1894,7 @@ fn client_inputs(logs: &[CentralLog]) -> Vec<(&'static str, ClientInput)> {
     let seen = FORK_TIME - max_delay;
 
     let no_log = ClientInput {
-        actor: USER_WITHOUT_LOG,
+        actor: USER_WITHOUT_LOG.into(),
         now: last,
         state: None,
         links: Vec::new(),
@@ -2084,7 +2104,7 @@ fn links_have_entries() {
             .map(|position| vectors.links[*position].decode())
             .collect();
         let verifier = Verifier {
-            actor: setup.user,
+            actor: setup.user.decode(),
             registry: &registry(),
             keys: &keys,
             entitlement: Visibility::Private,
@@ -2093,7 +2113,7 @@ fn links_have_entries() {
         let head = verifier.verify(&links, Replay::Full).unwrap().head();
 
         let entry = vectors.links[*positions.last().unwrap()].entry.decode();
-        assert_eq!(entry.0, entry_key(setup.user, head.sequence));
+        assert_eq!(entry.0, entry_key(setup.user.decode(), head.sequence));
         assert_eq!(entry.1, entry_value(head.hash));
     }
 }
@@ -2163,7 +2183,7 @@ fn server_creates_epochs_and_proofs() {
         let Some(proof) = &case.input.proof else {
             continue;
         };
-        let tree = prove(&logs[proof.epoch], case.input.actor, proof.covers);
+        let tree = prove(&logs[proof.epoch], case.input.actor.decode(), proof.covers);
         assert_eq!(b64(&tree.to_bytes()), proof.tree, "{}", case.name);
     }
 }

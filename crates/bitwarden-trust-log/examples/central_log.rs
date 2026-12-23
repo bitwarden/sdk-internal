@@ -9,12 +9,12 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use bitwarden_central_log::{
-    AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, LogId, Quorum,
-};
 use bitwarden_crypto::{KeyStore, SignatureAlgorithm};
 use bitwarden_trust_log::{
     ActorId, ActorKind, Pin, Registry, Replay, Visibility,
+    central::{
+        AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, LogId, Quorum,
+    },
     sync::{
         CentralPolicy, Draft, FetchRequest, Fetched, Reader, RemoteError, ServedLog, StorageError,
         StorageRepository, StoredLog, Submission, SubmitOutcome, SyncEngine, SyncRemote, entry_key,

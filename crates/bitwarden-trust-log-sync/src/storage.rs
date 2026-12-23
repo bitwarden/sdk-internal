@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
-use bitwarden_central_log::{EpochHash, LogId};
 use bitwarden_encoding::B64;
 use bitwarden_state::{register_repository_item, repository::Repository};
 use bitwarden_trust_log::{
     ActorId, LinkHash, MessageType, Pin, Replay, Visibility,
+    central::{EpochHash, LogId},
     sync::{CentralState, Reader, SeenEpoch, StorageError, StorageRepository, StoredLog},
 };
 use serde::{Deserialize, Serialize};
+use serde_bytes::ByteArray;
 use thiserror::Error;
 
 use crate::{
@@ -22,6 +23,8 @@ enum MalformedRecordError {
     Signature(#[from] MalformedSignatureError),
     #[error("The stored central log state is malformed")]
     Central,
+    #[error("The stored visibility is unknown")]
+    Visibility,
 }
 
 /// A stored trust log. The key is the kind and id of the actor, such as `user:<uuid>`.
@@ -32,7 +35,7 @@ pub struct TrustLogRecord {
     log: LogModel,
     /// The message types of sparse replay. `None` for full replay.
     types: Option<Vec<u16>>,
-    entitlement: Visibility,
+    entitlement: u8,
     pending: Option<SubmissionModel>,
     central: Option<CentralModel>,
 }
@@ -42,7 +45,7 @@ register_repository_item!(String => TrustLogRecord, "TrustLogRecord");
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PinModel {
     sequence: u64,
-    hash: LinkHash,
+    hash: ByteArray<32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -114,11 +117,11 @@ impl From<&StoredLog> for TrustLogRecord {
         Self {
             pin: log.pin.map(|pin| PinModel {
                 sequence: pin.sequence,
-                hash: pin.hash,
+                hash: ByteArray::new(*pin.hash.as_bytes()),
             }),
             log: LogModel::from(&log.served),
             types,
-            entitlement: log.reader.entitlement,
+            entitlement: log.reader.entitlement.into(),
             pending: log.pending.as_ref().map(SubmissionModel::from),
             central: log.central.as_ref().map(CentralModel::from),
         }
@@ -133,17 +136,19 @@ impl TrustLogRecord {
                 types: types.into_iter().map(MessageType).collect(),
             },
         };
+        let entitlement =
+            Visibility::try_from(self.entitlement).map_err(|_| MalformedRecordError::Visibility)?;
 
         Ok(StoredLog {
             pin: self.pin.map(|pin| Pin {
                 actor,
                 sequence: pin.sequence,
-                hash: pin.hash,
+                hash: LinkHash::from_bytes(pin.hash.into_array()),
             }),
             served: self.log.try_into()?,
             reader: Reader {
                 replay,
-                entitlement: self.entitlement,
+                entitlement,
             },
             pending: self.pending.map(TryInto::try_into).transpose()?,
             central: self.central.map(TryInto::try_into).transpose()?,

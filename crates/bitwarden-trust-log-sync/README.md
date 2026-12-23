@@ -34,7 +34,7 @@ let synced = engine.pull(actor, reader).await?;
 - Every outer link is served. Sparse replay also needs the signature and inner message of all
   `add_key` and `revoke_key` links, and the signature of the last link.
 - `proveFrom` is a sequence number. It is present if the client compares logs with a
-  [central log](../bitwarden-central-log/central-log.md).
+  [central log](../bitwarden-trust-log/central-log.md).
 - `proof` is `{ epoch, signatures: [], tree }`. It belongs to the last published epoch, and covers
   the sequence numbers from `proveFrom` up to and including the one after the last link. A proof
   that cannot be read counts as missing.

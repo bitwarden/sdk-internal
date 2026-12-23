@@ -7,9 +7,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use bitwarden_central_log::{
-    AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EpochProof, LogId, Quorum,
-};
 use bitwarden_core::{Client, ClientSettings, client::FromClientPart};
 use bitwarden_crypto::{CoseSerializable, KeyStore, SignatureAlgorithm, key_slot_ids};
 use bitwarden_encoding::B64;
@@ -17,6 +14,10 @@ use bitwarden_state::repository::Repository;
 use bitwarden_test::MemoryRepository;
 use bitwarden_trust_log::{
     ActorId, ActorKind, Message, MessageType, Registry, Replay, Visibility,
+    central::{
+        AuditStorageError, Auditor, AuditorState, AuditorStorage, CentralLog, EpochProof, LogId,
+        Quorum,
+    },
     sync::{
         Assurance, CentralPolicy, Draft, Outbox, Reader, SessionError, SyncEngine, SyncError,
         UnprovenReason, entry_key, entry_value,

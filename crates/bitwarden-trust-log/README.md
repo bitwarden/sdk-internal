@@ -19,7 +19,7 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
 - `Session` holds the decisions of the engine. It exchanges messages with its driver and does no
   I/O, so tests can replay recorded messages.
 - `SyncEngine::with_central_log` compares every log with a
-  [central log](../bitwarden-central-log/central-log.md), which shows whether everyone is served the
+  [central log](./central-log.md), which shows whether everyone is served the
   same log.
 - `Registry` declares the message types of the application. Their bodies are opaque to this crate,
   so the application validates them.
@@ -59,6 +59,24 @@ The example `central_log` shows an audit and a log that contradicts the central 
 
 ## Central log
 
+The central log is an append-only log of hashes that independent auditors watch. A server that shows
+two people different versions of it, or removes an entry, cannot get both versions signed. The
+module `central` keeps everything in memory.
+
+```text
+ entries --> CentralLog --Proposal--> Auditors
+                 ^                       |
+                 +------ signatures -----+
+                 |
+                 +--EpochProof--> clients, who check it with a Quorum
+```
+
+- **Server.** `CentralLog::insert` queues entries, `CentralLog::propose` returns the next epoch, and
+  `CentralLog::add_signature` publishes it once enough auditors signed. `CentralLog::prove` answers
+  clients.
+- **Auditor.** `Auditor::audit` checks that an epoch only adds entries to the one before, and signs
+  it. Its `AuditorStorage` must be durable.
+- **Client.** `CentralPolicy` holds the trusted auditors. The engine then checks every proof.
 - **Entries.** `entry_key` and `entry_value` give the entry of a link. The server adds one for every
   link.
 - **Result.** `Synced::assurance` and `Appended::assurance` say whether the log is proven, and why
@@ -105,4 +123,7 @@ if the server gives no proof, or until the last signed epoch is too old.
   a failing or lying server.
 - `tests/protocol` simulates users, a server with a central log, and auditors. The server and up to
   two auditors lie, and one run has 5,000 users.
+- `src/protocol/central/tree.rs` and `src/protocol/encoding/tree.rs` compare the tree with a map,
+  change every bit of a proof, and hold vectors from a separate implementation.
+- `tests/central_log.rs` runs auditors against a server that manipulates its proposals.
 - `tests/vectors.rs` holds static vectors for a valid log and for invalid links.

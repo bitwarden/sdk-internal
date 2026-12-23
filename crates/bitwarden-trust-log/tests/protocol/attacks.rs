@@ -5,10 +5,10 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use bitwarden_central_log::{AuditError, CentralLog, EpochProof, LogId, Progress, SignedEpoch};
 use bitwarden_crypto::KeyStore;
 use bitwarden_trust_log::{
     ActorId, ActorKind,
+    central::{AuditError, CentralLog, EpochProof, LogId, Progress, SignedEpoch},
     sync::{Assurance, CentralLogError, SessionError, SyncError, UnprovenReason, entry_key},
 };
 use chrono::TimeDelta;

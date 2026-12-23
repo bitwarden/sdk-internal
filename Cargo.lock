@@ -716,24 +716,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitwarden-central-log"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "bitwarden-crypto",
- "bitwarden-crypto-primitives",
- "chrono",
- "ciborium",
- "hex",
- "rand 0.10.3",
- "rand_chacha 0.10.0",
- "serde_bytes",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "bitwarden-cli"
 version = "4.0.0"
 dependencies = [
@@ -1773,7 +1755,6 @@ name = "bitwarden-trust-log"
 version = "4.0.0"
 dependencies = [
  "async-trait",
- "bitwarden-central-log",
  "bitwarden-crypto",
  "bitwarden-crypto-primitives",
  "bitwarden-encoding",
@@ -1798,7 +1779,6 @@ version = "4.0.0"
 dependencies = [
  "async-trait",
  "bitwarden-api-base",
- "bitwarden-central-log",
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-crypto-primitives",
@@ -1811,6 +1791,7 @@ dependencies = [
  "data-encoding",
  "reqwest",
  "serde",
+ "serde_bytes",
  "serde_json",
  "thiserror",
  "tokio",

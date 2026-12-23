@@ -16,11 +16,11 @@ keywords.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-bitwarden-central-log = { workspace = true }
 bitwarden-crypto = { workspace = true }
 bitwarden-crypto-primitives = { workspace = true }
 chrono = { workspace = true }
 ciborium = { workspace = true }
+hex = { version = ">=0.4.0, <0.5" }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
 thiserror = { workspace = true }
@@ -30,7 +30,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 bitwarden-encoding = { workspace = true }
-hex = { version = ">=0.4.0, <0.5" }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 serde_json = { workspace = true }

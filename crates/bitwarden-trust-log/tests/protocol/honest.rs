@@ -1,8 +1,8 @@
 //! Nobody lies, but requests, storage and auditors fail.
 
-use bitwarden_central_log::Progress;
 use bitwarden_trust_log::{
     ActorId, ActorKind,
+    central::Progress,
     sync::{Assurance, SessionError, SyncError, UnprovenReason},
 };
 use chrono::TimeDelta;

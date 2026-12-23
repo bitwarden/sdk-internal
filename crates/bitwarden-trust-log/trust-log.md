@@ -53,7 +53,7 @@ caught.
 > prevented. Log truncation is not yet prevented and requires a protocol extension. This can be done
 > by implementing a centralized log that keeps a merkle tree of all tree-heads of all trees, along
 > with a signing quorum to prevent split view attacks. The
-> [central log](../bitwarden-central-log/central-log.md) specifies this.
+> [central log](./central-log.md) specifies this.
 
 ---
 
@@ -213,7 +213,7 @@ _Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). A m
 _tail_ is **not** covered by the log itself: an actor notices truncation of its own log because it
 knows its own head, and a relying party notices it only as far as its last pin
 ([Log application rules](#log-application-rules)). The
-[central log](../bitwarden-central-log/central-log.md) detects truncation with independent auditors.
+[central log](./central-log.md) detects truncation with independent auditors.
 
 If the server serves the outer link but refuses an inner message the reader is entitled to — this is
 detectable but not preventable by this design. This counts as an attack by the server. It is a
@@ -470,7 +470,7 @@ Each party's view is self-consistent, so no local check fires.
 Detecting a split view requires comparing views across parties — gossip between clients, a
 transparency log with an independent witness set, or a signed-tree-head auditing protocol as in
 [RFC9162] and [CONIKS]. A trust log alone does not resolve the split view attack. The
-[central log](../bitwarden-central-log/central-log.md) does: it holds a Merkle tree that in each
+[central log](./central-log.md) does: it holds a Merkle tree that in each
 epoch commits to the hash of every link, and auditors sign each epoch.
 
 ---
@@ -483,7 +483,7 @@ The following table lists attacks, and how they are defended against.
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                     |
 | Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
-| Truncate the log                              | [Central log](../bitwarden-central-log/central-log.md), see [Split view attack](#split-view-attack)       |
+| Truncate the log                              | [Central log](./central-log.md), see [Split view attack](#split-view-attack)       |
 | Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
 | Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                 |
 | Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |

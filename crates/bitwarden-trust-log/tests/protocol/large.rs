@@ -19,10 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bitwarden_central_log::SignedEpoch;
 use bitwarden_crypto::{CoseSerializable, CoseSign1Bytes, KeyStore};
 use bitwarden_trust_log::{
     ActorId, ActorKind, Message, Replay,
+    central::SignedEpoch,
     sync::{Assurance, FetchRequest, Fetched, SessionError, SyncError, UnprovenReason},
 };
 use rand::{RngExt, SeedableRng, seq::SliceRandom};

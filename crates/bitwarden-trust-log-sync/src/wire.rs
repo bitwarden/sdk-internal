@@ -1,10 +1,10 @@
 //! The JSON form of a log, shared by the API and local storage.
 
-use bitwarden_central_log::{Epoch, EpochProof, PrunedTree, SignedEpoch};
 use bitwarden_crypto::{CoseKeyBytes, CoseSerializable, CoseSign1Bytes, SignedObject};
 use bitwarden_encoding::B64;
 use bitwarden_trust_log::{
     EncodedLink,
+    central::{Epoch, EpochProof, PrunedTree, SignedEpoch},
     sync::{Fetched, ServedLog, Submission},
 };
 use serde::{Deserialize, Serialize};
