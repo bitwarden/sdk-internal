@@ -22,24 +22,24 @@ pub struct AppProjection {
 }
 
 rules! {
-    /// The rules of the peers. `no_message_delivered_twice` fails for [`Peer`], because
+    /// The rules of the peers. `message_delivered_twice` fails for [`Peer`], because
     /// a peer sends a message again when the acknowledgement is late or lost, and the other
     /// peer gives it to the app again.
     ///
     /// [`Peer`]: crate::peer::Peer
     pub AppRules for AppProjection;
     /// The app gets no message twice.
-    always no_message_delivered_twice: |s| s.delivered.iter().collect::<HashSet<_>>().len() == s.delivered.len();
-    /// A resent copy of a message can reach the receiver. Without this,
-    /// `no_message_delivered_twice` could hold only because the receiver never sees a copy.
+    never message_delivered_twice: |s| s.delivered.iter().collect::<HashSet<_>>().len() < s.delivered.len();
+    /// A resent copy of a message can reach the receiver. Without this, `message_delivered_twice`
+    /// could hold only because the receiver never sees a copy.
     sometimes copy_reaches_receiver: |s| s.copies_received > 0;
     /// Every message that the app sends can reach the app at the other peer. Without this, a
     /// duplicate check that drops too much passes the test, for example a check that drops every
     /// frame after the first.
     sometimes all_messages_delivered: |s| s.delivered == s.messages;
     /// The app gets no message whose send a peer rejected. A rejected send has no effect.
-    always rejected_message_not_delivered: |s| !s.rejected.iter().any(|message| s.delivered.contains(message));
+    never rejected_message_delivered: |s| s.rejected.iter().any(|message| s.delivered.contains(message));
     /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
-    /// `rejected_message_not_delivered` could hold only because no peer rejects a send.
+    /// `rejected_message_delivered` could hold only because no peer rejects a send.
     sometimes send_rejected: |s| !s.rejected.is_empty();
 }

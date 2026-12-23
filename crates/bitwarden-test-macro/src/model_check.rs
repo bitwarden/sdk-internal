@@ -108,10 +108,12 @@ struct RuleDeclaration {
     check: Expr,
 }
 
-/// Whether a rule must hold everywhere or in at least one place.
+/// Whether a rule must hold everywhere or in at least one place. A `never` rule is an `always`
+/// rule whose check names the bad outcome.
 enum RuleKind {
     Always,
     Sometimes,
+    Never,
 }
 
 /// Whether a rule reads one state or one step. A step rule has the marker `step` after its kind.
@@ -158,10 +160,13 @@ impl Parse for RuleDeclaration {
         let kind = match kind_name.to_string().as_str() {
             "always" => RuleKind::Always,
             "sometimes" => RuleKind::Sometimes,
+            "never" => RuleKind::Never,
             other => {
                 return Err(syn::Error::new_spanned(
                     &kind_name,
-                    format!("rule `{name}`: expected `always` or `sometimes`, found `{other}`"),
+                    format!(
+                        "rule `{name}`: expected `always`, `sometimes`, or `never`, found `{other}`"
+                    ),
                 ));
             }
         };
@@ -202,6 +207,8 @@ pub(crate) fn rules(input: RulesInput) -> syn::Result<TokenStream> {
             (RuleKind::Always, Reads::Step) => quote!(always_step),
             (RuleKind::Sometimes, Reads::State) => quote!(sometimes),
             (RuleKind::Sometimes, Reads::Step) => quote!(sometimes_step),
+            (RuleKind::Never, Reads::State) => quote!(never),
+            (RuleKind::Never, Reads::Step) => quote!(never_step),
         };
         let check = &rule.check;
         constructors.push(quote! {

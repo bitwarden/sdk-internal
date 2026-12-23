@@ -24,10 +24,10 @@ pub fn check_peers<M: Model<Projection = AppProjection>>(world: M) -> CheckRepor
         // This version of the peer has a known bug: it does not check for duplicates. When an
         // acknowledgement is late or lost, the sender sends the message again, and the receiver
         // gives the copy to the app a second time. The failing exception says that the checker
-        // must find this bug. It also shows that `no_message_delivered_twice` can fail at all: a
+        // must find this bug. It also shows that `message_delivered_twice` can fail at all: a
         // rule that never fails, even on code with a bug, proves nothing.
         // `check_deduplicating_peers` checks the version that fixes the bug, and every rule passes.
-        .rules(AppRules::all_rules().with_failing_exception(AppRules::NoMessageDeliveredTwice))
+        .rules(AppRules::all_rules().with_failing_exception(AppRules::MessageDeliveredTwice))
         .run();
     report.assert_all_pass();
     report
@@ -44,10 +44,10 @@ pub fn check_deduplicating_peers() {
 /// Reads the report as data: the result of a failing rule contains its shortest path.
 pub fn shortest_double_delivery<M: Model>(report: &CheckReport<M>) -> &Path<M> {
     let result = report
-        .rule(AppRules::NoMessageDeliveredTwice)
+        .rule(AppRules::MessageDeliveredTwice)
         .expect("the rule exists");
     let Outcome::Fails(shortest) = &result.outcome else {
-        panic!("no_message_delivered_twice does not fail:\n{report}");
+        panic!("message_delivered_twice does not fail:\n{report}");
     };
     &shortest.path
 }

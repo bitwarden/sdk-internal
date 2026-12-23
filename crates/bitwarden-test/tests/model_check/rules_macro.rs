@@ -56,3 +56,26 @@ fn each_variant_names_its_rule() {
     assert_eq!(ValueRules::ValueIsSmall.name(), "value_is_small");
     assert_eq!(ValueRules::ValueIsZero.name(), "value_is_zero");
 }
+
+rules! {
+    /// The rules of the value, with a bad outcome.
+    BadValueRules for Projection;
+    /// The value is never 7.
+    never seven: |s| s.value == 7;
+    /// The value never jumps by more than one in one step.
+    never step jump: |before, after| after.value > before.value + 1;
+}
+
+#[test]
+fn a_never_rule_is_an_always_rule_with_the_opposite_check() {
+    let set = BadValueRules::all_rules();
+    let rules = set.rules();
+
+    assert_eq!(rules[0].kind(), RuleKind::Always);
+    assert!(!rules[0].check(&Projection { value: 7 }));
+    assert!(rules[0].check(&Projection { value: 3 }));
+    assert_eq!(rules[1].kind(), RuleKind::Always);
+    assert_eq!(rules[1].reads(), Reads::Step);
+    assert!(!rules[1].check_step(&Projection { value: 1 }, &Projection { value: 3 }));
+    assert!(rules[1].check_step(&Projection { value: 1 }, &Projection { value: 2 }));
+}

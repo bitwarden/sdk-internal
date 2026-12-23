@@ -186,8 +186,8 @@ state of an environment part by the type of the part. Keep only the data that th
 rules do not depend on the internals of the components.
 
 The first version of the peer has a bug: when an acknowledgement is late, the receiver gives the
-second copy to the app. The rule `no_message_delivered_twice` fails, and the report shows the
-shortest path to the failure (see [Reading a report](#reading-a-report)). A second version,
+second copy to the app. The rule `message_delivered_twice` fails, and the report shows the shortest
+path to the failure (see [Reading a report](#reading-a-report)). A second version,
 `DeduplicatingPeer`, fixes the bug, and every rule passes.
 
 ### Writing an environment part
@@ -257,29 +257,35 @@ its kind, as in `sometimes step right_code_unlocks_door: |before, after| ...`. U
 the rule is about a change. For example, a closed door at the start and a closed door after an
 unlock are the same state, so only a step rule can see the unlock.
 
-| Kind             | Must be true                            |
-| ---------------- | --------------------------------------- |
-| `always`         | In every state that the search finds.   |
-| `sometimes`      | In at least one state.                  |
-| `always step`    | For every step that the search takes.   |
-| `sometimes step` | For at least one step.                  |
+| Kind             | Must be true                                  |
+| ---------------- | --------------------------------------------- |
+| `always`         | In every state that the search finds.         |
+| `sometimes`      | In at least one state.                        |
+| `never`          | In no state. The check names the bad outcome. |
+| `always step`    | For every step that the search takes.         |
+| `sometimes step` | For at least one step.                        |
+| `never step`     | For no step. The check names the bad step.    |
+
+When a bad outcome must never occur, write a `never` rule, and let its check name the bad outcome:
+`never message_delivered_twice: |s| ...`. A `never` rule is an `always` rule with the opposite
+check. Reports, exceptions, and assertions treat it as an `always` rule.
 
 The search checks a step rule on every step, also on a step back to the same state or to a state
 that it found before. For a step rule, a report shows a shortest path that ends with the step.
 
-An `always` rule also holds when its situation never happens. For example, "no message is delivered
-twice" holds in a world where no message is delivered at all. So for each `always` rule, add
+An `always` or `never` rule also holds when its situation never happens. For example, "no message is
+delivered twice" holds in a world where no message is delivered at all. So for each such rule, add
 `sometimes` rules that show two things: the risky moment is reachable, and the component still does
 its job. The retrying sender has all three:
 
-| Rule                         | Kind        | Says                                                            |
-| ---------------------------- | ----------- | --------------------------------------------------------------- |
-| `no_message_delivered_twice` | `always`    | The bad outcome never occurs: no message reaches the app twice. |
-| `copy_reaches_receiver`      | `sometimes` | The risky moment occurs: a resent copy can reach the receiver.  |
-| `all_messages_delivered`     | `sometimes` | The job gets done: every message can reach the app.             |
+| Rule                      | Kind        | Says                                                            |
+| ------------------------- | ----------- | --------------------------------------------------------------- |
+| `message_delivered_twice` | `never`     | The bad outcome never occurs: no message reaches the app twice. |
+| `copy_reaches_receiver`   | `sometimes` | The risky moment occurs: a resent copy can reach the receiver.  |
+| `all_messages_delivered`  | `sometimes` | The job gets done: every message can reach the app.             |
 
-It also has `rejected_message_not_delivered`, an `always` rule, and `send_rejected`, the `sometimes`
-rule that shows that a peer can reject a send.
+It also has `rejected_message_delivered`, a `never` rule, and `send_rejected`, the `sometimes` rule
+that shows that a peer can reject a send.
 
 [`rules!`] declares a set of rules for one projection type. The doc comment of each rule is its
 decision, so you cannot declare a rule without one. The doc comment of a `sometimes` rule names the
@@ -302,22 +308,22 @@ struct AppProjection {
 rules! {
     AppRules for AppProjection;
     /// The app gets no message twice.
-    always no_message_delivered_twice: |s| s.delivered.iter().collect::<HashSet<_>>().len() == s.delivered.len();
-    /// A resent copy of a message can reach the receiver. Without this,
-    /// `no_message_delivered_twice` could hold only because the receiver never sees a copy.
+    never message_delivered_twice: |s| s.delivered.iter().collect::<HashSet<_>>().len() < s.delivered.len();
+    /// A resent copy of a message can reach the receiver. Without this, `message_delivered_twice`
+    /// could hold only because the receiver never sees a copy.
     sometimes copy_reaches_receiver: |s| s.copies_received > 0;
     /// Every message that the app sends can reach the app at the other peer. Without this, a
     /// duplicate check that drops too much passes the test, for example a check that drops every
     /// frame after the first.
     sometimes all_messages_delivered: |s| s.delivered == s.messages;
     /// The app gets no message whose send a peer rejected. A rejected send has no effect.
-    always rejected_message_not_delivered: |s| !s.rejected.iter().any(|message| s.delivered.contains(message));
+    never rejected_message_delivered: |s| s.rejected.iter().any(|message| s.delivered.contains(message));
     /// A peer can reject a send, because it still waits for an acknowledgement. Without this,
-    /// `rejected_message_not_delivered` could hold only because no peer rejects a send.
+    /// `rejected_message_delivered` could hold only because no peer rejects a send.
     sometimes send_rejected: |s| !s.rejected.is_empty();
 }
 
-assert_eq!(AppRules::NoMessageDeliveredTwice.name(), "no_message_delivered_twice");
+assert_eq!(AppRules::MessageDeliveredTwice.name(), "message_delivered_twice");
 ```
 
 The macro declares an enum with one variant for each rule, and the function `all_rules`, which
@@ -325,26 +331,26 @@ returns a [`RuleSet`]. The [`RuleSet`] docs show a rule set written without the 
 
 More guidance:
 
-- Name a rule after the property, for example `no_message_delivered_twice`, not after the check.
+- Name a rule after the property, for example `message_delivered_twice`, not after the check.
 - Keep each rule to one property.
 - A rule reads only the projection. Put the data that a rule needs into the projection.
 
 ### Assertions and exceptions
 
-[`CheckReport::assert_all_pass`] asserts that every `always` rule holds and every `sometimes` rule
-is reached. When it fails, the panic message shows the decision and the shortest path of each
-problem, and then the full report.
+[`CheckReport::assert_all_pass`] asserts that every `always` and `never` rule holds and every
+`sometimes` rule is reached. When it fails, the panic message shows the decision and the shortest
+path of each problem, and then the full report.
 
 When a rule must not pass, give it an exception in its rule set, before the run:
 
 | Exception                               | Meaning                                   |
 | --------------------------------------- | ----------------------------------------- |
-| [`RuleSet::with_failing_exception`]     | The `always` rule must fail.              |
+| [`RuleSet::with_failing_exception`]     | The `always` or `never` rule must fail.   |
 | [`RuleSet::with_unreachable_exception`] | The `sometimes` rule must not be reached. |
 
 An exception is binding: when the rule passes, the assertion fails. A failing exception also shows
 that the rule can fail at all. A rule that never fails, even on code with a bug, proves nothing. The
-retrying sender gives `no_message_delivered_twice` a failing exception for the first version of the
+retrying sender gives `message_delivered_twice` a failing exception for the first version of the
 peer.
 
 The enum of a rule set names its rules, so an exception can name only a rule of its own set. A run
@@ -368,14 +374,14 @@ rules! {
 rules! {
     DarkRules for bool;
     /// The light is never on. The light can turn on, so this rule must fail.
-    always never_on: |s| !*s;
+    never on: |s| *s;
 }
 
 let world = World::single(false, press).state_as_projection();
 
 Checker::new(world)
     .rules(SwitchRules::all_rules())
-    .rules(DarkRules::all_rules().with_failing_exception(DarkRules::NeverOn))
+    .rules(DarkRules::all_rules().with_failing_exception(DarkRules::On))
     .run()
     .assert_all_pass();
 ```
@@ -388,7 +394,7 @@ of the first version of the retrying sender:
 ```text
 Model check: 769 states, depth 18, 4.6ms.
 The search found every reachable state.
-  no_message_delivered_twice      FAILS
+  message_delivered_twice     FAILS
     Decision: The app gets no message twice.
     Shortest failing path (4 steps):
       1. the app asks a to send 1 to b
@@ -408,18 +414,19 @@ The search found every reachable state.
           copies_received: 1,
           rejected: [],
       }
-  copy_reaches_receiver           reached
-  all_messages_delivered          reached
-  rejected_message_not_delivered  holds
-  send_rejected                   reached
+  copy_reaches_receiver       reached
+  all_messages_delivered      reached
+  rejected_message_delivered  holds
+  send_rejected               reached
 ```
 
 - **states** is the number of distinct states that the search found. **depth** is the number of
   steps to the deepest state.
 - **The search found every reachable state** means that the results are a proof for this world. When
   the search stops at a limit, the report says so, and each result says "within limits".
-- An `always` rule **holds** or **FAILS**. For a failing rule, the report shows the decision, a
-  shortest path to a state that breaks the rule, and the projection at the end of the path.
+- An `always` or `never` rule **holds** or **FAILS**. For a failing rule, the report shows the
+  decision, a shortest path to a state that breaks the rule, and the projection at the end of the
+  path.
 - A `sometimes` rule is **reached** or **NOT REACHED**.
 
 Read a failing path one step at a time, and ask what each component knows after each step. In the
@@ -576,12 +583,12 @@ states that it found. So the path of a step rule can be one step longer than the
 ### How the search works
 
 The search is breadth first, so each reported path is a shortest path. It finds the states of each
-depth in parallel, but two runs give the same report, unless a time budget stops them. When a run has
-a step rule, the search projects each state that it expands once, and the state after each step
+depth in parallel, but two runs give the same report, unless a time budget stops them. When a run
+has a step rule, the search projects each state that it expands once, and the state after each step
 once. It stops when every step rule has its result: an `always step` rule fails, or a
-`sometimes step` rule is reached. The search
-keeps a 64-bit fingerprint of each state: below about six million states, the chance that two states
-have the same fingerprint is less than one in a million.
+`sometimes step` rule is reached. The search keeps a 64-bit fingerprint of each state: below about
+six million states, the chance that two states have the same fingerprint is less than one in a
+million.
 
 ### `Finite`
 

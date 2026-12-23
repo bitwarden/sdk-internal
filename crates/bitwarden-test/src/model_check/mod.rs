@@ -17,11 +17,13 @@ pub use bitwarden_test_macro::Finite;
 /// Declares a set of rules for one projection type: an enum with one variant for each rule,
 /// and the function `all_rules`, which returns a [`RuleSet`].
 ///
-/// The first line names the enum and the projection type. Each rule has a kind (`always` or
-/// `sometimes`), a snake case name, and a check. A step rule has the marker `step` after its
-/// kind, and its check takes the projection before and after a step. The doc comment of each
-/// rule becomes its decision. So you cannot declare a rule without a decision. The variant of
-/// a rule is its name in camel case, and reports show the snake case name.
+/// The first line names the enum and the projection type. Each rule has a kind (`always`,
+/// `sometimes`, or `never`), a snake case name, and a check. The check of a `never` rule names
+/// the bad outcome, and the rule must never see it: it is an `always` rule with the opposite
+/// check. A step rule has the marker `step` after its kind, and its check takes the projection
+/// before and after a step. The doc comment of each rule becomes its decision. So you cannot
+/// declare a rule without a decision. The variant of a rule is its name in camel case, and
+/// reports show the snake case name.
 ///
 /// ```
 /// use bitwarden_test::model_check::{RuleId, rules};

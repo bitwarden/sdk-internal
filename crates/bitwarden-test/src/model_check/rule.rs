@@ -114,6 +114,26 @@ impl<Projection> Rule<Projection> {
         Self::new(RuleKind::Sometimes, name, decision, check)
     }
 
+    /// A state rule whose check names a bad outcome: the check must be false in every reachable
+    /// state. It is an `always` rule with the opposite check.
+    pub fn never(
+        name: impl Into<String>,
+        decision: impl Into<String>,
+        check: impl Fn(&Projection) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self::always(name, decision, move |projection| !check(projection))
+    }
+
+    /// A step rule whose check names a bad step: the check must be false for every step that the
+    /// search takes. It is an `always` step rule with the opposite check.
+    pub fn never_step(
+        name: impl Into<String>,
+        decision: impl Into<String>,
+        check: impl Fn(&Projection, &Projection) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self::always_step(name, decision, move |before, after| !check(before, after))
+    }
+
     /// A step rule whose check must be true for every step that the search takes. The check gets
     /// the projection before the step and the projection after it.
     pub fn always_step(
