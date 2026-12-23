@@ -18,11 +18,29 @@ Proof of concept of the protocol in [trust-log.md](./trust-log.md). Nothing uses
 - `SyncEngine` reads and extends logs through a `SyncRemote` and a `StorageRepository`.
 - `Session` holds the decisions of the engine. It exchanges messages with its driver and does no
   I/O, so tests can replay recorded messages.
-- `SyncEngine::with_central_log` compares every log with a
-  [central log](./central-log.md), which shows whether everyone is served the
-  same log.
+- `SyncEngine::with_central_log` compares every log with a [central log](./central-log.md), which
+  shows whether everyone is served the same log.
 - `Registry` declares the message types of the application. Their bodies are opaque to this crate,
   so the application validates them.
+
+## Modules
+
+```text
+ protocol/            generic over a Suite, without cryptography of its own
+   crypto             traits Suite and Signer
+   encoding           every byte layout and hash input
+   log                links, messages, replay
+   central            Merkle tree, epochs, quorum, auditors
+   sync               session and engine
+ bitwarden            Suite with ML-DSA-44, COSE and SHA-256
+```
+
+- The crate root exports the types of `protocol` for the suite `Bitwarden`, such as
+  `TrustLog = protocol::log::TrustLog<Bitwarden>`.
+- A `Signer` is a view of a signing key. `ContextKey` is a slot in an open `KeyStoreContext`, and
+  `StoreKey` a slot in a `KeyStore`.
+- Another suite has to define its key and signature types, a hash with 32 bytes of output, and the
+  algorithm numbers. The tests use one with short, deterministic signatures.
 
 ## Logging
 
@@ -118,6 +136,9 @@ if the server gives no proof, or until the last signed epoch is too old.
 
 ## Tests
 
+The simulations use the suite in `tests/common/suite.rs`, with short, deterministic keys and
+signatures.
+
 - `tests/simulator` runs random histories through an honest and a malicious server, and compares
   readers with a reference model. It also runs several devices that sync through failing storage and
   a failing or lying server.
@@ -126,4 +147,9 @@ if the server gives no proof, or until the last signed epoch is too old.
 - `src/protocol/central/tree.rs` and `src/protocol/encoding/tree.rs` compare the tree with a map,
   change every bit of a proof, and hold vectors from a separate implementation.
 - `tests/central_log.rs` runs auditors against a server that manipulates its proposals.
-- `tests/vectors.rs` holds static vectors for a valid log and for invalid links.
+- `tests/bitwarden.rs` checks the suite `Bitwarden` with real keys.
+- `tests/json_vectors` and `tests/vectors.rs` check the
+  [test vectors](../../test-vectors/trust-log/README.md) for other implementations.
+- `tests/central_log_vectors.rs` checks a recorded run of the central log with real keys.
+- `tests/layers.rs` fails if `protocol` uses `bitwarden_crypto`, or if a module other than
+  `encoding` uses CBOR or hash domains.

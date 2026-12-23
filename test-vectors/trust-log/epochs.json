@@ -1,0 +1,1072 @@
+{
+  "description": "Epochs of the central log, and the auditors that sign them.",
+  "logId": "01010101010101010101010101010101",
+  "cases": {
+    "encodings": [
+      {
+        "name": "first",
+        "description": "The first epoch has no epoch before it.",
+        "input": {
+          "logId": "01010101010101010101010101010101",
+          "number": 0,
+          "previousEpochHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "rootHash": "6cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b9096",
+          "timestamp": 1800003600000
+        },
+        "expected": {
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "hash": "f627a53bec224ed4ea42f9999a1db88e41a0f5ef428433d938f1c7743717f747"
+        }
+      },
+      {
+        "name": "later",
+        "description": "An epoch with a larger number.",
+        "input": {
+          "logId": "01010101010101010101010101010101",
+          "number": 70000,
+          "previousEpochHash": "f627a53bec224ed4ea42f9999a1db88e41a0f5ef428433d938f1c7743717f747",
+          "rootHash": "6cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b9096",
+          "timestamp": 1800003600001
+        },
+        "expected": {
+          "epoch": "860150010101010101010101010101010101011a000111705820f627a53bec224ed4ea42f9999a1db88e41a0f5ef428433d938f1c7743717f74758206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e81",
+          "hash": "2ece59e1c61a0997cfae2e526e76849bf350ef1d5ae0aa8b6390940b784b81e4"
+        }
+      }
+    ],
+    "malformed": [
+      {
+        "name": "otherVersion",
+        "description": "The version is 2.",
+        "input": {
+          "epoch": "86025001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80"
+        },
+        "expected": {
+          "error": "malformedEpoch"
+        }
+      },
+      {
+        "name": "longInteger",
+        "description": "The version is encoded in more bytes than needed.",
+        "input": {
+          "epoch": "8618015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80"
+        },
+        "expected": {
+          "error": "malformedEpoch"
+        }
+      },
+      {
+        "name": "trailingByte",
+        "description": "A byte follows the epoch.",
+        "input": {
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e8000"
+        },
+        "expected": {
+          "error": "malformedEpoch"
+        }
+      },
+      {
+        "name": "truncated",
+        "description": "The last byte is missing.",
+        "input": {
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e"
+        },
+        "expected": {
+          "error": "malformedEpoch"
+        }
+      }
+    ],
+    "audits": [
+      {
+        "name": "firstEpoch",
+        "description": "The auditor checked no epoch before.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": null,
+          "proposals": [
+            {
+              "epoch": "8601500101010101010101010101010101010100582000000000000000000000000000000000000000000000000000000000000000005820bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec43031b000001a318933e80",
+              "entries": [
+                {
+                  "key": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "0000000000000000000000000000000000000000000000000000000000000000"
+                },
+                {
+                  "key": "8000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "8080808080808080808080808080808080808080808080808080808080808080"
+                }
+              ],
+              "proof": ""
+            }
+          ],
+          "time": 1800003600000
+        },
+        "expected": {
+          "signed": {
+            "signature": "c068b4d9a01262c1ad5e5df56736c974cb28537334c8cdd1359f58490d219fa1eca8cdb01043f43aa77304af99889d38",
+            "state": {
+              "number": 0,
+              "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+              "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+              "timestamp": 1800003600000
+            }
+          }
+        }
+      },
+      {
+        "name": "nextEpoch",
+        "description": "The epoch adds one entry.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "signed": {
+            "signature": "c068b4d9a01262c1ad5e5df56736c9745f6d5d9da7631167845e113389efd1502b6960393bf3894adc35861cffd2d895",
+            "state": {
+              "number": 1,
+              "hash": "9d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef",
+              "root": "c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e1750",
+              "timestamp": 1800007200000
+            }
+          }
+        }
+      },
+      {
+        "name": "missedEpoch",
+        "description": "The auditor checks both epochs, and signs the last one.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": null,
+          "proposals": [
+            {
+              "epoch": "8601500101010101010101010101010101010100582000000000000000000000000000000000000000000000000000000000000000005820bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec43031b000001a318933e80",
+              "entries": [
+                {
+                  "key": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "0000000000000000000000000000000000000000000000000000000000000000"
+                },
+                {
+                  "key": "8000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "8080808080808080808080808080808080808080808080808080808080808080"
+                }
+              ],
+              "proof": ""
+            },
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "signed": {
+            "signature": "c068b4d9a01262c1ad5e5df56736c9745f6d5d9da7631167845e113389efd1502b6960393bf3894adc35861cffd2d895",
+            "state": {
+              "number": 1,
+              "hash": "9d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef",
+              "root": "c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e1750",
+              "timestamp": 1800007200000
+            }
+          }
+        }
+      },
+      {
+        "name": "signedBefore",
+        "description": "The epoch is the last one the auditor checked.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 1,
+            "hash": "9d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef",
+            "root": "c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e1750",
+            "timestamp": 1800007200000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "signed": {
+            "signature": "c068b4d9a01262c1ad5e5df56736c9745f6d5d9da7631167845e113389efd1502b6960393bf3894adc35861cffd2d895",
+            "state": {
+              "number": 1,
+              "hash": "9d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef",
+              "root": "c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e1750",
+              "timestamp": 1800007200000
+            }
+          }
+        }
+      },
+      {
+        "name": "largestClockSkew",
+        "description": "The epoch is 5 minutes in the future.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800006900000
+        },
+        "expected": {
+          "signed": {
+            "signature": "c068b4d9a01262c1ad5e5df56736c9745f6d5d9da7631167845e113389efd1502b6960393bf3894adc35861cffd2d895",
+            "state": {
+              "number": 1,
+              "hash": "9d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef",
+              "root": "c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e1750",
+              "timestamp": 1800007200000
+            }
+          }
+        }
+      },
+      {
+        "name": "otherCentralLog",
+        "description": "The epoch has another log id.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150020202020202020202020202020202020158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": "wrongLog"
+        }
+      },
+      {
+        "name": "otherVersion",
+        "description": "The auditor checked another epoch with this number.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 1,
+            "hash": "9d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef",
+            "root": "c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e1750",
+            "timestamp": 1800007200000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d01",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": {
+            "fork": 1
+          }
+        }
+      },
+      {
+        "name": "skippedEpoch",
+        "description": "Epoch 0 was not checked.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": null,
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": {
+            "notNext": 1
+          }
+        }
+      },
+      {
+        "name": "otherPreviousEpoch",
+        "description": "The epoch contains the hash of another epoch than the one before it.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158209d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef5820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": {
+            "notNext": 1
+          }
+        }
+      },
+      {
+        "name": "timeInFuture",
+        "description": "The epoch is 5 minutes and 1 millisecond in the future.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800006899999
+        },
+        "expected": {
+          "refused": {
+            "invalidTime": 1
+          }
+        }
+      },
+      {
+        "name": "timeNotLater",
+        "description": "The epoch has the time of the epoch before it.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318933e80",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": {
+            "invalidTime": 1
+          }
+        }
+      },
+      {
+        "name": "otherRoot",
+        "description": "The root hash is not the one of the tree with the new entry.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6582001010101010101010101010101010101010101010101010101010101010101011b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "a000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": {
+            "invalidTree": 1
+          }
+        }
+      },
+      {
+        "name": "replacedEntry",
+        "description": "The key of the new entry has an entry already.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [
+            {
+              "epoch": "860150010101010101010101010101010101010158205061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a65820c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e17501b000001a318ca2d00",
+              "entries": [
+                {
+                  "key": "8000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                }
+              ],
+              "proof": "0200006cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90960180000000000000000000000000000000000000000000000000000000000000008080808080808080808080808080808080808080808080808080808080808080"
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": {
+            "invalidTree": 1
+          }
+        }
+      },
+      {
+        "name": "olderEpoch",
+        "description": "The epoch is older than the last one the auditor checked.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 1,
+            "hash": "9d79e2dfddc7bb4d3f9af5c21c1caa8ea02f73d8e19dbefa3fe9c10d808c46ef",
+            "root": "c8002150e3beea0ced8698b30b0aea308da2c8957669ae6099593fb9b73e1750",
+            "timestamp": 1800007200000
+          },
+          "proposals": [
+            {
+              "epoch": "8601500101010101010101010101010101010100582000000000000000000000000000000000000000000000000000000000000000005820bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec43031b000001a318933e80",
+              "entries": [
+                {
+                  "key": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "0000000000000000000000000000000000000000000000000000000000000000"
+                },
+                {
+                  "key": "8000000000000000000000000000000000000000000000000000000000000000",
+                  "value": "8080808080808080808080808080808080808080808080808080808080808080"
+                }
+              ],
+              "proof": ""
+            }
+          ],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": "outdated"
+        }
+      },
+      {
+        "name": "noProposals",
+        "description": "There is nothing to sign.",
+        "input": {
+          "auditor": "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+          "state": {
+            "number": 0,
+            "hash": "5061907a767b24e758baf78ba3b57c8876802eb56f4f5b9c170273ef550b51a6",
+            "root": "bd6643e7f6a896ed53c569c326ddfa0f540707d85dc50795ea0662de9eec4303",
+            "timestamp": 1800003600000
+          },
+          "proposals": [],
+          "time": 1800007200000
+        },
+        "expected": {
+          "refused": "outdated"
+        }
+      }
+    ],
+    "quorums": [
+      {
+        "name": "oneAuditor",
+        "description": "One auditor, who is honest.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a"
+          ],
+          "dishonest": 0
+        },
+        "expected": {
+          "threshold": 1
+        }
+      },
+      {
+        "name": "threeAuditors",
+        "description": "Three honest auditors.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0
+        },
+        "expected": {
+          "threshold": 2
+        }
+      },
+      {
+        "name": "oneOfThreeDishonest",
+        "description": "One of three auditors can be dishonest.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 1
+        },
+        "expected": {
+          "threshold": 3
+        }
+      },
+      {
+        "name": "oneOfFourDishonest",
+        "description": "One of four auditors can be dishonest.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c",
+            "000bd70f584548e89deee6a6cbd1b082b80000000d"
+          ],
+          "dishonest": 1
+        },
+        "expected": {
+          "threshold": 3
+        }
+      },
+      {
+        "name": "twoOfSevenDishonest",
+        "description": "Two of seven auditors can be dishonest.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c",
+            "000bd70f584548e89deee6a6cbd1b082b80000000d",
+            "00416f07f06b6eaf275975dc143eb8eebc0000000e",
+            "002cf3cf20f799d76713bbf0acb8fe7ca60000000f",
+            "00bb0a4f5aa2e49be03db0ffe557d5ecd200000010"
+          ],
+          "dishonest": 2
+        },
+        "expected": {
+          "threshold": 5
+        }
+      },
+      {
+        "name": "tooFew",
+        "description": "Every auditor can be dishonest.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a"
+          ],
+          "dishonest": 1
+        },
+        "expected": {
+          "error": "tooFewAuditors"
+        }
+      },
+      {
+        "name": "tooMany",
+        "description": "There are 65 auditors.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c",
+            "000bd70f584548e89deee6a6cbd1b082b80000000d",
+            "00416f07f06b6eaf275975dc143eb8eebc0000000e",
+            "002cf3cf20f799d76713bbf0acb8fe7ca60000000f",
+            "00bb0a4f5aa2e49be03db0ffe557d5ecd200000010",
+            "006e5fc9f08a9ff6ab45e5f2b291721b2e00000011",
+            "00ce0dfc4574bd6468348ffd6d9d64e90f00000012",
+            "0000bdacfa392ac9845c08ce493c46f71d00000013",
+            "0083a24dbf9fcf1bd3eed21e3bc53f0f4f00000014",
+            "00ef1f676d4b197cce4ba93a86e095d6db00000015",
+            "00798b20bc9559c91e9afbf412e2f5784100000016",
+            "00ece66e264062949b54b6c2526d5a9f4e00000017",
+            "00e5470534a3e1da2398b4c19ed0657f1f00000018",
+            "006cb7b9edcc10fab3c34fb52c8983215200000019",
+            "00e47f0101d52f9100ceb98feeb7a2b59e0000001a",
+            "0017fc37fadd8c1491269e546c5fcb737d0000001b",
+            "005a0b2faa4c2b7579567557c4049970b30000001c",
+            "002219a05190c08f30df8911946cfdce990000001d",
+            "003851bf279591496fc2ab397395c054510000001e",
+            "007c7ac0ff6c4db8e4242100dfb62b74c30000001f",
+            "001cde87d9115bc60b43fea5a594e315e100000020",
+            "003f232151976be36099565f050509f02500000021",
+            "0004ed7f53afcba626519762e45ba0225800000022",
+            "00667d82b9630964a3d579c69042cf209000000023",
+            "00b1241abc90b31d36bec8ca50f7ca3a7700000024",
+            "00cb7656bececfc818e26aa30e414d86cf00000025",
+            "001b5fe65d580b9a2a2d653341d2bc6b9600000026",
+            "00d02721c7c32c78341ea9e6dc645a658c00000027",
+            "00be48f3603e2525a591f2a30aaa4904ad00000028",
+            "0032f351b011ff171d0b4b56a5db9e0af500000029",
+            "00bc8391242bbf8b53fa9e01598949ca370000002a",
+            "003637322f7320bd1492b7f01d64032aaf0000002b",
+            "002f528cfa5cfb7ccc1860b41dbebb97970000002c",
+            "00a0d67fef8b58143dcfb1cbd2e16192180000002d",
+            "00277925938495695113413ea2bd49c8b80000002e",
+            "006ababa1146a995682375757dde28bb4a0000002f",
+            "000d27f5132ef0b04b1f7289f0fdfe481d00000030",
+            "00e70adb8235d81eda93ec99eda7e1c0f000000031",
+            "0015ff6f245727535257f1144f32b9c45300000032",
+            "00ed8c9883398e738e72003e6a4e8545ad00000033",
+            "004bada904f253d5051250bd76523329ab00000034",
+            "00d599d89eed0e891c7acee06f41b6397f00000035",
+            "00437f96f335fd33687b776fbf0a5d88ea00000036",
+            "00e201b403a71b4e1878d926a2d6092e0100000037",
+            "002843d0c85c7dd83e877a6722bb75eafa00000038",
+            "005721dfe67ef50ba2ccd5e59fcc40b8a000000039",
+            "00bebeeb3c8c88a020c69f8336c788133e0000003a",
+            "001cc9d1878a49d97940bb0a97f271d5fb0000003b",
+            "003695cfeb664330ca5c5992c113be38ff0000003c",
+            "0058544d7df983092ba089e6e5415af8900000003d",
+            "00022535ef21642b0192d13ee2b82f379c0000003e",
+            "004fcd2c6c18add095c27005f1d4d8ecf20000003f",
+            "00cbfa3f4090524ccecc7de23e179e22df00000040",
+            "00e794f38845bddaa489b9f0533de0d3dd00000041",
+            "000e2908852b4f47fdddf1502fa39dd38900000042",
+            "00a4ca3308c8fdb4447653cf4acf3000ee00000043",
+            "00be1e9da42c802f15fc38f6689950258400000044",
+            "0023685d0bc6e88ceab35448a598d1290700000045",
+            "00849d9e16097744f327fffe6e93bf093e00000046",
+            "00600866c836910d9f314b9208f51826b800000047",
+            "00fe1ae4fb7540e11510b36cbdf11ecae000000048",
+            "00eda96a10fa18143b13ed5a7b6c912f0c00000049",
+            "009d493188a67c438aef72fb06987f23360000004a"
+          ],
+          "dishonest": 0
+        },
+        "expected": {
+          "error": "tooManyAuditors"
+        }
+      },
+      {
+        "name": "listedTwice",
+        "description": "Two auditors have the same key.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a"
+          ],
+          "dishonest": 0
+        },
+        "expected": {
+          "error": "duplicateAuditor"
+        }
+      },
+      {
+        "name": "unsupportedKey",
+        "description": "The key of the auditor is of kind 1, which cannot sign.",
+        "input": {
+          "auditors": [
+            "01c068b4d9a01262c1ad5e5df56736c9740000000a"
+          ],
+          "dishonest": 0
+        },
+        "expected": {
+          "error": "unsupportedKey"
+        }
+      }
+    ],
+    "signatures": [
+      {
+        "name": "met",
+        "description": "Two of three auditors signed.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "5abe7827ce7ccac7245867065582c38d0a513835b431c6d6328274ada79d34ed981bade347e962475a36c1d143b85375"
+          ]
+        },
+        "expected": {
+          "isMet": true
+        }
+      },
+      {
+        "name": "tooFew",
+        "description": "One of three auditors signed.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4"
+          ]
+        },
+        "expected": {
+          "isMet": false
+        }
+      },
+      {
+        "name": "sameAuditor",
+        "description": "One auditor signed twice.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4"
+          ]
+        },
+        "expected": {
+          "isMet": false
+        }
+      },
+      {
+        "name": "otherSigner",
+        "description": "One signature is made by a key that is not an auditor.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "83a24dbf9fcf1bd3eed21e3bc53f0f4fd1db3fcb6d0341d1d4ac323c159f30267b8ebd491fdbe41844adb7af79031c04"
+          ]
+        },
+        "expected": {
+          "isMet": false
+        }
+      },
+      {
+        "name": "ignoredSignature",
+        "description": "Two auditors and another key signed.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "83a24dbf9fcf1bd3eed21e3bc53f0f4fd1db3fcb6d0341d1d4ac323c159f30267b8ebd491fdbe41844adb7af79031c04",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "fa5650440bd523b24ec7e2c639d36e4f7ee9e71a4a90caf3f1c0b727709fa806083f30f2c219fa595d326bee41a30ea5"
+          ]
+        },
+        "expected": {
+          "isMet": true
+        }
+      },
+      {
+        "name": "otherPurpose",
+        "description": "One signature is made for links.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "fa5650440bd523b24ec7e2c639d36e4f8b13ce6fdb1b95b9441b64c4f174cc39397f1367f08bc19443ea9d6108a88484"
+          ]
+        },
+        "expected": {
+          "isMet": false
+        }
+      },
+      {
+        "name": "otherEpoch",
+        "description": "One signature is made for another epoch.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "fa5650440bd523b24ec7e2c639d36e4fd1c64768c9011aeef032cdc2efd69818933a5f108bfd231da8e1310606542350"
+          ]
+        },
+        "expected": {
+          "isMet": false
+        }
+      },
+      {
+        "name": "lastCountedSignature",
+        "description": "The signature of the second auditor is the 64th.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "fa5650440bd523b24ec7e2c639d36e4f7ee9e71a4a90caf3f1c0b727709fa806083f30f2c219fa595d326bee41a30ea5"
+          ]
+        },
+        "expected": {
+          "isMet": true
+        }
+      },
+      {
+        "name": "tooManySignatures",
+        "description": "The signature of the second auditor is the 65th.",
+        "input": {
+          "auditors": [
+            "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+            "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+            "005abe7827ce7ccac7245867065582c38d0000000c"
+          ],
+          "dishonest": 0,
+          "epoch": "86015001010101010101010101010101010101005820000000000000000000000000000000000000000000000000000000000000000058206cdc18f8f5529aef92ce44483951281450b905e4cc8168a7a032fce6b22b90961b000001a318933e80",
+          "signatures": [
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "c068b4d9a01262c1ad5e5df56736c974975c3789f742900a7566ea8241cfd0dc234c57f9f2348ba027fc590153c867b4",
+            "fa5650440bd523b24ec7e2c639d36e4f7ee9e71a4a90caf3f1c0b727709fa806083f30f2c219fa595d326bee41a30ea5"
+          ]
+        },
+        "expected": {
+          "isMet": false
+        }
+      }
+    ]
+  }
+}

@@ -178,6 +178,9 @@ epoch are accepted, and are proven by a later epoch.
 
 ## Test vectors
 
+The [trust log vectors](../../test-vectors/trust-log/README.md) cover the tree, epochs, auditors and
+clients with signatures that need no more than SHA-256. The following ones use ML-DSA-44.
+
 `VECTORS` in [central_log_vectors.rs](./tests/central_log_vectors.rs) is a JSON recording of one
 user, four auditors of which one may be dishonest, and three epochs. The third epoch has no new
 entries. Bytes are base64, times are milliseconds since the Unix epoch, and an actor is

@@ -1,0 +1,1428 @@
+{
+  "description": "Writing and verifying trust logs.",
+  "actor": {
+    "kind": "organization",
+    "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+  },
+  "registry": [
+    {
+      "messageType": 1000,
+      "visibility": "public"
+    },
+    {
+      "messageType": 1001,
+      "visibility": "privileged"
+    },
+    {
+      "messageType": 1002,
+      "visibility": "private"
+    }
+  ],
+  "cases": {
+    "appends": [
+      {
+        "name": "everyMessage",
+        "description": "Adds keys of every type and scope, revokes keys for both reasons, and adds a message of each visibility.",
+        "input": {
+          "messages": [
+            {
+              "signer": "00b847335164fdcc2248ab5cd5159f166b00000001",
+              "time": 1800000000000,
+              "message": {
+                "addKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "signer": "00b847335164fdcc2248ab5cd5159f166b00000001",
+              "time": 1800000000000,
+              "message": {
+                "addKey": {
+                  "keyId": "6ab78d537cd78d7380eb858502231591",
+                  "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "signer": "00b847335164fdcc2248ab5cd5159f166b00000001",
+              "time": 1800000000000,
+              "message": {
+                "addKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "thumbprint": "0916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "inviteLink"
+                }
+              }
+            },
+            {
+              "signer": "006ab78d537cd78d7380eb85850223159100000002",
+              "time": 1800000000000,
+              "message": {
+                "addKey": {
+                  "keyId": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+                  "thumbprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+                  "keyType": "publicKeyEncryption",
+                  "algorithm": 11,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "signer": "006ab78d537cd78d7380eb85850223159100000002",
+              "time": 1800000000000,
+              "message": {
+                "revokeKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "reason": "rotation"
+                }
+              }
+            },
+            {
+              "signer": "006ab78d537cd78d7380eb85850223159100000002",
+              "time": 1800000000000,
+              "message": {
+                "revokeKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "reason": "compromise"
+                }
+              }
+            },
+            {
+              "signer": "006ab78d537cd78d7380eb85850223159100000002",
+              "time": 1800000000000,
+              "message": {
+                "application": {
+                  "messageType": 1000,
+                  "body": "666c6167"
+                }
+              }
+            },
+            {
+              "signer": "006ab78d537cd78d7380eb85850223159100000002",
+              "time": 1800000000000,
+              "message": {
+                "application": {
+                  "messageType": 1001,
+                  "body": "6d656d626572"
+                }
+              }
+            },
+            {
+              "signer": "006ab78d537cd78d7380eb85850223159100000002",
+              "time": 1800000000000,
+              "message": {
+                "application": {
+                  "messageType": 1002,
+                  "body": "646576696365"
+                }
+              }
+            }
+          ]
+        },
+        "expected": {
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            },
+            {
+              "outer": "860102582036f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f5820098b76a49200338dfecc2ca7f75b99638f1eb9118f97599a0aabf2242df2aa540000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2be1f9ec3bbcc5ca592dea7fe260cfedec4206d13c28c082329856ecf32d76bb",
+              "inner": "850102001b000001a3185c50005838865019b50522bc41e71205318a39d70f562d58200916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584010a01f6"
+            },
+            {
+              "outer": "8601035820cc8bde5a0f066ccae34f7bf6b135fc6e85e083a4d1ddda1d6fa6c1d208c8a22558204bc1433447a4eaabf46cf629d065dc7c5cf8432a8000674a9d8a4d7c1337f9300000",
+              "signature": "6ab78d537cd78d7380eb8585022315910377c43f34d3dcbd466be3421cce74c54e7bc80d6217753054cacbae94d32c61",
+              "inner": "850103001b000001a3185c500058388650e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e05820e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1000b00f6"
+            },
+            {
+              "outer": "860104582000a5985fc585ec1990710e7a341f65769014ad94b2a22d3fabed5de6fe01c0b85820728c4f6e228b6a56ffcb5a2c555a89f7533d85b12dfb96df48cf345022184bb10100",
+              "signature": "6ab78d537cd78d7380eb85850223159190e63c1db83a71cc89b74114e3b8d8db615f17555aeccd65742ed2c122a7e0e5",
+              "inner": "850104011b000001a3185c5000538250b847335164fdcc2248ab5cd5159f166b00"
+            },
+            {
+              "outer": "86010558203558b333c0c85054d08e710536fcabb78a10beb9a040382c261942d6187f762958209ff8190ce0b8c196df53a08405b58072260f42e53ad66736aed595e59fd8488a0100",
+              "signature": "6ab78d537cd78d7380eb858502231591ab457960f8a2c72f29e81dec73b9b299a10594eb6bf24aa1146e6a74e998651e",
+              "inner": "850105011b000001a3185c500053825019b50522bc41e71205318a39d70f562d01"
+            },
+            {
+              "outer": "8601065820a9452da08809a85ea225ec3aab6e6573213af368c33a1bb319b0141fdea1fa36582059273d8a281f6b8f53e3d05fc8a080f9c8902820b672e62e88869033646de8bc1903e800",
+              "signature": "6ab78d537cd78d7380eb85850223159129e4571d1e8fc6c5ea664b6d727c39bf075d89c49ccb76cca2c34c982f5aae89",
+              "inner": "8501061903e81b000001a3185c500044666c6167"
+            },
+            {
+              "outer": "86010758200f8f59e561f95bf0e0b376bf23c46cf89f522baddabb6031afb2195a9e86737658209b3159c4d5a78ab8a3fbe096e6cb7112c06b094c07d7353928360299c63ee7241903e901",
+              "signature": "6ab78d537cd78d7380eb8585022315916799f598a0e57efdb2e91d905350d27c95ef3052584413f2f2eb1ebf7bf83703",
+              "inner": "8501071903e91b000001a3185c5000466d656d626572"
+            },
+            {
+              "outer": "860108582098acc381ca3e88f729c0601ff50918e65fb112a7096b9a8e621b02bed5be2af9582045f85084462d1b45bd36d79a0ab9f9ecade255b003115590b2e215121d8fe0ce1903ea02",
+              "signature": "6ab78d537cd78d7380eb8585022315911b39be2d189eb53043d25ffc10eb526dc0620b72291cb6ce8bea489e03781418",
+              "inner": "8501081903ea1b000001a3185c500046646576696365"
+            }
+          ],
+          "headHash": "7aa84ef11220d9ef79caa74fcb8169fe5e18ab220e0ec08a6e9bc82e464990da"
+        }
+      }
+    ],
+    "reads": [
+      {
+        "name": "full",
+        "description": "Every link is replayed by the owner of the log.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            },
+            {
+              "outer": "860102582036f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f5820098b76a49200338dfecc2ca7f75b99638f1eb9118f97599a0aabf2242df2aa540000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2be1f9ec3bbcc5ca592dea7fe260cfedec4206d13c28c082329856ecf32d76bb",
+              "inner": "850102001b000001a3185c50005838865019b50522bc41e71205318a39d70f562d58200916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584010a01f6"
+            },
+            {
+              "outer": "8601035820cc8bde5a0f066ccae34f7bf6b135fc6e85e083a4d1ddda1d6fa6c1d208c8a22558204bc1433447a4eaabf46cf629d065dc7c5cf8432a8000674a9d8a4d7c1337f9300000",
+              "signature": "6ab78d537cd78d7380eb8585022315910377c43f34d3dcbd466be3421cce74c54e7bc80d6217753054cacbae94d32c61",
+              "inner": "850103001b000001a3185c500058388650e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e05820e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1000b00f6"
+            },
+            {
+              "outer": "860104582000a5985fc585ec1990710e7a341f65769014ad94b2a22d3fabed5de6fe01c0b85820728c4f6e228b6a56ffcb5a2c555a89f7533d85b12dfb96df48cf345022184bb10100",
+              "signature": "6ab78d537cd78d7380eb85850223159190e63c1db83a71cc89b74114e3b8d8db615f17555aeccd65742ed2c122a7e0e5",
+              "inner": "850104011b000001a3185c5000538250b847335164fdcc2248ab5cd5159f166b00"
+            },
+            {
+              "outer": "86010558203558b333c0c85054d08e710536fcabb78a10beb9a040382c261942d6187f762958209ff8190ce0b8c196df53a08405b58072260f42e53ad66736aed595e59fd8488a0100",
+              "signature": "6ab78d537cd78d7380eb858502231591ab457960f8a2c72f29e81dec73b9b299a10594eb6bf24aa1146e6a74e998651e",
+              "inner": "850105011b000001a3185c500053825019b50522bc41e71205318a39d70f562d01"
+            },
+            {
+              "outer": "8601065820a9452da08809a85ea225ec3aab6e6573213af368c33a1bb319b0141fdea1fa36582059273d8a281f6b8f53e3d05fc8a080f9c8902820b672e62e88869033646de8bc1903e800",
+              "signature": "6ab78d537cd78d7380eb85850223159129e4571d1e8fc6c5ea664b6d727c39bf075d89c49ccb76cca2c34c982f5aae89",
+              "inner": "8501061903e81b000001a3185c500044666c6167"
+            },
+            {
+              "outer": "86010758200f8f59e561f95bf0e0b376bf23c46cf89f522baddabb6031afb2195a9e86737658209b3159c4d5a78ab8a3fbe096e6cb7112c06b094c07d7353928360299c63ee7241903e901",
+              "signature": "6ab78d537cd78d7380eb8585022315916799f598a0e57efdb2e91d905350d27c95ef3052584413f2f2eb1ebf7bf83703",
+              "inner": "8501071903e91b000001a3185c5000466d656d626572"
+            },
+            {
+              "outer": "860108582098acc381ca3e88f729c0601ff50918e65fb112a7096b9a8e621b02bed5be2af9582045f85084462d1b45bd36d79a0ab9f9ecade255b003115590b2e215121d8fe0ce1903ea02",
+              "signature": "6ab78d537cd78d7380eb8585022315911b39be2d189eb53043d25ffc10eb526dc0620b72291cb6ce8bea489e03781418",
+              "inner": "8501081903ea1b000001a3185c500046646576696365"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "headSequence": 8,
+          "headHash": "7aa84ef11220d9ef79caa74fcb8169fe5e18ab220e0ec08a6e9bc82e464990da",
+          "keys": [
+            {
+              "keyId": "b847335164fdcc2248ab5cd5159f166b",
+              "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 0,
+              "revoked": {
+                "sequence": 4,
+                "reason": "rotation"
+              }
+            },
+            {
+              "keyId": "6ab78d537cd78d7380eb858502231591",
+              "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 1,
+              "revoked": null
+            },
+            {
+              "keyId": "19b50522bc41e71205318a39d70f562d",
+              "thumbprint": "0916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "inviteLink",
+              "addedAtSequence": 2,
+              "revoked": {
+                "sequence": 5,
+                "reason": "compromise"
+              }
+            },
+            {
+              "keyId": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+              "thumbprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+              "keyType": "publicKeyEncryption",
+              "algorithm": 11,
+              "scope": "default",
+              "addedAtSequence": 3,
+              "revoked": null
+            }
+          ],
+          "messages": [
+            {
+              "sequence": 0,
+              "message": {
+                "addKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 1,
+              "message": {
+                "addKey": {
+                  "keyId": "6ab78d537cd78d7380eb858502231591",
+                  "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 2,
+              "message": {
+                "addKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "thumbprint": "0916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "inviteLink"
+                }
+              }
+            },
+            {
+              "sequence": 3,
+              "message": {
+                "addKey": {
+                  "keyId": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+                  "thumbprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+                  "keyType": "publicKeyEncryption",
+                  "algorithm": 11,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 4,
+              "message": {
+                "revokeKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "reason": "rotation"
+                }
+              }
+            },
+            {
+              "sequence": 5,
+              "message": {
+                "revokeKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "reason": "compromise"
+                }
+              }
+            },
+            {
+              "sequence": 6,
+              "message": {
+                "application": {
+                  "messageType": 1000,
+                  "body": "666c6167"
+                }
+              }
+            },
+            {
+              "sequence": 7,
+              "message": {
+                "application": {
+                  "messageType": 1001,
+                  "body": "6d656d626572"
+                }
+              }
+            },
+            {
+              "sequence": 8,
+              "message": {
+                "application": {
+                  "messageType": 1002,
+                  "body": "646576696365"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "sparse",
+        "description": "Only type 1001 is requested. Link 6 is served without signature and inner message. Link 8 is the last one, so its signature is served.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            },
+            {
+              "outer": "860102582036f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f5820098b76a49200338dfecc2ca7f75b99638f1eb9118f97599a0aabf2242df2aa540000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2be1f9ec3bbcc5ca592dea7fe260cfedec4206d13c28c082329856ecf32d76bb",
+              "inner": "850102001b000001a3185c50005838865019b50522bc41e71205318a39d70f562d58200916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584010a01f6"
+            },
+            {
+              "outer": "8601035820cc8bde5a0f066ccae34f7bf6b135fc6e85e083a4d1ddda1d6fa6c1d208c8a22558204bc1433447a4eaabf46cf629d065dc7c5cf8432a8000674a9d8a4d7c1337f9300000",
+              "signature": "6ab78d537cd78d7380eb8585022315910377c43f34d3dcbd466be3421cce74c54e7bc80d6217753054cacbae94d32c61",
+              "inner": "850103001b000001a3185c500058388650e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e05820e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1000b00f6"
+            },
+            {
+              "outer": "860104582000a5985fc585ec1990710e7a341f65769014ad94b2a22d3fabed5de6fe01c0b85820728c4f6e228b6a56ffcb5a2c555a89f7533d85b12dfb96df48cf345022184bb10100",
+              "signature": "6ab78d537cd78d7380eb85850223159190e63c1db83a71cc89b74114e3b8d8db615f17555aeccd65742ed2c122a7e0e5",
+              "inner": "850104011b000001a3185c5000538250b847335164fdcc2248ab5cd5159f166b00"
+            },
+            {
+              "outer": "86010558203558b333c0c85054d08e710536fcabb78a10beb9a040382c261942d6187f762958209ff8190ce0b8c196df53a08405b58072260f42e53ad66736aed595e59fd8488a0100",
+              "signature": "6ab78d537cd78d7380eb858502231591ab457960f8a2c72f29e81dec73b9b299a10594eb6bf24aa1146e6a74e998651e",
+              "inner": "850105011b000001a3185c500053825019b50522bc41e71205318a39d70f562d01"
+            },
+            {
+              "outer": "8601065820a9452da08809a85ea225ec3aab6e6573213af368c33a1bb319b0141fdea1fa36582059273d8a281f6b8f53e3d05fc8a080f9c8902820b672e62e88869033646de8bc1903e800",
+              "signature": null,
+              "inner": null
+            },
+            {
+              "outer": "86010758200f8f59e561f95bf0e0b376bf23c46cf89f522baddabb6031afb2195a9e86737658209b3159c4d5a78ab8a3fbe096e6cb7112c06b094c07d7353928360299c63ee7241903e901",
+              "signature": "6ab78d537cd78d7380eb8585022315916799f598a0e57efdb2e91d905350d27c95ef3052584413f2f2eb1ebf7bf83703",
+              "inner": "8501071903e91b000001a3185c5000466d656d626572"
+            },
+            {
+              "outer": "860108582098acc381ca3e88f729c0601ff50918e65fb112a7096b9a8e621b02bed5be2af9582045f85084462d1b45bd36d79a0ab9f9ecade255b003115590b2e215121d8fe0ce1903ea02",
+              "signature": "6ab78d537cd78d7380eb8585022315911b39be2d189eb53043d25ffc10eb526dc0620b72291cb6ce8bea489e03781418",
+              "inner": null
+            }
+          ],
+          "replay": {
+            "sparse": {
+              "types": [
+                1001
+              ]
+            }
+          },
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "headSequence": 8,
+          "headHash": "7aa84ef11220d9ef79caa74fcb8169fe5e18ab220e0ec08a6e9bc82e464990da",
+          "keys": [
+            {
+              "keyId": "b847335164fdcc2248ab5cd5159f166b",
+              "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 0,
+              "revoked": {
+                "sequence": 4,
+                "reason": "rotation"
+              }
+            },
+            {
+              "keyId": "6ab78d537cd78d7380eb858502231591",
+              "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 1,
+              "revoked": null
+            },
+            {
+              "keyId": "19b50522bc41e71205318a39d70f562d",
+              "thumbprint": "0916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "inviteLink",
+              "addedAtSequence": 2,
+              "revoked": {
+                "sequence": 5,
+                "reason": "compromise"
+              }
+            },
+            {
+              "keyId": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+              "thumbprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+              "keyType": "publicKeyEncryption",
+              "algorithm": 11,
+              "scope": "default",
+              "addedAtSequence": 3,
+              "revoked": null
+            }
+          ],
+          "messages": [
+            {
+              "sequence": 0,
+              "message": {
+                "addKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 1,
+              "message": {
+                "addKey": {
+                  "keyId": "6ab78d537cd78d7380eb858502231591",
+                  "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 2,
+              "message": {
+                "addKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "thumbprint": "0916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "inviteLink"
+                }
+              }
+            },
+            {
+              "sequence": 3,
+              "message": {
+                "addKey": {
+                  "keyId": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+                  "thumbprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+                  "keyType": "publicKeyEncryption",
+                  "algorithm": 11,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 4,
+              "message": {
+                "revokeKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "reason": "rotation"
+                }
+              }
+            },
+            {
+              "sequence": 5,
+              "message": {
+                "revokeKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "reason": "compromise"
+                }
+              }
+            },
+            {
+              "sequence": 7,
+              "message": {
+                "application": {
+                  "messageType": 1001,
+                  "body": "6d656d626572"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "restricted",
+        "description": "The reader may only read public messages, so links 7 and 8 are served without their inner messages.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            },
+            {
+              "outer": "860102582036f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f5820098b76a49200338dfecc2ca7f75b99638f1eb9118f97599a0aabf2242df2aa540000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2be1f9ec3bbcc5ca592dea7fe260cfedec4206d13c28c082329856ecf32d76bb",
+              "inner": "850102001b000001a3185c50005838865019b50522bc41e71205318a39d70f562d58200916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584010a01f6"
+            },
+            {
+              "outer": "8601035820cc8bde5a0f066ccae34f7bf6b135fc6e85e083a4d1ddda1d6fa6c1d208c8a22558204bc1433447a4eaabf46cf629d065dc7c5cf8432a8000674a9d8a4d7c1337f9300000",
+              "signature": "6ab78d537cd78d7380eb8585022315910377c43f34d3dcbd466be3421cce74c54e7bc80d6217753054cacbae94d32c61",
+              "inner": "850103001b000001a3185c500058388650e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e05820e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1000b00f6"
+            },
+            {
+              "outer": "860104582000a5985fc585ec1990710e7a341f65769014ad94b2a22d3fabed5de6fe01c0b85820728c4f6e228b6a56ffcb5a2c555a89f7533d85b12dfb96df48cf345022184bb10100",
+              "signature": "6ab78d537cd78d7380eb85850223159190e63c1db83a71cc89b74114e3b8d8db615f17555aeccd65742ed2c122a7e0e5",
+              "inner": "850104011b000001a3185c5000538250b847335164fdcc2248ab5cd5159f166b00"
+            },
+            {
+              "outer": "86010558203558b333c0c85054d08e710536fcabb78a10beb9a040382c261942d6187f762958209ff8190ce0b8c196df53a08405b58072260f42e53ad66736aed595e59fd8488a0100",
+              "signature": "6ab78d537cd78d7380eb858502231591ab457960f8a2c72f29e81dec73b9b299a10594eb6bf24aa1146e6a74e998651e",
+              "inner": "850105011b000001a3185c500053825019b50522bc41e71205318a39d70f562d01"
+            },
+            {
+              "outer": "8601065820a9452da08809a85ea225ec3aab6e6573213af368c33a1bb319b0141fdea1fa36582059273d8a281f6b8f53e3d05fc8a080f9c8902820b672e62e88869033646de8bc1903e800",
+              "signature": "6ab78d537cd78d7380eb85850223159129e4571d1e8fc6c5ea664b6d727c39bf075d89c49ccb76cca2c34c982f5aae89",
+              "inner": "8501061903e81b000001a3185c500044666c6167"
+            },
+            {
+              "outer": "86010758200f8f59e561f95bf0e0b376bf23c46cf89f522baddabb6031afb2195a9e86737658209b3159c4d5a78ab8a3fbe096e6cb7112c06b094c07d7353928360299c63ee7241903e901",
+              "signature": "6ab78d537cd78d7380eb8585022315916799f598a0e57efdb2e91d905350d27c95ef3052584413f2f2eb1ebf7bf83703",
+              "inner": null
+            },
+            {
+              "outer": "860108582098acc381ca3e88f729c0601ff50918e65fb112a7096b9a8e621b02bed5be2af9582045f85084462d1b45bd36d79a0ab9f9ecade255b003115590b2e215121d8fe0ce1903ea02",
+              "signature": "6ab78d537cd78d7380eb8585022315911b39be2d189eb53043d25ffc10eb526dc0620b72291cb6ce8bea489e03781418",
+              "inner": null
+            }
+          ],
+          "replay": "full",
+          "entitlement": "public",
+          "pin": null
+        },
+        "expected": {
+          "headSequence": 8,
+          "headHash": "7aa84ef11220d9ef79caa74fcb8169fe5e18ab220e0ec08a6e9bc82e464990da",
+          "keys": [
+            {
+              "keyId": "b847335164fdcc2248ab5cd5159f166b",
+              "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 0,
+              "revoked": {
+                "sequence": 4,
+                "reason": "rotation"
+              }
+            },
+            {
+              "keyId": "6ab78d537cd78d7380eb858502231591",
+              "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 1,
+              "revoked": null
+            },
+            {
+              "keyId": "19b50522bc41e71205318a39d70f562d",
+              "thumbprint": "0916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "inviteLink",
+              "addedAtSequence": 2,
+              "revoked": {
+                "sequence": 5,
+                "reason": "compromise"
+              }
+            },
+            {
+              "keyId": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+              "thumbprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+              "keyType": "publicKeyEncryption",
+              "algorithm": 11,
+              "scope": "default",
+              "addedAtSequence": 3,
+              "revoked": null
+            }
+          ],
+          "messages": [
+            {
+              "sequence": 0,
+              "message": {
+                "addKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 1,
+              "message": {
+                "addKey": {
+                  "keyId": "6ab78d537cd78d7380eb858502231591",
+                  "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 2,
+              "message": {
+                "addKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "thumbprint": "0916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "inviteLink"
+                }
+              }
+            },
+            {
+              "sequence": 3,
+              "message": {
+                "addKey": {
+                  "keyId": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+                  "thumbprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+                  "keyType": "publicKeyEncryption",
+                  "algorithm": 11,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 4,
+              "message": {
+                "revokeKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "reason": "rotation"
+                }
+              }
+            },
+            {
+              "sequence": 5,
+              "message": {
+                "revokeKey": {
+                  "keyId": "19b50522bc41e71205318a39d70f562d",
+                  "reason": "compromise"
+                }
+              }
+            },
+            {
+              "sequence": 6,
+              "message": {
+                "application": {
+                  "messageType": 1000,
+                  "body": "666c6167"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "pinned",
+        "description": "The log contains the pinned link, and another one after it.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": {
+            "actor": {
+              "kind": "organization",
+              "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+            },
+            "sequence": 0,
+            "hash": "bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a"
+          }
+        },
+        "expected": {
+          "headSequence": 1,
+          "headHash": "36f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f",
+          "keys": [
+            {
+              "keyId": "b847335164fdcc2248ab5cd5159f166b",
+              "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 0,
+              "revoked": null
+            },
+            {
+              "keyId": "6ab78d537cd78d7380eb858502231591",
+              "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+              "keyType": "signature",
+              "algorithm": 10,
+              "scope": "default",
+              "addedAtSequence": 1,
+              "revoked": null
+            }
+          ],
+          "messages": [
+            {
+              "sequence": 0,
+              "message": {
+                "addKey": {
+                  "keyId": "b847335164fdcc2248ab5cd5159f166b",
+                  "thumbprint": "1f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            },
+            {
+              "sequence": 1,
+              "message": {
+                "addKey": {
+                  "keyId": "6ab78d537cd78d7380eb858502231591",
+                  "thumbprint": "2125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf",
+                  "keyType": "signature",
+                  "algorithm": 10,
+                  "scope": "default"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "empty",
+        "description": "The log has no links.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 0,
+          "reason": "empty"
+        }
+      },
+      {
+        "name": "longInteger",
+        "description": "The sequence number is encoded in more bytes than needed.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "860118005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b710a8eb92b3ed2248b0f0d14a56f74ed4164618218d4e18a22e03ec3927a21b0",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 0,
+          "reason": "invalidEncoding"
+        }
+      },
+      {
+        "name": "signedByRevokedKey",
+        "description": "The key that signs link 3 was revoked by link 2.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            },
+            {
+              "outer": "860102582036f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f58203b5046f891cb0df9e901f4195faaaa87405e127579b99a4e573c2cb6036dd3730100",
+              "signature": "6ab78d537cd78d7380eb858502231591e15358afb2d59f17dc738d8d6e2b4e0a821cf8e0e44c4294830dd2e665e6de76",
+              "inner": "850102011b000001a3185c5000538250b847335164fdcc2248ab5cd5159f166b00"
+            },
+            {
+              "outer": "8601035820feecd9c98781fa743cf9ee89567ac5a8f7897be337a8d0337c196b1308e1dd5458204db3cad4f16b4b8ed738884a4e48f2ec68bf0b874616d9b1fda6f2eda13c38e41903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166bf63b1dc80c464349d005ee82b6863d253b8aa2af4b545cb2617fac2a2aee5ce3",
+              "inner": "8501031903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 3,
+          "reason": "signerNotValid"
+        }
+      },
+      {
+        "name": "signedByInviteKey",
+        "description": "The key that signs link 2 is on the log, but only for invite links.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a582017ddc0ba0b328c49d0ef54e504ceb6f95a084c5a973b3dbd36e6388cb56df8ef0000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b77094de697fe9bbdec8a090176375240d3ee81607c1c4953e90259eff2c04cc4",
+              "inner": "850101001b000001a3185c50005838865019b50522bc41e71205318a39d70f562d58200916d83ea7b8c43cd0a9a3b231adeb4d79a5c9805c84ff0ddfab5989b455b584010a01f6"
+            },
+            {
+              "outer": "86010258203760e599c1703c9b265e09f9b5ec49a6ad92b55c8794bb67744dd3be8194381e58209c077beb34d60b92f7dceb51fd0da557d63c2a720c5dcad4d765ff04e48ce3601903e800",
+              "signature": "19b50522bc41e71205318a39d70f562dc474cd72322907dd43fa21eb1a79d5432a9f6b29464ae6c1f2c107082e289803",
+              "inner": "8501021903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 2,
+          "reason": "signerNotValid"
+        }
+      },
+      {
+        "name": "publicKeyNotServed",
+        "description": "The public key that signed the link was not served.",
+        "input": {
+          "keys": [
+            "006ab78d537cd78d7380eb85850223159100000002"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 0,
+          "reason": "unknownKey"
+        }
+      },
+      {
+        "name": "revokedKeyReturns",
+        "description": "Link 3 adds the key that link 2 revoked, with another id and the same thumbprint.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58208484ee35f9328348298a17315f5b52d5984114a0dc876e3ceb809d25fe8d3a200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b6343998cb78aa4958e49061d84af4b0eb29d35c773e87de574cac3308f0e6898",
+              "inner": "850101001b000001a3185c5000583886506ab78d537cd78d7380eb85850223159158202125419d65a63eeace81d8a097164d18438959284d349199c18a1501539866cf010a00f6"
+            },
+            {
+              "outer": "860102582036f81091f1074c89cc9d555b9eb964f9f0ccb1ee561a58b0a49a467d4e64e73f58203b5046f891cb0df9e901f4195faaaa87405e127579b99a4e573c2cb6036dd3730100",
+              "signature": "6ab78d537cd78d7380eb858502231591e15358afb2d59f17dc738d8d6e2b4e0a821cf8e0e44c4294830dd2e665e6de76",
+              "inner": "850102011b000001a3185c5000538250b847335164fdcc2248ab5cd5159f166b00"
+            },
+            {
+              "outer": "8601035820feecd9c98781fa743cf9ee89567ac5a8f7897be337a8d0337c196b1308e1dd54582052532ab2d24b52a9ff822c00d4ac963c23a2e2fbc522242ef24ecf158cf6c6720000",
+              "signature": "6ab78d537cd78d7380eb8585022315916df38bb09013a19cf1ef429c613ec192c18af20392bcf671a066d431a5a45dff",
+              "inner": "850103001b000001a3185c5000583886507777777777777777777777777777777758201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a00f6"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 3,
+          "reason": "invalidBody"
+        }
+      },
+      {
+        "name": "logOfOtherActor",
+        "description": "The first link names another actor.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058204cf768608381d657a8a62b28f38311dca65d18b9ca176bca9f99c947ccb1ed150000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b494e8ad5c09ce51d9f53adbfab583c98099a123e433f88950cb34618f3dd1ea8",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008200503f2504e04f8941d39a0c0305e82c3302"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 0,
+          "reason": "wrongActor"
+        }
+      },
+      {
+        "name": "otherPinnedLink",
+        "description": "The reader saw another link 1 before.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f84e7dc737e1125d5390ff5e0bb97e2eeaa08e006800e9efa6275276a8d124791903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b1867e162e8429f81e23bf35683241de2822e3c66137dc3506fef4ccf570e0bb9",
+              "inner": "8501011903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": {
+            "actor": {
+              "kind": "organization",
+              "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+            },
+            "sequence": 1,
+            "hash": "0101010101010101010101010101010101010101010101010101010101010101"
+          }
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "pinMismatch"
+        }
+      },
+      {
+        "name": "otherVersion",
+        "description": "The outer link has version 2.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8602015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f84e7dc737e1125d5390ff5e0bb97e2eeaa08e006800e9efa6275276a8d124791903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b550a8d8cb7d64214d4786d20f52b7c60c1f9d4ef45005b6506cb0f963f44091e",
+              "inner": "8501011903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "unsupportedVersion"
+        }
+      },
+      {
+        "name": "skippedNumber",
+        "description": "Sequence number 2 follows 0.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601025820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58209c077beb34d60b92f7dceb51fd0da557d63c2a720c5dcad4d765ff04e48ce3601903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b33664a20d34b54135d6dfc0ca9e8a63e29f3127c768a5b870ebdf0f4a4fca342",
+              "inner": "8501021903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "sequenceGap"
+        }
+      },
+      {
+        "name": "otherPreviousLink",
+        "description": "The link contains the hash of another link than the one before it.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "860101582001010101010101010101010101010101010101010101010101010101010101015820f84e7dc737e1125d5390ff5e0bb97e2eeaa08e006800e9efa6275276a8d124791903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166bfb344440c8608a803e333de96f67a582ec55e32cd43d44b25d85b4520417348c",
+              "inner": "8501011903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "brokenChain"
+        }
+      },
+      {
+        "name": "unregisteredType",
+        "description": "The message type 1003 is not in the registry.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58205ed5cb0ecaae70f53fb3fe3bf16848080ab5bc6f2bf76136910c6766162b6ac81903eb00",
+              "signature": "b847335164fdcc2248ab5cd5159f166be751f2f82adaaa417a2d7486c52ace7340a53227ed3e8c79d7e1665acd0054a5",
+              "inner": "8501011903eb1b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "unknownType"
+        }
+      },
+      {
+        "name": "otherVisibility",
+        "description": "The visibility is privileged, but the type is registered as public.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f84e7dc737e1125d5390ff5e0bb97e2eeaa08e006800e9efa6275276a8d124791903e801",
+              "signature": "b847335164fdcc2248ab5cd5159f166b7132f4e989dcfcb3900f9609e054daeb879caa59a4f5837f0d2e58d41ac79eda",
+              "inner": "8501011903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "visibilityMismatch"
+        }
+      },
+      {
+        "name": "noSignature",
+        "description": "A link that is replayed was served without its signature.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f84e7dc737e1125d5390ff5e0bb97e2eeaa08e006800e9efa6275276a8d124791903e800",
+              "signature": null,
+              "inner": "8501011903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "missingSignature"
+        }
+      },
+      {
+        "name": "signatureForEpoch",
+        "description": "The signature is made by the right key over the right hash, but for epochs.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f84e7dc737e1125d5390ff5e0bb97e2eeaa08e006800e9efa6275276a8d124791903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166bed5955890d09ee3258e1dc2cfdad1ce6d663488273265b9a51e6de1da8865eb0",
+              "inner": "8501011903e81b000001a3185c500044666c6167"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "invalidSignature"
+        }
+      },
+      {
+        "name": "otherInnerMessage",
+        "description": "The inner message is not the one the outer link has the hash of.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f84e7dc737e1125d5390ff5e0bb97e2eeaa08e006800e9efa6275276a8d124791903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b1867e162e8429f81e23bf35683241de2822e3c66137dc3506fef4ccf570e0bb9",
+              "inner": "8501011903e91b000001a3185c5000466d656d626572"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "innerMismatch"
+        }
+      },
+      {
+        "name": "withheldInnerMessage",
+        "description": "The reader may read the inner message, but it was not served.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58204ded6d658b04e956966329900938565b1787cf7bf04a5d9ab4eaf213ce7293531903e901",
+              "signature": "b847335164fdcc2248ab5cd5159f166b45d6b29ff2cbec70690ee4a93670c5e75247476190833f49df48f724bb8d50e0",
+              "inner": null
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "missingInner"
+        }
+      },
+      {
+        "name": "revokesUnknownKey",
+        "description": "The revoked key was never added.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a582039f0677e91e2dae71db592c4f4584c35df5eba233838b8f74fbc32a1c367bbad0100",
+              "signature": "b847335164fdcc2248ab5cd5159f166be3162fe600a10e80059b3e502ec7584c85c996045f0db5a71aef6eaef3b0e8e6",
+              "inner": "850101011b000001a3185c50005382506ab78d537cd78d7380eb85850223159100"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "invalidBody"
+        }
+      },
+      {
+        "name": "revokesItself",
+        "description": "A key signs its own revocation.",
+        "input": {
+          "keys": [
+            "00b847335164fdcc2248ab5cd5159f166b00000001",
+            "006ab78d537cd78d7380eb85850223159100000002",
+            "0019b50522bc41e71205318a39d70f562d00000003"
+          ],
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58206cba4a1bb5798d15486ff94efcc629f0e2df3054e9e8e13114cb31861fba83910100",
+              "signature": "b847335164fdcc2248ab5cd5159f166b8a4ae60b69f715b478dd8433ee66acf15dd4972e82f674effec3c70211d25aea",
+              "inner": "850101011b000001a3185c5000538250b847335164fdcc2248ab5cd5159f166b00"
+            }
+          ],
+          "replay": "full",
+          "entitlement": "private",
+          "pin": null
+        },
+        "expected": {
+          "sequence": 1,
+          "reason": "selfRevocation"
+        }
+      }
+    ]
+  }
+}
