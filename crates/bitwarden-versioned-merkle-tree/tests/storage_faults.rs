@@ -13,8 +13,8 @@ use std::{
 
 use bitwarden_crypto_primitives::sha3_256;
 use bitwarden_versioned_merkle_tree::{
-    CommitError, Epoch, EpochHeader, LookupError, MemoryStorage, Position, PrepareError, RootHash,
-    Storage, ValueHash, VersionedMerkleTree, WriteError,
+    CommitError, Epoch, EpochHeader, LookupError, MemoryStorage, Position, PrepareError, Storage,
+    ValueHash, VersionedMerkleTree, WriteError,
 };
 
 const KEY: &[u8] = b"key";
@@ -29,12 +29,11 @@ fn value(byte: u8) -> ValueHash {
     [byte; 32].into()
 }
 
-/// Root hash of the newest epoch, for tests that trust the storage.
-async fn latest_root<S: Storage>(tree: &VersionedMerkleTree<S>) -> RootHash {
-    match tree.latest_epoch().await.unwrap() {
-        Some(latest) => tree.root_hash(latest).await.unwrap(),
-        None => EpochHeader::NO_PREVIOUS,
-    }
+/// Header of the newest epoch, for tests that trust the storage.
+async fn latest_header<S: Storage>(tree: &VersionedMerkleTree<S>) -> Option<EpochHeader> {
+    let latest = tree.latest_epoch().await.unwrap()?;
+
+    Some(tree.header(latest).await.unwrap())
 }
 
 /// Finds two keys that share a slot of the root tile.
@@ -87,24 +86,21 @@ impl Storage for Forged {
     }
 }
 
-/// Returns a tree with one key, and the root hash before the change.
-async fn forged(at: usize) -> (VersionedMerkleTree<Forged>, RootHash) {
+/// Returns a tree with one key, and its header before the change.
+async fn forged(at: usize) -> (VersionedMerkleTree<Forged>, EpochHeader) {
     let storage = MemoryStorage::new();
     let tree = VersionedMerkleTree::new(Forged { storage, at });
-    let pending = tree
-        .prepare(EpochHeader::NO_PREVIOUS, &[(KEY, value(1))])
-        .await
-        .unwrap();
-    let root_hash = pending.root_hash();
+    let pending = tree.prepare(None, &[(KEY, value(1))]).await.unwrap();
+    let header = pending.header();
     tree.commit(pending).await.unwrap();
-    (tree, root_hash)
+    (tree, header)
 }
 
 #[tokio::test]
 async fn prepare_reports_misplaced_leaf() {
-    let (tree, root_hash) = forged(LEAF_KEY_AT).await;
+    let (tree, header) = forged(LEAF_KEY_AT).await;
 
-    let result = tree.prepare(root_hash, &[(KEY, value(2))]).await;
+    let result = tree.prepare(Some(header), &[(KEY, value(2))]).await;
     assert!(
         matches!(result, Err(PrepareError::Corrupt { .. })),
         "{result:?}"
@@ -122,17 +118,17 @@ async fn lookup_reports_misplaced_leaf() {
     );
 }
 
-/// The changed tile is valid on its own. Only the remembered root hash shows the change.
+/// The changed tile is valid on its own. Only the remembered header shows the change.
 #[tokio::test]
 async fn prepare_reports_changed_root() {
     for at in [LEAF_KEY_AT + 5, LEAF_VALUE_AT] {
-        let (tree, root_hash) = forged(at).await;
+        let (tree, header) = forged(at).await;
 
-        let result = tree.prepare(root_hash, &[(b"other", value(2))]).await;
+        let result = tree.prepare(Some(header), &[(b"other", value(2))]).await;
         assert!(
             matches!(
                 result,
-                Err(PrepareError::UnexpectedRoot {
+                Err(PrepareError::UnexpectedEpoch {
                     latest: Some(Epoch::FIRST)
                 })
             ),
@@ -149,14 +145,11 @@ async fn prepare_reports_inner_slot_of_later_epoch() {
     let tree = VersionedMerkleTree::new(Forged { storage, at });
     let [first, second] = colliding_keys();
     let updates = [(&first[..], value(1)), (&second[..], value(1))];
-    let pending = tree
-        .prepare(EpochHeader::NO_PREVIOUS, &updates)
-        .await
-        .unwrap();
-    let root_hash = pending.root_hash();
+    let pending = tree.prepare(None, &updates).await.unwrap();
+    let header = pending.header();
     tree.commit(pending).await.unwrap();
 
-    let result = tree.prepare(root_hash, &[]).await;
+    let result = tree.prepare(Some(header), &[]).await;
     assert!(
         matches!(result, Err(PrepareError::Corrupt { .. })),
         "{result:?}"
@@ -168,9 +161,14 @@ async fn prepare_reports_inner_slot_of_later_epoch() {
 async fn prepare_reports_lost_storage() {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
 
-    let result = tree.prepare([1; 32].into(), &[(KEY, value(1))]).await;
+    let previous = EpochHeader {
+        epoch: Epoch::FIRST,
+        root_hash: [1; 32].into(),
+        previous_root_hash: EpochHeader::NO_PREVIOUS,
+    };
+    let result = tree.prepare(Some(previous), &[(KEY, value(1))]).await;
     assert!(
-        matches!(result, Err(PrepareError::UnexpectedRoot { latest: None })),
+        matches!(result, Err(PrepareError::UnexpectedEpoch { latest: None })),
         "{result:?}"
     );
 }
@@ -203,7 +201,7 @@ impl Storage for SlowLatest {
 async fn lookup_during_commit() {
     let tree = VersionedMerkleTree::new(SlowLatest(MemoryStorage::new()));
     let pending = tree
-        .prepare(latest_root(&tree).await, &[(KEY, value(1))])
+        .prepare(latest_header(&tree).await, &[(KEY, value(1))])
         .await
         .unwrap();
 
@@ -350,7 +348,7 @@ async fn every_flipped_bit_is_reported() {
     let keys: Vec<_> = (0..40_u8).map(|number| [number]).collect();
     let updates: Vec<_> = keys.iter().map(|key| (&key[..], value(1))).collect();
     let pending = tree
-        .prepare(latest_root(&tree).await, &updates)
+        .prepare(latest_header(&tree).await, &updates)
         .await
         .unwrap();
     tree.commit(pending).await.unwrap();
@@ -371,14 +369,14 @@ async fn commit_rejects_epoch_of_other_tree() {
     let theirs = VersionedMerkleTree::new(MemoryStorage::new());
     for (tree, byte) in [(&ours, 1), (&theirs, 2)] {
         let pending = tree
-            .prepare(latest_root(tree).await, &[(KEY, value(byte))])
+            .prepare(latest_header(tree).await, &[(KEY, value(byte))])
             .await
             .unwrap();
         tree.commit(pending).await.unwrap();
     }
 
     let pending = theirs
-        .prepare(latest_root(&theirs).await, &[(b"other", value(3))])
+        .prepare(latest_header(&theirs).await, &[(b"other", value(3))])
         .await
         .unwrap();
     let result = ours.commit(pending).await;
@@ -399,15 +397,19 @@ async fn commit_rejects_other_history() {
     let updates = [(&first[..], value(1)), (&second[..], value(1))];
     for (tree, epochs) in [(&ours, [&updates[..], &[]]), (&theirs, [&[], &updates[..]])] {
         for updates in epochs {
-            let root_hash = latest_root(tree).await;
-            let pending = tree.prepare(root_hash, updates).await.unwrap();
+            let previous = latest_header(tree).await;
+            let pending = tree.prepare(previous, updates).await.unwrap();
             tree.commit(pending).await.unwrap();
         }
     }
-    let root_hash = latest_root(&ours).await;
-    assert_eq!(root_hash, latest_root(&theirs).await);
+    let previous = latest_header(&theirs).await;
+    let epoch = Epoch::new(1);
+    assert_eq!(
+        ours.root_hash(epoch).await.unwrap(),
+        theirs.root_hash(epoch).await.unwrap()
+    );
 
-    let pending = theirs.prepare(root_hash, &[]).await.unwrap();
+    let pending = theirs.prepare(previous, &[]).await.unwrap();
     let result = ours.commit(pending).await;
 
     assert!(
@@ -419,13 +421,10 @@ async fn commit_rejects_other_history() {
 #[tokio::test]
 async fn commit_reports_lost_storage() {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
-    let pending = tree
-        .prepare(EpochHeader::NO_PREVIOUS, &[(KEY, value(1))])
-        .await
-        .unwrap();
-    let root_hash = pending.root_hash();
+    let pending = tree.prepare(None, &[(KEY, value(1))]).await.unwrap();
+    let header = pending.header();
     tree.commit(pending).await.unwrap();
-    let pending = tree.prepare(root_hash, &[]).await.unwrap();
+    let pending = tree.prepare(Some(header), &[]).await.unwrap();
 
     let empty = VersionedMerkleTree::new(MemoryStorage::new());
     let result = empty.commit(pending).await;
@@ -440,19 +439,64 @@ async fn commit_reports_lost_storage() {
 #[tokio::test]
 async fn commit_reports_corrupt_root() {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
-    let pending = tree
-        .prepare(EpochHeader::NO_PREVIOUS, &[(KEY, value(1))])
-        .await
-        .unwrap();
-    let root_hash = pending.root_hash();
+    let pending = tree.prepare(None, &[(KEY, value(1))]).await.unwrap();
+    let header = pending.header();
     tree.commit(pending).await.unwrap();
-    let pending = tree.prepare(root_hash, &[]).await.unwrap();
+    let pending = tree.prepare(Some(header), &[]).await.unwrap();
 
     let (damaged, _) = forged(LEAF_KEY_AT).await;
     let result = damaged.commit(pending).await;
 
     assert!(
         matches!(result, Err(CommitError::Corrupt { .. })),
+        "{result:?}"
+    );
+}
+
+/// Epoch 1 has no updates, so a backup from before it has the same newest root hash.
+#[tokio::test]
+async fn prepare_reports_lost_epoch() {
+    let tree = VersionedMerkleTree::new(MemoryStorage::new());
+    let backup = VersionedMerkleTree::new(MemoryStorage::new());
+    for tree in [&tree, &backup] {
+        let pending = tree
+            .prepare(latest_header(tree).await, &[(KEY, value(1))])
+            .await
+            .unwrap();
+        tree.commit(pending).await.unwrap();
+    }
+    let pending = tree.prepare(latest_header(&tree).await, &[]).await.unwrap();
+    tree.commit(pending).await.unwrap();
+
+    let result = backup
+        .prepare(latest_header(&tree).await, &[(b"other", value(2))])
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(PrepareError::UnexpectedEpoch {
+                latest: Some(Epoch::FIRST)
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+/// Without a header, the caller expects an empty storage.
+#[tokio::test]
+async fn prepare_reports_existing_epoch() {
+    let tree = VersionedMerkleTree::new(MemoryStorage::new());
+    let pending = tree.prepare(None, &[(KEY, value(1))]).await.unwrap();
+    tree.commit(pending).await.unwrap();
+
+    let result = tree.prepare(None, &[]).await;
+    assert!(
+        matches!(
+            result,
+            Err(PrepareError::UnexpectedEpoch {
+                latest: Some(Epoch::FIRST)
+            })
+        ),
         "{result:?}"
     );
 }

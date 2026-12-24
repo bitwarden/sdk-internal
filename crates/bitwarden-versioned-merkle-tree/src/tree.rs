@@ -106,18 +106,13 @@ impl<S: Storage> VersionedMerkleTree<S> {
 
     /// Computes the next epoch, in which the given keys have new values. Stores nothing.
     ///
-    /// `previous_root_hash` is the root hash of the newest epoch, as the caller remembers it, or
-    /// [`EpochHeader::NO_PREVIOUS`] for the first epoch. A value read from this tree does not
-    /// detect a damaged storage.
-    ///
-    /// The epoch number comes from the storage. Compare [`PendingEpoch::epoch`] with the expected
-    /// one before signing: a storage that lost its newest epochs can still have the same root hash,
-    /// for example if they had no updates.
+    /// `previous` is the header of the newest epoch, as the caller remembers it, or `None` for the
+    /// first epoch. A header read from this tree does not detect a damaged storage.
     ///
     /// Without updates, the epoch has the same root hash as the one before.
     pub async fn prepare(
         &self,
-        previous_root_hash: RootHash,
+        previous: Option<EpochHeader>,
         updates: &[(&[u8], ValueHash)],
     ) -> Result<PendingEpoch, PrepareError<S::Error>> {
         let entries = sorted_entries(updates)?;
@@ -127,19 +122,17 @@ impl<S: Storage> VersionedMerkleTree<S> {
             .await
             .map_err(PrepareError::Storage)?;
 
-        let latest_root = match latest {
-            Some(latest) => self.read_tile(latest, &Position::root()).await?,
-            None => None,
-        };
+        if latest != previous.map(|previous| previous.epoch) {
+            return Err(PrepareError::UnexpectedEpoch { latest });
+        }
 
-        let (epoch, previous_root) = match (latest, latest_root) {
-            (None, _) if previous_root_hash == EpochHeader::NO_PREVIOUS => (Epoch::FIRST, None),
-            (Some(latest), Some(root)) if root.hash() == *previous_root_hash.as_bytes() => {
-                let epoch = latest.next().ok_or(PrepareError::EpochsExhausted)?;
-                (epoch, Some(root))
+        let (epoch, previous_root_hash, previous_root) = match previous {
+            Some(previous) => {
+                let root = self.expected_root(&previous).await?;
+                let epoch = previous.epoch.next().ok_or(PrepareError::EpochsExhausted)?;
+                (epoch, previous.root_hash, Some(root))
             }
-            (Some(latest), None) => return Err(corrupt(latest, &Position::root()).into()),
-            _ => return Err(PrepareError::UnexpectedRoot { latest }),
+            None => (Epoch::FIRST, EpochHeader::NO_PREVIOUS, None),
         };
 
         let old = match &previous_root {
@@ -190,6 +183,23 @@ impl<S: Storage> VersionedMerkleTree<S> {
             Err(WriteError::EpochExists) => Err(CommitError::Conflict { epoch }),
             Err(WriteError::Storage(error)) => Err(CommitError::Storage(error)),
         }
+    }
+
+    /// Reads the root tile of the newest epoch, which must have the root hash of `header`.
+    async fn expected_root(&self, header: &EpochHeader) -> Result<Tile, PrepareError<S::Error>> {
+        let position = Position::root();
+        let root = self
+            .read_tile(header.epoch, &position)
+            .await?
+            .ok_or_else(|| corrupt(header.epoch, &position))?;
+
+        if root.hash() != *header.root_hash.as_bytes() {
+            return Err(PrepareError::UnexpectedEpoch {
+                latest: Some(header.epoch),
+            });
+        }
+
+        Ok(root)
     }
 
     /// Reads the tiles on the path to `key`, from the root to the slot that ends it.

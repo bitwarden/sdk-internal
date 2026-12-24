@@ -20,7 +20,7 @@ use bitwarden_versioned_merkle_tree::{
     CommitError, Epoch, EpochHeader, LookupError, VersionedMerkleTree,
 };
 use dir_storage::DirStorage;
-use simulation::{Simulation, append, key, latest_root, megabytes, value};
+use simulation::{Simulation, append, key, latest_header, megabytes, value};
 use size_storage::SizeStorage;
 use tempfile::TempDir;
 
@@ -246,7 +246,7 @@ async fn directory_is_reopened_after_a_crash() {
     assert_eq!(reopened.header(Epoch::FIRST).await.unwrap(), first);
 
     let pending = reopened
-        .prepare(latest_root(&reopened).await, &[(&key(5), value(5, 1))])
+        .prepare(latest_header(&reopened).await, &[(&key(5), value(5, 1))])
         .await
         .unwrap();
     let second = reopened.commit(pending).await.unwrap();
@@ -276,7 +276,7 @@ fn one_of_several_writers_wins() {
                             let tree = VersionedMerkleTree::new(DirStorage::open(directory.path()));
                             let update = [(&key(1)[..], value(writer, round))];
                             let pending = tree
-                                .prepare(latest_root(&tree).await, &update)
+                                .prepare(latest_header(&tree).await, &update)
                                 .await
                                 .unwrap();
 

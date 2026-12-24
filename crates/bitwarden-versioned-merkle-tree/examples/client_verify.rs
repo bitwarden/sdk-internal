@@ -72,13 +72,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
     let pending = tree
         .prepare(
-            EpochHeader::NO_PREVIOUS,
+            None,
             &[(b"alice", hash("alice v1")), (b"bob", hash("bob v1"))],
         )
         .await?;
-    let root_hash = pending.root_hash();
+    let header = pending.header();
     let client = Client {
-        epoch_hash: pending.header().hash(),
+        epoch_hash: header.hash(),
     };
     let epoch = tree.commit(pending).await?;
     let server = Server { tree };
@@ -108,7 +108,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // A valid proof for a tree that the client does not trust.
     let pending = server
         .tree
-        .prepare(root_hash, &[(b"alice", hash("forged"))])
+        .prepare(Some(header), &[(b"alice", hash("forged"))])
         .await?;
     let forged = server.tree.commit(pending).await?;
     let changed_header = server.answer(b"alice", forged).await?;

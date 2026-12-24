@@ -12,10 +12,13 @@ use crate::dir_storage::Traffic;
 struct State {
     latest: Option<Epoch>,
     newest: HashMap<Position, (Epoch, Vec<u8>)>,
+    /// Part of the header of the newest epoch.
+    previous_root: Option<(Epoch, Vec<u8>)>,
     traffic: Traffic,
 }
 
-/// Counts the size of all epochs, but keeps only the newest record of each position in memory.
+/// Counts the size of all epochs, but keeps only the newest record of each position, and the root
+/// before it, in memory.
 ///
 /// Commits only read these. Older epochs cannot be queried.
 #[derive(Clone, Default)]
@@ -38,9 +41,16 @@ impl Storage for SizeStorage {
 
     async fn read(&self, epoch: Epoch, position: &Position) -> Result<Option<Vec<u8>>, Infallible> {
         let mut state = self.state.lock().unwrap();
-        let record = match state.newest.get(position) {
-            Some((at, record)) if *at == epoch => record.clone(),
-            _ => return Ok(None),
+        let previous_root = state
+            .previous_root
+            .iter()
+            .filter(|_| position.as_bytes().is_empty());
+        let mut kept = state.newest.get(position).into_iter().chain(previous_root);
+        let Some(record) = kept
+            .find(|(at, _)| *at == epoch)
+            .map(|(_, record)| record.clone())
+        else {
+            return Ok(None);
         };
 
         state.traffic.add_read(&record);
@@ -60,7 +70,11 @@ impl Storage for SizeStorage {
         state.latest = Some(epoch);
         state.traffic.add_writes(&records);
         for (position, record) in records {
-            state.newest.insert(position, (epoch, record));
+            let is_root = position.as_bytes().is_empty();
+            let replaced = state.newest.insert(position, (epoch, record));
+            if is_root {
+                state.previous_root = replaced;
+            }
         }
 
         Ok(())

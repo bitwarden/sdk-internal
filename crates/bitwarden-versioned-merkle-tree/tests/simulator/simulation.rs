@@ -6,7 +6,7 @@ use std::{
 
 use bitwarden_crypto_primitives::sha3_256;
 use bitwarden_versioned_merkle_tree::{
-    Epoch, EpochHash, EpochHeader, Proof, RootHash, Storage, ValueHash, VersionedMerkleTree,
+    Epoch, EpochHash, EpochHeader, Proof, Storage, ValueHash, VersionedMerkleTree,
 };
 use tempfile::TempDir;
 
@@ -31,12 +31,11 @@ pub fn value(number: u64, version: u64) -> ValueHash {
     sha3_256::digest(format!("{number}/{version}").as_bytes()).into()
 }
 
-/// Root hash of the newest epoch, for tests that trust the storage.
-pub async fn latest_root<S: Storage>(tree: &VersionedMerkleTree<S>) -> RootHash {
-    match tree.latest_epoch().await.unwrap() {
-        Some(latest) => tree.root_hash(latest).await.unwrap(),
-        None => EpochHeader::NO_PREVIOUS,
-    }
+/// Header of the newest epoch, for tests that trust the storage.
+pub async fn latest_header<S: Storage>(tree: &VersionedMerkleTree<S>) -> Option<EpochHeader> {
+    let latest = tree.latest_epoch().await.unwrap()?;
+
+    Some(tree.header(latest).await.unwrap())
 }
 
 /// Adds an epoch in which the given keys have the value of `version`.
@@ -54,7 +53,7 @@ pub async fn append<S: Storage>(
         .collect();
 
     let pending = tree
-        .prepare(latest_root(tree).await, &updates)
+        .prepare(latest_header(tree).await, &updates)
         .await
         .unwrap();
     let header = pending.header();

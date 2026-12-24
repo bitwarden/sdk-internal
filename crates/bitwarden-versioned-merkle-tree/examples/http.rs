@@ -23,7 +23,7 @@ use std::{
 
 use bitwarden_crypto_primitives::sha3_256;
 use bitwarden_versioned_merkle_tree::{
-    Epoch, EpochHash, EpochHeader, Position, Storage, ValueHash, VersionedMerkleTree, WriteError,
+    Epoch, EpochHash, Position, Storage, ValueHash, VersionedMerkleTree, WriteError,
 };
 use reqwest::{StatusCode, redirect::Policy};
 use tempfile::TempDir;
@@ -258,12 +258,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Enough keys for tiles below the root.
     let keys: Vec<_> = (0..1_000).map(|number| format!("user-{number}")).collect();
     let updates: Vec<_> = keys.iter().map(|key| (key.as_bytes(), hash(key))).collect();
-    let pending = tree.prepare(EpochHeader::NO_PREVIOUS, &updates).await?;
-    let root_hash = pending.root_hash();
+    let pending = tree.prepare(None, &updates).await?;
+    let first = pending.header();
     tree.commit(pending).await?;
 
     let pending = tree
-        .prepare(root_hash, &[(b"user-7", hash("user-7 v2"))])
+        .prepare(Some(first), &[(b"user-7", hash("user-7 v2"))])
         .await?;
     let epoch_hash = pending.header().hash();
     let epoch = tree.commit(pending).await?;
@@ -284,7 +284,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // The server replaces the epoch with a valid one, in which user-7 has another value.
     fs::remove_dir_all(directory.path().join(epoch.to_string()))?;
     let forged = tree
-        .prepare(root_hash, &[(b"user-7", hash("forged"))])
+        .prepare(Some(first), &[(b"user-7", hash("forged"))])
         .await?;
     tree.commit(forged).await?;
 

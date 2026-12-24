@@ -127,6 +127,10 @@ impl Tile {
 
     /// Returns `None` if the record is malformed.
     pub(crate) fn decode(record: &[u8]) -> Option<Self> {
+        if record.len() > MAX_RECORD_LEN {
+            return None;
+        }
+
         let mut record = unseal(record)?;
         let [version] = take(&mut record)?;
         if version != FORMAT_VERSION {

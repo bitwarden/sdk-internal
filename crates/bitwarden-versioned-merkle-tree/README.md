@@ -4,13 +4,13 @@ Maps keys to 32-byte hashes, and answers which hash a key had at any epoch. Each
 hash. A proof shows, for a root hash, which value a key has or that it is absent.
 
 ```rust
-use bitwarden_versioned_merkle_tree::{EpochHeader, MemoryStorage, ValueHash, VersionedMerkleTree};
+use bitwarden_versioned_merkle_tree::{MemoryStorage, ValueHash, VersionedMerkleTree};
 
 async fn example(value: ValueHash) -> Result<(), Box<dyn std::error::Error>> {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
 
-    // Later epochs take the root hash of the epoch before. Remember it outside of the storage.
-    let pending = tree.prepare(EpochHeader::NO_PREVIOUS, &[(b"alice", value)]).await?;
+    // Later epochs take the header of the epoch before. Remember it outside of the storage.
+    let pending = tree.prepare(None, &[(b"alice", value)]).await?;
     // Sign or audit the epoch hash here. Nothing is stored yet.
     let header = pending.header();
     let epoch_hash = header.hash();
@@ -134,11 +134,8 @@ Test vectors for other implementations are in `tests/vectors`.
 - Reads check each tile against the hash in its parent. The root tile has no parent, so a storage
   that changes it is not detected. To detect it, verify a proof against a root hash from a trusted
   source.
-- `prepare` takes the root hash of the newest epoch, to detect a changed root tile. This only works
-  if the caller remembers it outside of the storage.
-- `prepare` takes the epoch number from the storage. Epochs can have the same root hash, so a
-  storage that lost its newest epochs is not always detected. Compare the epoch number before
-  signing.
+- `prepare` takes the header of the newest epoch, to detect a changed root tile and lost epochs.
+  This only works if the caller remembers it outside of the storage.
 - No hash covers the `epoch` of an inner slot. A storage that changes it can make keys unreadable,
   also in later epochs, but cannot change their values.
 - The checksum of a tile detects accidental damage. A storage that changes a tile on purpose can

@@ -38,11 +38,11 @@ pub enum PrepareError<E> {
         index: usize,
     },
 
-    /// The newest epoch does not have the expected root hash.
+    /// The newest epoch has another number or root hash than the expected one.
     ///
     /// Another epoch was committed since, or the storage was damaged or replaced.
-    #[error("The newest epoch does not have the expected root hash")]
-    UnexpectedRoot {
+    #[error("The newest epoch is not the expected one")]
+    UnexpectedEpoch {
         /// The newest epoch, or `None` if there is none.
         latest: Option<Epoch>,
     },
