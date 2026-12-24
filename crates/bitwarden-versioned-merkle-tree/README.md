@@ -30,8 +30,8 @@ Keys can be updated, but not deleted.
 
 ## Tree
 
-`key_hash` selects one of 256 slots per tile, with one byte per level. A leaf is in the first tile
-in which no other key shares its slot.
+`key_hash` selects one of 256 slots per tile, with one byte per level. A leaf is in the first tile,
+from the root down, in which no other key shares its slot. A single key is in the root tile.
 
 ```text
 key_hash = a1 07 ...
@@ -42,7 +42,11 @@ key_hash = a1 07 ...
 ```
 
 An inner slot holds the epoch in which its child tile last changed. An epoch stores the root tile
-and the tiles that changed. Stored tiles never change.
+and the tiles that changed. Setting a key to the value it already has changes nothing. Stored tiles
+never change.
+
+A position is written as `root`, or as the slots on the path to the tile in lowercase hex, such as
+`a107`.
 
 ## Hashes
 
@@ -55,8 +59,9 @@ and the tiles that changed. Stored tiles never change.
 | Node       | `H("bitwarden-vmt-v1-node", left ‖ right)`          |
 | Empty      | `H("bitwarden-vmt-v1-empty", "")`                   |
 
-The hash of a tile is the root of a binary tree over its 256 slots. The hash of an inner slot is the
-hash of its child tile. A subtree without any keys has the hash _Empty_, at every level.
+The hash of a tile is the root of a binary tree over its 256 slots, in order. At the top level, the
+most significant bit of the slot selects the left (`0`) or right (`1`) half. The hash of an inner
+slot is the hash of its child tile. A subtree without any keys has the hash _Empty_, at every level.
 
 The root hash depends only on the current keys and values, not on the order of changes.
 
@@ -100,6 +105,19 @@ follow, from the top.
 | `0x00`                         | The slot is empty. The key is absent        |
 | `0x01 ‖ value_hash`            | The key has this value                      |
 | `0x02 ‖ key_hash ‖ value_hash` | Another key has the slot. The key is absent |
+
+A decoder must reject
+
+- a `depth` that is not between 1 and 32,
+- a sibling that is _Empty_ but listed,
+- an unknown `end`,
+- truncated input and trailing bytes.
+
+A verifier hashes from `end` up to the root, and rejects the proof if the result is not the root
+hash. It must also reject an `end` of `0x02` if its `key_hash` is the requested one, or does not
+start with the same `depth` bytes.
+
+Test vectors for other implementations are in `tests/vectors`.
 
 ## Security considerations
 

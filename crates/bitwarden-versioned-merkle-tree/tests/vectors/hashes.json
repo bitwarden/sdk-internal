@@ -1,0 +1,70 @@
+{
+  "description": "Hash of each kind. The leaf is the only entry of a tree, and the nodes are the path from its slot to the root. All bytes are hex.",
+  "empty": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+  "keys": [
+    {
+      "key": "",
+      "keyHash": "34a334dfc4cb18e08bd8eadae63e118dd114688b52758285bf5211fe9dbab128"
+    },
+    {
+      "key": "616c696365",
+      "keyHash": "9e4f610a52a1f81cbf81d357891187160e4c47d1193de6ea977975a52a4adb9a"
+    },
+    {
+      "key": "7363686cc3bc7373656c",
+      "keyHash": "513bf0c4426d207d678ac86b532b8857c6785b36723f537b66c6b2697aa6551f"
+    },
+    {
+      "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "keyHash": "efb59714f61463f9b4b7ad5d39ecd720e384c053624810df02b9b22bcc8a5be2"
+    }
+  ],
+  "leaf": {
+    "key": "616c696365",
+    "keyHash": "9e4f610a52a1f81cbf81d357891187160e4c47d1193de6ea977975a52a4adb9a",
+    "valueHash": "82eea07adc84f770bb79d3c8c9a76427e3056850b2daddd3b3f50684db34ec7c",
+    "hash": "49eb18e47f885e9163bb5182eadb98638467869a315abd4a2695fc14d668ae2a"
+  },
+  "nodes": [
+    {
+      "left": "49eb18e47f885e9163bb5182eadb98638467869a315abd4a2695fc14d668ae2a",
+      "right": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "hash": "bc5e56140b59ecd0f0ee7cfaaf6306d3fce89f6775135aa21e2c47ca406a3e39"
+    },
+    {
+      "left": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "right": "bc5e56140b59ecd0f0ee7cfaaf6306d3fce89f6775135aa21e2c47ca406a3e39",
+      "hash": "f5e3beaaf6f2151663db403b091f98b588d74e62f7d688f44b2059c493375d36"
+    },
+    {
+      "left": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "right": "f5e3beaaf6f2151663db403b091f98b588d74e62f7d688f44b2059c493375d36",
+      "hash": "a2e21fcdc00c09491bc5c690e910d7c864f12fcafe0ce8b0646094902783c436"
+    },
+    {
+      "left": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "right": "a2e21fcdc00c09491bc5c690e910d7c864f12fcafe0ce8b0646094902783c436",
+      "hash": "eb30e1266528a9907e9aa5188cea39742ac160aeb02d219c596535a8e79be407"
+    },
+    {
+      "left": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "right": "eb30e1266528a9907e9aa5188cea39742ac160aeb02d219c596535a8e79be407",
+      "hash": "3651f81d5624715248e3c5f2a977c99b60d043a6bc4c23dcea0578e60b0b0518"
+    },
+    {
+      "left": "3651f81d5624715248e3c5f2a977c99b60d043a6bc4c23dcea0578e60b0b0518",
+      "right": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "hash": "0c565a3554bea1a5ddcb37baec1b93084be78c9600c05cd83ee7214791a125bb"
+    },
+    {
+      "left": "0c565a3554bea1a5ddcb37baec1b93084be78c9600c05cd83ee7214791a125bb",
+      "right": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "hash": "e798ac056485b5f387ae0c23d2b21edb0f80081b1092d65468ada5238de9c0d3"
+    },
+    {
+      "left": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "right": "e798ac056485b5f387ae0c23d2b21edb0f80081b1092d65468ada5238de9c0d3",
+      "hash": "21164e98c725c3fbab3d8b27e271ccd99476649b883f9463693d2be044af7e31"
+    }
+  ]
+}

@@ -1,0 +1,227 @@
+{
+  "description": "Proofs to verify against a root hash. valueHash is null if the key is absent. All bytes are hex.",
+  "treeDescription": "tree is the tree that the proof is from: the number of entries of byCount, or the entries of sharedPrefixes, in roots.json.",
+  "valid": [
+    {
+      "description": "Absent, in an empty tree",
+      "tree": {
+        "count": 0
+      },
+      "key": "616c696365",
+      "rootHash": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "proof": "010000",
+      "valueHash": null
+    },
+    {
+      "description": "Present, as the only entry",
+      "tree": {
+        "count": 1
+      },
+      "key": "6b65792d30",
+      "rootHash": "8130b44f2f080c6730ba4a0f37d74ce26a61585e9bac57490cf3ee6c3d8e723d",
+      "proof": "010001d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa",
+      "valueHash": "d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa"
+    },
+    {
+      "description": "Present, 1 tile",
+      "tree": {
+        "count": 300
+      },
+      "key": "6b65792d34",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "01fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3faf4f51257b444f8922ff2fe2143623d5f017de27b06b3a0ac62d110cc9573d09b708d007cc40fb3c2d87d61f9e78572e2062f628271db2bdfcae7f2f311e9925c3d8c6cec75b1584b2c09382fef1db7ba6026265577c63cad5a29d7d71cf642d0720a77a7962e2fa9b8a37c9bedce6f9cc3e8d3bae5719b979fa2ab7b8ea51af81935c837d6ceabddba580a3066deb4b2a8630b68481ba1cb9ba4c28014c297d015c70b7d716c57d1021286444e4b3390bb8af4d6406f2e7845c4aacf2c1bd41a9",
+      "valueHash": "5c70b7d716c57d1021286444e4b3390bb8af4d6406f2e7845c4aacf2c1bd41a9"
+    },
+    {
+      "description": "Present, 2 tiles",
+      "tree": {
+        "count": 300
+      },
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa",
+      "valueHash": "d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa"
+    },
+    {
+      "description": "Absent, empty slot, 1 tile",
+      "tree": {
+        "count": 300
+      },
+      "key": "616273656e742d35",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "017ffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba861de94065d182bf82ecd1ab9ed645bb59b78067803cd8bb71564a027e1e613ecf3075a9ac3277097684a819ad58501f4156fcf88267f2f522ae710cb54cc06d3de1d508d195b4ad1eb5b8413a5d946b5c756c5bd5c2826b81f56fe0a8bd8fae7a4dd9a42a22c635ce752f83e8f7034a8fa421c1e1fa7ed8ce8ad139da8fff84642dd1328d3af943745cb96b7a015c3dfa85c006d87e569bc447044d545394a0126c1147d959a7c9f4437f568fd361c5a78e934e96c6799adc67b87416d3130f1f00",
+      "valueHash": null
+    },
+    {
+      "description": "Absent, empty slot, 2 tiles",
+      "tree": {
+        "count": 300
+      },
+      "key": "616273656e742d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "027ffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f5329939eaf85c8eb33c20c80286eb5c6ef9d00d34bc5cc235417c75bc317a196f28410c56b200066e6c4c5316ca275e7268c1702ac1410f53f6c13a7324f8ebdcb63e4fffac8adb6510ca9aab7bdaa1d89afbc795751a8fc7e7e0db3c829369f7010acaafd042b6fc40268df0d39b473362d0e6e220e11cedd472594eba56460e3900",
+      "valueHash": null
+    },
+    {
+      "description": "Absent, slot of another key, 1 tile",
+      "tree": {
+        "count": 300
+      },
+      "key": "616273656e742d31",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "01fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa01820ff6f1f608071384ddb7ae2e423dd839f1901fc5e768b1c8c741b78d4793976810b85394fec5667466a2ac961bc8ac076b7ff3bae44a2fda1b752475ca0a262db0daaa2bf10fae149636bf3c8c400ed2440eaac9d3dd4ac45a89f4b9784f09f61f8a56632e5d015f2dcd40fccc6824fb9a9e6d00112da1c0262d9903f6dc438f00fddd2d1c4aae06d45e7f0ae0e8c927f01063d39b63a3f88ce04dc02954c234a1ac1a120d761db9a2c5b4f1392967c312b5b608e5a427a8dd0e298cdc5c8802adf90b8a9df6998cb90b4f34131bf8d276cd61a2efa46e2cfb3499be0c6f210b7dc39bc7cae2730ff8e67135512e92e5aca250782eb798d179f8955fd3fe1369",
+      "valueHash": null
+    },
+    {
+      "description": "Absent, slot of another key, 2 tiles",
+      "tree": {
+        "count": 300
+      },
+      "key": "616273656e742d3633",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02bfa987f5edda84bbb51854a292a9e46ab81211da344fd64772a2f308a21ade74631591f0b8b20ae00094d3764641fac4f44254da92a50c1a76743ca21c7cda1bba4ccf913fd79544fa32d018b2727fb3feefd13289f3e74069ac5ab7d87713bc74afc388f107aebb8c122b8e9a57d5955cb21f43cd03eba6b66ddb85e9eaee9d242b550ae4f1d5edfb3d7ca88e139c4306f8ef28ac7d9b605fc03919242818c4ea4d52f3cd400590881b24fe6fbecd0ee8c08d9160c86c8c3c9be2499ae5ec7cff764e77a152c180d40faf09d7eecf67f84b81d1d19e17ae21ebf95f6e1a46472e112ac0db32adbeadfefadcb48628d465f914b98fc35577bccbc2c6f17744eceaa1d052e3f976dc335ad64ee186b874818181b6612b622e21b2ae48f4a1e22006eb025b95f628ddfc4acd8892298107da1fbb9748d605a5564894a0bc69bb3893ffc0fd577b8e6f635e37a321a126bf71bb6f12f47bc0cd16830908050086446f226a",
+      "valueHash": null
+    },
+    {
+      "description": "Present, 4 tiles",
+      "tree": {
+        "entries": "sharedPrefixes"
+      },
+      "key": "6b33333635",
+      "rootHash": "07b3d330c1eb95854c8541e72eddb2840dd63ac861d18046714cd0f64c4faad7",
+      "proof": "040146090049740dfc724478e986c68598e409a44d1ae2d0f1f818d15d9c2d7baeae08c670cfa30b711b3ffb2cd9cb3cd2b8c5aa39e882f937f4f6a6746147a7f07cf108ec6afda2dc8e3aaff0f6ecc3e8cd8788611b378bd8878a00e7906a78baf80991019a14e5d9330af402dc503f44357a5d61c5e3154b53bf09b93f73ee77fd6b5a6101387b413b1d704bf5eafc64e10a1fdc21323a016dad02f8027dc952d9956dabb3",
+      "valueHash": "387b413b1d704bf5eafc64e10a1fdc21323a016dad02f8027dc952d9956dabb3"
+    },
+    {
+      "description": "Present, 3 tiles",
+      "tree": {
+        "entries": "sharedPrefixes"
+      },
+      "key": "6b3337363831",
+      "rootHash": "07b3d330c1eb95854c8541e72eddb2840dd63ac861d18046714cd0f64c4faad7",
+      "proof": "030146090049740dfc724478e986c68598e409a44d1ae2d0f1f818d15d9c2d7baeae08c670cfa30b711b3ffb2cd9cb3cd2b8c5aa39e882f937f4f6a6746147a7f07cf1089b4277b1287acf5b97bb864ed762e4a6c50c22e8de63712f5ef701fd06e7664f01e1a4c0eda96549d34c4d5b5842c7b5c6705eb8d4f4e5c6869a76fd010864f9c1",
+      "valueHash": "e1a4c0eda96549d34c4d5b5842c7b5c6705eb8d4f4e5c6869a76fd010864f9c1"
+    }
+  ],
+  "invalid": [
+    {
+      "description": "No bytes",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "",
+      "error": "malformed"
+    },
+    {
+      "description": "Last byte missing",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9",
+      "error": "malformed"
+    },
+    {
+      "description": "Trailing byte",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa00",
+      "error": "malformed"
+    },
+    {
+      "description": "Depth 0",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "0000",
+      "error": "malformed"
+    },
+    {
+      "description": "Depth 33",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "2100000000000000000000000000000000000000000000000000000000000000000000",
+      "error": "malformed"
+    },
+    {
+      "description": "Sibling missing",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "010100000000000000000000000000000000000000000000000000000000000000",
+      "error": "malformed"
+    },
+    {
+      "description": "Unknown end",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "010003",
+      "error": "malformed"
+    },
+    {
+      "description": "No end",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "0100",
+      "error": "malformed"
+    },
+    {
+      "description": "Empty sibling is listed, instead of left out",
+      "key": "616c696365",
+      "rootHash": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de",
+      "proof": "0101de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de00",
+      "error": "malformed"
+    },
+    {
+      "description": "Root hash of another tree",
+      "key": "6b65792d30",
+      "rootHash": "b1f4877b311c4ec4cbfcd7a823b0b94041d001cceb1bae2ca4d5dc5dde3ed91a",
+      "proof": "02fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa",
+      "error": "rootMismatch"
+    },
+    {
+      "description": "Another key",
+      "key": "6b65792d31",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa",
+      "error": "rootMismatch"
+    },
+    {
+      "description": "Another value",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9ab",
+      "error": "rootMismatch"
+    },
+    {
+      "description": "Changed sibling",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fffb2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa",
+      "error": "rootMismatch"
+    },
+    {
+      "description": "Claims that a present key is absent",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fffa2434696a714be2b989573764e105ec1f72781ad4dfed0bf157b725ca9dba863575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd700",
+      "error": "rootMismatch"
+    },
+    {
+      "description": "Present bit cleared, and its sibling removed",
+      "key": "6b65792d30",
+      "rootHash": "2eca8c1b80e0379ade6232a24dce9328e7c51d71708139a745156dd3a1dcc912",
+      "proof": "02fe3575a87c34d3b012a72eb4b0a0b2e5e7be236acee0e9580457e896f70ef7fa0168f6442cdabdaadc2818a196f9a5bf00bee6f290b24ae12dc105efc0c6a4da3f8eceeca7b745ea15d57df09fd43ca6516d33553b38026911da5c2cf15d1c43f51d607c899a145e9d64c3db4c796f6cd420c0b6d42d7c47495c5b70165cbbb37ad3d280920822207262d922330cf7e891d3b83b90bd42998e08147504f9f1fd51b9d959b0cceb941e8c4723b261cd3eafa3cb5a25d663de300d471037d8822f7e9f6825550b8a066da99dd22ece2e5c76940bc65bbecddf8a8ef7c0b6314049b7012e9e34f3fe38e4fe8bcfd0ff3cc79e9a919315dc0aa169dd53b86a7e60381cd701d6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa",
+      "error": "rootMismatch"
+    },
+    {
+      "description": "The other key is the requested one. The root hash matches",
+      "key": "616c696365",
+      "rootHash": "21164e98c725c3fbab3d8b27e271ccd99476649b883f9463693d2be044af7e31",
+      "proof": "0100029e4f610a52a1f81cbf81d357891187160e4c47d1193de6ea977975a52a4adb9a82eea07adc84f770bb79d3c8c9a76427e3056850b2daddd3b3f50684db34ec7c",
+      "error": "misplacedLeaf"
+    },
+    {
+      "description": "The other key belongs in another slot. The root hash matches",
+      "key": "616c696365",
+      "rootHash": "19c1a6cd9e2ed66e927723e7f4c7852f62052593ecd4a0845d6fb1a1eacc58a6",
+      "proof": "0100029f4f610a52a1f81cbf81d357891187160e4c47d1193de6ea977975a52a4adb9a82eea07adc84f770bb79d3c8c9a76427e3056850b2daddd3b3f50684db34ec7c",
+      "error": "misplacedLeaf"
+    }
+  ]
+}

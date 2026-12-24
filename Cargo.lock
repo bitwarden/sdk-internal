@@ -1948,8 +1948,12 @@ version = "4.0.0"
 dependencies = [
  "bitwarden-crypto-primitives",
  "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
+ "tiny_http",
  "tokio",
 ]
 
