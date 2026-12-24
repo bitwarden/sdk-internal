@@ -1,0 +1,56 @@
+{
+  "description": "Root hashes. Independent of the order and epochs in which the entries were added. All bytes are hex.",
+  "rule": "Entry i, from 0, has the key \"key-i\" and the value hash SHA3-256(\"value-i\"), both in ASCII with i in decimal.",
+  "byCount": [
+    {
+      "count": 0,
+      "rootHash": "de2299cfc3a3416380b741afa9e25945e7decffc9f75a10048ab1255f09a18de"
+    },
+    {
+      "count": 1,
+      "rootHash": "8130b44f2f080c6730ba4a0f37d74ce26a61585e9bac57490cf3ee6c3d8e723d"
+    },
+    {
+      "count": 2,
+      "rootHash": "73e1b99a63063a48a7ffe7467de74854f70d2cf971fd762f53194b9178b522bf"
+    },
+    {
+      "count": 3,
+      "rootHash": "f556d3dc145a10e8c4822e15ed917dde2e32da65b601c0bd4987b2e3e94e37c6"
+    },
+    {
+      "count": 256,
+      "rootHash": "d2f4d3f930211017a4e34a18d6115180059df455c20d0bfb008659f70b2fcc9a"
+    },
+    {
+      "count": 1000,
+      "rootHash": "64306f15a8b7919bbf0509b3fe8d9c64618de55c5aeff6b22d5883c654028cf9"
+    }
+  ],
+  "sharedPrefixes": {
+    "description": "The key hashes of the first two entries share 3 bytes, the third shares 2 bytes with them, and the fourth shares 1 byte. The tree has 4 levels of tiles.",
+    "entries": [
+      {
+        "key": "6b33333635",
+        "valueHash": "387b413b1d704bf5eafc64e10a1fdc21323a016dad02f8027dc952d9956dabb3"
+      },
+      {
+        "key": "6b35393937",
+        "valueHash": "e78408a05ae692df1ab5cbd4517d5ac1b74a0d46d33d2a789221f378f4a34a32"
+      },
+      {
+        "key": "6b3337363831",
+        "valueHash": "e1a4c0eda96549d34c4d5b5842c7b5c6705eb8d4f4e5c6869a76fd010864f9c1"
+      },
+      {
+        "key": "6b343136",
+        "valueHash": "b0310bff7bd9ecc5cb8906d7fd34879a9aa20c2e46ca25c1b219a78ccd969be0"
+      },
+      {
+        "key": "6b30",
+        "valueHash": "c049c3d2d8360a6afe3a69ed0d1cc3b3a9840376a719c30b10c716cedfa232ad"
+      }
+    ],
+    "rootHash": "07b3d330c1eb95854c8541e72eddb2840dd63ac861d18046714cd0f64c4faad7"
+  }
+}

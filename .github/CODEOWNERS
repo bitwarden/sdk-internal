@@ -72,6 +72,7 @@ crates/bitwarden-state-bridge-macro/** @bitwarden/team-key-management-dev
 crates/bitwarden-unlock/** @bitwarden/team-key-management-dev
 crates/bitwarden-user-crypto-management/** @bitwarden/team-key-management-dev
 crates/bitwarden-vault/** @bitwarden/team-vault-dev
+crates/bitwarden-versioned-merkle-tree/** @bitwarden/team-key-management-dev
 crates/bitwarden-web-connector/** @bitwarden/team-skunkworks @bitwarden/team-platform-dev
 protocols/** @bitwarden/team-key-management-dev
 
