@@ -20,6 +20,9 @@ pub enum SecretsManagerError {
     MissingOrganizationKey(bitwarden_core::OrganizationId),
     #[error("Invalid request: {0}")]
     InvalidRequest(String),
+    #[cfg(feature = "member")]
+    #[error(transparent)]
+    AccessToken(#[from] bitwarden_access_token::AccessTokenError),
 }
 
 impl SecretsManagerError {
