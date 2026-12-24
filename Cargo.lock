@@ -1943,6 +1943,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitwarden-versioned-merkle-tree"
+version = "4.0.0"
+dependencies = [
+ "bitwarden-crypto-primitives",
+ "hex",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "bitwarden-wasm-internal"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,288 @@
+use std::collections::BTreeMap;
+
+use crate::{
+    CommitError, Epoch, LookupError, Position, PrepareError, Proof, RootHash, Storage, ValueHash,
+    WriteError,
+    error::ReadError,
+    hash::{HASH_LEN, Hash, key_hash},
+    proof::End,
+    tile::{Slot, Tile},
+    update::{Entry, Update, by_slot},
+};
+
+/// Merkle tree that keeps every epoch.
+#[derive(Debug)]
+pub struct VersionedMerkleTree<S> {
+    storage: S,
+}
+
+/// The next epoch, before it is stored.
+#[derive(Debug)]
+#[must_use = "the epoch is only stored by `VersionedMerkleTree::commit`"]
+pub struct PendingEpoch {
+    epoch: Epoch,
+    root_hash: RootHash,
+    records: Vec<(Position, Vec<u8>)>,
+}
+
+impl PendingEpoch {
+    /// Returns the number that the epoch gets.
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+
+    /// Returns the root hash that the epoch gets.
+    pub fn root_hash(&self) -> RootHash {
+        self.root_hash
+    }
+}
+
+impl<S: Storage> VersionedMerkleTree<S> {
+    /// Opens the tree in `storage`. An empty storage is a tree without epochs.
+    pub fn new(storage: S) -> Self {
+        Self { storage }
+    }
+
+    /// Returns the newest epoch, or `None` if there is none.
+    pub async fn latest_epoch(&self) -> Result<Option<Epoch>, S::Error> {
+        self.storage.latest_epoch().await
+    }
+
+    /// Returns the root hash of an epoch.
+    pub async fn root_hash(&self, epoch: Epoch) -> Result<RootHash, LookupError<S::Error>> {
+        Ok(self.root_tile(epoch).await?.hash().into())
+    }
+
+    /// Returns the value hash of `key` at `epoch`, or `None` if the key was absent.
+    pub async fn lookup(
+        &self,
+        key: &[u8],
+        epoch: Epoch,
+    ) -> Result<Option<ValueHash>, LookupError<S::Error>> {
+        let key = key_hash(key);
+        let path = self.path(&key, epoch).await?;
+
+        Ok(match path_end(&path, &key) {
+            End::Key(value) => Some(value),
+            End::Empty | End::OtherKey { .. } => None,
+        })
+    }
+
+    /// Returns a proof of the value of `key` at `epoch`, or of its absence.
+    pub async fn prove(&self, key: &[u8], epoch: Epoch) -> Result<Proof, LookupError<S::Error>> {
+        let key = key_hash(key);
+        let path = self.path(&key, epoch).await?;
+
+        let end = path_end(&path, &key);
+        let siblings = path
+            .iter()
+            .zip(key)
+            .map(|(tile, slot)| tile.siblings(slot))
+            .collect();
+
+        Ok(Proof::new(siblings, end))
+    }
+
+    /// Computes the next epoch, in which the given keys have new values. Stores nothing.
+    ///
+    /// Without updates, the epoch has the same root hash as the one before.
+    pub async fn prepare(
+        &self,
+        updates: &[(&[u8], ValueHash)],
+    ) -> Result<PendingEpoch, PrepareError<S::Error>> {
+        let entries = sorted_entries(updates)?;
+        let latest = self
+            .storage
+            .latest_epoch()
+            .await
+            .map_err(PrepareError::Storage)?;
+
+        let (epoch, old) = match latest {
+            None => (Epoch::FIRST, BTreeMap::new()),
+            Some(latest) => {
+                let epoch = latest.next().ok_or(PrepareError::EpochsExhausted)?;
+                (epoch, self.touched_tiles(latest, &entries).await?)
+            }
+        };
+
+        let (root_hash, tiles) = Update::new(epoch, old).run(&entries);
+        let records = tiles
+            .into_iter()
+            .map(|(position, tile)| (position, tile.encode()))
+            .collect();
+
+        Ok(PendingEpoch {
+            epoch,
+            root_hash: root_hash.into(),
+            records,
+        })
+    }
+
+    /// Stores a prepared epoch.
+    ///
+    /// Fails with [`CommitError::Conflict`] if another epoch was committed since it was prepared.
+    /// After [`CommitError::Storage`], the epoch can be stored or not, for example if only the
+    /// response was lost. Compare [`Self::root_hash`] of the epoch before preparing it again.
+    pub async fn commit(&self, pending: PendingEpoch) -> Result<Epoch, CommitError<S::Error>> {
+        let PendingEpoch { epoch, records, .. } = pending;
+
+        match self.storage.write_epoch(epoch, records).await {
+            Ok(()) => Ok(epoch),
+            Err(WriteError::EpochExists) => Err(CommitError::Conflict { epoch }),
+            Err(WriteError::Storage(error)) => Err(CommitError::Storage(error)),
+        }
+    }
+
+    /// Reads the tiles on the path to `key`, from the root to the slot that ends it.
+    async fn path(&self, key: &Hash, epoch: Epoch) -> Result<Vec<Tile>, LookupError<S::Error>> {
+        let mut position = Position::root();
+        let mut tile = self.root_tile(epoch).await?;
+        let mut path = Vec::new();
+
+        for &index in key {
+            let slot = *tile.slot(index);
+            path.push(tile);
+
+            let Slot::Inner { hash, epoch } = slot else {
+                return Ok(path);
+            };
+
+            position = position.child(index);
+            tile = self.child_tile(epoch, &position, &hash).await?;
+        }
+
+        // `child_tile` rejects positions below the last level.
+        Ok(path)
+    }
+
+    /// Reads all tiles of `latest` that the entries can change.
+    async fn touched_tiles(
+        &self,
+        latest: Epoch,
+        entries: &[Entry],
+    ) -> Result<BTreeMap<Position, Tile>, ReadError<S::Error>> {
+        let root = Position::root();
+        let Some(root_tile) = self.read_tile(latest, &root).await? else {
+            return Err(corrupt(latest, &root));
+        };
+
+        let mut tiles = BTreeMap::new();
+        let mut todo = vec![(root, root_tile, entries)];
+
+        while let Some((position, tile, entries)) = todo.pop() {
+            for (index, group) in by_slot(entries, position.depth()) {
+                let Slot::Inner { hash, epoch } = tile.slot(index) else {
+                    continue;
+                };
+
+                let child = position.child(index);
+                let child_tile = self.child_tile(*epoch, &child, hash).await?;
+                todo.push((child, child_tile, group));
+            }
+
+            tiles.insert(position, tile);
+        }
+
+        Ok(tiles)
+    }
+
+    async fn root_tile(&self, epoch: Epoch) -> Result<Tile, LookupError<S::Error>> {
+        let root = Position::root();
+        if let Some(tile) = self.read_tile(epoch, &root).await? {
+            return Ok(tile);
+        }
+
+        let latest = self
+            .storage
+            .latest_epoch()
+            .await
+            .map_err(LookupError::Storage)?;
+
+        // Every committed epoch has a root tile.
+        if latest.is_some_and(|latest| epoch <= latest) {
+            return Err(corrupt(epoch, &root).into());
+        }
+
+        Err(LookupError::EpochNotFound {
+            requested: epoch,
+            latest,
+        })
+    }
+
+    /// Reads a tile and checks it against the hash in its parent.
+    async fn child_tile(
+        &self,
+        epoch: Epoch,
+        position: &Position,
+        hash: &Hash,
+    ) -> Result<Tile, ReadError<S::Error>> {
+        if position.depth() >= HASH_LEN {
+            return Err(corrupt(epoch, position));
+        }
+
+        match self.read_tile(epoch, position).await? {
+            Some(tile) if tile.hash() == *hash => Ok(tile),
+            _ => Err(corrupt(epoch, position)),
+        }
+    }
+
+    async fn read_tile(
+        &self,
+        epoch: Epoch,
+        position: &Position,
+    ) -> Result<Option<Tile>, ReadError<S::Error>> {
+        let record = self
+            .storage
+            .read(epoch, position)
+            .await
+            .map_err(ReadError::Storage)?;
+
+        let Some(record) = record else {
+            return Ok(None);
+        };
+
+        match Tile::decode(&record) {
+            Some(tile) => Ok(Some(tile)),
+            None => Err(corrupt(epoch, position)),
+        }
+    }
+}
+
+fn corrupt<E>(epoch: Epoch, position: &Position) -> ReadError<E> {
+    ReadError::Corrupt {
+        epoch,
+        position: position.clone(),
+    }
+}
+
+/// Returns what the last tile of a path holds for `key`.
+fn path_end(path: &[Tile], key: &Hash) -> End {
+    let last = path
+        .iter()
+        .zip(key)
+        .next_back()
+        .map(|(tile, index)| *tile.slot(*index));
+
+    match last {
+        Some(Slot::Leaf { key: leaf, value }) if leaf == *key => End::Key(value),
+        Some(Slot::Leaf { key, value }) => End::OtherKey { key, value },
+        // `path` never ends at an inner slot.
+        Some(Slot::Empty | Slot::Inner { .. }) | None => End::Empty,
+    }
+}
+
+/// Hashes the keys and sorts the updates by them.
+fn sorted_entries<E>(updates: &[(&[u8], ValueHash)]) -> Result<Vec<Entry>, PrepareError<E>> {
+    let mut entries = BTreeMap::new();
+
+    for (index, (key, value)) in updates.iter().enumerate() {
+        if entries.insert(key_hash(key), *value).is_some() {
+            return Err(PrepareError::DuplicateKey { index });
+        }
+    }
+
+    Ok(entries
+        .into_iter()
+        .map(|(key, value)| Entry { key, value })
+        .collect())
+}

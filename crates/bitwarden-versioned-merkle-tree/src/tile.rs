@@ -1,0 +1,216 @@
+use crate::{
+    Epoch, ValueHash,
+    hash::{EMPTY, HASH_LEN, Hash, leaf_hash, node_hash},
+};
+
+pub(crate) const SLOTS: usize = 256;
+/// Levels of the binary tree over the slots.
+pub(crate) const LEVELS: usize = 8;
+
+const FORMAT_VERSION: u8 = 1;
+const BITMAP_LEN: usize = SLOTS / 8;
+const EPOCH_LEN: usize = size_of::<u64>();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Slot {
+    Empty,
+    Leaf { key: Hash, value: ValueHash },
+    Inner { hash: Hash, epoch: Epoch },
+}
+
+impl Slot {
+    fn hash(&self) -> Hash {
+        match self {
+            Slot::Empty => *EMPTY,
+            Slot::Leaf { key, value } => leaf_hash(key, value),
+            Slot::Inner { hash, .. } => *hash,
+        }
+    }
+}
+
+/// 256 slots of the tree, stored as one record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Tile {
+    slots: Vec<Slot>,
+}
+
+impl Tile {
+    pub(crate) fn empty() -> Self {
+        Self {
+            slots: vec![Slot::Empty; SLOTS],
+        }
+    }
+
+    pub(crate) fn slot(&self, index: u8) -> &Slot {
+        &self.slots[usize::from(index)]
+    }
+
+    pub(crate) fn set(&mut self, index: u8, slot: Slot) {
+        self.slots[usize::from(index)] = slot;
+    }
+
+    pub(crate) fn hash(&self) -> Hash {
+        let mut row = self.slot_hashes();
+        while row.len() > 1 {
+            row = parent_row(&row);
+        }
+
+        row[0]
+    }
+
+    /// Returns the siblings on the path to a slot, from the top of the tile.
+    pub(crate) fn siblings(&self, index: u8) -> [Hash; LEVELS] {
+        let mut siblings = [*EMPTY; LEVELS];
+        let mut row = self.slot_hashes();
+        let mut at = usize::from(index);
+
+        for sibling in siblings.iter_mut().rev() {
+            *sibling = row[at ^ 1];
+            row = parent_row(&row);
+            at /= 2;
+        }
+
+        siblings
+    }
+
+    fn slot_hashes(&self) -> Vec<Hash> {
+        self.slots.iter().map(Slot::hash).collect()
+    }
+
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut used = [0; BITMAP_LEN];
+        let mut inner = [0; BITMAP_LEN];
+        let mut entries = Vec::new();
+
+        for (index, slot) in self.slots.iter().enumerate() {
+            match slot {
+                Slot::Empty => {}
+                Slot::Leaf { key, value } => {
+                    set_bit(&mut used, index);
+                    entries.extend_from_slice(key);
+                    entries.extend_from_slice(value.as_bytes());
+                }
+                Slot::Inner { hash, epoch } => {
+                    set_bit(&mut used, index);
+                    set_bit(&mut inner, index);
+                    entries.extend_from_slice(hash);
+                    entries.extend_from_slice(&epoch.number().to_be_bytes());
+                }
+            }
+        }
+
+        [&[FORMAT_VERSION], &used[..], &inner[..], &entries[..]].concat()
+    }
+
+    /// Returns `None` if the record is malformed.
+    pub(crate) fn decode(mut record: &[u8]) -> Option<Self> {
+        let [version] = take(&mut record)?;
+        if version != FORMAT_VERSION {
+            return None;
+        }
+
+        let used: [u8; BITMAP_LEN] = take(&mut record)?;
+        let inner: [u8; BITMAP_LEN] = take(&mut record)?;
+        let mut tile = Self::empty();
+
+        for (index, slot) in tile.slots.iter_mut().enumerate() {
+            *slot = match (has_bit(&used, index), has_bit(&inner, index)) {
+                (false, false) => Slot::Empty,
+                (false, true) => return None,
+                (true, false) => Slot::Leaf {
+                    key: take::<HASH_LEN>(&mut record)?,
+                    value: take::<HASH_LEN>(&mut record)?.into(),
+                },
+                (true, true) => Slot::Inner {
+                    hash: take::<HASH_LEN>(&mut record)?,
+                    epoch: Epoch::new(u64::from_be_bytes(take::<EPOCH_LEN>(&mut record)?)),
+                },
+            };
+        }
+
+        record.is_empty().then_some(tile)
+    }
+}
+
+/// Hashes each pair of neighbours. Two empty subtrees form an empty one.
+fn parent_row(row: &[Hash]) -> Vec<Hash> {
+    row.chunks_exact(2)
+        .map(|pair| {
+            if pair[0] == *EMPTY && pair[1] == *EMPTY {
+                return *EMPTY;
+            }
+
+            node_hash(&pair[0], &pair[1])
+        })
+        .collect()
+}
+
+fn set_bit(bitmap: &mut [u8; BITMAP_LEN], index: usize) {
+    bitmap[index / 8] |= 1 << (index % 8);
+}
+
+fn has_bit(bitmap: &[u8; BITMAP_LEN], index: usize) -> bool {
+    bitmap[index / 8] & (1 << (index % 8)) != 0
+}
+
+/// Removes the first `N` bytes from `input`, or returns `None` if it is shorter.
+pub(crate) fn take<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
+    let (head, tail) = input.split_first_chunk()?;
+    *input = tail;
+    Some(*head)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Tile {
+        let mut tile = Tile::empty();
+        tile.set(
+            0,
+            Slot::Leaf {
+                key: [1; HASH_LEN],
+                value: [2; HASH_LEN].into(),
+            },
+        );
+        tile.set(
+            255,
+            Slot::Inner {
+                hash: [3; HASH_LEN],
+                epoch: Epoch::new(7),
+            },
+        );
+        tile
+    }
+
+    #[test]
+    fn encoding_round_trips() {
+        for tile in [Tile::empty(), sample()] {
+            assert_eq!(Tile::decode(&tile.encode()), Some(tile));
+        }
+    }
+
+    #[test]
+    fn decode_rejects_malformed_records() {
+        let record = sample().encode();
+
+        for len in 0..record.len() {
+            assert_eq!(Tile::decode(&record[..len]), None, "cut to {len} bytes");
+        }
+
+        assert_eq!(Tile::decode(&[&record[..], &[0]].concat()), None);
+
+        let mut wrong_version = record.clone();
+        wrong_version[0] = FORMAT_VERSION + 1;
+        assert_eq!(Tile::decode(&wrong_version), None);
+
+        let mut unused_inner = record;
+        unused_inner[1 + BITMAP_LEN] |= 0b10;
+        assert_eq!(Tile::decode(&unused_inner), None);
+    }
+
+    #[test]
+    fn tile_without_keys_has_empty_hash() {
+        assert_eq!(Tile::empty().hash(), *EMPTY);
+    }
+}

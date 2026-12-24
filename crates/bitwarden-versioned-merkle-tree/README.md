@@ -1,0 +1,96 @@
+# Versioned Merkle tree
+
+Maps keys to 32-byte hashes, and answers which hash a key had at any epoch. Each epoch has a root
+hash. A proof shows, for a root hash, which value a key has or that it is absent.
+
+```rust
+use bitwarden_versioned_merkle_tree::{MemoryStorage, ValueHash, VersionedMerkleTree};
+
+async fn example(value: ValueHash) -> Result<(), Box<dyn std::error::Error>> {
+    let tree = VersionedMerkleTree::new(MemoryStorage::new());
+
+    let pending = tree.prepare(&[(b"alice", value)]).await?;
+    // Sign or audit the root hash here. Nothing is stored yet.
+    let root = pending.root_hash();
+    let epoch = tree.commit(pending).await?;
+
+    assert_eq!(tree.lookup(b"alice", epoch).await?, Some(value));
+
+    // A client needs only the root hash and the proof.
+    let proof = tree.prove(b"bob", epoch).await?;
+    assert_eq!(proof.verify(&root, b"bob")?, None);
+
+    Ok(())
+}
+```
+
+Keys can be updated, but not deleted.
+
+## Tree
+
+`key_hash` selects one of 256 slots per tile, with one byte per level. A leaf is in the first tile
+in which no other key shares its slot.
+
+```text
+key_hash = a1 07 ...
+
+/[epoch]/root     slot a1: inner { hash, epoch 7 }
+                       |
+/7/a1             slot 07: leaf { key_hash, value_hash }
+```
+
+An inner slot holds the epoch in which its child tile last changed. An epoch stores the root tile
+and the tiles that changed. Stored tiles never change.
+
+## Hashes
+
+`H(domain, x)` is SHA3-256 over the ASCII domain, a zero byte and `x`. `‖` is concatenation.
+
+| Hash       | Value                                               |
+| ---------- | --------------------------------------------------- |
+| `key_hash` | `H("bitwarden-vmt-v1-key", key)`                    |
+| Leaf       | `H("bitwarden-vmt-v1-leaf", key_hash ‖ value_hash)` |
+| Node       | `H("bitwarden-vmt-v1-node", left ‖ right)`          |
+| Empty      | `H("bitwarden-vmt-v1-empty", "")`                   |
+
+The hash of a tile is the root of a binary tree over its 256 slots. The hash of an inner slot is the
+hash of its child tile. A subtree without any keys has the hash _Empty_, at every level.
+
+The root hash depends only on the current keys and values, not on the order of changes.
+
+## Stored tile
+
+```text
+version ‖ used ‖ inner ‖ entries
+```
+
+| Field     | Size     | Content                                                                                          |
+| --------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `version` | 1        | `0x01`                                                                                           |
+| `used`    | 32       | Bitmap of the slots that are not empty, slot 0 in the lowest bit                                 |
+| `inner`   | 32       | Bitmap of the inner slots                                                                        |
+| `entries` | variable | Used slots in order. Leaf: `key_hash ‖ value_hash`. Inner: `hash ‖ epoch` as big-endian `uint64` |
+
+## Proof
+
+```text
+depth ‖ depth * (present ‖ siblings) ‖ end
+```
+
+`depth` is the number of tiles, from the root down. `present` is one byte per tile. Its bit `i` is
+set if the sibling after `i` steps from the top of the tile is not _Empty_. Only these siblings
+follow, from the top.
+
+| `end`                          | Meaning                                     |
+| ------------------------------ | ------------------------------------------- |
+| `0x00`                         | The slot is empty. The key is absent        |
+| `0x01 ‖ value_hash`            | The key has this value                      |
+| `0x02 ‖ key_hash ‖ value_hash` | Another key has the slot. The key is absent |
+
+## Security considerations
+
+- Reads check each tile against the hash in its parent. The root tile has no parent, so a storage
+  that replaces the whole tree is not detected. To detect it, verify a proof against a root hash
+  from a trusted source.
+- Proofs contain key hashes. A guessable key, such as an email address, can be recovered from its
+  hash.
