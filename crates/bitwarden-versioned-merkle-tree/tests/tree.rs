@@ -113,17 +113,21 @@ impl OpenStorage {
 
 #[derive(Debug, thiserror::Error)]
 #[error("offline")]
-struct Offline;
+struct OfflineError;
 
 impl Storage for &OpenStorage {
-    type Error = Offline;
+    type Error = OfflineError;
 
-    async fn latest_epoch(&self) -> Result<Option<Epoch>, Offline> {
+    async fn latest_epoch(&self) -> Result<Option<Epoch>, OfflineError> {
         let records = self.records.lock().unwrap();
         Ok(records.keys().next_back().map(|(epoch, _)| *epoch))
     }
 
-    async fn read(&self, epoch: Epoch, position: &Position) -> Result<Option<Vec<u8>>, Offline> {
+    async fn read(
+        &self,
+        epoch: Epoch,
+        position: &Position,
+    ) -> Result<Option<Vec<u8>>, OfflineError> {
         let records = self.records.lock().unwrap();
         Ok(records.get(&(epoch, position.clone())).cloned())
     }
@@ -132,7 +136,7 @@ impl Storage for &OpenStorage {
         &self,
         epoch: Epoch,
         records: Vec<(Position, Vec<u8>)>,
-    ) -> Result<(), WriteError<Offline>> {
+    ) -> Result<(), WriteError<OfflineError>> {
         if self.latest_epoch().await.map_err(WriteError::Storage)? >= Some(epoch) {
             return Err(WriteError::EpochExists);
         }

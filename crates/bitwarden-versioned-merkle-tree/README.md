@@ -122,7 +122,9 @@ Test vectors for other implementations are in `tests/vectors`.
 ## Security considerations
 
 - Reads check each tile against the hash in its parent. The root tile has no parent, so a storage
-  that replaces the whole tree is not detected. To detect it, verify a proof against a root hash
-  from a trusted source.
+  that changes it is not detected. To detect it, verify a proof against a root hash from a trusted
+  source.
+- `prepare` builds on the root tile in the storage. Before signing an epoch hash, compare
+  `previous_root_hash` with the root hash of the last signed epoch.
 - Proofs contain key hashes. A guessable key, such as an email address, can be recovered from its
   hash.

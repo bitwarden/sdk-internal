@@ -221,6 +221,20 @@ mod tests {
     }
 
     #[test]
+    fn rejects_other_leaf_from_another_tile() {
+        let mut key = key_hash(KEY);
+        key[1] ^= 1;
+        let value = [1; HASH_LEN].into();
+        let proof = Proof::new(vec![[*EMPTY; LEVELS]; 2], End::OtherKey { key, value });
+        let root = root_of(&proof, leaf_hash(&key, &value));
+
+        assert_eq!(
+            proof.verify(&root, KEY),
+            Err(InvalidProofError::MisplacedLeaf)
+        );
+    }
+
+    #[test]
     fn decode_rejects_malformed_bytes() {
         let mut siblings = [*EMPTY; LEVELS];
         siblings[3] = [9; HASH_LEN];
@@ -239,7 +253,7 @@ mod tests {
 
         let trailing = [&bytes[..], &[0]].concat();
         let no_tiles = [0, END_EMPTY];
-        let too_deep = [&[33][..], &[0; 33], &[END_EMPTY]].concat();
+        let too_deep = [&[HASH_LEN as u8 + 1][..], &[0; HASH_LEN + 1], &[END_EMPTY]].concat();
         let unknown_end = [1, 0, END_OTHER_KEY + 1];
         let explicit_empty = [&[1, 1][..], &*EMPTY, &[END_EMPTY]].concat();
 

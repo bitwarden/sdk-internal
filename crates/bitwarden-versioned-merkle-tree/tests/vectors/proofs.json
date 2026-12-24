@@ -222,6 +222,13 @@
       "rootHash": "19c1a6cd9e2ed66e927723e7f4c7852f62052593ecd4a0845d6fb1a1eacc58a6",
       "proof": "0100029f4f610a52a1f81cbf81d357891187160e4c47d1193de6ea977975a52a4adb9a82eea07adc84f770bb79d3c8c9a76427e3056850b2daddd3b3f50684db34ec7c",
       "error": "misplacedLeaf"
+    },
+    {
+      "description": "The other key belongs in another tile. The root hash matches",
+      "key": "616c696365",
+      "rootHash": "09c52c1b4d31294a76fa11e06bf914055bfec932cf29a52cfc4fda993683e464",
+      "proof": "020000029e4e610a52a1f81cbf81d357891187160e4c47d1193de6ea977975a52a4adb9ad6fd5efca3bc1734d5defcb675b12e2acbc9c3db01b9829c182251de3cf9d9aa",
+      "error": "misplacedLeaf"
     }
   ]
 }

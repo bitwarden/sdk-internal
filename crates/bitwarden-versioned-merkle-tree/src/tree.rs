@@ -161,7 +161,7 @@ impl<S: Storage> VersionedMerkleTree<S> {
         let mut path = Vec::new();
 
         for &index in key {
-            let slot = *tile.slot(index);
+            let slot = tile.slot(index);
             path.push(tile);
 
             let Slot::Inner { hash, epoch } = slot else {
@@ -197,7 +197,7 @@ impl<S: Storage> VersionedMerkleTree<S> {
                 };
 
                 let child = position.child(index);
-                let child_tile = self.child_tile(*epoch, &child, hash).await?;
+                let child_tile = self.child_tile(epoch, &child, &hash).await?;
                 todo.push((child, child_tile, group));
             }
 
@@ -219,15 +219,18 @@ impl<S: Storage> VersionedMerkleTree<S> {
             .await
             .map_err(LookupError::Storage)?;
 
-        // Every committed epoch has a root tile.
-        if latest.is_some_and(|latest| epoch <= latest) {
-            return Err(corrupt(epoch, &root).into());
+        if latest.is_none_or(|latest| epoch > latest) {
+            return Err(LookupError::EpochNotFound {
+                requested: epoch,
+                latest,
+            });
         }
 
-        Err(LookupError::EpochNotFound {
-            requested: epoch,
-            latest,
-        })
+        // Every committed epoch has a root tile. The epoch can be newer than the first read.
+        match self.read_tile(epoch, &root).await? {
+            Some(tile) => Ok(tile),
+            None => Err(corrupt(epoch, &root).into()),
+        }
     }
 
     /// Reads a tile and checks it against the hash in its parent.
@@ -263,8 +266,8 @@ impl<S: Storage> VersionedMerkleTree<S> {
         };
 
         match Tile::decode(&record) {
-            Some(tile) => Ok(Some(tile)),
-            None => Err(corrupt(epoch, position)),
+            Some(tile) if tile.fits(position.as_bytes()) => Ok(Some(tile)),
+            _ => Err(corrupt(epoch, position)),
         }
     }
 }
@@ -282,7 +285,7 @@ fn path_end(path: &[Tile], key: &Hash) -> End {
         .iter()
         .zip(key)
         .next_back()
-        .map(|(tile, index)| *tile.slot(*index));
+        .map(|(tile, index)| tile.slot(*index));
 
     match last {
         Some(Slot::Leaf { key: leaf, value }) if leaf == *key => End::Key(value),

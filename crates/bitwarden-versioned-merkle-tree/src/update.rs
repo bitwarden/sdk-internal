@@ -72,11 +72,11 @@ impl Update {
         Some(hash)
     }
 
-    fn apply_slot(&mut self, old: &Slot, child: Position, group: &[Entry]) -> Slot {
+    fn apply_slot(&mut self, old: Slot, child: Position, group: &[Entry]) -> Slot {
         let mut entries = group.to_vec();
 
         // A leaf that shares the slot with a new key moves down with it.
-        if let Slot::Leaf { key, value } = *old
+        if let Slot::Leaf { key, value } = old
             && let Err(at) = entries.binary_search_by(|entry| entry.key.cmp(&key))
         {
             entries.insert(at, Entry { key, value });
@@ -94,7 +94,7 @@ impl Update {
                 hash,
                 epoch: self.epoch,
             },
-            None => *old,
+            None => old,
         }
     }
 }

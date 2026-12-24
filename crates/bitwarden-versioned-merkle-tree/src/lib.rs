@@ -1,11 +1,13 @@
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
-// Layers, each of which only uses the ones below it:
+// Each module only uses the ones below it. All of them can use `hash` and `position`.
 //
-//   tree ──► storage            (reads and writes encoded tiles)
-//     ├────► tile ──► hash      (slots, encoding, hash of a tile)
-//     ├────► header ──► hash    (epoch hash)
-//     └────► proof ──► hash     (verification, without storage)
+//   tree                      reads the storage, and prepares and commits epochs
+//     ├──► update ──► tile    applies new values to tiles
+//     ├──► proof ───► tile    verification, without storage
+//     ├──► header             epoch hash
+//     └──► storage            trait, implemented by `memory`
 
 mod error;
 mod hash;

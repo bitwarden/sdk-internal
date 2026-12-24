@@ -31,15 +31,15 @@ struct KeyValueStorage {
 
 /// Error of the database.
 #[derive(Debug)]
-struct Unavailable;
+struct UnavailableError;
 
-impl fmt::Display for Unavailable {
+impl fmt::Display for UnavailableError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("The database is unavailable")
     }
 }
 
-impl Error for Unavailable {}
+impl Error for UnavailableError {}
 
 /// Returns `epoch ‖ position`. Big-endian numbers sort epochs by age.
 fn record_key(epoch: Epoch, position: &Position) -> Vec<u8> {
@@ -55,15 +55,15 @@ fn newest(records: &Records) -> Option<Epoch> {
 }
 
 impl KeyValueStorage {
-    fn transaction(&self) -> Result<MutexGuard<'_, Records>, Unavailable> {
-        self.records.lock().map_err(|_| Unavailable)
+    fn transaction(&self) -> Result<MutexGuard<'_, Records>, UnavailableError> {
+        self.records.lock().map_err(|_| UnavailableError)
     }
 }
 
 impl Storage for KeyValueStorage {
-    type Error = Unavailable;
+    type Error = UnavailableError;
 
-    async fn latest_epoch(&self) -> Result<Option<Epoch>, Unavailable> {
+    async fn latest_epoch(&self) -> Result<Option<Epoch>, UnavailableError> {
         Ok(newest(&*self.transaction()?))
     }
 
@@ -71,7 +71,7 @@ impl Storage for KeyValueStorage {
         &self,
         epoch: Epoch,
         position: &Position,
-    ) -> Result<Option<Vec<u8>>, Unavailable> {
+    ) -> Result<Option<Vec<u8>>, UnavailableError> {
         Ok(self
             .transaction()?
             .get(&record_key(epoch, position))
@@ -82,7 +82,7 @@ impl Storage for KeyValueStorage {
         &self,
         epoch: Epoch,
         records: Vec<(Position, Vec<u8>)>,
-    ) -> Result<(), WriteError<Unavailable>> {
+    ) -> Result<(), WriteError<UnavailableError>> {
         // The check and all writes are in one transaction. Otherwise, two servers could write the
         // same epoch.
         let mut stored = self.transaction().map_err(WriteError::Storage)?;

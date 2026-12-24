@@ -18,6 +18,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     thread,
+    time::Duration,
 };
 
 use bitwarden_crypto_primitives::sha3_256;
@@ -30,6 +31,9 @@ use thiserror::Error;
 use tiny_http::{Request, Response, Server};
 
 const UNFINISHED: &str = "unfinished";
+/// A tile with 256 leaves.
+const MAX_RECORD_LEN: usize = 16_449;
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn hash(state: &str) -> ValueHash {
     sha3_256::digest(state.as_bytes()).into()
@@ -153,6 +157,9 @@ enum HttpError {
     #[error("The request failed")]
     Request(#[from] reqwest::Error),
 
+    #[error("The record is too large")]
+    TooLarge,
+
     #[error("A client cannot write")]
     ReadOnly,
 }
@@ -171,9 +178,18 @@ impl Storage for HttpStorage {
             return Ok(None);
         }
 
-        let record = response.error_for_status()?.bytes().await?;
+        // The server is not trusted, so it must not decide how much memory the client uses.
+        let mut response = response.error_for_status()?;
+        let mut record = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            record.extend_from_slice(&chunk);
+            if record.len() > MAX_RECORD_LEN {
+                return Err(HttpError::TooLarge);
+            }
+        }
+
         println!("  GET /{epoch}/{position}: {} bytes", record.len());
-        Ok(Some(record.to_vec()))
+        Ok(Some(record))
     }
 
     async fn write_epoch(
@@ -193,18 +209,22 @@ struct Client {
 }
 
 impl Client {
-    fn new(address: SocketAddr, epoch: Epoch, epoch_hash: EpochHash) -> Self {
+    fn new(
+        address: SocketAddr,
+        epoch: Epoch,
+        epoch_hash: EpochHash,
+    ) -> Result<Self, reqwest::Error> {
         let storage = HttpStorage {
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder().timeout(TIMEOUT).build()?,
             address,
             latest: epoch,
         };
 
-        Self {
+        Ok(Self {
             tree: VersionedMerkleTree::new(storage),
             epoch,
             epoch_hash,
-        }
+        })
     }
 
     /// Returns the verified value hash of `key`, or `None` if it is absent.
@@ -239,7 +259,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let epoch = tree.commit(pending).await?;
 
     let address = serve(directory.path().to_owned()).map_err(|error| error.to_string())?;
-    let client = Client::new(address, epoch, epoch_hash);
+    let client = Client::new(address, epoch, epoch_hash)?;
 
     // Tiles that did not change are read from the epoch that wrote them.
     println!("user-7, changed in epoch 1");

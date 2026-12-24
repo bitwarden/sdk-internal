@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use crate::{
     Epoch, ValueHash,
     hash::{EMPTY, HASH_LEN, Hash, leaf_hash, node_hash},
 };
 
-pub(crate) const SLOTS: usize = 256;
+const SLOTS: usize = 256;
 /// Levels of the binary tree over the slots.
 pub(crate) const LEVELS: usize = 8;
 
@@ -31,22 +33,36 @@ impl Slot {
 /// 256 slots of the tree, stored as one record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Tile {
-    slots: Vec<Slot>,
+    /// Slots that are not empty.
+    slots: BTreeMap<u8, Slot>,
 }
 
 impl Tile {
     pub(crate) fn empty() -> Self {
         Self {
-            slots: vec![Slot::Empty; SLOTS],
+            slots: BTreeMap::new(),
         }
     }
 
-    pub(crate) fn slot(&self, index: u8) -> &Slot {
-        &self.slots[usize::from(index)]
+    pub(crate) fn slot(&self, index: u8) -> Slot {
+        self.slots.get(&index).copied().unwrap_or(Slot::Empty)
     }
 
     pub(crate) fn set(&mut self, index: u8, slot: Slot) {
-        self.slots[usize::from(index)] = slot;
+        if slot == Slot::Empty {
+            self.slots.remove(&index);
+            return;
+        }
+
+        self.slots.insert(index, slot);
+    }
+
+    /// Returns whether the key of each leaf leads to its slot, in a tile at `path`.
+    pub(crate) fn fits(&self, path: &[u8]) -> bool {
+        self.slots.iter().all(|(index, slot)| match slot {
+            Slot::Leaf { key, .. } => key.starts_with(path) && key[path.len()] == *index,
+            Slot::Empty | Slot::Inner { .. } => true,
+        })
     }
 
     pub(crate) fn hash(&self) -> Hash {
@@ -74,7 +90,7 @@ impl Tile {
     }
 
     fn slot_hashes(&self) -> Vec<Hash> {
-        self.slots.iter().map(Slot::hash).collect()
+        (0..=u8::MAX).map(|index| self.slot(index).hash()).collect()
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -82,7 +98,8 @@ impl Tile {
         let mut inner = [0; BITMAP_LEN];
         let mut entries = Vec::new();
 
-        for (index, slot) in self.slots.iter().enumerate() {
+        for (index, slot) in &self.slots {
+            let index = usize::from(*index);
             match slot {
                 Slot::Empty => {}
                 Slot::Leaf { key, value } => {
@@ -113,8 +130,9 @@ impl Tile {
         let inner: [u8; BITMAP_LEN] = take(&mut record)?;
         let mut tile = Self::empty();
 
-        for (index, slot) in tile.slots.iter_mut().enumerate() {
-            *slot = match (has_bit(&used, index), has_bit(&inner, index)) {
+        for index in 0..=u8::MAX {
+            let at = usize::from(index);
+            let slot = match (has_bit(&used, at), has_bit(&inner, at)) {
                 (false, false) => Slot::Empty,
                 (false, true) => return None,
                 (true, false) => Slot::Leaf {
@@ -126,6 +144,7 @@ impl Tile {
                     epoch: Epoch::new(u64::from_be_bytes(take::<EPOCH_LEN>(&mut record)?)),
                 },
             };
+            tile.set(index, slot);
         }
 
         record.is_empty().then_some(tile)

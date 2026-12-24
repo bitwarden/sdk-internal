@@ -48,16 +48,23 @@ pub async fn check_storage<S: Storage>(storage: &S) {
         Some(b"root 0".to_vec())
     );
 
-    // Writing an existing epoch fails and changes nothing.
-    let records = vec![
-        (root.clone(), b"other".to_vec()),
-        (child.clone(), b"other".to_vec()),
-    ];
-    let result = storage.write_epoch(second, records).await;
-    assert!(
-        matches!(result, Err(WriteError::EpochExists)),
-        "must return EpochExists, got {result:?}"
+    // Writing an existing epoch fails and changes nothing, also if it is not the newest.
+    for epoch in [first, second] {
+        let records = vec![
+            (root.clone(), b"other".to_vec()),
+            (child.clone(), b"other".to_vec()),
+        ];
+        let result = storage.write_epoch(epoch, records).await;
+        assert!(
+            matches!(result, Err(WriteError::EpochExists)),
+            "must return EpochExists, got {result:?}"
+        );
+    }
+    assert_eq!(
+        ok(storage.read(first, &root).await),
+        Some(b"root 0".to_vec())
     );
+    assert_eq!(ok(storage.read(first, &child).await), Some(large));
     assert_eq!(
         ok(storage.read(second, &root).await),
         Some(b"root 1".to_vec())

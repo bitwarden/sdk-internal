@@ -4,7 +4,7 @@ use thiserror::Error;
 
 use crate::{Epoch, Position};
 
-/// Stores the records of the tree, each at `/[epoch]/[position]`.
+/// Stores the records of the tree, each at `/[epoch]/[position]`. A record has at most 16449 bytes.
 ///
 /// Implementations can use `async fn`, if the future is `Send`.
 pub trait Storage {
