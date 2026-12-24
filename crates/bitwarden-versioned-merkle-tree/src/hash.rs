@@ -20,30 +20,31 @@ macro_rules! hash_type {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-        pub struct $name(Hash);
+        pub struct $name(pub(crate) [u8; $crate::hash::HASH_LEN]);
 
         impl $name {
             /// Returns the bytes of the hash.
-            pub fn as_bytes(&self) -> &[u8; HASH_LEN] {
+            pub fn as_bytes(&self) -> &[u8; $crate::hash::HASH_LEN] {
                 &self.0
             }
         }
 
-        impl From<[u8; HASH_LEN]> for $name {
-            fn from(bytes: [u8; HASH_LEN]) -> Self {
+        impl From<[u8; $crate::hash::HASH_LEN]> for $name {
+            fn from(bytes: [u8; $crate::hash::HASH_LEN]) -> Self {
                 Self(bytes)
             }
         }
 
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(concat!(stringify!($name), "("))?;
-                write_hex(f, &self.0)?;
+                $crate::hash::write_hex(f, &self.0)?;
                 f.write_str(")")
             }
         }
     };
 }
+pub(crate) use hash_type;
 
 hash_type! {
     /// Hash of the state of a key, computed by the caller.

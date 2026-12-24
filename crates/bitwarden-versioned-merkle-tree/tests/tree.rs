@@ -9,8 +9,8 @@ use std::{
 
 use bitwarden_crypto_primitives::sha3_256;
 use bitwarden_versioned_merkle_tree::{
-    CommitError, Epoch, InvalidProof, LookupError, MemoryStorage, Position, PrepareError, Proof,
-    RootHash, Storage, ValueHash, VersionedMerkleTree, WriteError,
+    CommitError, Epoch, EpochHeader, InvalidProofError, LookupError, MemoryStorage, Position,
+    PrepareError, Proof, RootHash, Storage, ValueHash, VersionedMerkleTree, WriteError,
 };
 
 /// Roots of the keys `key-0`, `key-1`, ... with the values `SHA3-256("value-0")`, ...
@@ -57,6 +57,15 @@ const PROOF_VECTORS: [(usize, &str, &str); 4] = [
         "absent",
         "fe05df8bc70c3fbd5076e2c61c41ea73ccc489dd7122ca5fb5ac852f716a8e66",
     ),
+];
+
+/// Epoch hashes of [`numbered`] keys: 1 key in epoch 0, 3 keys in epoch 1, no change in epoch 2.
+///
+/// Computed in Python from [`ROOT_VECTORS`].
+const EPOCH_HASH_VECTORS: [&str; 3] = [
+    "f05e08580e666862f40c9c4f7763820316dadf2a4420c8f33ef8809e18e81af1",
+    "21997fecb5438dd9b118281c8e4f976832fee3fa3b33bfaf1ab3b34d18f9e3cd",
+    "cc85c6899d8dbe179e2e4dd7f938bf9047a1b61545074d98e03d4290514de7f9",
 ];
 
 type Updates = Vec<(String, ValueHash)>;
@@ -221,11 +230,11 @@ async fn proof_fails_for_other_root_or_key() {
     assert_eq!(proof.verify(&old_root, b"key-1"), Ok(Some(value(1))));
     assert_eq!(
         proof.verify(&new_root, b"key-1"),
-        Err(InvalidProof::RootMismatch)
+        Err(InvalidProofError::RootMismatch)
     );
     assert_eq!(
         proof.verify(&old_root, b"key-2"),
-        Err(InvalidProof::RootMismatch)
+        Err(InvalidProofError::RootMismatch)
     );
 }
 
@@ -403,4 +412,30 @@ fn futures_are_send() {
         let pending = tree.prepare(&[]).await.unwrap();
         tree.commit(pending).await.unwrap();
     });
+}
+
+#[tokio::test]
+async fn epoch_hashes_match_vectors() {
+    let tree = VersionedMerkleTree::new(MemoryStorage::new());
+    let mut previous_root_hash = EpochHeader::NO_PREVIOUS;
+
+    for (number, updates) in [numbered(1), numbered(3), Vec::new()].iter().enumerate() {
+        let updates: Vec<_> = updates
+            .iter()
+            .map(|(key, value)| (key.as_bytes(), *value))
+            .collect();
+        let pending = tree.prepare(&updates).await.unwrap();
+        let header = pending.header();
+        let epoch = tree.commit(pending).await.unwrap();
+
+        assert_eq!(header.epoch, epoch);
+        assert_eq!(header.previous_root_hash, previous_root_hash);
+        assert_eq!(tree.header(epoch).await.unwrap(), header);
+        assert_eq!(
+            hex::encode(header.hash().as_bytes()),
+            EPOCH_HASH_VECTORS[number]
+        );
+
+        previous_root_hash = header.root_hash;
+    }
 }

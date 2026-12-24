@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    CommitError, Epoch, LookupError, Position, PrepareError, Proof, RootHash, Storage, ValueHash,
-    WriteError,
+    CommitError, Epoch, EpochHeader, LookupError, Position, PrepareError, Proof, RootHash, Storage,
+    ValueHash, WriteError,
     error::ReadError,
     hash::{HASH_LEN, Hash, key_hash},
     proof::End,
@@ -20,20 +20,24 @@ pub struct VersionedMerkleTree<S> {
 #[derive(Debug)]
 #[must_use = "the epoch is only stored by `VersionedMerkleTree::commit`"]
 pub struct PendingEpoch {
-    epoch: Epoch,
-    root_hash: RootHash,
+    header: EpochHeader,
     records: Vec<(Position, Vec<u8>)>,
 }
 
 impl PendingEpoch {
     /// Returns the number that the epoch gets.
     pub fn epoch(&self) -> Epoch {
-        self.epoch
+        self.header.epoch
     }
 
     /// Returns the root hash that the epoch gets.
     pub fn root_hash(&self) -> RootHash {
-        self.root_hash
+        self.header.root_hash
+    }
+
+    /// Returns the header that the epoch gets. Its hash identifies the epoch.
+    pub fn header(&self) -> EpochHeader {
+        self.header
     }
 }
 
@@ -51,6 +55,21 @@ impl<S: Storage> VersionedMerkleTree<S> {
     /// Returns the root hash of an epoch.
     pub async fn root_hash(&self, epoch: Epoch) -> Result<RootHash, LookupError<S::Error>> {
         Ok(self.root_tile(epoch).await?.hash().into())
+    }
+
+    /// Returns the header of an epoch. Its hash identifies the epoch.
+    pub async fn header(&self, epoch: Epoch) -> Result<EpochHeader, LookupError<S::Error>> {
+        let root_hash = self.root_hash(epoch).await?;
+        let previous_root_hash = match epoch.previous() {
+            Some(previous) => self.root_hash(previous).await?,
+            None => EpochHeader::NO_PREVIOUS,
+        };
+
+        Ok(EpochHeader {
+            epoch,
+            root_hash,
+            previous_root_hash,
+        })
     }
 
     /// Returns the value hash of `key` at `epoch`, or `None` if the key was absent.
@@ -97,11 +116,13 @@ impl<S: Storage> VersionedMerkleTree<S> {
             .await
             .map_err(PrepareError::Storage)?;
 
-        let (epoch, old) = match latest {
-            None => (Epoch::FIRST, BTreeMap::new()),
+        let (epoch, old, previous_root_hash) = match latest {
+            None => (Epoch::FIRST, BTreeMap::new(), EpochHeader::NO_PREVIOUS),
             Some(latest) => {
                 let epoch = latest.next().ok_or(PrepareError::EpochsExhausted)?;
-                (epoch, self.touched_tiles(latest, &entries).await?)
+                let old = self.touched_tiles(latest, &entries).await?;
+                let previous_root_hash = old[&Position::root()].hash().into();
+                (epoch, old, previous_root_hash)
             }
         };
 
@@ -112,8 +133,11 @@ impl<S: Storage> VersionedMerkleTree<S> {
             .collect();
 
         Ok(PendingEpoch {
-            epoch,
-            root_hash: root_hash.into(),
+            header: EpochHeader {
+                epoch,
+                root_hash: root_hash.into(),
+                previous_root_hash,
+            },
             records,
         })
     }
@@ -124,7 +148,8 @@ impl<S: Storage> VersionedMerkleTree<S> {
     /// After [`CommitError::Storage`], the epoch can be stored or not, for example if only the
     /// response was lost. Compare [`Self::root_hash`] of the epoch before preparing it again.
     pub async fn commit(&self, pending: PendingEpoch) -> Result<Epoch, CommitError<S::Error>> {
-        let PendingEpoch { epoch, records, .. } = pending;
+        let PendingEpoch { header, records } = pending;
+        let epoch = header.epoch;
 
         match self.storage.write_epoch(epoch, records).await {
             Ok(()) => Ok(epoch),

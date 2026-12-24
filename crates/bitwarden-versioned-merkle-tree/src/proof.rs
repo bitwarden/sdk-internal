@@ -12,7 +12,7 @@ const END_OTHER_KEY: u8 = 2;
 
 /// Why a proof was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum InvalidProof {
+pub enum InvalidProofError {
     /// The bytes are not an encoded proof.
     #[error("The proof is malformed")]
     Malformed,
@@ -48,7 +48,11 @@ impl Proof {
     }
 
     /// Returns the value hash of `key`, or `None` if the proof shows that it is absent.
-    pub fn verify(&self, root: &RootHash, key: &[u8]) -> Result<Option<ValueHash>, InvalidProof> {
+    pub fn verify(
+        &self,
+        root: &RootHash,
+        key: &[u8],
+    ) -> Result<Option<ValueHash>, InvalidProofError> {
         let key = key_hash(key);
         let end = match &self.end {
             End::Empty => *EMPTY,
@@ -57,7 +61,7 @@ impl Proof {
         };
 
         if self.root(&key, end) != *root.as_bytes() {
-            return Err(InvalidProof::RootMismatch);
+            return Err(InvalidProofError::RootMismatch);
         }
 
         match &self.end {
@@ -66,7 +70,7 @@ impl Proof {
             End::OtherKey { key: other, .. } => {
                 let depth = self.tiles.len();
                 if *other == key || other[..depth] != key[..depth] {
-                    return Err(InvalidProof::MisplacedLeaf);
+                    return Err(InvalidProofError::MisplacedLeaf);
                 }
 
                 Ok(None)
@@ -130,8 +134,8 @@ impl Proof {
     }
 
     /// Decodes a proof. It is not verified yet.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InvalidProof> {
-        Self::decode(bytes).ok_or(InvalidProof::Malformed)
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InvalidProofError> {
+        Self::decode(bytes).ok_or(InvalidProofError::Malformed)
     }
 
     fn decode(mut bytes: &[u8]) -> Option<Self> {
@@ -196,7 +200,10 @@ mod tests {
         let proof = one_tile(End::OtherKey { key, value });
         let root = root_of(&proof, leaf_hash(&key, &value));
 
-        assert_eq!(proof.verify(&root, KEY), Err(InvalidProof::MisplacedLeaf));
+        assert_eq!(
+            proof.verify(&root, KEY),
+            Err(InvalidProofError::MisplacedLeaf)
+        );
     }
 
     #[test]
@@ -207,7 +214,10 @@ mod tests {
         let proof = one_tile(End::OtherKey { key, value });
         let root = root_of(&proof, leaf_hash(&key, &value));
 
-        assert_eq!(proof.verify(&root, KEY), Err(InvalidProof::MisplacedLeaf));
+        assert_eq!(
+            proof.verify(&root, KEY),
+            Err(InvalidProofError::MisplacedLeaf)
+        );
     }
 
     #[test]
@@ -220,7 +230,11 @@ mod tests {
 
         for len in 0..bytes.len() {
             let result = Proof::from_bytes(&bytes[..len]);
-            assert_eq!(result, Err(InvalidProof::Malformed), "cut to {len} bytes");
+            assert_eq!(
+                result,
+                Err(InvalidProofError::Malformed),
+                "cut to {len} bytes"
+            );
         }
 
         let trailing = [&bytes[..], &[0]].concat();
@@ -236,7 +250,7 @@ mod tests {
             &unknown_end,
             &explicit_empty,
         ] {
-            assert_eq!(Proof::from_bytes(bytes), Err(InvalidProof::Malformed));
+            assert_eq!(Proof::from_bytes(bytes), Err(InvalidProofError::Malformed));
         }
     }
 }

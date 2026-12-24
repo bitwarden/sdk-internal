@@ -10,15 +10,17 @@ async fn example(value: ValueHash) -> Result<(), Box<dyn std::error::Error>> {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
 
     let pending = tree.prepare(&[(b"alice", value)]).await?;
-    // Sign or audit the root hash here. Nothing is stored yet.
-    let root = pending.root_hash();
+    // Sign or audit the epoch hash here. Nothing is stored yet.
+    let header = pending.header();
+    let epoch_hash = header.hash();
     let epoch = tree.commit(pending).await?;
 
     assert_eq!(tree.lookup(b"alice", epoch).await?, Some(value));
 
-    // A client needs only the root hash and the proof.
+    // A client needs only the header, whose hash it trusts, and the proof.
+    assert_eq!(header.hash(), epoch_hash);
     let proof = tree.prove(b"bob", epoch).await?;
-    assert_eq!(proof.verify(&root, b"bob")?, None);
+    assert_eq!(proof.verify(&header.root_hash, b"bob")?, None);
 
     Ok(())
 }
@@ -57,6 +59,18 @@ The hash of a tile is the root of a binary tree over its 256 slots. The hash of 
 hash of its child tile. A subtree without any keys has the hash _Empty_, at every level.
 
 The root hash depends only on the current keys and values, not on the order of changes.
+
+## Epoch hash
+
+```text
+epoch_hash = SHA3-256(epoch ‖ root_hash ‖ previous_root_hash)
+```
+
+`epoch` is a big-endian `uint64`. `previous_root_hash` is 32 zero bytes for the first epoch.
+
+The epoch hash differs in every epoch, also if the root hash stays the same. It commits to the
+previous root hash, but not to the previous epoch hash. To check a longer history, compare the
+header of each epoch in it.
 
 ## Stored tile
 
