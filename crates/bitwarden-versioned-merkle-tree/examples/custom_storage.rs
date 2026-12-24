@@ -15,7 +15,7 @@ use std::{
 };
 
 use bitwarden_versioned_merkle_tree::{
-    Epoch, Position, Storage, ValueHash, VersionedMerkleTree, WriteError,
+    Epoch, EpochHeader, Position, Storage, ValueHash, VersionedMerkleTree, WriteError,
     conformance::check_storage,
 };
 
@@ -106,7 +106,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let tree = VersionedMerkleTree::new(KeyValueStorage::default());
     let value = ValueHash::from([1; 32]);
-    let pending = tree.prepare(&[(b"alice", value)]).await?;
+    let pending = tree
+        .prepare(EpochHeader::NO_PREVIOUS, &[(b"alice", value)])
+        .await?;
     let epoch = tree.commit(pending).await?;
 
     assert_eq!(tree.lookup(b"alice", epoch).await?, Some(value));

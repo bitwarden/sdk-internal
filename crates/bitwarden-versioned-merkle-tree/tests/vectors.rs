@@ -236,12 +236,23 @@ fn numbered(count: usize) -> Vec<Entry> {
         .collect()
 }
 
+/// Root hash of the newest epoch, for tests that trust the storage.
+async fn latest_root<S: Storage>(tree: &VersionedMerkleTree<S>) -> RootHash {
+    match tree.latest_epoch().await.unwrap() {
+        Some(latest) => tree.root_hash(latest).await.unwrap(),
+        None => EpochHeader::NO_PREVIOUS,
+    }
+}
+
 async fn add<S: Storage>(tree: &VersionedMerkleTree<S>, entries: &[Entry]) -> EpochHeader {
     let updates: Vec<(&[u8], ValueHash)> = entries
         .iter()
         .map(|entry| (&entry.key.0[..], entry.value_hash.hash()))
         .collect();
-    let pending = tree.prepare(&updates).await.unwrap();
+    let pending = tree
+        .prepare(latest_root(tree).await, &updates)
+        .await
+        .unwrap();
     let header = pending.header();
     tree.commit(pending).await.unwrap();
     header
@@ -278,7 +289,7 @@ async fn hashes() {
 
         let expected = [&vector.key_hash.0[..], &vectors.leaf.value_hash.0].concat();
         assert_eq!(
-            storage.epochs.lock().unwrap()[0]["root"][ENTRIES_AT..],
+            storage.epochs.lock().unwrap()[0]["root"][ENTRIES_AT..][..expected.len()],
             expected
         );
     }

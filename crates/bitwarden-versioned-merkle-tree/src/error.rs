@@ -38,6 +38,15 @@ pub enum PrepareError<E> {
         index: usize,
     },
 
+    /// The newest epoch does not have the expected root hash.
+    ///
+    /// Another epoch was committed since, or the storage was damaged or replaced.
+    #[error("The newest epoch does not have the expected root hash")]
+    UnexpectedRoot {
+        /// The newest epoch, or `None` if there is none.
+        latest: Option<Epoch>,
+    },
+
     /// The newest epoch has the largest possible number.
     #[error("There are no epoch numbers left")]
     EpochsExhausted,
@@ -66,6 +75,22 @@ pub enum CommitError<E> {
         epoch: Epoch,
     },
 
+    /// The epoch was prepared on another tree, or the storage was damaged or replaced since.
+    #[error("Epoch {epoch} does not follow the epoch in the storage")]
+    UnexpectedRoot {
+        /// The epoch that was not stored.
+        epoch: Epoch,
+    },
+
+    /// The root tile of the previous epoch is malformed.
+    #[error("The record /{epoch}/{position} is corrupt")]
+    Corrupt {
+        /// Epoch of the record.
+        epoch: Epoch,
+        /// Position of the record.
+        position: Position,
+    },
+
     /// The backend failed. The epoch can be stored or not.
     #[error("The storage failed")]
     Storage(#[source] E),
@@ -78,6 +103,15 @@ pub(crate) enum ReadError<E> {
 }
 
 impl<E> From<ReadError<E>> for LookupError<E> {
+    fn from(error: ReadError<E>) -> Self {
+        match error {
+            ReadError::Corrupt { epoch, position } => Self::Corrupt { epoch, position },
+            ReadError::Storage(error) => Self::Storage(error),
+        }
+    }
+}
+
+impl<E> From<ReadError<E>> for CommitError<E> {
     fn from(error: ReadError<E>) -> Self {
         match error {
             ReadError::Corrupt { epoch, position } => Self::Corrupt { epoch, position },

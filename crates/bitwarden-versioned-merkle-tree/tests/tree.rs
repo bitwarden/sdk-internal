@@ -80,6 +80,14 @@ fn numbered(count: usize) -> Updates {
         .collect()
 }
 
+/// Root hash of the newest epoch, for tests that trust the storage.
+async fn latest_root<S: Storage>(tree: &VersionedMerkleTree<S>) -> RootHash {
+    match tree.latest_epoch().await.unwrap() {
+        Some(latest) => tree.root_hash(latest).await.unwrap(),
+        None => EpochHeader::NO_PREVIOUS,
+    }
+}
+
 async fn add<S: Storage>(
     tree: &VersionedMerkleTree<S>,
     updates: &[(String, ValueHash)],
@@ -88,7 +96,10 @@ async fn add<S: Storage>(
         .iter()
         .map(|(key, value)| (key.as_bytes(), *value))
         .collect();
-    let pending = tree.prepare(&updates).await.unwrap();
+    let pending = tree
+        .prepare(latest_root(tree).await, &updates)
+        .await
+        .unwrap();
     let root = pending.root_hash();
 
     (tree.commit(pending).await.unwrap(), root)
@@ -310,8 +321,14 @@ async fn unknown_epoch_is_an_error() {
 #[tokio::test]
 async fn second_commit_of_an_epoch_conflicts() {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
-    let ours = tree.prepare(&[(b"key", value(1))]).await.unwrap();
-    let theirs = tree.prepare(&[(b"key", value(2))]).await.unwrap();
+    let ours = tree
+        .prepare(latest_root(&tree).await, &[(b"key", value(1))])
+        .await
+        .unwrap();
+    let theirs = tree
+        .prepare(latest_root(&tree).await, &[(b"key", value(2))])
+        .await
+        .unwrap();
     assert_eq!(tree.latest_epoch().await.unwrap(), None);
 
     tree.commit(theirs).await.unwrap();
@@ -333,7 +350,7 @@ async fn duplicate_key_is_rejected() {
     let updates: [(&[u8], _); 3] = [(b"a", value(1)), (b"b", value(1)), (b"a", value(1))];
 
     assert!(matches!(
-        tree.prepare(&updates).await,
+        tree.prepare(latest_root(&tree).await, &updates).await,
         Err(PrepareError::DuplicateKey { index: 2 })
     ));
 }
@@ -383,7 +400,7 @@ async fn corrupt_records_are_reported() {
             Err(LookupError::Corrupt { epoch, position }) if is_child(epoch, &position)
         ));
         assert!(matches!(
-            tree.prepare(&[(key.as_bytes(), value(1))]).await,
+            tree.prepare(latest_root(&tree).await, &[(key.as_bytes(), value(1))]).await,
             Err(PrepareError::Corrupt { epoch, position }) if is_child(epoch, &position)
         ));
     }
@@ -413,7 +430,7 @@ fn futures_are_send() {
     check(tree.lookup(b"", Epoch::FIRST));
     check(tree.prove(b"", Epoch::FIRST));
     check(async {
-        let pending = tree.prepare(&[]).await.unwrap();
+        let pending = tree.prepare(latest_root(&tree).await, &[]).await.unwrap();
         tree.commit(pending).await.unwrap();
     });
 }
@@ -428,7 +445,10 @@ async fn epoch_hashes_match_vectors() {
             .iter()
             .map(|(key, value)| (key.as_bytes(), *value))
             .collect();
-        let pending = tree.prepare(&updates).await.unwrap();
+        let pending = tree
+            .prepare(latest_root(&tree).await, &updates)
+            .await
+            .unwrap();
         let header = pending.header();
         let epoch = tree.commit(pending).await.unwrap();
 

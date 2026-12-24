@@ -104,9 +104,14 @@ impl<S: Storage> VersionedMerkleTree<S> {
 
     /// Computes the next epoch, in which the given keys have new values. Stores nothing.
     ///
+    /// `previous_root_hash` is the root hash of the newest epoch, as the caller remembers it, or
+    /// [`EpochHeader::NO_PREVIOUS`] for the first epoch. A value read from this tree does not
+    /// detect a damaged storage.
+    ///
     /// Without updates, the epoch has the same root hash as the one before.
     pub async fn prepare(
         &self,
+        previous_root_hash: RootHash,
         updates: &[(&[u8], ValueHash)],
     ) -> Result<PendingEpoch, PrepareError<S::Error>> {
         let entries = sorted_entries(updates)?;
@@ -116,14 +121,21 @@ impl<S: Storage> VersionedMerkleTree<S> {
             .await
             .map_err(PrepareError::Storage)?;
 
-        let (epoch, old, previous_root_hash) = match latest {
-            None => (Epoch::FIRST, BTreeMap::new(), EpochHeader::NO_PREVIOUS),
-            Some(latest) => {
-                let epoch = latest.next().ok_or(PrepareError::EpochsExhausted)?;
-                let old = self.touched_tiles(latest, &entries).await?;
-                let previous_root_hash = old[&Position::root()].hash().into();
-                (epoch, old, previous_root_hash)
+        let previous_root = match latest {
+            Some(latest) => self.read_tile(latest, &Position::root()).await?,
+            None => None,
+        };
+
+        let (epoch, old) = match (latest, previous_root) {
+            (None, _) if previous_root_hash == EpochHeader::NO_PREVIOUS => {
+                (Epoch::FIRST, BTreeMap::new())
             }
+            (Some(latest), Some(root)) if root.hash() == *previous_root_hash.as_bytes() => {
+                let epoch = latest.next().ok_or(PrepareError::EpochsExhausted)?;
+                (epoch, self.touched_tiles(root, &entries).await?)
+            }
+            (Some(latest), None) => return Err(corrupt(latest, &Position::root()).into()),
+            _ => return Err(PrepareError::UnexpectedRoot { latest }),
         };
 
         let (root_hash, records) = Update::new(epoch, old).run(&entries);
@@ -146,6 +158,13 @@ impl<S: Storage> VersionedMerkleTree<S> {
     pub async fn commit(&self, pending: PendingEpoch) -> Result<Epoch, CommitError<S::Error>> {
         let PendingEpoch { header, records } = pending;
         let epoch = header.epoch;
+
+        if let Some(previous) = epoch.previous() {
+            let root = self.read_tile(previous, &Position::root()).await?;
+            if root.is_none_or(|root| root.hash() != *header.previous_root_hash.as_bytes()) {
+                return Err(CommitError::UnexpectedRoot { epoch });
+            }
+        }
 
         match self.storage.write_epoch(epoch, records).await {
             Ok(()) => Ok(epoch),
@@ -176,19 +195,14 @@ impl<S: Storage> VersionedMerkleTree<S> {
         Ok(path)
     }
 
-    /// Reads all tiles of `latest` that the entries can change.
+    /// Reads all tiles below `root_tile` that the entries can change.
     async fn touched_tiles(
         &self,
-        latest: Epoch,
+        root_tile: Tile,
         entries: &[Entry],
     ) -> Result<BTreeMap<Position, Tile>, ReadError<S::Error>> {
-        let root = Position::root();
-        let Some(root_tile) = self.read_tile(latest, &root).await? else {
-            return Err(corrupt(latest, &root));
-        };
-
         let mut tiles = BTreeMap::new();
-        let mut todo = vec![(root, root_tile, entries)];
+        let mut todo = vec![(Position::root(), root_tile, entries)];
 
         while let Some((position, tile, entries)) = todo.pop() {
             for (index, group) in by_slot(entries, position.depth()) {

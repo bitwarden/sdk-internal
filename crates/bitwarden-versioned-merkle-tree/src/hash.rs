@@ -6,6 +6,7 @@ const KEY_DOMAIN: &str = "bitwarden-vmt-v1-key";
 const LEAF_DOMAIN: &str = "bitwarden-vmt-v1-leaf";
 const NODE_DOMAIN: &str = "bitwarden-vmt-v1-node";
 const EMPTY_DOMAIN: &str = "bitwarden-vmt-v1-empty";
+const RECORD_DOMAIN: &str = "bitwarden-vmt-v1-record";
 
 const DOMAIN_END: u8 = 0;
 
@@ -70,6 +71,11 @@ pub(crate) fn leaf_hash(key_hash: &Hash, value: &ValueHash) -> Hash {
 
 pub(crate) fn node_hash(left: &Hash, right: &Hash) -> Hash {
     tagged(NODE_DOMAIN, &[left, right])
+}
+
+/// Hash of a stored tile, for its checksum. Not part of the tree.
+pub(crate) fn record_hash(body: &[u8]) -> Hash {
+    tagged(RECORD_DOMAIN, &[body])
 }
 
 fn tagged(domain: &str, parts: &[&[u8]]) -> Hash {

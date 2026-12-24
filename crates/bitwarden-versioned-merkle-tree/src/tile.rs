@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     Epoch, ValueHash,
-    hash::{EMPTY, HASH_LEN, Hash, leaf_hash, node_hash},
+    hash::{EMPTY, HASH_LEN, Hash, leaf_hash, node_hash, record_hash},
 };
 
 const SLOTS: usize = 256;
@@ -12,6 +12,7 @@ pub(crate) const LEVELS: usize = 8;
 const FORMAT_VERSION: u8 = 1;
 const BITMAP_LEN: usize = SLOTS / 8;
 const EPOCH_LEN: usize = size_of::<u64>();
+const CHECKSUM_LEN: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -116,11 +117,12 @@ impl Tile {
             }
         }
 
-        [&[FORMAT_VERSION], &used[..], &inner[..], &entries[..]].concat()
+        seal(&[&[FORMAT_VERSION], &used[..], &inner[..], &entries[..]].concat())
     }
 
     /// Returns `None` if the record is malformed.
-    pub(crate) fn decode(mut record: &[u8]) -> Option<Self> {
+    pub(crate) fn decode(record: &[u8]) -> Option<Self> {
+        let mut record = unseal(record)?;
         let [version] = take(&mut record)?;
         if version != FORMAT_VERSION {
             return None;
@@ -162,6 +164,18 @@ fn parent_row(row: &[Hash]) -> Vec<Hash> {
             node_hash(&pair[0], &pair[1])
         })
         .collect()
+}
+
+/// Appends the checksum.
+fn seal(body: &[u8]) -> Vec<u8> {
+    [body, &record_hash(body)[..CHECKSUM_LEN]].concat()
+}
+
+/// Removes the checksum, or returns `None` if it is wrong.
+fn unseal(record: &[u8]) -> Option<&[u8]> {
+    let (body, checksum) = record.split_last_chunk::<CHECKSUM_LEN>()?;
+
+    record_hash(body).starts_with(checksum).then_some(body)
 }
 
 fn set_bit(bitmap: &mut [u8; BITMAP_LEN], index: usize) {
@@ -212,20 +226,34 @@ mod tests {
     #[test]
     fn decode_rejects_malformed_records() {
         let record = sample().encode();
+        let body = unseal(&record).unwrap();
 
-        for len in 0..record.len() {
-            assert_eq!(Tile::decode(&record[..len]), None, "cut to {len} bytes");
+        for len in 0..body.len() {
+            assert_eq!(Tile::decode(&seal(&body[..len])), None, "cut to {len}");
         }
 
-        assert_eq!(Tile::decode(&[&record[..], &[0]].concat()), None);
+        assert_eq!(Tile::decode(&seal(&[body, &[0]].concat())), None);
 
-        let mut wrong_version = record.clone();
+        let mut wrong_version = body.to_vec();
         wrong_version[0] = FORMAT_VERSION + 1;
-        assert_eq!(Tile::decode(&wrong_version), None);
+        assert_eq!(Tile::decode(&seal(&wrong_version)), None);
 
-        let mut unused_inner = record;
+        let mut unused_inner = body.to_vec();
         unused_inner[1 + BITMAP_LEN] |= 0b10;
-        assert_eq!(Tile::decode(&unused_inner), None);
+        assert_eq!(Tile::decode(&seal(&unused_inner)), None);
+    }
+
+    #[test]
+    fn decode_rejects_wrong_checksum() {
+        let record = sample().encode();
+
+        for bit in 0..record.len() * 8 {
+            let mut changed = record.clone();
+            changed[bit / 8] ^= 1 << (bit % 8);
+            assert_eq!(Tile::decode(&changed), None, "bit {bit}");
+        }
+
+        assert_eq!(Tile::decode(&[]), None);
     }
 
     #[test]

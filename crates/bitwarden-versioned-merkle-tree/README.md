@@ -4,12 +4,13 @@ Maps keys to 32-byte hashes, and answers which hash a key had at any epoch. Each
 hash. A proof shows, for a root hash, which value a key has or that it is absent.
 
 ```rust
-use bitwarden_versioned_merkle_tree::{MemoryStorage, ValueHash, VersionedMerkleTree};
+use bitwarden_versioned_merkle_tree::{EpochHeader, MemoryStorage, ValueHash, VersionedMerkleTree};
 
 async fn example(value: ValueHash) -> Result<(), Box<dyn std::error::Error>> {
     let tree = VersionedMerkleTree::new(MemoryStorage::new());
 
-    let pending = tree.prepare(&[(b"alice", value)]).await?;
+    // Later epochs take the root hash of the epoch before. Remember it outside of the storage.
+    let pending = tree.prepare(EpochHeader::NO_PREVIOUS, &[(b"alice", value)]).await?;
     // Sign or audit the epoch hash here. Nothing is stored yet.
     let header = pending.header();
     let epoch_hash = header.hash();
@@ -80,15 +81,16 @@ header of each epoch in it.
 ## Stored tile
 
 ```text
-version ‖ used ‖ inner ‖ entries
+version ‖ used ‖ inner ‖ entries ‖ checksum
 ```
 
-| Field     | Size     | Content                                                                                          |
-| --------- | -------- | ------------------------------------------------------------------------------------------------ |
-| `version` | 1        | `0x01`                                                                                           |
-| `used`    | 32       | Bitmap of the slots that are not empty, slot 0 in the lowest bit                                 |
-| `inner`   | 32       | Bitmap of the inner slots                                                                        |
-| `entries` | variable | Used slots in order. Leaf: `key_hash ‖ value_hash`. Inner: `hash ‖ epoch` as big-endian `uint64` |
+| Field      | Size     | Content                                                                                          |
+| ---------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `version`  | 1        | `0x01`                                                                                           |
+| `used`     | 32       | Bitmap of the slots that are not empty, slot 0 in the lowest bit                                 |
+| `inner`    | 32       | Bitmap of the inner slots                                                                        |
+| `entries`  | variable | Used slots in order. Leaf: `key_hash ‖ value_hash`. Inner: `hash ‖ epoch` as big-endian `uint64` |
+| `checksum` | 8        | First 8 bytes of `H("bitwarden-vmt-v1-record", version ‖ used ‖ inner ‖ entries)`                |
 
 ## Proof
 
@@ -124,7 +126,9 @@ Test vectors for other implementations are in `tests/vectors`.
 - Reads check each tile against the hash in its parent. The root tile has no parent, so a storage
   that changes it is not detected. To detect it, verify a proof against a root hash from a trusted
   source.
-- `prepare` builds on the root tile in the storage. Before signing an epoch hash, compare
-  `previous_root_hash` with the root hash of the last signed epoch.
+- `prepare` takes the root hash of the newest epoch, to detect a changed root tile. This only works
+  if the caller remembers it outside of the storage.
+- The checksum of a tile detects accidental damage. A storage that changes a tile on purpose can
+  also change the checksum.
 - Proofs contain key hashes. A guessable key, such as an email address, can be recovered from its
   hash.
