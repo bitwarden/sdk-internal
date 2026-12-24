@@ -313,6 +313,15 @@ impl SimulatedDevice {
         );
     }
 
+    /// Simulates a restart of the peer alone, like a browser extension's service worker: the peer
+    /// comes up with nothing recorded, but the vault keeps its lock state.
+    pub(crate) async fn worker_restart(&self) {
+        let vault = self.store().vault();
+
+        self.process_reload().await;
+        self.store().restore_vault(vault);
+    }
+
     /// Takes the process down without bringing it back, so anything sent to it is unreachable — the
     /// failure a client sees when the app above it is not running.
     pub(crate) fn go_offline(&self) {

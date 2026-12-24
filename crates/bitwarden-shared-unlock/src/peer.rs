@@ -51,6 +51,10 @@ struct InnerPeer<D: SharedUnlockDriver> {
     ipc_client: Arc<dyn IpcClient>,
     /// This device's view of each user's lock state.
     states: Mutex<HashMap<UserId, TimestampedLockState>>,
+    /// The users whose lock state was applied or reported in this process. The vault of any other
+    /// user may be unlocked, whatever `states` holds: a browser extension's vault stays unlocked
+    /// when its service worker restarts.
+    observed: Mutex<HashSet<UserId>>,
     active_peers: ActivePeerTracker,
     timing: SharedUnlockTiming,
     /// Per user, the client kinds this peer is allowed to sync that user to. A user is absent
@@ -95,6 +99,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             driver,
             ipc_client,
             states: Mutex::new(HashMap::new()),
+            observed: Mutex::new(HashSet::new()),
             active_peers: ActivePeerTracker::default(),
             timing,
             destinations: Mutex::new(HashMap::new()),
@@ -337,14 +342,13 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
                 .await;
         }
 
-        // Compared against what this peer *advertises*, not against what it has recorded, so the
-        // two agree: an unobserved user is advertised as locked, and must therefore be
-        // treated as locked here too. Comparing against the raw record instead would make
-        // an incoming `Locked` "differ" from an unobserved user and re-lock an
-        // already-locked device on every restart — which a client that restarts on lock
-        // turns into an endless restart loop.
+        // A lock is also applied to an unobserved user, whose vault may be unlocked. A client that
+        // restarts on lock does not loop: the date persisted above makes the same lock lose the
+        // comparison after the restart.
         let differs = remote.lock_state != self.advertised_state(user_id).await.lock_state;
-        if differs {
+        let unobserved_lock =
+            matches!(remote.lock_state, LockState::Locked) && !self.is_observed(user_id);
+        if differs || unobserved_lock {
             tracing::debug!(
                 %user_id,
                 lock_state = remote.lock_state.describe(),
@@ -522,6 +526,11 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retain(|user_id, _| users.contains(user_id));
+        self.0
+            .observed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|user_id| users.contains(user_id));
         users
     }
 
@@ -539,6 +548,22 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&user_id)
             .cloned()
+    }
+
+    fn is_observed(&self, user_id: UserId) -> bool {
+        self.0
+            .observed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(&user_id)
+    }
+
+    fn mark_observed(&self, user_id: UserId) {
+        self.0
+            .observed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(user_id);
     }
 
     /// The recorded state, or — when nothing is recorded, as after a process reload — the
@@ -580,6 +605,8 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
     /// Records a state reported by a peer, if it still supersedes what is recorded.
     fn record_remote_state(&self, user_id: UserId, state: TimestampedLockState) {
+        self.mark_observed(user_id);
+
         let mut states = self
             .0
             .states
@@ -593,6 +620,8 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
     /// Records a change made on this device, returning the date it was recorded at.
     fn record_local_state(&self, user_id: UserId, lock_state: LockState) -> u64 {
+        self.mark_observed(user_id);
+
         let mut states = self
             .0
             .states

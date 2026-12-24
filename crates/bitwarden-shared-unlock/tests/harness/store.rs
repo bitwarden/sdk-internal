@@ -125,6 +125,16 @@ impl LockStateStore {
         }
     }
 
+    /// Every user's lock state, for [`LockStateStore::restore_vault`].
+    pub(super) fn vault(&self) -> HashMap<UserId, Option<SymmetricCryptoKey>> {
+        self.lock_states().clone()
+    }
+
+    /// Restores the lock states of an earlier process.
+    pub(super) fn restore_vault(&self, vault: HashMap<UserId, Option<SymmetricCryptoKey>>) {
+        *self.lock_states() = vault;
+    }
+
     /// The user's latest activity date on this device.
     pub(crate) fn activity(&self, user_id: UserId) -> Option<u64> {
         self.lock_activity().get(&user_id).copied()
