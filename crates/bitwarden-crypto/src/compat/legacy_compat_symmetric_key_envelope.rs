@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CryptoError, EncString, KeySlotIds, KeyStoreContext,
+    error::EncStringParseError,
     keys::KeyId,
     safe::{SymmetricKeyEnvelope, SymmetricKeyEnvelopeError, SymmetricKeyEnvelopeNamespace},
 };
@@ -75,7 +76,8 @@ impl LegacyCompatSymmetricKeyEnvelope {
 
     /// Unseals a symmetric key and stores it in the key store context.
     ///
-    /// The `namespace` is only validated for the [`SymmetricKeyEnvelope`] variant.
+    /// The `namespace` is only validated for the [`SymmetricKeyEnvelope`] variant. An
+    /// [`EncString`] that carries a namespace is rejected.
     pub fn unseal<Ids: KeySlotIds>(
         &self,
         wrapping_key: Ids::Symmetric,
@@ -114,6 +116,9 @@ fn map_legacy_error(error: CryptoError) -> SymmetricKeyEnvelopeError {
     match error {
         CryptoError::MissingKeyId(_) => SymmetricKeyEnvelopeError::KeyMissing,
         CryptoError::ReadOnlyKeyStore => SymmetricKeyEnvelopeError::KeyStore,
+        CryptoError::EncString(EncStringParseError::CoseUnexpectedNamespace) => {
+            SymmetricKeyEnvelopeError::InvalidNamespace
+        }
         CryptoError::InvalidKey
         | CryptoError::WrongKeyType
         | CryptoError::OperationNotSupported(_) => SymmetricKeyEnvelopeError::WrongKeyType,
@@ -468,6 +473,36 @@ mod tests {
             Err(SymmetricKeyEnvelopeError::WrongKey)
         ));
         assert_eq!(wrapped.contained_key_id().unwrap(), None);
+    }
+
+    #[test]
+    fn test_envelope_as_encstring_is_rejected() {
+        let key_store = KeyStore::<TestIds>::default();
+        let mut ctx = key_store.context_mut();
+        let key_to_seal = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+
+        for algorithm in [
+            SymmetricKeyAlgorithm::Aes256CbcHmac,
+            SymmetricKeyAlgorithm::XAes256Gcm,
+        ] {
+            let wrapping_key = ctx.make_symmetric_key(algorithm);
+            let sealed =
+                LegacyCompatSymmetricKeyEnvelope::seal(key_to_seal, wrapping_key, NAMESPACE, &ctx)
+                    .unwrap();
+
+            // The type prefix makes the envelope parse as a COSE Encrypt0 EncString.
+            let prefixed = format!("7.{}", sealed.to_string());
+            let parsed = LegacyCompatSymmetricKeyEnvelope::from_str(&prefixed).unwrap();
+            assert!(matches!(
+                parsed,
+                LegacyCompatSymmetricKeyEnvelope::EncString(EncString::Cose_Encrypt0_B64 { .. })
+            ));
+
+            assert!(matches!(
+                parsed.unseal(wrapping_key, NAMESPACE, &mut ctx),
+                Err(SymmetricKeyEnvelopeError::InvalidNamespace)
+            ));
+        }
     }
 
     #[test]
