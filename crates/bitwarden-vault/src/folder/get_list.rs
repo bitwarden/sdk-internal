@@ -75,6 +75,7 @@ mod tests {
             .encrypt(FolderView {
                 id: Some(id),
                 name: name.to_string(),
+                icon: None,
                 revision_date: "2025-01-01T00:00:00Z".parse().unwrap(),
             })
             .unwrap()
@@ -101,6 +102,7 @@ mod tests {
             FolderView {
                 id: Some(folder_id),
                 name: "Test Folder".to_string(),
+                icon: None,
                 revision_date: "2025-01-01T00:00:00Z".parse().unwrap(),
             }
         );

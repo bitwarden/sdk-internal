@@ -16,12 +16,22 @@ use crate::models;
 pub struct FolderWithIdRequestModel {
     #[serde(rename = "name", alias = "Name")]
     pub name: String,
+    #[serde(
+        rename = "icon",
+        alias = "Icon",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<String>,
     #[serde(rename = "id", alias = "Id", skip_serializing_if = "Option::is_none")]
     pub id: Option<uuid::Uuid>,
 }
 
 impl FolderWithIdRequestModel {
     pub fn new(name: String) -> FolderWithIdRequestModel {
-        FolderWithIdRequestModel { name, id: None }
+        FolderWithIdRequestModel {
+            name,
+            icon: None,
+            id: None,
+        }
     }
 }

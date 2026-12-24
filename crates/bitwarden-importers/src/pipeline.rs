@@ -308,11 +308,13 @@ fn build_personal_folders(
             folders.push(FolderView {
                 id: Some(id),
                 name: target.to_string(),
+                icon: None,
                 revision_date,
             });
             folders.extend(names.into_iter().map(|name| FolderView {
                 id: None,
                 name: format!("{target}/{name}"),
+                icon: None,
                 revision_date,
             }));
             folders
@@ -322,6 +324,7 @@ fn build_personal_folders(
             .map(|name| FolderView {
                 id: None,
                 name,
+                icon: None,
                 revision_date,
             })
             .collect(),
