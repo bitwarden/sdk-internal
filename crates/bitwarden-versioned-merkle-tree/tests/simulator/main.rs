@@ -12,6 +12,7 @@
 
 mod dir_storage;
 mod simulation;
+mod size_storage;
 
 use std::{fs, sync::Barrier, thread};
 
@@ -19,7 +20,8 @@ use bitwarden_versioned_merkle_tree::{
     CommitError, Epoch, EpochHeader, LookupError, VersionedMerkleTree,
 };
 use dir_storage::DirStorage;
-use simulation::{Simulation, key, value};
+use simulation::{Simulation, append, key, megabytes, value};
+use size_storage::SizeStorage;
 use tempfile::TempDir;
 
 const ROOT_RECORD: &str = "root";
@@ -70,6 +72,68 @@ async fn append_10_thousand_entries() {
 #[ignore = "takes minutes, and writes 4 GB in 922,000 files"]
 async fn append_1_million_entries() {
     append_and_query(1_000_000, 100).await;
+}
+
+/// Inserts `initial` entries in one epoch. Then, for each size, adds 1000 epochs with that many new
+/// entries.
+async fn size_after_1000_epochs(initial: u64, sizes: &[u64]) {
+    const EPOCHS: u64 = 1_000;
+
+    let storage = SizeStorage::default();
+    let tree = VersionedMerkleTree::new(storage.clone());
+
+    append(&tree, 0..initial, 0).await;
+    let first = storage.traffic();
+    println!(
+        "\n{initial} initial entries: {} in {} records, {} in 4 KiB blocks",
+        megabytes(first.written_bytes),
+        first.writes,
+        megabytes(first.written_blocks_bytes)
+    );
+
+    let mut next = initial;
+    for size in sizes {
+        let before = storage.traffic();
+        for _ in 0..EPOCHS {
+            append(&tree, next..next + size, 0).await;
+            next += size;
+        }
+
+        let added = storage.traffic().since(before);
+        println!(
+            "{EPOCHS} epochs with {size} new entries each: +{} in {} records, +{} in 4 KiB blocks",
+            megabytes(added.written_bytes),
+            added.writes,
+            megabytes(added.written_blocks_bytes)
+        );
+        assert!(added.writes >= EPOCHS);
+    }
+}
+
+#[tokio::test]
+async fn size_of_10_thousand_entries_and_1000_epochs() {
+    size_after_1000_epochs(10_000, &[0, 1]).await;
+}
+
+#[tokio::test]
+#[ignore = "takes minutes, and gigabytes of memory"]
+async fn size_of_10_million_entries_and_1000_epochs() {
+    size_after_1000_epochs(10_000_000, &[0, 10, 100, 1_000]).await;
+}
+
+/// The counted sizes are those of the files.
+#[tokio::test]
+async fn size_storage_counts_like_the_directory() {
+    let simulation = Simulation::new();
+    let storage = SizeStorage::default();
+    let tree = VersionedMerkleTree::new(storage.clone());
+
+    for (keys, version) in [(0..2_000, 0), (2_000..2_100, 0), (50..60, 1), (0..0, 0)] {
+        let header = append(&tree, keys.clone(), version).await;
+        assert_eq!(simulation.append(keys, version).await, header);
+    }
+
+    assert_eq!(storage.traffic(), simulation.traffic());
 }
 
 /// The same entries need more storage in more epochs, but have the same root hash.

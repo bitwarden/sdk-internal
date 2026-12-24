@@ -18,11 +18,25 @@ pub struct Traffic {
     pub read_bytes: u64,
     pub writes: u64,
     pub written_bytes: u64,
-    /// Written bytes, with each file rounded up to whole blocks.
+    /// [`Self::written_bytes`], with each file rounded up to whole blocks.
     pub written_blocks_bytes: u64,
 }
 
 impl Traffic {
+    pub fn add_read(&mut self, record: &[u8]) {
+        self.reads += 1;
+        self.read_bytes += record.len() as u64;
+    }
+
+    pub fn add_writes(&mut self, records: &[(Position, Vec<u8>)]) {
+        for (_, record) in records {
+            let len = record.len() as u64;
+            self.writes += 1;
+            self.written_bytes += len;
+            self.written_blocks_bytes += len.next_multiple_of(BLOCK_LEN);
+        }
+    }
+
     pub fn since(self, earlier: Self) -> Self {
         Self {
             reads: self.reads - earlier.reads,
@@ -143,9 +157,7 @@ impl Storage for DirStorage {
             Err(error) => return Err(error),
         };
 
-        let mut traffic = self.traffic.lock().unwrap();
-        traffic.reads += 1;
-        traffic.read_bytes += record.len() as u64;
+        self.traffic.lock().unwrap().add_read(&record);
         Ok(Some(record))
     }
 
@@ -156,14 +168,7 @@ impl Storage for DirStorage {
     ) -> Result<(), WriteError<io::Error>> {
         self.write(epoch, &records)?;
 
-        let mut traffic = self.traffic.lock().unwrap();
-        for (_, record) in &records {
-            let len = record.len() as u64;
-            traffic.writes += 1;
-            traffic.written_bytes += len;
-            traffic.written_blocks_bytes += len.next_multiple_of(BLOCK_LEN);
-        }
-
+        self.traffic.lock().unwrap().add_writes(&records);
         Ok(())
     }
 }

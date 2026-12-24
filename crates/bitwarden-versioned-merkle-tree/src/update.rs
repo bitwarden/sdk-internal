@@ -25,7 +25,8 @@ pub(crate) struct Update {
     epoch: Epoch,
     /// Existing tiles on the paths to the entries.
     old: BTreeMap<Position, Tile>,
-    changed: Vec<(Position, Tile)>,
+    /// Encoded, because a tile in memory takes much more space than its record.
+    changed: Vec<(Position, Vec<u8>)>,
 }
 
 impl Update {
@@ -37,10 +38,10 @@ impl Update {
         }
     }
 
-    /// Returns the new root hash, and the root tile with all tiles that changed.
+    /// Returns the new root hash, and the records of the root tile and all tiles that changed.
     ///
     /// `entries` must be sorted by key, without duplicates.
-    pub(crate) fn run(mut self, entries: &[Entry]) -> (Hash, Vec<(Position, Tile)>) {
+    pub(crate) fn run(mut self, entries: &[Entry]) -> (Hash, Vec<(Position, Vec<u8>)>) {
         let root = Position::root();
         let old_root = self.old.get(&root).cloned().unwrap_or_else(Tile::empty);
 
@@ -49,7 +50,7 @@ impl Update {
         }
 
         // Every epoch has a root tile, also if nothing changed.
-        (old_root.hash(), vec![(root, old_root)])
+        (old_root.hash(), vec![(root, old_root.encode())])
     }
 
     /// Returns the new hash of the tile, or `None` if it did not change.
@@ -67,7 +68,7 @@ impl Update {
         }
 
         let hash = tile.hash();
-        self.changed.push((position, tile));
+        self.changed.push((position, tile.encode()));
         Some(hash)
     }
 
@@ -120,7 +121,8 @@ mod tests {
         let (_, changed) = Update::new(Epoch::FIRST, BTreeMap::new()).run(&entries);
 
         assert_eq!(changed.len(), HASH_LEN);
-        let (position, tile) = &changed[0];
+        let (position, record) = &changed[0];
+        let tile = Tile::decode(record).unwrap();
         assert_eq!(position.depth(), HASH_LEN - 1);
         assert!(matches!(tile.slot(0), Slot::Leaf { .. }));
         assert!(matches!(tile.slot(1), Slot::Leaf { .. }));
@@ -134,7 +136,10 @@ mod tests {
         let second = entry(other, 2);
 
         let (_, before) = Update::new(Epoch::FIRST, BTreeMap::new()).run(&[first]);
-        let old = before.into_iter().collect();
+        let old = before
+            .into_iter()
+            .map(|(position, record)| (position, Tile::decode(&record).unwrap()))
+            .collect();
         let split = Update::new(Epoch::new(1), old).run(&[second]);
         let at_once = Update::new(Epoch::new(1), BTreeMap::new()).run(&[first, second]);
 

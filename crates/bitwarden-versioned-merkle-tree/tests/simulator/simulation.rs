@@ -6,7 +6,7 @@ use std::{
 
 use bitwarden_crypto_primitives::sha3_256;
 use bitwarden_versioned_merkle_tree::{
-    Epoch, EpochHash, EpochHeader, Proof, ValueHash, VersionedMerkleTree,
+    Epoch, EpochHash, EpochHeader, Proof, Storage, ValueHash, VersionedMerkleTree,
 };
 use tempfile::TempDir;
 
@@ -31,6 +31,26 @@ pub fn value(number: u64, version: u64) -> ValueHash {
     sha3_256::digest(format!("{number}/{version}").as_bytes()).into()
 }
 
+/// Adds an epoch in which the given keys have the value of `version`.
+pub async fn append<S: Storage>(
+    tree: &VersionedMerkleTree<S>,
+    keys: Range<u64>,
+    version: u64,
+) -> EpochHeader {
+    let updates: Vec<_> = keys
+        .map(|number| (key(number), value(number, version)))
+        .collect();
+    let updates: Vec<_> = updates
+        .iter()
+        .map(|(key, value)| (&key[..], *value))
+        .collect();
+
+    let pending = tree.prepare(&updates).await.unwrap();
+    let header = pending.header();
+    tree.commit(pending).await.unwrap();
+    header
+}
+
 impl Simulation {
     pub fn new() -> Self {
         let directory = TempDir::new().unwrap();
@@ -43,20 +63,9 @@ impl Simulation {
         }
     }
 
-    /// Adds an epoch in which the given keys have the value of `version`.
+    /// See [`append`].
     pub async fn append(&self, keys: Range<u64>, version: u64) -> EpochHeader {
-        let updates: Vec<_> = keys
-            .map(|number| (key(number), value(number, version)))
-            .collect();
-        let updates: Vec<_> = updates
-            .iter()
-            .map(|(key, value)| (&key[..], *value))
-            .collect();
-
-        let pending = self.tree.prepare(&updates).await.unwrap();
-        let header = pending.header();
-        self.tree.commit(pending).await.unwrap();
-        header
+        append(&self.tree, keys, version).await
     }
 
     /// Adds `entries` new keys, split evenly over `epochs`.
@@ -251,6 +260,6 @@ impl fmt::Display for Queries {
     }
 }
 
-fn megabytes(bytes: u64) -> String {
+pub fn megabytes(bytes: u64) -> String {
     format!("{:.2} MB", bytes as f64 / 1e6)
 }

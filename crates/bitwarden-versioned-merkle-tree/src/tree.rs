@@ -126,11 +126,7 @@ impl<S: Storage> VersionedMerkleTree<S> {
             }
         };
 
-        let (root_hash, tiles) = Update::new(epoch, old).run(&entries);
-        let records = tiles
-            .into_iter()
-            .map(|(position, tile)| (position, tile.encode()))
-            .collect();
+        let (root_hash, records) = Update::new(epoch, old).run(&entries);
 
         Ok(PendingEpoch {
             header: EpochHeader {
