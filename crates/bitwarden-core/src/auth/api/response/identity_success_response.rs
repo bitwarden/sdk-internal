@@ -36,6 +36,9 @@ pub(crate) struct IdentityTokenSuccessResponse {
     #[serde(rename = "keyConnectorUrl", alias = "KeyConnectorUrl")]
     key_connector_url: Option<String>,
 
+    #[serde(rename = "accountKeys", alias = "AccountKeys", default)]
+    pub(crate) account_keys: Option<bitwarden_api_api::models::PrivateKeysResponseModel>,
+
     #[serde(rename = "userDecryptionOptions", alias = "UserDecryptionOptions")]
     pub(crate) user_decryption_options: Option<UserDecryptionOptionsResponseModel>,
 
@@ -69,6 +72,7 @@ mod test {
                 force_password_reset: Default::default(),
                 api_use_key_connector: Default::default(),
                 key_connector_url: Default::default(),
+                account_keys: Default::default(),
                 user_decryption_options: Default::default(),
                 extra: Default::default(),
             }
