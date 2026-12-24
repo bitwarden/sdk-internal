@@ -114,6 +114,8 @@ pub enum EncStringParseError {
     CoseMissingAlgorithm,
     #[error("Content type missing in COSE header")]
     CoseMissingContentType,
+    #[error("Unexpected namespace in COSE header")]
+    CoseUnexpectedNamespace,
 }
 
 #[derive(Debug, Error)]

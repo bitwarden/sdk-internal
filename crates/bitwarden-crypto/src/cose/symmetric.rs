@@ -5,10 +5,13 @@
 
 use coset::{
     Algorithm, CborSerializable, CoseEncrypt, CoseEncrypt0, CoseEncrypt0Builder,
-    CoseEncryptBuilder, Header, HeaderBuilder, iana,
+    CoseEncryptBuilder, Header, HeaderBuilder, Label, iana,
 };
 
-use super::{AES_256_CBC_HMAC_SHA256_AEAD, XAES_256_GCM, XCHACHA20_POLY1305};
+use super::{
+    AES_256_CBC_HMAC_SHA256_AEAD, SAFE_CONTENT_NAMESPACE, SAFE_OBJECT_NAMESPACE, XAES_256_GCM,
+    XCHACHA20_POLY1305,
+};
 use crate::{
     Aes256CbcHmacKey, ContentFormat, CoseEncrypt0Bytes, CryptoError, XAes256GcmKey,
     XChaCha20Poly1305Key,
@@ -697,6 +700,27 @@ impl CoseEncryptCipher for Aes256CbcHmacSha256Aead {
     }
 }
 
+/// Rejects a protected header that has an object or content namespace.
+///
+/// An `EncString` has no namespace. A message with one is another object, e.g. a
+/// [`SymmetricKeyEnvelope`](crate::safe::SymmetricKeyEnvelope), and must only be opened as that
+/// object.
+fn ensure_no_namespace(header: &Header) -> Result<(), CryptoError> {
+    let has_namespace = header.rest.iter().any(|(label, _)| {
+        matches!(
+            label,
+            Label::Int(SAFE_OBJECT_NAMESPACE | SAFE_CONTENT_NAMESPACE)
+        )
+    });
+    if has_namespace {
+        return Err(CryptoError::EncString(
+            EncStringParseError::CoseUnexpectedNamespace,
+        ));
+    }
+
+    Ok(())
+}
+
 /// Encrypts a plaintext message using XChaCha20Poly1305 and returns a COSE Encrypt0 message.
 pub(crate) fn encrypt_xchacha20_poly1305(
     plaintext: &[u8],
@@ -757,6 +781,8 @@ pub(crate) fn decrypt_xchacha20_poly1305(
     if *alg != coset::Algorithm::PrivateUse(XCHACHA20_POLY1305) {
         return Err(CryptoError::WrongKeyType);
     }
+
+    ensure_no_namespace(&msg.protected.header)?;
 
     let content_format = ContentFormat::try_from(&msg.protected.header)
         .map_err(|_| CryptoError::EncString(EncStringParseError::CoseMissingContentType))?;
@@ -838,6 +864,8 @@ pub(crate) fn decrypt_xaes256_gcm(
         return Err(CryptoError::WrongKeyType);
     }
 
+    ensure_no_namespace(&msg.protected.header)?;
+
     let content_format = ContentFormat::try_from(&msg.protected.header)
         .map_err(|_| CryptoError::EncString(EncStringParseError::CoseMissingContentType))?;
     if key.key_id.as_slice() != msg.protected.header.key_id {
@@ -886,6 +914,8 @@ pub(crate) fn decrypt_aes256_cbc_hmac_aead(
     if *algorithm != Algorithm::PrivateUse(AES_256_CBC_HMAC_SHA256_AEAD) {
         return Err(CryptoError::WrongKeyType);
     }
+
+    ensure_no_namespace(&msg.protected.header)?;
 
     let content_format = ContentFormat::try_from(&msg.protected.header)
         .map_err(|_| CryptoError::EncString(EncStringParseError::CoseMissingContentType))?;
@@ -1814,5 +1844,79 @@ mod tests {
             decrypt_xaes256_gcm(&message, &key),
             Err(CryptoError::InvalidPadding)
         ));
+    }
+
+    /// Encrypts with `algorithm` under a protected header that has the namespace `label`.
+    fn encrypt_namespaced(
+        algorithm: CoseContentEncryptionAlgorithm,
+        label: i64,
+        key_id: &[u8],
+        cek: &[u8],
+    ) -> CoseEncrypt0Bytes {
+        let protected_header = HeaderBuilder::from(ContentFormat::OctetStream)
+            .key_id(key_id.to_vec())
+            .value(label, ciborium::Value::from(1))
+            .build();
+        encrypt_cose0(
+            algorithm,
+            CoseEncrypt0Builder::new(),
+            protected_header,
+            PLAINTEXT,
+            cek,
+        )
+        .unwrap()
+        .to_vec()
+        .unwrap()
+        .into()
+    }
+
+    #[test]
+    fn test_decrypt_rejects_namespaced_message() {
+        let cbc_key = make_aes_cbc_hmac_key();
+        let cbc_cek: [u8; 64] = std::array::from_fn(|i| i as u8);
+
+        for label in [SAFE_OBJECT_NAMESPACE, SAFE_CONTENT_NAMESPACE] {
+            let results = [
+                decrypt_xchacha20_poly1305(
+                    &encrypt_namespaced(
+                        CoseContentEncryptionAlgorithm::XChaCha20Poly1305,
+                        label,
+                        &KEY_ID,
+                        &KEY_DATA,
+                    ),
+                    &make_xchacha_key(),
+                ),
+                decrypt_xaes256_gcm(
+                    &encrypt_namespaced(
+                        CoseContentEncryptionAlgorithm::XAes256Gcm,
+                        label,
+                        &KEY_ID,
+                        &KEY_DATA,
+                    ),
+                    &make_xaes_key(),
+                ),
+                decrypt_aes256_cbc_hmac_aead(
+                    &encrypt_namespaced(
+                        CoseContentEncryptionAlgorithm::Aes256CbcHmacSha256Aead,
+                        label,
+                        cbc_key.key_id().as_slice(),
+                        &cbc_cek,
+                    ),
+                    &cbc_key,
+                ),
+            ];
+
+            for result in results {
+                assert!(
+                    matches!(
+                        result,
+                        Err(CryptoError::EncString(
+                            EncStringParseError::CoseUnexpectedNamespace
+                        ))
+                    ),
+                    "label {label}: {result:?}"
+                );
+            }
+        }
     }
 }
