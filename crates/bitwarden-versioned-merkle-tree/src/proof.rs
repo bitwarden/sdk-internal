@@ -155,7 +155,7 @@ impl Proof {
                 }
 
                 *sibling = take(&mut bytes)?;
-                // Must be left out, so that a proof has only one encoding.
+                // Must be left out, see README.md, "Proof".
                 if *sibling == *EMPTY {
                     return None;
                 }

@@ -23,7 +23,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             &[(b"alice", hash("alice v1")), (b"bob", hash("bob v1"))],
         )
         .await?;
-    // Remember the header outside of the storage. It is needed for the next epoch.
+    // Save the header outside of the storage before the commit. It is needed for the next epoch.
     let header = pending.header();
     let first = tree.commit(pending).await?;
 

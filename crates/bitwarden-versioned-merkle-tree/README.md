@@ -127,6 +127,8 @@ A verifier hashes from `end` up to the root, and rejects the proof if the result
 hash. It must also reject an `end` of `0x02` if its `key_hash` is the requested one, or does not
 start with the same `depth` bytes.
 
+A proof of absence can have several valid encodings. Do not use its bytes as an identifier.
+
 Test vectors for other implementations are in `tests/vectors`.
 
 ## Security considerations
@@ -136,8 +138,10 @@ Test vectors for other implementations are in `tests/vectors`.
   source.
 - `prepare` takes the header of the newest epoch, to detect a changed root tile and lost epochs.
   This only works if the caller remembers it outside of the storage.
-- No hash covers the `epoch` of an inner slot. A storage that changes it can make keys unreadable,
-  also in later epochs, but cannot change their values.
+- Save the new header before `commit`, and keep the previous one until it succeeds. Otherwise a
+  crash in between can lose the only trusted header of the newest epoch.
+- No hash covers the `epoch` of an inner slot, or whether a slot is inner. A storage that changes
+  these can make keys unreadable, also in later epochs, but cannot change their values.
 - The checksum of a tile detects accidental damage. A storage that changes a tile on purpose can
   also change the checksum.
 - Proofs contain key hashes. A guessable key, such as an email address, can be recovered from its

@@ -109,6 +109,9 @@ impl<S: Storage> VersionedMerkleTree<S> {
     /// `previous` is the header of the newest epoch, as the caller remembers it, or `None` for the
     /// first epoch. A header read from this tree does not detect a damaged storage.
     ///
+    /// Save [`PendingEpoch::header`] before [`Self::commit`], and keep `previous` until the commit
+    /// succeeds. After a crash in between, the newest epoch has one of these two headers.
+    ///
     /// Without updates, the epoch has the same root hash as the one before.
     pub async fn prepare(
         &self,
