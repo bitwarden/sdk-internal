@@ -13,6 +13,8 @@ const FORMAT_VERSION: u8 = 1;
 const BITMAP_LEN: usize = SLOTS / 8;
 const EPOCH_LEN: usize = size_of::<u64>();
 const CHECKSUM_LEN: usize = 8;
+/// Length of a tile with 256 leaves.
+pub(crate) const MAX_RECORD_LEN: usize = 1 + 2 * BITMAP_LEN + SLOTS * 2 * HASH_LEN + CHECKSUM_LEN;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -58,11 +60,14 @@ impl Tile {
         self.slots.insert(index, slot);
     }
 
-    /// Returns whether the key of each leaf leads to its slot, in a tile at `path`.
-    pub(crate) fn fits(&self, path: &[u8]) -> bool {
+    /// Returns whether the slots are possible in a tile that `tile_epoch` stored at `path`.
+    ///
+    /// The key of a leaf must lead to its slot. A child tile cannot be newer than its parent.
+    pub(crate) fn fits(&self, tile_epoch: Epoch, path: &[u8]) -> bool {
         self.slots.iter().all(|(index, slot)| match slot {
             Slot::Leaf { key, .. } => key.starts_with(path) && key[path.len()] == *index,
-            Slot::Empty | Slot::Inner { .. } => true,
+            Slot::Inner { epoch, .. } => *epoch <= tile_epoch,
+            Slot::Empty => true,
         })
     }
 
@@ -146,6 +151,12 @@ impl Tile {
                     epoch: Epoch::new(u64::from_be_bytes(take::<EPOCH_LEN>(&mut record)?)),
                 },
             };
+
+            // An inner slot has keys below it.
+            if matches!(slot, Slot::Inner { hash, .. } if hash == *EMPTY) {
+                return None;
+            }
+
             tile.set(index, slot);
         }
 
@@ -243,6 +254,22 @@ mod tests {
         assert_eq!(Tile::decode(&seal(&unused_inner)), None);
     }
 
+    /// The tile would have the same hash without the slot.
+    #[test]
+    fn decode_rejects_empty_inner_slot() {
+        let mut tile = sample();
+        tile.set(
+            1,
+            Slot::Inner {
+                hash: *EMPTY,
+                epoch: Epoch::FIRST,
+            },
+        );
+
+        assert_eq!(tile.hash(), sample().hash());
+        assert_eq!(Tile::decode(&tile.encode()), None);
+    }
+
     #[test]
     fn decode_rejects_wrong_checksum() {
         let record = sample().encode();
@@ -254,6 +281,46 @@ mod tests {
         }
 
         assert_eq!(Tile::decode(&[]), None);
+    }
+
+    #[test]
+    fn largest_record() {
+        let mut tile = Tile::empty();
+        for index in 0..=u8::MAX {
+            tile.set(
+                index,
+                Slot::Leaf {
+                    key: [index; HASH_LEN],
+                    value: [0; HASH_LEN].into(),
+                },
+            );
+        }
+
+        assert_eq!(tile.encode().len(), MAX_RECORD_LEN);
+    }
+
+    #[test]
+    fn leaf_fits_only_on_its_path() {
+        let mut tile = Tile::empty();
+        let mut key = [0; HASH_LEN];
+        key[..3].copy_from_slice(&[1, 2, 3]);
+        let value = [0; HASH_LEN].into();
+        tile.set(3, Slot::Leaf { key, value });
+
+        assert!(tile.fits(Epoch::FIRST, &[1, 2]));
+        assert!(!tile.fits(Epoch::FIRST, &[1, 1]));
+        assert!(!tile.fits(Epoch::FIRST, &[1]));
+    }
+
+    #[test]
+    fn inner_slot_fits_only_from_its_epoch() {
+        let mut tile = Tile::empty();
+        let hash = [3; HASH_LEN];
+        let epoch = Epoch::new(7);
+        tile.set(0, Slot::Inner { hash, epoch });
+
+        assert!(tile.fits(Epoch::new(7), &[]));
+        assert!(!tile.fits(Epoch::new(6), &[]));
     }
 
     #[test]

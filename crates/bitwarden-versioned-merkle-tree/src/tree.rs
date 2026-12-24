@@ -21,6 +21,8 @@ pub struct VersionedMerkleTree<S> {
 #[must_use = "the epoch is only stored by `VersionedMerkleTree::commit`"]
 pub struct PendingEpoch {
     header: EpochHeader,
+    /// Root tile that the epoch was prepared from, or `None` for the first epoch.
+    previous_root: Option<Tile>,
     records: Vec<(Position, Vec<u8>)>,
 }
 
@@ -108,6 +110,10 @@ impl<S: Storage> VersionedMerkleTree<S> {
     /// [`EpochHeader::NO_PREVIOUS`] for the first epoch. A value read from this tree does not
     /// detect a damaged storage.
     ///
+    /// The epoch number comes from the storage. Compare [`PendingEpoch::epoch`] with the expected
+    /// one before signing: a storage that lost its newest epochs can still have the same root hash,
+    /// for example if they had no updates.
+    ///
     /// Without updates, the epoch has the same root hash as the one before.
     pub async fn prepare(
         &self,
@@ -121,21 +127,24 @@ impl<S: Storage> VersionedMerkleTree<S> {
             .await
             .map_err(PrepareError::Storage)?;
 
-        let previous_root = match latest {
+        let latest_root = match latest {
             Some(latest) => self.read_tile(latest, &Position::root()).await?,
             None => None,
         };
 
-        let (epoch, old) = match (latest, previous_root) {
-            (None, _) if previous_root_hash == EpochHeader::NO_PREVIOUS => {
-                (Epoch::FIRST, BTreeMap::new())
-            }
+        let (epoch, previous_root) = match (latest, latest_root) {
+            (None, _) if previous_root_hash == EpochHeader::NO_PREVIOUS => (Epoch::FIRST, None),
             (Some(latest), Some(root)) if root.hash() == *previous_root_hash.as_bytes() => {
                 let epoch = latest.next().ok_or(PrepareError::EpochsExhausted)?;
-                (epoch, self.touched_tiles(root, &entries).await?)
+                (epoch, Some(root))
             }
             (Some(latest), None) => return Err(corrupt(latest, &Position::root()).into()),
             _ => return Err(PrepareError::UnexpectedRoot { latest }),
+        };
+
+        let old = match &previous_root {
+            Some(root) => self.touched_tiles(root.clone(), &entries).await?,
+            None => BTreeMap::new(),
         };
 
         let (root_hash, records) = Update::new(epoch, old).run(&entries);
@@ -146,22 +155,32 @@ impl<S: Storage> VersionedMerkleTree<S> {
                 root_hash: root_hash.into(),
                 previous_root_hash,
             },
+            previous_root,
             records,
         })
     }
 
     /// Stores a prepared epoch.
     ///
-    /// Fails with [`CommitError::Conflict`] if another epoch was committed since it was prepared.
+    /// Fails with [`CommitError::Conflict`] if another epoch was committed since it was prepared,
+    /// and with [`CommitError::UnexpectedRoot`] or [`CommitError::Corrupt`] if the previous epoch
+    /// is missing, damaged, or has another root tile. Tiles below the root are not compared, so
+    /// commit an epoch only to the tree that prepared it.
+    ///
     /// After [`CommitError::Storage`], the epoch can be stored or not, for example if only the
     /// response was lost. Compare [`Self::root_hash`] of the epoch before preparing it again.
     pub async fn commit(&self, pending: PendingEpoch) -> Result<Epoch, CommitError<S::Error>> {
-        let PendingEpoch { header, records } = pending;
+        let PendingEpoch {
+            header,
+            previous_root,
+            records,
+        } = pending;
         let epoch = header.epoch;
 
         if let Some(previous) = epoch.previous() {
+            // Trees with the same root hash can store their tiles in different epochs.
             let root = self.read_tile(previous, &Position::root()).await?;
-            if root.is_none_or(|root| root.hash() != *header.previous_root_hash.as_bytes()) {
+            if root.is_none() || root != previous_root {
                 return Err(CommitError::UnexpectedRoot { epoch });
             }
         }
@@ -280,7 +299,7 @@ impl<S: Storage> VersionedMerkleTree<S> {
         };
 
         match Tile::decode(&record) {
-            Some(tile) if tile.fits(position.as_bytes()) => Ok(Some(tile)),
+            Some(tile) if tile.fits(epoch, position.as_bytes()) => Ok(Some(tile)),
             _ => Err(corrupt(epoch, position)),
         }
     }

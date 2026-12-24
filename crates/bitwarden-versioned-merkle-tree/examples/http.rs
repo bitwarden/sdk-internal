@@ -25,7 +25,7 @@ use bitwarden_crypto_primitives::sha3_256;
 use bitwarden_versioned_merkle_tree::{
     Epoch, EpochHash, EpochHeader, Position, Storage, ValueHash, VersionedMerkleTree, WriteError,
 };
-use reqwest::StatusCode;
+use reqwest::{StatusCode, redirect::Policy};
 use tempfile::TempDir;
 use thiserror::Error;
 use tiny_http::{Request, Response, Server};
@@ -107,6 +107,9 @@ fn write_directory(
 }
 
 /// Serves the files of `directory` on a free local port, until the process ends.
+///
+/// For local use only: `tiny_http` reads request bodies without a size limit or timeout, so one
+/// request can stop the server.
 fn serve(directory: PathBuf) -> Result<SocketAddr, Box<dyn Error + Send + Sync>> {
     let server = Server::http("127.0.0.1:0")?;
     let address = server
@@ -215,7 +218,11 @@ impl Client {
         epoch_hash: EpochHash,
     ) -> Result<Self, reqwest::Error> {
         let storage = HttpStorage {
-            client: reqwest::Client::builder().timeout(TIMEOUT).build()?,
+            // A redirect would let the server send requests to other hosts through the client.
+            client: reqwest::Client::builder()
+                .timeout(TIMEOUT)
+                .redirect(Policy::none())
+                .build()?,
             address,
             latest: epoch,
         };

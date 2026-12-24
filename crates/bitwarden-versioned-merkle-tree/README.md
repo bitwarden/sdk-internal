@@ -92,6 +92,14 @@ version ‖ used ‖ inner ‖ entries ‖ checksum
 | `entries`  | variable | Used slots in order. Leaf: `key_hash ‖ value_hash`. Inner: `hash ‖ epoch` as big-endian `uint64` |
 | `checksum` | 8        | First 8 bytes of `H("bitwarden-vmt-v1-record", version ‖ used ‖ inner ‖ entries)`                |
 
+A tile has at most 16457 bytes. A reader must reject
+
+- an unknown `version` and a wrong `checksum`,
+- a slot that is in `inner`, but not in `used`,
+- an inner slot whose `hash` is _Empty_, or whose `epoch` is newer than the one of the tile,
+- a leaf whose `key_hash` does not start with the path to its slot,
+- truncated input and trailing bytes.
+
 ## Proof
 
 ```text
@@ -128,6 +136,11 @@ Test vectors for other implementations are in `tests/vectors`.
   source.
 - `prepare` takes the root hash of the newest epoch, to detect a changed root tile. This only works
   if the caller remembers it outside of the storage.
+- `prepare` takes the epoch number from the storage. Epochs can have the same root hash, so a
+  storage that lost its newest epochs is not always detected. Compare the epoch number before
+  signing.
+- No hash covers the `epoch` of an inner slot. A storage that changes it can make keys unreadable,
+  also in later epochs, but cannot change their values.
 - The checksum of a tile detects accidental damage. A storage that changes a tile on purpose can
   also change the checksum.
 - Proofs contain key hashes. A guessable key, such as an email address, can be recovered from its

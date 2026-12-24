@@ -2,7 +2,7 @@
 
 use std::fmt::Debug;
 
-use crate::{Epoch, Position, Storage, WriteError};
+use crate::{Epoch, Position, Storage, WriteError, tile::MAX_RECORD_LEN};
 
 /// Checks a backend.
 ///
@@ -22,8 +22,8 @@ pub async fn check_storage<S: Storage>(storage: &S) {
     assert_eq!(ok(storage.latest_epoch().await), None, "must be empty");
     assert_eq!(ok(storage.read(first, &root).await), None);
 
-    // All records of an epoch can be read, also empty and large ones.
-    let large = vec![0xff; 1 << 14];
+    // All records of an epoch can be read, also empty ones and the largest.
+    let large = vec![0xff; MAX_RECORD_LEN];
     let records = vec![
         (root.clone(), b"root 0".to_vec()),
         (child.clone(), large.clone()),
