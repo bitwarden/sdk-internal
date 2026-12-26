@@ -13,8 +13,12 @@ use bitwarden_core::key_management::{
     MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
     account_cryptographic_state::WrappedAccountCryptographicState,
 };
-use bitwarden_crypto::{CryptoError, EncString, Kdf, KeyId, SignedPublicKey};
+use bitwarden_crypto::{
+    CryptoError, EncString, EncodingError, Kdf, KeyId, PublicKey, SignedPublicKey,
+    UnsignedSharedKey,
+};
 use bitwarden_encoding::B64;
+use bitwarden_organization_crypto_management::OrganizationKeyPair;
 
 uniffi::custom_type!(NonZeroU32, u32, {
     remote,
@@ -44,6 +48,18 @@ uniffi::custom_type!(SignedPublicKey, String, {
     remote,
     try_lift: |val| Ok(SignedPublicKey::from_str(&val)?),
     lower: |obj| obj.into(),
+});
+
+uniffi::custom_type!(PublicKey, String, {
+    remote,
+    try_lift: |val| Ok(PublicKey::from_str(&val).map_err(|_| EncodingError::InvalidBase64Encoding)?),
+    lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(UnsignedSharedKey, String, {
+    remote,
+    try_lift: |val| Ok(UnsignedSharedKey::from_str(&val)?),
+    lower: |obj| obj.to_string(),
 });
 
 uniffi::custom_type!(SignedSecurityState, String, {
@@ -90,4 +106,10 @@ pub struct MasterPasswordUnlockData {
     pub master_key_wrapped_user_key: EncString,
     pub salt: String,
     pub contained_key_id: Option<KeyId>,
+}
+
+#[uniffi::remote(Record)]
+pub struct OrganizationKeyPair {
+    pub public_key: PublicKey,
+    pub wrapped_private_key: EncString,
 }

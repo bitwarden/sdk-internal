@@ -10,7 +10,7 @@ mod uniffi_support;
 
 pub use key_creation::{
     KeyCreationClient, KeyCreationError, MasterPasswordRegistrationRequest,
-    V1MasterPasswordRegistrationResponse,
+    OrganizationKeysResponse, V1MasterPasswordRegistrationResponse,
 };
 pub use key_loading::{KeyLoadingClient, KeyLoadingError, OrganizationAccountKeys};
 pub use organization_invite::{
