@@ -4,7 +4,7 @@
 use std::{ops::Deref, time::Duration};
 
 use bitwarden_threading::time::timeout;
-use tokio::sync::{Mutex as AsyncMutex, MutexGuard, mpsc, watch};
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard, mpsc};
 use tracing::{debug, error, info, warn};
 
 use super::{
@@ -55,9 +55,6 @@ pub(super) enum PeerSession {
         ///   receive loop ── inbox_send ──► perform_handshake ──► Established / Uninitialized
         /// ```
         inbox_send: InboxSend,
-        /// Closes when the handshake ends or its future is dropped, which wakes the sends waiting
-        /// in [`PeerSessionHandle::establish_connection_if_necessary`].
-        settled: watch::Receiver<()>,
     },
     /// Transport keys are established.
     Established(TransportState),
@@ -74,14 +71,6 @@ enum Action {
 }
 
 impl PeerSession {
-    /// Returns a receiver that wakes when a pending handshake ends.
-    fn subscribe(&self) -> Option<watch::Receiver<()>> {
-        match self {
-            PeerSession::Handshaking { settled, .. } => Some(settled.clone()),
-            _ => None,
-        }
-    }
-
     fn is_established(&self) -> bool {
         matches!(self, PeerSession::Established(_))
     }
@@ -114,8 +103,8 @@ impl<'a> PeerSessionHandle<'a> {
         Self { session, peer }
     }
 
-    /// Handshakes as initiator unless a session is established. Waits for a pending handshake
-    /// first.
+    /// Handshakes as initiator unless a session is established. The caller must not run two sends
+    /// to the same peer at once: a second call would replace the first one's pending handshake.
     pub(super) async fn establish_connection_if_necessary<Com>(
         &self,
         communication: &Com,
@@ -123,15 +112,7 @@ impl<'a> PeerSessionHandle<'a> {
     where
         Com: CommunicationBackend,
     {
-        let mut session = self.acquire_lock().await;
-
-        // Wait for a pending handshake. One whose send was dropped is reset by `acquire_lock`.
-        while let Some(mut settled) = session.subscribe() {
-            drop(session);
-            let _ = timeout(HANDSHAKE_TIMEOUT, settled.changed()).await;
-            session = self.acquire_lock().await;
-        }
-
+        let session = self.acquire_lock().await;
         if session.is_established() {
             return Ok(());
         }
@@ -230,7 +211,8 @@ impl<'a> PeerSessionHandle<'a> {
         let peer = self.peer;
 
         // 1. Set `Handshaking` and send the HandshakeStart. Holding the lock from the check that
-        //    the session is not established keeps a second send from starting another handshake.
+        //    the session is not established keeps the receive loop from establishing one in
+        //    between.
         debug!("Starting noise handshake with {peer:?}");
         let mut initiator = HandshakeInitiator::new(&CipherSuite::default());
         let start = initiator
@@ -238,12 +220,7 @@ impl<'a> PeerSessionHandle<'a> {
             .expect("Handshake start message should be buildable");
 
         let (inbox_send, mut inbox_recv): (InboxSend, InboxRecv) = mpsc::unbounded_channel();
-        // Dropped with this future, which wakes waiting sends however the handshake ends.
-        let (_settled, settled) = watch::channel(());
-        session.set_state(PeerSession::Handshaking {
-            inbox_send,
-            settled,
-        });
+        session.set_state(PeerSession::Handshaking { inbox_send });
 
         if let Err(e) =
             write_frame_to_ipc(communication, peer, Frame::HandshakeStart(start), None).await
@@ -263,8 +240,8 @@ impl<'a> PeerSessionHandle<'a> {
                     // Both sides initiated at once. Reset, and make the peer reset too.
                     Frame::HandshakeStart(_) => {
                         info!("Handshake collision with {peer:?}, resetting session");
-                        // Sent under the lock, so the peer resets before a waiting send's
-                        // HandshakeStart.
+                        // Sent under the lock, so the receive loop answers a new HandshakeStart
+                        // only after the peer was told to reset.
                         let mut session = self.acquire_lock().await;
                         session.set_state(PeerSession::Uninitialized);
                         reply(communication, peer, Frame::CryptoInvalidated).await?;
@@ -586,10 +563,7 @@ mod tests {
 
     fn create_handshaking_session() -> (SessionGuard<'static>, InboxRecv) {
         let (inbox_send, inbox_recv) = mpsc::unbounded_channel();
-        let state = PeerSession::Handshaking {
-            inbox_send,
-            settled: watch::channel(()).1,
-        };
+        let state = PeerSession::Handshaking { inbox_send };
         let session = SessionGuard::try_lock(Box::leak(Box::new(AsyncMutex::new(state)))).unwrap();
         (session, inbox_recv)
     }
