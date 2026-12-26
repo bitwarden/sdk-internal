@@ -92,6 +92,8 @@ pub enum TargetSystemKind {
     /// On-premises Active Directory account password rotation. Distinct from
     /// [`Entra`](TargetSystemKind::Entra), which is Entra ID / Azure AD.
     ActiveDirectory,
+    /// A PostgreSQL, MySQL or MariaDB database account password rotation.
+    Database,
     /// A kind this SDK version does not recognize.
     Unknown,
 }
@@ -111,6 +113,7 @@ impl From<SealedTargetSystemKind> for TargetSystemKind {
             SealedTargetSystemKind::Entra => Self::Entra,
             SealedTargetSystemKind::CustomScript => Self::CustomScript,
             SealedTargetSystemKind::ActiveDirectory => Self::ActiveDirectory,
+            SealedTargetSystemKind::Database => Self::Database,
         }
     }
 }
@@ -123,6 +126,7 @@ impl TryFrom<TargetSystemKind> for SealedTargetSystemKind {
             TargetSystemKind::Entra => Ok(Self::Entra),
             TargetSystemKind::CustomScript => Ok(Self::CustomScript),
             TargetSystemKind::ActiveDirectory => Ok(Self::ActiveDirectory),
+            TargetSystemKind::Database => Ok(Self::Database),
             TargetSystemKind::Unknown => Err(RotationError::UnrecognizedVariant),
         }
     }
@@ -764,6 +768,7 @@ mod tests {
             TargetSystemKind::Entra,
             TargetSystemKind::CustomScript,
             TargetSystemKind::ActiveDirectory,
+            TargetSystemKind::Database,
         ] {
             let sealed = SealedTargetSystemKind::try_from(kind).unwrap();
             assert_eq!(TargetSystemKind::from(sealed), kind);
@@ -784,6 +789,7 @@ mod tests {
             (TargetSystemKind::Entra, "entra"),
             (TargetSystemKind::CustomScript, "custom_script"),
             (TargetSystemKind::ActiveDirectory, "active_directory"),
+            (TargetSystemKind::Database, "database"),
             (TargetSystemKind::Unknown, "unknown"),
         ] {
             assert_eq!(serde_json::to_value(kind).unwrap(), name);

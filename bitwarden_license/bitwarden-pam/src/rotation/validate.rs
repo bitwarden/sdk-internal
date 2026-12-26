@@ -36,6 +36,10 @@ pub enum RotationValidationError {
     /// An update tried to change a target system's `method`.
     #[error("Target system method cannot be changed")]
     TargetSystemMethodMismatch,
+    /// An update would replace a sealed blob this SDK cannot verify, for example one written by a
+    /// newer SDK with a `kind` this version does not know.
+    #[error("The target system's sealed data cannot be read, so it was left unchanged")]
+    TargetSystemSealUnreadable,
     /// An update tried to change a target system's sealed `kind`.
     #[error("Target system kind cannot be changed")]
     TargetSystemKindMismatch,
