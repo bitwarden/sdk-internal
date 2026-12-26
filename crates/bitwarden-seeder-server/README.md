@@ -15,5 +15,4 @@ create the encrypted data that a client would send to the server.
 The C# bindings are generated with
 [`uniffi-bindgen-cs`](https://github.com/NordSecurity/uniffi-bindgen-cs), and its latest release
 supports UniFFI 0.32. The rest of the workspace uses UniFFI 0.33, so this crate pins its own
-version. Remove the pin and the matching rule in `.github/renovate.json5` when `uniffi-bindgen-cs`
-supports the workspace version.
+version. Remove the pin when `uniffi-bindgen-cs` supports the workspace version.

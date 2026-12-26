@@ -78,13 +78,6 @@
         "jni",
       ],
     },
-    {
-      // The C# bindings of the Seeder need the UniFFI version that uniffi-bindgen-cs supports.
-      matchManagers: ["cargo"],
-      matchFileNames: ["crates/bitwarden-seeder-server/Cargo.toml"],
-      matchPackageNames: ["uniffi"],
-      enabled: false,
-    },
 
     // ========================= Team review assignment =========================
     {
