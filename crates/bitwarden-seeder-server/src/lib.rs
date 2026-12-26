@@ -2,11 +2,16 @@
 
 uniffi::setup_scaffolding!();
 
+mod key_creation;
 mod key_loading;
 mod organization_invite;
 mod seeder_client;
 mod uniffi_support;
 
+pub use key_creation::{
+    KeyCreationClient, KeyCreationError, MasterPasswordRegistrationRequest,
+    V1MasterPasswordRegistrationResponse,
+};
 pub use key_loading::{KeyLoadingClient, KeyLoadingError, OrganizationAccountKeys};
 pub use organization_invite::{
     OrganizationInviteClient, OrganizationInviteError, OrganizationInviteResponse,
