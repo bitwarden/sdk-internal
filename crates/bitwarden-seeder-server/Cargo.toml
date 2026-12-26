@@ -1,11 +1,11 @@
 [package]
 name = "bitwarden-seeder-server"
-version = "0.1.0"
 description = """
 UniFFI bindings of the SDK for the Seeder of the Bitwarden server. Do not use.
 """
 publish = false
 
+version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,7 +19,6 @@ keywords.workspace = true
 # Keep the `uniffi` feature of the SDK crates off. It uses the workspace version of UniFFI, and it
 # would add the types of those crates to the C# bindings.
 bitwarden-core = { workspace = true, features = ["internal"] }
-bitwarden-crypto = { workspace = true }
 # Pinned to the version that `uniffi-bindgen-cs` supports. See the README.
 uniffi = "=0.32.0"
 

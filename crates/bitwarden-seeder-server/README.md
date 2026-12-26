@@ -6,10 +6,6 @@ create the encrypted data that a client would send to the server.
 
 `SeederClient` wraps a `bitwarden_core::Client`. Create one client for each seeded user.
 
-- The client works offline. Its server URLs point to a host that does not exist.
-- The client always uses the cipher suite of the Bitwarden cloud, so seeded accounts do not depend
-  on the environment that the Seeder runs in.
-
 ## UniFFI version
 
 The C# bindings are generated with

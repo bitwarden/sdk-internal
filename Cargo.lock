@@ -1526,10 +1526,9 @@ dependencies = [
 
 [[package]]
 name = "bitwarden-seeder-server"
-version = "0.1.0"
+version = "4.0.0"
 dependencies = [
  "bitwarden-core",
- "bitwarden-crypto",
  "uniffi 0.32.0",
 ]
 
