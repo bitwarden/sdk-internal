@@ -258,7 +258,7 @@ async fn unlock_account(
     let mut vaults = Vec::new();
     let mut skipped_vaults = Vec::new();
     for vault in &account_info.vaults {
-        match unlock_vault(vault, &mut keychain)? {
+        match unlock_vault(vault, account_info.kind.as_deref(), &mut keychain)? {
             VaultUnlock::Unlocked(vault) => vaults.push(vault),
             VaultUnlock::Skipped(vault) => skipped_vaults.push(vault),
         }
@@ -276,6 +276,7 @@ enum VaultUnlock {
 /// malformed data is an error.
 fn unlock_vault(
     vault: &super::wire::VaultInfo,
+    account_type: Option<&str>,
     keychain: &mut Keychain,
 ) -> Result<VaultUnlock, OnePasswordError> {
     let skipped = |reason| {
@@ -298,9 +299,33 @@ fn unlock_vault(
     let attributes: VaultAttributes = keychain.decrypt_json(&vault.enc_attrs)?;
     Ok(VaultUnlock::Unlocked(VaultInfo {
         id: vault.uuid.clone(),
-        name: attributes.name.unwrap_or_default(),
+        name: vault_display_name(
+            vault.kind.as_deref(),
+            account_type,
+            attributes.name.unwrap_or_default(),
+        ),
         item_count: vault.active_item_count,
     }))
+}
+
+/// The name 1Password shows for a vault. The built-in personal vault is shown by the account type
+/// alone: its stored name is whatever it was created with, so Teams and Business accounts still
+/// store "Private" for the vault they have shown as "Employee" since 2024.
+fn vault_display_name(
+    vault_type: Option<&str>,
+    account_type: Option<&str>,
+    stored_name: String,
+) -> String {
+    if vault_type != Some("P") {
+        return stored_name;
+    }
+
+    match account_type {
+        Some("I") => "Personal",
+        Some("B") => "Employee",
+        _ => "Private",
+    }
+    .to_string()
 }
 
 struct VaultItemsDownload {
@@ -756,12 +781,49 @@ mod tests {
             .expect("valid vault");
 
             let unlocked =
-                unlock_vault(&vault, &mut keychain).expect("the envelopes are well formed");
+                unlock_vault(&vault, None, &mut keychain).expect("the envelopes are well formed");
             assert!(matches!(
                 unlocked,
                 VaultUnlock::Skipped(SkippedVault { reason, .. }) if reason == expected
             ));
         }
+    }
+
+    #[test]
+    fn a_business_personal_vault_stored_as_private_is_imported_as_employee() {
+        let account_key = AesKey::new("ACCOUNT", vec![1u8; 32]);
+        let vault_key = AesKey::new("VAULT", vec![2u8; 32]);
+        let enc_vault_key = account_key
+            .encrypt(
+                json!({"kid": "VAULT", "k": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"})
+                    .to_string()
+                    .as_bytes(),
+                &[0u8; 12],
+            )
+            .expect("encrypts");
+        let enc_attrs = vault_key
+            .encrypt(br#"{"name":"Private"}"#, &[0u8; 12])
+            .expect("encrypts");
+        let account: super::super::wire::AccountInfo = serde_json::from_value(json!({
+            "type": "B",
+            "vaults": [{
+                "uuid": VAULT_ID,
+                "type": "P",
+                "encAttrs": enc_attrs,
+                "access": [{"acl": 32, "encVaultKey": enc_vault_key}],
+            }],
+        }))
+        .expect("valid account");
+        let mut keychain = Keychain::new();
+        keychain.add_aes(account_key);
+
+        let VaultUnlock::Unlocked(vault) =
+            unlock_vault(&account.vaults[0], account.kind.as_deref(), &mut keychain)
+                .expect("unlocks")
+        else {
+            panic!("the vault should unlock");
+        };
+        assert_eq!(vault.name, "Employee");
     }
 
     #[test]

@@ -340,9 +340,12 @@ pub(super) struct FailureReason {
     pub reason: String,
 }
 
-/// Response from `v1/account` (decrypted). Only the vault list is used.
+/// Response from `v1/account` (decrypted). Only the account type and the vault list are used.
 #[derive(Debug, Deserialize)]
 pub(super) struct AccountInfo {
+    /// `I` for Individual, `F` for Families, `B` for Teams and Business.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
     pub vaults: Vec<VaultInfo>,
 }
 
@@ -350,6 +353,10 @@ pub(super) struct AccountInfo {
 #[derive(Debug, Deserialize)]
 pub(super) struct VaultInfo {
     pub uuid: String,
+    /// `P` for the account's built-in personal vault, `E` for the default shared one, `U` for
+    /// vaults people create.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
     #[serde(rename = "activeItemCount")]
     pub active_item_count: Option<u32>,
     #[serde(rename = "encAttrs")]
