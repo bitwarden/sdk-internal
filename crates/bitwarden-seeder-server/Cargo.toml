@@ -16,8 +16,8 @@ license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
 keywords.workspace = true
 
 [dependencies]
-# Keep the `uniffi` feature of the SDK crates off. It uses the workspace version of UniFFI, and it
-# would add the types of those crates to the C# bindings.
+# Keep the `uniffi` feature of the SDK crates off while this crate pins its own version of UniFFI.
+# See the README.
 bitwarden-core = { workspace = true, features = ["internal"] }
 bitwarden-crypto = { workspace = true }
 bitwarden-organization-crypto = { workspace = true }

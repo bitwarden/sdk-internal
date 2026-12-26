@@ -1,8 +1,11 @@
-//! UniFFI support for the SDK types that this crate exports.
+//! UniFFI 0.32 support for the SDK types that this crate exports.
 //!
-//! The `uniffi` feature of the SDK crates uses the workspace version of UniFFI. The `remote` macros
-//! export the same types with the version that this crate pins. The compiler checks each definition
-//! below against the SDK type.
+//! This module is temporary. The SDK crates already export these types with their `uniffi` feature,
+//! but that feature uses the workspace version of UniFFI, which `uniffi-bindgen-cs` does not
+//! support yet. See the README for when to remove this module.
+//!
+//! The `remote` macros export the SDK types themselves, not copies. They need the definition of
+//! each type again, and the compiler checks it against the SDK type.
 
 use std::str::FromStr;
 
