@@ -37,6 +37,8 @@ mod get;
 pub use get::GetCipherError;
 mod move_many;
 pub use move_many::MoveCipherError;
+mod remove_undecryptable_fields;
+pub use remove_undecryptable_fields::RemoveUndecryptableFieldsError;
 mod restore;
 pub use restore::RestoreCipherError;
 mod share_cipher;
