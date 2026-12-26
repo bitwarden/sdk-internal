@@ -9,4 +9,5 @@ uniffi::setup_scaffolding!();
 mod uniffi_support;
 
 uuid_newtype!(pub OrganizationId);
+uuid_newtype!(pub ProviderId);
 uuid_newtype!(pub UserId);

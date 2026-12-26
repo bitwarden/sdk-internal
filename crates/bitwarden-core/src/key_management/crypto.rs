@@ -32,11 +32,11 @@ use tracing::info;
 #[cfg(feature = "wasm")]
 use crate::key_management::wasm_unlock_state::{copy_user_key_to_state, get_user_key_from_state};
 use crate::{
-    Client, NotAuthenticatedError, OrganizationId, UserId, WrongPasswordError,
+    Client, NotAuthenticatedError, OrganizationId, ProviderId, UserId, WrongPasswordError,
     client::{
         LoginMethod, UserLoginMethod,
         encryption_settings::EncryptionSettingsError,
-        persisted_state::{ACCOUNT_CRYPTO_STATE, OrganizationSharedKey},
+        persisted_state::{ACCOUNT_CRYPTO_STATE, OrganizationSharedKey, ProviderSharedKey},
     },
     key_management::{
         MasterPasswordError, SymmetricKeySlotId, V2UpgradeToken,
@@ -394,17 +394,26 @@ pub(super) async fn initialize_user_crypto(
 pub struct InitOrgCryptoRequest {
     /// The encryption keys for all the organizations the user is a part of
     pub organization_keys: HashMap<OrganizationId, UnsignedSharedKey>,
+    /// The encryption keys for all the providers the user is a member of.
+    ///
+    /// - `None`: the provider keys are left untouched.
+    /// - `Some(keys)`: replaces all provider keys, so an empty map clears them.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    pub provider_keys: Option<HashMap<ProviderId, UnsignedSharedKey>>,
 }
 
-/// Initialize the user's organizational cryptographic state.
+/// Initialize the user's organizational and provider cryptographic state.
 pub(super) async fn initialize_org_crypto(
     client: &Client,
     req: InitOrgCryptoRequest,
 ) -> Result<(), EncryptionSettingsError> {
     let organization_keys: Vec<_> = req.organization_keys.into_iter().collect();
+    let provider_keys: Option<Vec<_>> = req.provider_keys.map(|keys| keys.into_iter().collect());
     client
         .internal
-        .initialize_org_crypto(organization_keys.clone())?;
+        .initialize_org_crypto(organization_keys.clone(), provider_keys.clone())?;
 
     // Persist org keys for rehydration
     if let Ok(repo) = client
@@ -419,6 +428,20 @@ pub(super) async fn initialize_org_crypto(
             {
                 tracing::warn!("Failed to persist org key for {org_id}: {e}");
             }
+        }
+    }
+
+    // Persist provider keys for rehydration. Replace all of them so that providers the user is no
+    // longer a member of are dropped.
+    if let Some(provider_keys) = provider_keys
+        && let Ok(repo) = client.internal.state_registry.get::<ProviderSharedKey>()
+    {
+        let items = provider_keys
+            .into_iter()
+            .map(|(provider_id, key)| (provider_id, ProviderSharedKey { provider_id, key }))
+            .collect();
+        if let Err(e) = repo.replace_all(items).await {
+            tracing::warn!("Failed to persist provider keys: {e}");
         }
     }
 
@@ -2207,6 +2230,111 @@ mod tests {
 
         let entry = persisted.expect("org key should be persisted after initialize_org_crypto");
         assert_eq!(entry.org_id, org_id);
+    }
+
+    /// Encapsulate a new provider key to the client's user public key.
+    fn make_provider_shared_key(client: &Client) -> UnsignedSharedKey {
+        let key_store = client.internal.get_key_store();
+        let mut ctx = key_store.context_mut();
+        let public_key = ctx
+            .get_public_key(PrivateKeySlotId::UserPrivateKey)
+            .unwrap();
+        let provider_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
+        UnsignedSharedKey::encapsulate(
+            provider_key,
+            &public_key,
+            UnsignedSharedKeyNamespace::ProviderKey,
+            &ctx,
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_initialize_org_crypto_persists_provider_keys() {
+        let client = Client::init_test_account(test_bitwarden_com_account()).await;
+        let old_provider_id = ProviderId::new_v4();
+        let new_provider_id = ProviderId::new_v4();
+
+        for provider_id in [old_provider_id, new_provider_id] {
+            initialize_org_crypto(
+                &client,
+                InitOrgCryptoRequest {
+                    organization_keys: HashMap::new(),
+                    provider_keys: Some(HashMap::from([(
+                        provider_id,
+                        make_provider_shared_key(&client),
+                    )])),
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let persisted = client
+            .internal
+            .state_registry
+            .get::<ProviderSharedKey>()
+            .unwrap()
+            .list()
+            .await
+            .unwrap();
+        let persisted_ids: Vec<_> = persisted.iter().map(|k| k.provider_id).collect();
+        assert_eq!(
+            persisted_ids,
+            vec![new_provider_id],
+            "Providers the user has left should be dropped"
+        );
+        assert!(
+            client
+                .internal
+                .get_key_store()
+                .context()
+                .has_symmetric_key(SymmetricKeySlotId::Provider(new_provider_id))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_initialize_org_crypto_without_provider_keys_keeps_persisted_provider_keys() {
+        let client = Client::init_test_account(test_bitwarden_com_account()).await;
+        let provider_id = ProviderId::new_v4();
+        initialize_org_crypto(
+            &client,
+            InitOrgCryptoRequest {
+                organization_keys: HashMap::new(),
+                provider_keys: Some(HashMap::from([(
+                    provider_id,
+                    make_provider_shared_key(&client),
+                )])),
+            },
+        )
+        .await
+        .unwrap();
+
+        initialize_org_crypto(
+            &client,
+            InitOrgCryptoRequest {
+                organization_keys: HashMap::new(),
+                provider_keys: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let persisted = client
+            .internal
+            .state_registry
+            .get::<ProviderSharedKey>()
+            .unwrap()
+            .get(provider_id)
+            .await
+            .unwrap();
+        assert!(persisted.is_some());
+    }
+
+    #[test]
+    fn test_init_org_crypto_request_provider_keys_default_to_none() {
+        let req: InitOrgCryptoRequest = serde_json::from_str(r#"{"organizationKeys":{}}"#).unwrap();
+        assert!(req.provider_keys.is_none());
     }
 
     #[tokio::test]

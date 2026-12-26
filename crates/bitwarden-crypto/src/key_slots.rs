@@ -1,7 +1,8 @@
 //! The key slot identifiers that the SDK crates use. Any code that needs to interact with the
 //! [KeyStore](crate::KeyStore) should use these types.
 //!
-//! - [SymmetricKeySlotId] identifies symmetric keys.
+//! - [SymmetricKeySlotId] identifies symmetric keys: the master key, the user key, organization
+//!   keys, provider keys and the local user data key.
 //! - [PrivateKeySlotId] identifies private keys.
 //! - [SigningKeySlotId] identifies signing keys.
 //! - [KeySlotIds] combines the symmetric, private and signing key slot identifiers. This is usually
@@ -10,7 +11,7 @@
 //!   [PrimitiveEncryptable](crate::PrimitiveEncryptable),
 //!   [CompositeEncryptable](crate::CompositeEncryptable), and [Decryptable](crate::Decryptable).
 
-use bitwarden_uuid::OrganizationId;
+use bitwarden_uuid::{OrganizationId, ProviderId};
 
 use crate::key_slot_ids;
 
@@ -20,6 +21,7 @@ key_slot_ids! {
         Master,
         User,
         Organization(OrganizationId),
+        Provider(ProviderId),
         LocalUserData,
         #[local]
         Local(LocalId),
@@ -41,4 +43,15 @@ key_slot_ids! {
     }
 
     pub KeySlotIds => SymmetricKeySlotId, PrivateKeySlotId, SigningKeySlotId;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::KeySlotId;
+
+    #[test]
+    fn provider_slot_is_not_local() {
+        assert!(!SymmetricKeySlotId::Provider(ProviderId::new_v4()).is_local());
+    }
 }
