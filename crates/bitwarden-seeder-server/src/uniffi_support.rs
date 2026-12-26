@@ -1,8 +1,11 @@
-//! UniFFI 0.32 support for the SDK types that this crate exports.
+//! UniFFI support for the SDK types that this crate exports.
 //!
-//! This module is temporary. The SDK crates already export these types with their `uniffi` feature,
-//! but that feature uses the workspace version of UniFFI, which `uniffi-bindgen-cs` does not
-//! support yet. See the README for when to remove this module.
+//! Most of these exports are temporary. The SDK crates already export the types with their `uniffi`
+//! feature, but that feature uses the workspace version of UniFFI, which `uniffi-bindgen-cs` does
+//! not support yet. See the README for when to remove them.
+//!
+//! Types from crates without a `uniffi` feature, such as `OrganizationKeyPair`, need their export
+//! here with any version of UniFFI.
 //!
 //! The `remote` macros export the SDK types themselves, not copies. They need the definition of
 //! each type again, and the compiler checks it against the SDK type.
