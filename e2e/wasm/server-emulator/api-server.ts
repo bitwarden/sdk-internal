@@ -646,7 +646,8 @@ export class ApiServer {
   }
 
   /**
-   * Sets the master password of the account of the organization member `organizationUserId`.
+   * Sets the master password of the account of the organization member `organizationUserId`,
+   * resets their two-step login, or both.
    *
    * The account recovery key and the membership's V2 upgrade token stay as they are. The server
    * refuses a failed authorization with 400 rather than 403, because a 403 logs out the client
@@ -681,8 +682,12 @@ export class ApiServer {
       return error(HTTP_BAD_REQUEST, "the organization member is not enrolled in account recovery");
     }
 
+    if (!posted.resetMasterPassword && !posted.resetTwoFactor) {
+      return error(HTTP_BAD_REQUEST, "nothing to recover");
+    }
+    // Two-step login is not modelled, so resetting it alone changes nothing stored.
     if (!posted.resetMasterPassword) {
-      return error(HTTP_BAD_REQUEST, "no master password reset requested");
+      return {};
     }
 
     const { authenticationData, unlockData } = posted;
