@@ -9,8 +9,10 @@ import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
 import type {
   AccountId,
+  DeviceEntity,
   OrganizationEntity,
   OrganizationMember,
+  OrganizationSsoConfig,
   PolicyEntity,
   StoredMasterPasswordUnlock,
   UserEntity,
@@ -20,6 +22,7 @@ import { IdentityServer } from "./identity-server";
 import { KeyConnectorServer } from "./key-connector-server";
 import { OrganizationInviteLinkServer } from "./organization-invite-link-server";
 import { policyOf } from "./policies";
+import { SsoJitProvisionFinishServer } from "./sso-jit-provision-finish-server";
 import { API_URL, ATTACHMENTS_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
 
 import { asAccountId, asEncString, fromUuid } from "../tests/type-assertion-helpers";
@@ -233,6 +236,7 @@ export class ServerEmulator {
   readonly keyConnector = new KeyConnectorServer(this.db);
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
   readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
+  readonly ssoJitProvisionFinish = new SsoJitProvisionFinishServer(this.db);
   readonly authRequests = new AuthRequestServer(this.db);
   readonly attachmentStorage = new AttachmentStorage(this.db);
 
@@ -459,6 +463,60 @@ export class ServerEmulator {
     this.db.organizations.update(organization.organizationId, { ...organization, ...plan });
   }
 
+  /** Sets up SSO for a seeded organization, as an Owner or Admin does in the Admin Console. */
+  setOrganizationSso(organizationId: OrganizationId | string, sso: OrganizationSsoConfig): void {
+    const organization = this.getOrganization(organizationId);
+    this.db.organizations.update(organization.organizationId, { ...organization, sso });
+  }
+
+  /**
+   * Provisions an account the way an SSO login does the first time a member of `organizationId`
+   * logs in: an account with no keys and no master password, invited to the organization.
+   */
+  seedSsoProvisionedUser(organizationId: OrganizationId | string, email: string): SeededAccount {
+    const organization = this.getOrganization(organizationId);
+    const user: UserEntity = {
+      userId: asAccountId(this.db.users.newId()),
+      email,
+      accountCryptographicState: null,
+      publicKey: null,
+      verifyingKey: null,
+      kdf: null,
+      masterPasswordUnlock: null,
+      masterPasswordAuthenticationHash: null,
+      organizationKeys: {},
+    };
+    this.db.users.set(user.userId, user);
+
+    organization.members.push({
+      organizationUserId: this.db.organizationUserIds.next(),
+      userId: user.userId,
+      type: OrganizationUserType.User,
+      status: OrganizationUserStatusType.Invited,
+      organizationKeySealedToMember: null,
+    });
+
+    return {
+      userId: user.userId,
+      email,
+      ciphers: () => this.api.vaultFor(user).ciphers,
+      folders: () => this.api.vaultFor(user).folders,
+    };
+  }
+
+  /** The device `deviceIdentifier` of the account with this email. Throws if there is none. */
+  getDevice(email: string, deviceIdentifier: string): DeviceEntity {
+    const user = this.getUser(email);
+    const [device] = this.db.devices.filter(
+      (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
+    );
+    if (device == null) {
+      throw new Error(`${email} never logged in from device ${deviceIdentifier}`);
+    }
+
+    return device;
+  }
+
   /**
    * Saves an organization's policy of `type`, as an Owner or Admin does in the Admin Console, and
    * returns the stored row.
@@ -564,6 +622,7 @@ export class ServerEmulator {
       ...bindToOrigin(this.api.routes(), API_URL),
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
+      ...bindToOrigin(this.ssoJitProvisionFinish.routes(), API_URL),
       ...bindToOrigin(this.authRequests.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),
