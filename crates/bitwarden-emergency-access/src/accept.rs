@@ -15,6 +15,7 @@ pub enum EmergencyAccessAcceptError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Accepts an emergency access invite with the `token` from the invite email. Step 2 of the
     /// setup; the grantor confirms next.

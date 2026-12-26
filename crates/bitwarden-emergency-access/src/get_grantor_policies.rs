@@ -19,6 +19,7 @@ pub enum EmergencyAccessGetGrantorPoliciesError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Fetches the policies of the organizations the grantor owns, to enforce them on the new
     /// master password during a takeover.

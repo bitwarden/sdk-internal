@@ -54,6 +54,7 @@ impl TryFrom<EmergencyAccessViewResponseModel> for EmergencyAccessViewData {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Fetches and decrypts the grantor's vault items of an approved view-only emergency access.
     pub async fn view_vault_items(

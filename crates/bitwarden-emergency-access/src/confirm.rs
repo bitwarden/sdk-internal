@@ -20,6 +20,7 @@ pub enum EmergencyAccessConfirmError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Shares the current user's user key with the grantee. Step 3 of the setup.
     ///
