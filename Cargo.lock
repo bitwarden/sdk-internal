@@ -1529,6 +1529,9 @@ name = "bitwarden-seeder-server"
 version = "4.0.0"
 dependencies = [
  "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-organization-crypto",
+ "thiserror",
  "uniffi 0.32.0",
 ]
 
