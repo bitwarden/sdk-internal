@@ -585,7 +585,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tracing",
- "uniffi",
+ "uniffi 0.33.0",
  "url",
  "uuid",
 ]
@@ -651,7 +651,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -697,7 +697,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
 ]
@@ -717,7 +717,7 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -767,7 +767,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "url",
  "uuid",
  "wasm-bindgen",
@@ -823,7 +823,7 @@ dependencies = [
  "tracing",
  "tsify",
  "typenum",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "zeroize",
@@ -838,7 +838,7 @@ dependencies = [
  "bitwarden-crypto",
  "bitwarden-ffi",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
 ]
 
@@ -896,7 +896,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
@@ -938,7 +938,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -1015,7 +1015,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "url",
  "uuid",
  "wasm-bindgen",
@@ -1073,7 +1073,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
 ]
 
@@ -1097,7 +1097,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
  "wiremock",
 ]
@@ -1136,7 +1136,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "url",
  "uuid",
  "wasm-bindgen",
@@ -1223,7 +1223,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
 ]
 
@@ -1387,7 +1387,7 @@ dependencies = [
  "serde_repr",
  "tokio",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
 ]
@@ -1475,7 +1475,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
@@ -1501,7 +1501,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1518,10 +1518,19 @@ dependencies = [
  "rand_chacha 0.10.0",
  "snow",
  "thiserror",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "bitwarden-seeder-server"
+version = "0.1.0"
+dependencies = [
+ "bitwarden-core",
+ "bitwarden-crypto",
+ "uniffi 0.32.0",
 ]
 
 [[package]]
@@ -1553,7 +1562,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1568,7 +1577,7 @@ dependencies = [
  "bitwarden-ffi",
  "serde",
  "serde_json",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
 ]
 
@@ -1591,7 +1600,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
@@ -1667,7 +1676,7 @@ dependencies = [
  "ssh-key",
  "thiserror",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
 ]
 
@@ -1688,7 +1697,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -1811,7 +1820,7 @@ dependencies = [
  "tracing-android",
  "tracing-oslog",
  "tracing-subscriber",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
 ]
 
@@ -1836,7 +1845,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
@@ -1866,7 +1875,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1884,7 +1893,7 @@ dependencies = [
  "serde-wasm-bindgen",
  "serde_json",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-test",
@@ -1934,7 +1943,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tsify",
- "uniffi",
+ "uniffi 0.33.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -7033,6 +7042,20 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "uniffi"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a782a48d72cfd7a2d65cfc7c691dbf5375c43104b3c195f7eccc716dcc3540c8"
+dependencies = [
+ "anyhow",
+ "cargo_metadata",
+ "uniffi_bindgen 0.32.0",
+ "uniffi_core 0.32.0",
+ "uniffi_macros 0.32.0",
+ "uniffi_pipeline 0.32.0",
+]
+
+[[package]]
+name = "uniffi"
 version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "555ca4a960ec148b0448352af0e06b41c11c553c544cf729d6309ce5fc31841b"
@@ -7041,18 +7064,44 @@ dependencies = [
  "camino",
  "cargo_metadata",
  "clap",
- "uniffi_bindgen",
+ "uniffi_bindgen 0.33.0",
  "uniffi_build",
- "uniffi_core",
- "uniffi_macros",
- "uniffi_pipeline",
+ "uniffi_core 0.33.0",
+ "uniffi_macros 0.33.0",
+ "uniffi_pipeline 0.33.0",
 ]
 
 [[package]]
 name = "uniffi-bindgen"
 version = "0.1.0"
 dependencies = [
- "uniffi",
+ "uniffi 0.33.0",
+]
+
+[[package]]
+name = "uniffi_bindgen"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "533b0312c73e3b54eb78a4b257ceae390962dd4767995778309a74644643f9ac"
+dependencies = [
+ "anyhow",
+ "askama",
+ "camino",
+ "cargo_metadata",
+ "fs-err",
+ "glob",
+ "goblin",
+ "heck",
+ "indexmap 2.14.2",
+ "once_cell",
+ "serde",
+ "tempfile",
+ "textwrap",
+ "toml",
+ "uniffi_internal_macros 0.32.0",
+ "uniffi_meta 0.32.0",
+ "uniffi_pipeline 0.32.0",
+ "uniffi_udl 0.32.0",
 ]
 
 [[package]]
@@ -7075,11 +7124,11 @@ dependencies = [
  "tempfile",
  "textwrap",
  "toml",
- "uniffi_internal_macros",
- "uniffi_meta",
+ "uniffi_internal_macros 0.33.0",
+ "uniffi_meta 0.33.0",
  "uniffi_parse_rs",
- "uniffi_pipeline",
- "uniffi_udl",
+ "uniffi_pipeline 0.33.0",
+ "uniffi_udl 0.33.0",
 ]
 
 [[package]]
@@ -7090,7 +7139,19 @@ checksum = "dd81808faf97310d368d4f665eacf6e162d58909681b63f3c565cbf1668fd528"
 dependencies = [
  "anyhow",
  "camino",
- "uniffi_bindgen",
+ "uniffi_bindgen 0.33.0",
+]
+
+[[package]]
+name = "uniffi_core"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e32e261c5b0dfaba6488f536e71957dddd6b1a498ac7eb791bee56b60a086be"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "once_cell",
+ "static_assertions",
 ]
 
 [[package]]
@@ -7109,6 +7170,19 @@ dependencies = [
 
 [[package]]
 name = "uniffi_internal_macros"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84ae78069a5e6772ef694fd5bdb628532c88d2c2f0e7142bf6a384636eadb1af"
+dependencies = [
+ "anyhow",
+ "indexmap 2.14.2",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "uniffi_internal_macros"
 version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a13da6d52fb64a98183c1b6ce8b37ad01acda03c352236ee57955f2284009bc"
@@ -7118,6 +7192,23 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "uniffi_macros"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "330be6770532e86320df31f54c70bb0be67588594e8e77fa56e9083a3fed5d0d"
+dependencies = [
+ "camino",
+ "fs-err",
+ "once_cell",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 2.0.119",
+ "toml",
+ "uniffi_meta 0.32.0",
 ]
 
 [[package]]
@@ -7134,7 +7225,19 @@ dependencies = [
  "serde",
  "syn 2.0.119",
  "toml",
- "uniffi_meta",
+ "uniffi_meta 0.33.0",
+]
+
+[[package]]
+name = "uniffi_meta"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78de021f5547e56ab16c665a49d67d4fd3d31e77422f7739a2e9359d328cd9e7"
+dependencies = [
+ "anyhow",
+ "siphasher",
+ "uniffi_internal_macros 0.32.0",
+ "uniffi_pipeline 0.32.0",
 ]
 
 [[package]]
@@ -7145,8 +7248,8 @@ checksum = "2e8f2f688292e9fe840229d24141e0413df248a86dd6866063c8216721b37d86"
 dependencies = [
  "anyhow",
  "siphasher",
- "uniffi_internal_macros",
- "uniffi_pipeline",
+ "uniffi_internal_macros 0.33.0",
+ "uniffi_pipeline 0.33.0",
 ]
 
 [[package]]
@@ -7165,7 +7268,20 @@ dependencies = [
  "target-lexicon",
  "thiserror",
  "toml",
- "uniffi_meta",
+ "uniffi_meta 0.33.0",
+]
+
+[[package]]
+name = "uniffi_pipeline"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f8201bb1907ed8a42d80e11cbc25c8a033e7a31c3cff1d911f56eedb81d4948"
+dependencies = [
+ "anyhow",
+ "heck",
+ "indexmap 2.14.2",
+ "tempfile",
+ "uniffi_internal_macros 0.32.0",
 ]
 
 [[package]]
@@ -7178,7 +7294,19 @@ dependencies = [
  "heck",
  "indexmap 2.14.2",
  "tempfile",
- "uniffi_internal_macros",
+ "uniffi_internal_macros 0.33.0",
+]
+
+[[package]]
+name = "uniffi_udl"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6e57996bc58009cc29bf04845d627ae313c2547b87171c1c349d6c51a1656c0"
+dependencies = [
+ "anyhow",
+ "textwrap",
+ "uniffi_meta 0.32.0",
+ "weedle2",
 ]
 
 [[package]]
@@ -7189,7 +7317,7 @@ checksum = "4c5e85827544ffa991a8c39a6d1a5d4b915cd04b3fc550ad977ddd80e44768f7"
 dependencies = [
  "anyhow",
  "textwrap",
- "uniffi_meta",
+ "uniffi_meta 0.33.0",
  "weedle2",
 ]
 
