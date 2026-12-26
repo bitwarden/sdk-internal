@@ -22,4 +22,5 @@ When `uniffi-bindgen-cs` supports the workspace version
 
 1. Use the workspace version of UniFFI in `Cargo.toml`.
 2. Turn on the `uniffi` feature of the SDK crates.
-3. Delete `src/uniffi_support.rs`.
+3. Remove the exports in `src/uniffi_support.rs` that this feature covers. The exports of types from
+   crates without a `uniffi` feature, such as `OrganizationKeyPair`, stay.
