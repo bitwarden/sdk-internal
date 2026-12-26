@@ -5,24 +5,23 @@ cd "$(dirname "$0")"
 
 SDK_REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-mkdir -p ./sdk/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64,x86}
+# Usage: build_target <rust target> <jniLibs ABI dir>
+build_target() {
+    ./build-android.sh "$1"
+    mkdir -p "./sdk/src/main/jniLibs/$2"
+    mv "$SDK_REPO_ROOT/target/$1/release/libbitwarden_uniffi.so" "./sdk/src/main/jniLibs/$2/libbitwarden_uniffi.so"
+}
 
 # Build arm64 for emulator
-cargo bin cross build -p bitwarden-uniffi --release --target=aarch64-linux-android
-mv $SDK_REPO_ROOT/target/aarch64-linux-android/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/arm64-v8a/libbitwarden_uniffi.so
+build_target aarch64-linux-android arm64-v8a
 
 # Build other archs
 if [ "$1" = "all" ]; then
     echo "Building for all architectures"
-    
-    cargo bin cross build -p bitwarden-uniffi --release --target=armv7-linux-androideabi
-    mv $SDK_REPO_ROOT/target/armv7-linux-androideabi/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/armeabi-v7a/libbitwarden_uniffi.so
 
-    cargo bin cross build -p bitwarden-uniffi --release --target=x86_64-linux-android
-    mv $SDK_REPO_ROOT/target/x86_64-linux-android/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/x86_64/libbitwarden_uniffi.so
-
-    cargo bin cross build -p bitwarden-uniffi --release --target=i686-linux-android
-    mv $SDK_REPO_ROOT/target/i686-linux-android/release/libbitwarden_uniffi.so ./sdk/src/main/jniLibs/x86/libbitwarden_uniffi.so
+    build_target armv7-linux-androideabi armeabi-v7a
+    build_target x86_64-linux-android x86_64
+    build_target i686-linux-android x86
 fi
 
 # Generate latest bindings
