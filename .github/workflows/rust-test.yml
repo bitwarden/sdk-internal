@@ -123,6 +123,41 @@ jobs:
       - name: Test (integration, requires pwsh)
         run: cargo test --workspace --all-features ${{ matrix.exclude }} --test scripting_integration -- --ignored --test-threads=1
 
+      # A disposable Samba AD domain controller for the live Active Directory tests, with new
+      # passwords on every run. Only the Linux runner can run its container.
+      - name: Start Samba AD domain controller
+        id: samba
+        if: runner.os == 'Linux'
+        working-directory: bitwarden_license/bitwarden-access-connector/tests/samba-ad-dc
+        run: |
+          for name in ADMIN_PASSWORD SVC_PASSWORD MANAGED_PASSWORD; do
+            value="Aa1-$(openssl rand -hex 16)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+            export "$name=$value"
+          done
+          docker compose up -d --build --wait
+          docker compose cp dc:/var/lib/samba/private/tls-custom/ca.pem "$RUNNER_TEMP/samba-ca.pem"
+
+      - name: Test (integration, Active Directory)
+        if: runner.os == 'Linux'
+        env:
+          BWAC_AD_LIVE_HOST: localhost:6360
+          BWAC_AD_LIVE_BIND_DN: CN=svc-bitwarden-rotation,OU=Service Accounts,DC=corp,DC=example
+          BWAC_AD_LIVE_BASE_DN: OU=Managed Accounts,DC=corp,DC=example
+          BWAC_AD_LIVE_ACCOUNT: jdoe-admin
+          BWAC_AD_LIVE_DISABLED_ACCOUNT: jdoe-disabled
+        run: |
+          BWAC_AD_LIVE_BIND_PASSWORD="$SVC_PASSWORD" \
+          BWAC_AD_LIVE_ACCOUNT_PASSWORD="$MANAGED_PASSWORD" \
+          BWAC_AD_LIVE_CA="$RUNNER_TEMP/samba-ca.pem" \
+            cargo test --workspace --all-features --test active_directory_integration -- --ignored --test-threads=1
+
+      - name: Show Samba AD domain controller logs
+        if: failure() && steps.samba.outcome != 'skipped'
+        working-directory: bitwarden_license/bitwarden-access-connector/tests/samba-ad-dc
+        run: docker compose logs
+
   test-wasm:
     name: WASM
     runs-on: ubuntu-24.04
