@@ -31,8 +31,13 @@ pub enum OrganizationInviteError {
     /// The organization id is not a valid UUID.
     #[error("The organization id could not be parsed")]
     InvalidOrganizationId,
-    /// The invite could not be created, for example because the keys of the organization are not
-    /// loaded.
+    /// The organization key is not loaded.
+    #[error("The organization key could not be found")]
+    MissingOrganizationKey,
+    /// The account keys of the organization are not loaded.
+    #[error("The account keys of the organization could not be found")]
+    MissingOrganizationAccountKeys,
+    /// The SDK could not encrypt the invite with the loaded keys.
     #[error("The organization invite could not be created")]
     InviteCreationFailed,
 }
@@ -63,13 +68,17 @@ impl OrganizationInviteClient {
             .parse()
             .map_err(|_| OrganizationInviteError::InvalidOrganizationId)?;
         let organization_key = SymmetricKeySlotId::Organization(organization_id);
+        let private_key = PrivateKeySlotId::Organization(organization_id);
 
         let mut ctx = self.key_store.context();
+        if !ctx.has_symmetric_key(organization_key) {
+            return Err(OrganizationInviteError::MissingOrganizationKey);
+        }
+        if !ctx.has_private_key(private_key) {
+            return Err(OrganizationInviteError::MissingOrganizationAccountKeys);
+        }
         let wrapped_private_key = ctx
-            .wrap_private_key(
-                organization_key,
-                PrivateKeySlotId::Organization(organization_id),
-            )
+            .wrap_private_key(organization_key, private_key)
             .map_err(|_| OrganizationInviteError::InviteCreationFailed)?;
         let (invite_secret, mut invite) =
             Invite::make_for_private_key(organization_key, &wrapped_private_key, &mut ctx)
@@ -116,11 +125,14 @@ mod tests {
             .load_user_key(UserId::new_v4().to_string(), raw_key.clone())
             .await
             .unwrap();
-        key_loading
-            .load_user_account_keys(UserAccountKeys::V1 {
-                wrapped_private_key: wrapped_private_key.clone(),
-            })
-            .unwrap();
+        // The second load replaces the account keys.
+        for _ in 0..2 {
+            key_loading
+                .load_user_account_keys(UserAccountKeys::V1 {
+                    wrapped_private_key: wrapped_private_key.clone(),
+                })
+                .unwrap();
+        }
         key_loading
             .load_organization_key(organization_id.clone(), raw_key)
             .await
