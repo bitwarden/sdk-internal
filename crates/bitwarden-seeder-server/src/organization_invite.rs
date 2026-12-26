@@ -90,14 +90,16 @@ impl OrganizationInviteClient {
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_core::UserId;
+    use bitwarden_core::{
+        UserId, key_management::account_cryptographic_state::WrappedAccountCryptographicState,
+    };
     use bitwarden_crypto::{
         PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
     };
     use bitwarden_organization_crypto::invite::InviteSecret;
 
     use super::*;
-    use crate::{OrganizationAccountKeys, UserAccountKeys};
+    use crate::OrganizationAccountKeys;
 
     #[tokio::test]
     async fn invite_made_with_loaded_keys_opens_with_the_secret() {
@@ -109,7 +111,7 @@ mod tests {
             let mut ctx = key_store.context();
             let key = ctx.add_local_symmetric_key(key);
             let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-            ctx.wrap_private_key(key, private_key).unwrap().to_string()
+            ctx.wrap_private_key(key, private_key).unwrap()
         };
         let organization_id = OrganizationId::new_v4().to_string();
 
@@ -118,8 +120,8 @@ mod tests {
             .load_user_keys(
                 UserId::new_v4().to_string(),
                 raw_key.clone(),
-                UserAccountKeys::V1 {
-                    wrapped_private_key: wrapped_private_key.clone(),
+                WrappedAccountCryptographicState::V1 {
+                    private_key: wrapped_private_key.clone(),
                 },
             )
             .await
@@ -129,7 +131,7 @@ mod tests {
                 organization_id.clone(),
                 raw_key,
                 OrganizationAccountKeys::V1 {
-                    wrapped_private_key,
+                    wrapped_private_key: wrapped_private_key.to_string(),
                 },
             )
             .await

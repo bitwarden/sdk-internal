@@ -21,16 +21,6 @@ pub struct KeyLoadingClient {
     internal: Arc<InternalClient>,
 }
 
-/// The account keys of a user, by user encryption version.
-#[derive(uniffi::Enum)]
-pub enum UserAccountKeys {
-    /// User encryption V1, which has only a private key.
-    V1 {
-        /// The private key of the user, wrapped by the user key.
-        wrapped_private_key: String,
-    },
-}
-
 /// The account keys of an organization, by version.
 #[derive(uniffi::Enum)]
 pub enum OrganizationAccountKeys {
@@ -63,7 +53,7 @@ pub enum KeyLoadingError {
     /// The client already has another user id.
     #[error("The user key could not be loaded into the client of another user")]
     ClientBelongsToAnotherUser,
-    /// The SDK rejected the user key or the account keys.
+    /// The SDK rejected the user key or the account cryptographic state.
     #[error("The keys of the user could not be loaded")]
     UserKeysLoadFailed,
     /// The organization key does not unwrap the account keys of the organization.
@@ -85,22 +75,21 @@ impl SeederClient {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl KeyLoadingClient {
-    /// Loads the raw user key, base64 encoded, with the account keys of the user, and sets the
-    /// user of the client.
+    /// Loads the raw user key, base64 encoded, with the account cryptographic state of the user,
+    /// and sets the user of the client.
     ///
     /// Load the user keys before any organization keys.
     pub async fn load_user_keys(
         &self,
         user_id: String,
         user_key: String,
-        account_keys: UserAccountKeys,
+        account_cryptographic_state: WrappedAccountCryptographicState,
     ) -> Result<(), KeyLoadingError> {
         let user_id: UserId = user_id
             .parse()
             .map_err(|_| KeyLoadingError::InvalidUserId)?;
         let user_key =
             SymmetricCryptoKey::try_from(user_key).map_err(|_| KeyLoadingError::InvalidUserKey)?;
-        let account_cryptographic_state = account_keys.try_into()?;
 
         self.internal
             .init_user_id(user_id)
@@ -167,20 +156,6 @@ impl KeyLoadingClient {
             .expect("Mutable context");
         ctx.drop_signing_key(SigningKeySlotId::UserSigningKey)
             .expect("Mutable context");
-    }
-}
-
-impl TryFrom<UserAccountKeys> for WrappedAccountCryptographicState {
-    type Error = KeyLoadingError;
-
-    fn try_from(account_keys: UserAccountKeys) -> Result<Self, Self::Error> {
-        Ok(match account_keys {
-            UserAccountKeys::V1 {
-                wrapped_private_key,
-            } => WrappedAccountCryptographicState::V1 {
-                private_key: parse_wrapped_private_key(&wrapped_private_key)?,
-            },
-        })
     }
 }
 
