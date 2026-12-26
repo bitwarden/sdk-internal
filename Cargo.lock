@@ -1528,11 +1528,14 @@ dependencies = [
 name = "bitwarden-seeder-server"
 version = "4.0.0"
 dependencies = [
+ "bitwarden-api-api",
+ "bitwarden-collections",
  "bitwarden-core",
  "bitwarden-crypto",
  "bitwarden-encoding",
  "bitwarden-organization-crypto",
  "bitwarden-organization-crypto-management",
+ "bitwarden-vault",
  "thiserror",
  "tokio",
  "uniffi 0.32.0",
