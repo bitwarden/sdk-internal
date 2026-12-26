@@ -135,7 +135,7 @@ mod tests {
 
         // Verify common fields
         assert_eq!(api_request.client_id, TEST_CLIENT_ID);
-        assert_eq!(api_request.device_type, DeviceType::SDK);
+        assert_eq!(api_request.device_type, DeviceType::SDK as u8);
         assert_eq!(api_request.device_identifier, TEST_DEVICE_IDENTIFIER);
         assert_eq!(api_request.device_name, TEST_DEVICE_NAME);
         assert_eq!(
@@ -214,10 +214,12 @@ mod tests {
         );
 
         // Verify Bitwarden custom fields use camelCase
-        // DeviceType serializes using Debug format (variant name)
-        let expected_device_type = format!("deviceType={:?}", DeviceType::SDK);
+        // DeviceType serializes as its numeric discriminant to match the identity API
+        let expected_device_type = format!("deviceType={}", DeviceType::SDK as u8);
         assert!(
-            serialized.contains(&expected_device_type),
+            serialized
+                .split('&')
+                .any(|pair| pair == expected_device_type),
             "Should contain {expected_device_type}, got: {serialized}",
         );
         assert!(
