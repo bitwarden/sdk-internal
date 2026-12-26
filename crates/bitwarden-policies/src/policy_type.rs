@@ -188,7 +188,7 @@ pub enum PolicyDataType {
     AutomaticAppLogIn(AutomaticAppLogInPolicyData),
     FreeFamiliesSponsorship,
     RemoveUnlockWithPin,
-    RestrictedItemTypes,
+    RestrictedItemTypes(RestrictedItemTypesPolicyData),
     UriMatchDefaults,
     AutotypeDefaultSetting,
     AutomaticUserConfirmation,

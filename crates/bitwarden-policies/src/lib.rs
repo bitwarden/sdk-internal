@@ -21,7 +21,8 @@ pub use policies::{
     AutomaticAppLogInPolicyData, FillAssistPolicyData, MasterPasswordPolicyData,
     MaximumVaultTimeoutPolicyData, OrganizationDataOwnershipPolicyData,
     OrganizationUserNotificationPolicyData, PasswordGeneratorPolicyData, PasswordGeneratorType,
-    ResetPasswordPolicyData, SendOptionsPolicyData, VaultTimeoutAction, VaultTimeoutType,
+    ResetPasswordPolicyData, RestrictedItemTypesPolicyData, SendOptionsPolicyData,
+    VaultTimeoutAction, VaultTimeoutType,
 };
 pub use policy::{Policy, PolicyId, PolicyParseError};
 pub use policy_client::{PoliciesClientExt, PolicyClient};

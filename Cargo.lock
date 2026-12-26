@@ -995,6 +995,7 @@ dependencies = [
 name = "bitwarden-exporters"
 version = "4.0.0"
 dependencies = [
+ "async-trait",
  "bitwarden-collections",
  "bitwarden-core",
  "bitwarden-crypto",
@@ -1003,7 +1004,11 @@ dependencies = [
  "bitwarden-error",
  "bitwarden-ffi",
  "bitwarden-fido",
+ "bitwarden-organizations",
+ "bitwarden-policies",
  "bitwarden-ssh",
+ "bitwarden-state",
+ "bitwarden-test",
  "bitwarden-vault",
  "chrono",
  "credential-exchange-format",
