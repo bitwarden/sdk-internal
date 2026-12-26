@@ -15,6 +15,13 @@ pub struct ResponseContent {
     pub message: String,
 }
 
+impl ResponseContent {
+    /// Creates the response content for a failed API call.
+    pub fn new(status: reqwest::StatusCode, message: String) -> Self {
+        Self { status, message }
+    }
+}
+
 /// Errors that can occur during API operations.
 #[derive(Debug)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Error), uniffi(flat_error))]
