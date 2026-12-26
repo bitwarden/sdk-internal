@@ -1,15 +1,13 @@
 //! Schedules the background migrations of each user.
 
 use std::{
-    sync::{Arc, RwLock, Weak},
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
-use bitwarden_core::{
-    Client, UserId, client::internal::InternalClient, key_management::SymmetricKeySlotId,
-};
+use bitwarden_core::{Client, UserId, key_management::SymmetricKeySlotId};
 use bitwarden_threading::cancellation_token::CancellationToken;
-use tracing::error;
+use tracing::{debug, error};
 
 use crate::{
     migrations,
@@ -105,19 +103,19 @@ impl Scheduler {
         let Some(user_id) = client.internal.get_user_id() else {
             return;
         };
-        let client = Arc::downgrade(&client.internal);
-        if let Some(token) = self.user_run_states.try_schedule(user_id, &client) {
-            self.spawn_delayed_run(client, user_id, token);
+        if let Some(token) = self.user_run_states.try_schedule(user_id, client) {
+            self.spawn_delayed_run(client.clone(), user_id, token);
         }
     }
 
     /// Spawns a task that runs the migrations after the trigger delay.
     ///
-    /// The task holds only a weak reference while it waits, so it does not keep a dropped client
-    /// and its keys in memory.
+    /// The task keeps the client and its keys in memory while it waits, so that the run still
+    /// starts when the host frees the client, for example to replace it. A newer trigger releases
+    /// the client.
     fn spawn_delayed_run(
         self: &Arc<Self>,
-        client: Weak<InternalClient>,
+        client: Client,
         user_id: UserId,
         token: CancellationToken,
     ) {
@@ -126,11 +124,12 @@ impl Scheduler {
             if !wait_unless_replaced(&token, scheduler.trigger_delay).await {
                 return;
             }
-            let Some(client) = upgrade_if_unlocked(&client).await else {
+            if !is_unlocked(&client).await {
                 // The next unlock or sync schedules a new run.
+                debug!(%user_id, "The client is locked, skipping the encrypted migrations");
                 scheduler.user_run_states.remove(user_id, &token);
                 return;
-            };
+            }
             // At this point, a newer trigger might have replaced this schedule.
             let Some(_run) = scheduler.try_start_run(user_id, &token) else {
                 return;
@@ -179,14 +178,6 @@ async fn wait_unless_replaced(token: &CancellationToken, delay: Duration) -> boo
         .is_some()
 }
 
-/// Returns the client if it still exists and is unlocked.
-async fn upgrade_if_unlocked(client: &Weak<InternalClient>) -> Option<Client> {
-    let client = Client {
-        internal: client.upgrade()?,
-    };
-    is_unlocked(&client).await.then_some(client)
-}
-
 /// Checks for the user key in the key store and, on WASM, in the client's state. The TypeScript
 /// clients clear the user key from their state on lock, but do not clear the key store of an SDK
 /// client that they no longer use.
@@ -214,7 +205,7 @@ async fn is_unlocked(client: &Client) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::{
-        OnceLock,
+        OnceLock, Weak,
         atomic::{AtomicUsize, Ordering},
     };
 
@@ -352,16 +343,38 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn test_dropped_client_removes_the_entry_without_a_run() {
+    async fn test_client_that_the_host_drops_runs_once_and_is_released_after_the_run() {
         let (client, user_id) = unlocked_client().await;
         let (scheduler, runs) = fake_scheduler();
+        let internal = Arc::downgrade(&client.internal);
         scheduler.trigger(&client);
         drop(client);
 
         wait_past(TRIGGER_DELAY).await;
 
-        assert_eq!(runs.load(Ordering::SeqCst), 0);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
         assert!(!scheduler.user_run_states.contains(user_id));
+        assert!(internal.upgrade().is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_trigger_of_another_client_releases_the_replaced_client() {
+        let (replaced, user_id) = unlocked_client().await;
+        let newer = Client::new(None);
+        newer
+            .internal
+            .init_user_id(user_id)
+            .await
+            .expect("the user ID is not set");
+        let (scheduler, _) = fake_scheduler();
+        let internal = Arc::downgrade(&replaced.internal);
+        scheduler.trigger(&replaced);
+        drop(replaced);
+
+        scheduler.trigger(&newer);
+        tokio::time::sleep(TRIGGER_DELAY / 2).await;
+
+        assert!(internal.upgrade().is_none());
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
