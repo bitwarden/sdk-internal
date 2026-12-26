@@ -1,11 +1,15 @@
 use bitwarden_core::{
     auth::auth_client::AuthClient,
     key_management::{
-        KeySlotIds, MasterPasswordAuthenticationData, MasterPasswordUnlockData,
+        KeySlotIds, MasterPasswordAuthenticationData, MasterPasswordUnlockData, PrivateKeySlotId,
         account_cryptographic_state::WrappedAccountCryptographicState,
     },
 };
-use bitwarden_crypto::{CryptoError, Kdf, KeyStore};
+use bitwarden_crypto::{CryptoError, Kdf, KeyStore, UnsignedSharedKey, UnsignedSharedKeyNamespace};
+use bitwarden_organization_crypto_management::{
+    MakeOrganizationKeysError, OrganizationCryptoManagementClient,
+    OrganizationCryptoManagementClientExt, OrganizationKeyPair,
+};
 use thiserror::Error;
 
 use crate::SeederClient;
@@ -16,6 +20,7 @@ use crate::SeederClient;
 #[derive(uniffi::Object)]
 pub struct KeyCreationClient {
     auth: AuthClient,
+    organization_crypto_management: OrganizationCryptoManagementClient,
     key_store: KeyStore<KeySlotIds>,
 }
 
@@ -44,6 +49,18 @@ pub struct V1MasterPasswordRegistrationResponse {
     pub user_key: String,
 }
 
+/// The keys of a new organization.
+#[derive(uniffi::Record)]
+pub struct OrganizationKeysResponse {
+    /// The organization key, encapsulated to the public key of the loaded user.
+    pub encapsulated_organization_key: UnsignedSharedKey,
+    /// The key pair of the organization.
+    pub key_pair: OrganizationKeyPair,
+    /// The raw organization key, base64 encoded. A client never sends it to the server. The Seeder
+    /// API returns it, and its callers pass it back to seed more data for the organization.
+    pub organization_key: String,
+}
+
 /// Errors that can occur when making keys.
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -51,12 +68,18 @@ pub enum KeyCreationError {
     /// The SDK does not accept the KDF settings. For PBKDF2, it accepts 5,000 iterations or more.
     #[error("The KDF settings must not be below the minimum")]
     InsufficientKdf,
-    /// The SDK could not create or wrap the account keys.
-    #[error("The account keys could not be created")]
+    /// The SDK could not create or wrap the keys.
+    #[error("The keys could not be created")]
     KeyCreationFailed,
     /// The new user key could not be unwrapped with the master password.
     #[error("The user key could not be unwrapped with the master password")]
     UserKeyUnwrapFailed,
+    /// The client has no user keys.
+    #[error("The user keys must be loaded first")]
+    MissingUserKeys,
+    /// The new organization key could not be decapsulated with the private key of the user.
+    #[error("The organization key could not be decapsulated with the private key of the user")]
+    OrganizationKeyDecapsulationFailed,
 }
 
 #[uniffi::export]
@@ -65,12 +88,13 @@ impl SeederClient {
     pub fn key_creation(&self) -> KeyCreationClient {
         KeyCreationClient {
             auth: self.0.auth(),
+            organization_crypto_management: self.0.organization_crypto_management(),
             key_store: self.0.internal.get_key_store().clone(),
         }
     }
 }
 
-#[uniffi::export]
+#[uniffi::export(async_runtime = "tokio")]
 impl KeyCreationClient {
     /// Makes the keys of a new master password account with user encryption V1.
     pub fn make_v1_master_password_registration(
@@ -125,18 +149,57 @@ impl KeyCreationClient {
             user_key,
         })
     }
+
+    /// Makes the keys of a new organization for the loaded user.
+    pub async fn make_organization_keys(
+        &self,
+    ) -> Result<OrganizationKeysResponse, KeyCreationError> {
+        let keys = self
+            .organization_crypto_management
+            .make_org_keys()
+            .await
+            .map_err(|error| match error {
+                MakeOrganizationKeysError::NotUnlocked => KeyCreationError::MissingUserKeys,
+                MakeOrganizationKeysError::NoKey | MakeOrganizationKeysError::Crypto(_) => {
+                    KeyCreationError::KeyCreationFailed
+                }
+            })?;
+
+        // The SDK returns the organization key only in its encapsulated form.
+        let mut ctx = self.key_store.context();
+        let organization_key = keys
+            .organization_key
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::OrganizationKey,
+                &mut ctx,
+            )
+            .map_err(|_| KeyCreationError::OrganizationKeyDecapsulationFailed)?;
+        #[expect(deprecated)]
+        let organization_key = ctx
+            .dangerous_get_symmetric_key(organization_key)
+            .expect("The key is in the context")
+            .to_base64()
+            .to_string();
+
+        Ok(OrganizationKeysResponse {
+            encapsulated_organization_key: keys.organization_key,
+            key_pair: keys.key_pair,
+            organization_key,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
 
-    use bitwarden_core::{UserId, key_management::PrivateKeySlotId};
+    use bitwarden_core::{OrganizationId, UserId};
 
     use super::*;
+    use crate::OrganizationAccountKeys;
 
-    #[tokio::test]
-    async fn registered_v1_account_loads_with_the_returned_keys() {
+    async fn client_with_new_account() -> SeederClient {
         let client = SeederClient::new();
         let registration = client
             .key_creation()
@@ -150,7 +213,6 @@ mod tests {
                 },
             )
             .unwrap();
-
         client
             .key_loading()
             .load_user_keys(
@@ -160,8 +222,40 @@ mod tests {
             )
             .await
             .unwrap();
+        client
+    }
+
+    #[tokio::test]
+    async fn registered_v1_account_loads_with_the_returned_keys() {
+        let client = client_with_new_account().await;
 
         let ctx = client.0.internal.get_key_store().context();
         assert!(ctx.has_private_key(PrivateKeySlotId::UserPrivateKey));
+    }
+
+    #[tokio::test]
+    async fn new_organization_loads_with_the_returned_keys() {
+        let client = client_with_new_account().await;
+        let organization_id = OrganizationId::new_v4();
+
+        let keys = client
+            .key_creation()
+            .make_organization_keys()
+            .await
+            .unwrap();
+        client
+            .key_loading()
+            .load_organization_keys(
+                organization_id.to_string(),
+                keys.organization_key,
+                OrganizationAccountKeys::V1 {
+                    wrapped_private_key: keys.key_pair.wrapped_private_key.to_string(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let ctx = client.0.internal.get_key_store().context();
+        assert!(ctx.has_private_key(PrivateKeySlotId::Organization(organization_id)));
     }
 }
