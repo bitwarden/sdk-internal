@@ -31,12 +31,9 @@ pub enum OrganizationInviteError {
     /// The organization id is not a valid UUID.
     #[error("The organization id could not be parsed")]
     InvalidOrganizationId,
-    /// The organization key is not loaded.
-    #[error("The organization key could not be found")]
-    MissingOrganizationKey,
-    /// The account keys of the organization are not loaded.
-    #[error("The account keys of the organization could not be found")]
-    MissingOrganizationAccountKeys,
+    /// The keys of the organization are not loaded.
+    #[error("The keys of the organization could not be found")]
+    MissingOrganizationKeys,
     /// The SDK could not encrypt the invite with the loaded keys.
     #[error("The organization invite could not be created")]
     InviteCreationFailed,
@@ -44,8 +41,7 @@ pub enum OrganizationInviteError {
 
 #[uniffi::export]
 impl SeederClient {
-    /// Organization invite link operations. The organization key and the account keys of the
-    /// organization must be loaded.
+    /// Organization invite link operations. The keys of the organization must be loaded.
     pub fn organization_invite(&self) -> OrganizationInviteClient {
         OrganizationInviteClient {
             key_store: self.0.internal.get_key_store().clone(),
@@ -71,11 +67,8 @@ impl OrganizationInviteClient {
         let private_key = PrivateKeySlotId::Organization(organization_id);
 
         let mut ctx = self.key_store.context();
-        if !ctx.has_symmetric_key(organization_key) {
-            return Err(OrganizationInviteError::MissingOrganizationKey);
-        }
-        if !ctx.has_private_key(private_key) {
-            return Err(OrganizationInviteError::MissingOrganizationAccountKeys);
+        if !ctx.has_symmetric_key(organization_key) || !ctx.has_private_key(private_key) {
+            return Err(OrganizationInviteError::MissingOrganizationKeys);
         }
         let wrapped_private_key = ctx
             .wrap_private_key(organization_key, private_key)
@@ -122,28 +115,24 @@ mod tests {
 
         let key_loading = client.key_loading();
         key_loading
-            .load_user_key(UserId::new_v4().to_string(), raw_key.clone())
-            .await
-            .unwrap();
-        // The second load replaces the account keys.
-        for _ in 0..2 {
-            key_loading
-                .load_user_account_keys(UserAccountKeys::V1 {
+            .load_user_keys(
+                UserId::new_v4().to_string(),
+                raw_key.clone(),
+                UserAccountKeys::V1 {
                     wrapped_private_key: wrapped_private_key.clone(),
-                })
-                .unwrap();
-        }
-        key_loading
-            .load_organization_key(organization_id.clone(), raw_key)
+                },
+            )
             .await
             .unwrap();
         key_loading
-            .load_organization_account_keys(
+            .load_organization_keys(
                 organization_id.clone(),
+                raw_key,
                 OrganizationAccountKeys::V1 {
                     wrapped_private_key,
                 },
             )
+            .await
             .unwrap();
         let response = client
             .organization_invite()
