@@ -191,7 +191,7 @@ impl KeyCreationClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::num::NonZeroU32;
 
     use bitwarden_core::{OrganizationId, UserId};
@@ -199,7 +199,7 @@ mod tests {
     use super::*;
     use crate::OrganizationAccountKeys;
 
-    async fn client_with_new_account() -> SeederClient {
+    pub(crate) async fn client_with_new_account() -> SeederClient {
         let client = SeederClient::new();
         let registration = client
             .key_creation()
@@ -225,19 +225,8 @@ mod tests {
         client
     }
 
-    #[tokio::test]
-    async fn registered_v1_account_loads_with_the_returned_keys() {
-        let client = client_with_new_account().await;
-
-        let ctx = client.0.internal.get_key_store().context();
-        assert!(ctx.has_private_key(PrivateKeySlotId::UserPrivateKey));
-    }
-
-    #[tokio::test]
-    async fn new_organization_loads_with_the_returned_keys() {
-        let client = client_with_new_account().await;
+    pub(crate) async fn load_new_organization(client: &SeederClient) -> OrganizationId {
         let organization_id = OrganizationId::new_v4();
-
         let keys = client
             .key_creation()
             .make_organization_keys()
@@ -254,6 +243,21 @@ mod tests {
             )
             .await
             .unwrap();
+        organization_id
+    }
+
+    #[tokio::test]
+    async fn registered_v1_account_loads_with_the_returned_keys() {
+        let client = client_with_new_account().await;
+
+        let ctx = client.0.internal.get_key_store().context();
+        assert!(ctx.has_private_key(PrivateKeySlotId::UserPrivateKey));
+    }
+
+    #[tokio::test]
+    async fn new_organization_loads_with_the_returned_keys() {
+        let client = client_with_new_account().await;
+        let organization_id = load_new_organization(&client).await;
 
         let ctx = client.0.internal.get_key_store().context();
         assert!(ctx.has_private_key(PrivateKeySlotId::Organization(organization_id)));

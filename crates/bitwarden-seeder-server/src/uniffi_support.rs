@@ -9,9 +9,14 @@
 
 use std::{num::NonZeroU32, str::FromStr};
 
-use bitwarden_core::key_management::{
-    MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
-    account_cryptographic_state::WrappedAccountCryptographicState,
+use bitwarden_api_api::models::FolderRequestModel;
+use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
+use bitwarden_core::{
+    OrganizationId,
+    key_management::{
+        MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
+        account_cryptographic_state::WrappedAccountCryptographicState,
+    },
 };
 use bitwarden_crypto::{
     CryptoError, EncString, EncodingError, Kdf, KeyId, PublicKey, SignedPublicKey,
@@ -19,6 +24,7 @@ use bitwarden_crypto::{
 };
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto_management::OrganizationKeyPair;
+use bitwarden_vault::FolderAddEditRequest;
 
 uniffi::custom_type!(NonZeroU32, u32, {
     remote,
@@ -68,6 +74,18 @@ uniffi::custom_type!(SignedSecurityState, String, {
     lower: |obj| obj.into(),
 });
 
+uniffi::custom_type!(OrganizationId, String, {
+    remote,
+    try_lift: |val| Ok(OrganizationId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(CollectionId, String, {
+    remote,
+    try_lift: |val| Ok(CollectionId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
 #[uniffi::remote(Enum)]
 pub enum WrappedAccountCryptographicState {
     V1 {
@@ -112,4 +130,48 @@ pub struct MasterPasswordUnlockData {
 pub struct OrganizationKeyPair {
     pub public_key: PublicKey,
     pub wrapped_private_key: EncString,
+}
+
+#[uniffi::remote(Record)]
+pub struct FolderAddEditRequest {
+    pub name: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct FolderRequestModel {
+    pub name: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CollectionType {
+    SharedCollection,
+    DefaultUserCollection,
+}
+
+#[uniffi::remote(Record)]
+pub struct CollectionView {
+    pub id: Option<CollectionId>,
+    pub organization_id: OrganizationId,
+    pub name: String,
+    pub external_id: Option<String>,
+    pub hide_passwords: bool,
+    pub read_only: bool,
+    pub manage: bool,
+    pub r#type: CollectionType,
+    #[uniffi(default = None)]
+    pub has_enabled_access_rule: Option<bool>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Collection {
+    pub id: Option<CollectionId>,
+    pub organization_id: OrganizationId,
+    pub name: EncString,
+    pub external_id: Option<String>,
+    pub hide_passwords: bool,
+    pub read_only: bool,
+    pub manage: bool,
+    pub default_user_collection_email: Option<String>,
+    pub r#type: CollectionType,
+    pub has_enabled_access_rule: Option<bool>,
 }
