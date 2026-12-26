@@ -5,7 +5,10 @@ use bitwarden_core::{
         account_cryptographic_state::WrappedAccountCryptographicState,
     },
 };
-use bitwarden_crypto::{CryptoError, Kdf, KeyStore, UnsignedSharedKey, UnsignedSharedKeyNamespace};
+use bitwarden_crypto::{
+    CryptoError, Kdf, KeyStore, SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
+};
 use bitwarden_organization_crypto_management::{
     MakeOrganizationKeysError, OrganizationCryptoManagementClient,
     OrganizationCryptoManagementClientExt, OrganizationKeyPair,
@@ -187,6 +190,15 @@ impl KeyCreationClient {
             key_pair: keys.key_pair,
             organization_key,
         })
+    }
+
+    /// Makes the key of a new provider. Returns the raw key, base64 encoded. A client never sends
+    /// it to the server. The Seeder API returns it, and its callers pass it back to seed more data
+    /// for the provider.
+    pub fn make_provider_key(&self) -> String {
+        SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac)
+            .to_base64()
+            .to_string()
     }
 }
 

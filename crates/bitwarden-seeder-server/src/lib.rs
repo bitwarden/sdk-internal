@@ -5,7 +5,9 @@ uniffi::setup_scaffolding!();
 mod key_creation;
 mod key_loading;
 mod key_sharing;
+mod master_password;
 mod organization_invite;
+mod provider;
 mod seeder_client;
 mod uniffi_support;
 mod vault_encryption;
@@ -16,8 +18,10 @@ pub use key_creation::{
 };
 pub use key_loading::{KeyLoadingClient, KeyLoadingError, OrganizationAccountKeys};
 pub use key_sharing::{KeySharingClient, KeySharingError};
+pub use master_password::{KdfChangeError, KdfChangeResponse, MasterPasswordClient};
 pub use organization_invite::{
     OrganizationInviteClient, OrganizationInviteError, OrganizationInviteResponse,
 };
+pub use provider::{ProviderClient, ProviderError};
 pub use seeder_client::SeederClient;
 pub use vault_encryption::{VaultEncryptionClient, VaultEncryptionError};
