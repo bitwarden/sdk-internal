@@ -9,7 +9,7 @@
 
 use std::{num::NonZeroU32, str::FromStr};
 
-use bitwarden_api_api::models::FolderRequestModel;
+use bitwarden_api_api::models::{CipherRequestModel, FolderRequestModel};
 use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
 use bitwarden_core::{
     OrganizationId,
@@ -24,7 +24,7 @@ use bitwarden_crypto::{
 };
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto_management::OrganizationKeyPair;
-use bitwarden_vault::FolderAddEditRequest;
+use bitwarden_vault::{CipherView, FolderAddEditRequest};
 
 uniffi::custom_type!(NonZeroU32, u32, {
     remote,
@@ -84,6 +84,20 @@ uniffi::custom_type!(CollectionId, String, {
     remote,
     try_lift: |val| Ok(CollectionId::from_str(&val)?),
     lower: |obj| obj.to_string(),
+});
+
+// Ciphers cross the FFI boundary in the JSON format of the SDK types. The format of the request
+// model is the body that a client sends to the server.
+uniffi::custom_type!(CipherView, String, {
+    remote,
+    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    lower: |obj| serde_json::to_string(&obj).expect("The cipher view is serializable"),
+});
+
+uniffi::custom_type!(CipherRequestModel, String, {
+    remote,
+    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    lower: |obj| serde_json::to_string(&obj).expect("The request model is serializable"),
 });
 
 #[uniffi::remote(Enum)]

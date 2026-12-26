@@ -1,12 +1,17 @@
-use bitwarden_api_api::models::FolderRequestModel;
+use std::sync::Arc;
+
+use bitwarden_api_api::models::{CipherRequestModel, FolderRequestModel};
 use bitwarden_collections::{
     collection::{Collection, CollectionView},
     collection_client::CollectionsClient,
     error::CollectionEncryptError,
 };
-use bitwarden_core::{FromClient, key_management::KeySlotIds};
-use bitwarden_crypto::{CryptoError, KeyStore};
-use bitwarden_vault::FolderAddEditRequest;
+use bitwarden_core::{FromClient, client::internal::InternalClient};
+use bitwarden_crypto::CryptoError;
+use bitwarden_vault::{
+    CipherView, EncryptMode, FolderAddEditRequest, encrypt_cipher_request,
+    should_use_blob_encryption,
+};
 use thiserror::Error;
 
 use crate::SeederClient;
@@ -14,7 +19,7 @@ use crate::SeederClient;
 /// Encrypts vault data with the loaded keys.
 #[derive(uniffi::Object)]
 pub struct VaultEncryptionClient {
-    key_store: KeyStore<KeySlotIds>,
+    internal: Arc<InternalClient>,
     collections: CollectionsClient,
 }
 
@@ -22,12 +27,18 @@ pub struct VaultEncryptionClient {
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum VaultEncryptionError {
+    /// The client has no user id. Loading the keys sets it.
+    #[error("The user id is not set, the keys must be loaded first")]
+    MissingUserId,
     /// The client has no user key.
     #[error("The user keys must be loaded first")]
     MissingUserKey,
     /// The client has no key for the organization.
     #[error("The organization keys must be loaded first")]
     MissingOrganizationKey,
+    /// The format of the cipher always has a cipher key.
+    #[error("The cipher must be encrypted with a cipher key")]
+    CipherKeyRequired,
     /// The SDK could not encrypt the data with the loaded key.
     #[error("The data could not be encrypted")]
     EncryptionFailed,
@@ -38,7 +49,7 @@ impl SeederClient {
     /// Vault encryption operations.
     pub fn vault_encryption(&self) -> VaultEncryptionClient {
         VaultEncryptionClient {
-            key_store: self.0.internal.get_key_store().clone(),
+            internal: self.0.internal.clone(),
             collections: CollectionsClient::from_client(&self.0),
         }
     }
@@ -51,7 +62,8 @@ impl VaultEncryptionClient {
         &self,
         request: FolderAddEditRequest,
     ) -> Result<FolderRequestModel, VaultEncryptionError> {
-        self.key_store
+        self.internal
+            .get_key_store()
             .encrypt(request)
             .map_err(|error| match error {
                 CryptoError::MissingKeyId(_) => VaultEncryptionError::MissingUserKey,
@@ -72,6 +84,41 @@ impl VaultEncryptionClient {
                 }
                 _ => VaultEncryptionError::EncryptionFailed,
             })
+    }
+
+    /// Encrypts a cipher, by default with its own cipher key.
+    ///
+    /// The user key protects a personal cipher, and the organization key protects an organization
+    /// cipher. That key wraps the cipher key, or encrypts the fields directly if `use_cipher_key`
+    /// is false.
+    #[uniffi::method(default(use_cipher_key = true))]
+    pub fn encrypt_cipher(
+        &self,
+        cipher: CipherView,
+        use_cipher_key: bool,
+    ) -> Result<CipherRequestModel, VaultEncryptionError> {
+        let user_id = self
+            .internal
+            .get_user_id()
+            .ok_or(VaultEncryptionError::MissingUserId)?;
+        let key_store = self.internal.get_key_store();
+        let organization_id = cipher.organization_id;
+
+        let use_blob = should_use_blob_encryption(&key_store.context(), organization_id);
+        let mode = match (use_blob, use_cipher_key) {
+            (true, true) => EncryptMode::Blob(cipher),
+            (true, false) => return Err(VaultEncryptionError::CipherKeyRequired),
+            (false, true) => EncryptMode::Legacy(cipher),
+            (false, false) => EncryptMode::LegacyWithoutCipherKey(cipher),
+        };
+
+        encrypt_cipher_request(key_store, user_id, mode).map_err(|error| match error {
+            CryptoError::MissingKeyId(_) if organization_id.is_some() => {
+                VaultEncryptionError::MissingOrganizationKey
+            }
+            CryptoError::MissingKeyId(_) => VaultEncryptionError::MissingUserKey,
+            _ => VaultEncryptionError::EncryptionFailed,
+        })
     }
 }
 
@@ -119,5 +166,47 @@ mod tests {
         let collection: CollectionView = key_store.decrypt(&collection).unwrap();
         assert_eq!(folder_name, "Folder");
         assert_eq!(collection.name, "Collection");
+    }
+
+    #[tokio::test]
+    async fn encrypted_cipher_decrypts_with_the_loaded_keys() {
+        let client = client_with_new_account().await;
+        let cipher: CipherView = serde_json::from_value(serde_json::json!({
+            "collectionIds": [],
+            "name": "Login",
+            "type": 1,
+            "login": { "username": "user", "password": "password" },
+            "favorite": false,
+            "reprompt": 0,
+            "organizationUseTotp": false,
+            "edit": true,
+            "viewPassword": true,
+            "creationDate": "2026-01-01T00:00:00Z",
+            "revisionDate": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+
+        let request = client
+            .vault_encryption()
+            .encrypt_cipher(cipher.clone(), true)
+            .unwrap();
+        let request_without_cipher_key = client
+            .vault_encryption()
+            .encrypt_cipher(cipher, false)
+            .unwrap();
+
+        let mut ctx = client.0.internal.get_key_store().context();
+        let cipher_key: EncString = request.key.unwrap().parse().unwrap();
+        let cipher_key = ctx
+            .unwrap_symmetric_key(SymmetricKeySlotId::User, &cipher_key)
+            .unwrap();
+        let name: EncString = request.name.unwrap().parse().unwrap();
+        let name: String = name.decrypt(&mut ctx, cipher_key).unwrap();
+        assert_eq!(name, "Login");
+
+        assert_eq!(request_without_cipher_key.key, None);
+        let name: EncString = request_without_cipher_key.name.unwrap().parse().unwrap();
+        let name: String = name.decrypt(&mut ctx, SymmetricKeySlotId::User).unwrap();
+        assert_eq!(name, "Login");
     }
 }

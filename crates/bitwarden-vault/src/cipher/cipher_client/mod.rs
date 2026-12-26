@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
+use bitwarden_api_api::models::CipherRequestModel;
 use bitwarden_core::{
-    Client, FromClient, OrganizationId,
+    Client, FromClient, OrganizationId, UserId,
     client::{ApiConfigurations, FromClientPart},
     key_management::{BLOB_SECURITY_VERSION, KeySlotIds, SymmetricKeySlotId},
 };
 #[cfg(feature = "wasm")]
 use bitwarden_crypto::{CompositeEncryptable, SymmetricCryptoKey};
-use bitwarden_crypto::{Decryptable, IdentifyKey, KeyStore, KeyStoreContext};
+use bitwarden_crypto::{CryptoError, Decryptable, IdentifyKey, KeyStore, KeyStoreContext};
 #[cfg(feature = "wasm")]
 use bitwarden_encoding::B64;
 use bitwarden_ffi::LargeVec;
@@ -50,6 +51,24 @@ pub fn should_use_blob_encryption(
     organization_id: Option<OrganizationId>,
 ) -> bool {
     organization_id.is_none() && ctx.get_security_state_version() >= BLOB_SECURITY_VERSION
+}
+
+/// Encrypts a cipher into the request model that creates or edits it on the server.
+pub fn encrypt_cipher_request(
+    key_store: &KeyStore<KeySlotIds>,
+    encrypted_for: UserId,
+    mode: EncryptMode<CipherView>,
+) -> Result<CipherRequestModel, CryptoError> {
+    let encrypted_by_key_id = key_store
+        .context()
+        .get_symmetric_key_id(mode.key_identifier())
+        .map(|id| id.to_string());
+
+    let cipher: Cipher = key_store.encrypt(mode)?;
+    let mut cipher_request: CipherRequestModel = cipher.try_into()?;
+    cipher_request.encrypted_for = Some(encrypted_for.into());
+    cipher_request.encrypted_by_key_id = encrypted_by_key_id;
+    Ok(cipher_request)
 }
 
 #[allow(missing_docs)]

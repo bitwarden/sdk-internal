@@ -1536,6 +1536,7 @@ dependencies = [
  "bitwarden-organization-crypto",
  "bitwarden-organization-crypto-management",
  "bitwarden-vault",
+ "serde_json",
  "thiserror",
  "tokio",
  "uniffi 0.32.0",
