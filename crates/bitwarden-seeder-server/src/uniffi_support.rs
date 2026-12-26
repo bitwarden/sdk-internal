@@ -7,12 +7,32 @@
 //! The `remote` macros export the SDK types themselves, not copies. They need the definition of
 //! each type again, and the compiler checks it against the SDK type.
 
-use std::str::FromStr;
+use std::{num::NonZeroU32, str::FromStr};
 
 use bitwarden_core::key_management::{
-    SignedSecurityState, account_cryptographic_state::WrappedAccountCryptographicState,
+    MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
+    account_cryptographic_state::WrappedAccountCryptographicState,
 };
-use bitwarden_crypto::{EncString, SignedPublicKey};
+use bitwarden_crypto::{CryptoError, EncString, Kdf, KeyId, SignedPublicKey};
+use bitwarden_encoding::B64;
+
+uniffi::custom_type!(NonZeroU32, u32, {
+    remote,
+    try_lift: |val| Ok(NonZeroU32::new(val).ok_or(CryptoError::ZeroNumber)?),
+    lower: |obj| obj.get(),
+});
+
+uniffi::custom_type!(B64, String, {
+    remote,
+    try_lift: |val| Ok(B64::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(KeyId, String, {
+    remote,
+    try_lift: |val| Ok(KeyId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
 
 uniffi::custom_type!(EncString, String, {
     remote,
@@ -43,4 +63,31 @@ pub enum WrappedAccountCryptographicState {
         signing_key: EncString,
         security_state: SignedSecurityState,
     },
+}
+
+#[uniffi::remote(Enum)]
+pub enum Kdf {
+    PBKDF2 {
+        iterations: NonZeroU32,
+    },
+    Argon2id {
+        iterations: NonZeroU32,
+        memory: NonZeroU32,
+        parallelism: NonZeroU32,
+    },
+}
+
+#[uniffi::remote(Record)]
+pub struct MasterPasswordAuthenticationData {
+    pub kdf: Kdf,
+    pub salt: String,
+    pub master_password_authentication_hash: B64,
+}
+
+#[uniffi::remote(Record)]
+pub struct MasterPasswordUnlockData {
+    pub kdf: Kdf,
+    pub master_key_wrapped_user_key: EncString,
+    pub salt: String,
+    pub contained_key_id: Option<KeyId>,
 }
