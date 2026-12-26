@@ -1529,6 +1529,10 @@ name = "bitwarden-seeder-server"
 version = "4.0.0"
 dependencies = [
  "bitwarden-core",
+ "bitwarden-crypto",
+ "bitwarden-organization-crypto",
+ "thiserror",
+ "tokio",
  "uniffi 0.32.0",
 ]
 
@@ -7148,6 +7152,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e32e261c5b0dfaba6488f536e71957dddd6b1a498ac7eb791bee56b60a086be"
 dependencies = [
  "anyhow",
+ "async-compat",
  "bytes",
  "once_cell",
  "static_assertions",
