@@ -1245,6 +1245,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitwarden-model-check"
+version = "4.0.0"
+dependencies = [
+ "bitwarden-model-check-macro",
+ "futures",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "bitwarden-model-check-macro"
+version = "4.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "bitwarden-organization-account-recovery"
 version = "4.0.0"
 dependencies = [
