@@ -1,5 +1,8 @@
-use bitwarden_core::key_management::KeySlotIds;
-use bitwarden_crypto::{EncString, KeyStore, SymmetricCryptoKey};
+use bitwarden_core::{
+    OrganizationId,
+    key_management::{KeySlotIds, PrivateKeySlotId, SymmetricKeySlotId},
+};
+use bitwarden_crypto::KeyStore;
 use bitwarden_organization_crypto::invite::Invite;
 use thiserror::Error;
 
@@ -25,21 +28,19 @@ pub struct OrganizationInviteResponse {
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum OrganizationInviteError {
-    /// The organization key is not a valid base64-encoded symmetric key.
-    #[error("The organization key could not be parsed")]
-    InvalidOrganizationKey,
-    /// The wrapped private key is not a valid encrypted string.
-    #[error("The wrapped private key could not be parsed")]
-    InvalidWrappedPrivateKey,
-    /// The invite could not be created, for example because the organization key does not unwrap
-    /// the private key.
+    /// The organization id is not a valid UUID.
+    #[error("The organization id could not be parsed")]
+    InvalidOrganizationId,
+    /// The invite could not be created, for example because the keys of the organization are not
+    /// loaded.
     #[error("The organization invite could not be created")]
     InviteCreationFailed,
 }
 
 #[uniffi::export]
 impl SeederClient {
-    /// Organization invite link operations.
+    /// Organization invite link operations. The organization key and the account keys of the
+    /// organization must be loaded.
     pub fn organization_invite(&self) -> OrganizationInviteClient {
         OrganizationInviteClient {
             key_store: self.0.internal.get_key_store().clone(),
@@ -49,24 +50,27 @@ impl SeederClient {
 
 #[uniffi::export]
 impl OrganizationInviteClient {
-    /// Creates an invite with a new invite secret. The client can be locked.
+    /// Creates an invite with a new invite secret.
     ///
     /// With `supports_confirmation`, the invitee can recover the organization key from the invite
     /// and confirm their own membership. Otherwise an administrator has to confirm the invitee.
     pub fn make_invite(
         &self,
-        organization_key: String,
-        wrapped_private_key: String,
+        organization_id: String,
         supports_confirmation: bool,
     ) -> Result<OrganizationInviteResponse, OrganizationInviteError> {
-        let organization_key = SymmetricCryptoKey::try_from(organization_key)
-            .map_err(|_| OrganizationInviteError::InvalidOrganizationKey)?;
-        let wrapped_private_key: EncString = wrapped_private_key
+        let organization_id: OrganizationId = organization_id
             .parse()
-            .map_err(|_| OrganizationInviteError::InvalidWrappedPrivateKey)?;
+            .map_err(|_| OrganizationInviteError::InvalidOrganizationId)?;
+        let organization_key = SymmetricKeySlotId::Organization(organization_id);
 
         let mut ctx = self.key_store.context();
-        let organization_key = ctx.add_local_symmetric_key(organization_key);
+        let wrapped_private_key = ctx
+            .wrap_private_key(
+                organization_key,
+                PrivateKeySlotId::Organization(organization_id),
+            )
+            .map_err(|_| OrganizationInviteError::InviteCreationFailed)?;
         let (invite_secret, mut invite) =
             Invite::make_for_private_key(organization_key, &wrapped_private_key, &mut ctx)
                 .map_err(|_| OrganizationInviteError::InviteCreationFailed)?;
@@ -84,29 +88,54 @@ impl OrganizationInviteClient {
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_crypto::{PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm};
+    use bitwarden_core::UserId;
+    use bitwarden_crypto::{
+        PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+    };
     use bitwarden_organization_crypto::invite::InviteSecret;
 
     use super::*;
+    use crate::{OrganizationAccountKeys, UserAccountKeys};
 
-    #[test]
-    fn make_invite_returns_invite_that_the_secret_opens() {
+    #[tokio::test]
+    async fn invite_made_with_loaded_keys_opens_with_the_secret() {
         let client = SeederClient::new();
-        let mut ctx = client.0.internal.get_key_store().context();
-        let organization_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let organization_key_id = ctx.add_local_symmetric_key(organization_key.clone());
-        let private_key_id = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-        let wrapped_private_key = ctx
-            .wrap_private_key(organization_key_id, private_key_id)
-            .unwrap();
+        let key_store = client.0.internal.get_key_store();
+        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let raw_key = key.to_base64().to_string();
+        let wrapped_private_key = {
+            let mut ctx = key_store.context();
+            let key = ctx.add_local_symmetric_key(key);
+            let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+            ctx.wrap_private_key(key, private_key).unwrap().to_string()
+        };
+        let organization_id = OrganizationId::new_v4().to_string();
 
+        let key_loading = client.key_loading();
+        key_loading
+            .load_user_key(UserId::new_v4().to_string(), raw_key.clone())
+            .await
+            .unwrap();
+        key_loading
+            .load_user_account_keys(UserAccountKeys::V1 {
+                wrapped_private_key: wrapped_private_key.clone(),
+            })
+            .unwrap();
+        key_loading
+            .load_organization_key(organization_id.clone(), raw_key)
+            .await
+            .unwrap();
+        key_loading
+            .load_organization_account_keys(
+                organization_id.clone(),
+                OrganizationAccountKeys::V1 {
+                    wrapped_private_key,
+                },
+            )
+            .unwrap();
         let response = client
             .organization_invite()
-            .make_invite(
-                organization_key.to_base64().to_string(),
-                wrapped_private_key.to_string(),
-                false,
-            )
+            .make_invite(organization_id, false)
             .unwrap();
 
         let invite: Invite = response.invite.parse().unwrap();
@@ -114,7 +143,7 @@ mod tests {
         assert!(!invite.supports_confirmation());
         assert!(
             invite
-                .unseal_invite_key_with_invite_secret(&invite_secret, &mut ctx)
+                .unseal_invite_key_with_invite_secret(&invite_secret, &mut key_store.context())
                 .is_ok()
         );
     }

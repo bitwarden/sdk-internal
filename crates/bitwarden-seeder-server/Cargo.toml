@@ -23,7 +23,10 @@ bitwarden-crypto = { workspace = true }
 bitwarden-organization-crypto = { workspace = true }
 thiserror = { workspace = true }
 # Pinned to the version that `uniffi-bindgen-cs` supports. See the README.
-uniffi = "=0.32.0"
+uniffi = { version = "=0.32.0", features = ["tokio"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
 
 [lints]
 workspace = true
