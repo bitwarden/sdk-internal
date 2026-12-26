@@ -128,17 +128,12 @@ impl TryFrom<&MasterPasswordUnlockResponseModel> for MasterPasswordUnlockData {
     type Error = MasterPasswordError;
 
     fn try_from(response: &MasterPasswordUnlockResponseModel) -> Result<Self, Self::Error> {
-        let kdf = match response.kdf.kdf_type {
-            KdfType::PBKDF2_SHA256 => Kdf::PBKDF2 {
-                iterations: kdf_parse_nonzero_u32(response.kdf.iterations)?,
-            },
-            KdfType::Argon2id => Kdf::Argon2id {
-                iterations: kdf_parse_nonzero_u32(response.kdf.iterations)?,
-                memory: kdf_parse_nonzero_u32(require!(response.kdf.memory))?,
-                parallelism: kdf_parse_nonzero_u32(require!(response.kdf.parallelism))?,
-            },
-            KdfType::__Unknown(_) => return Err(MasterPasswordError::KdfMalformed),
-        };
+        let kdf = kdf_from_api_parts(
+            response.kdf.kdf_type,
+            response.kdf.iterations,
+            response.kdf.memory,
+            response.kdf.parallelism,
+        )?;
 
         let master_key_wrapped_user_key =
             EncString::parse_strict(require!(&response.master_key_encrypted_user_key))
@@ -182,6 +177,26 @@ impl From<&MasterPasswordUnlockData>
             salt: data.salt.to_owned(),
             contained_key_id: data.contained_key_id.as_ref().map(|id| id.to_string()),
         }
+    }
+}
+
+/// Parses KDF settings from the separate values that API response models carry.
+pub fn kdf_from_api_parts(
+    kdf_type: KdfType,
+    iterations: i32,
+    memory: Option<i32>,
+    parallelism: Option<i32>,
+) -> Result<Kdf, MasterPasswordError> {
+    match kdf_type {
+        KdfType::PBKDF2_SHA256 => Ok(Kdf::PBKDF2 {
+            iterations: kdf_parse_nonzero_u32(iterations)?,
+        }),
+        KdfType::Argon2id => Ok(Kdf::Argon2id {
+            iterations: kdf_parse_nonzero_u32(iterations)?,
+            memory: kdf_parse_nonzero_u32(require!(memory))?,
+            parallelism: kdf_parse_nonzero_u32(require!(parallelism))?,
+        }),
+        KdfType::__Unknown(_) => Err(MasterPasswordError::KdfMalformed),
     }
 }
 
@@ -476,7 +491,7 @@ mod tests {
         assert!(matches!(
             result,
             Err(MasterPasswordError::MissingField(MissingFieldError(
-                "response.kdf.memory"
+                "memory"
             )))
         ));
     }
@@ -519,7 +534,7 @@ mod tests {
         assert!(matches!(
             result,
             Err(MasterPasswordError::MissingField(MissingFieldError(
-                "response.kdf.parallelism"
+                "parallelism"
             )))
         ));
     }
@@ -572,6 +587,13 @@ mod tests {
         };
 
         let result = MasterPasswordUnlockData::try_from(&response);
+        assert!(matches!(result, Err(MasterPasswordError::KdfMalformed)));
+    }
+
+    #[test]
+    fn test_kdf_from_api_parts_unknown_kdf_type_kdf_malformed_error() {
+        let result = kdf_from_api_parts(KdfType::__Unknown(42), 3, Some(64), Some(4));
+
         assert!(matches!(result, Err(MasterPasswordError::KdfMalformed)));
     }
 
