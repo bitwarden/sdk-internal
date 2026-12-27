@@ -258,6 +258,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn data_of_another_organization_does_not_decrypt() {
+        let client = client_with_new_account().await;
+        let organization_id = load_new_organization(&client).await;
+        let other_organization_id = load_new_organization(&client).await;
+        let secrets_manager = client.secrets_manager_crypto();
+        let name = secrets_manager
+            .encrypt_project(ProjectCreateRequest {
+                organization_id: organization_id.into(),
+                name: "Project".to_string(),
+            })
+            .unwrap()
+            .name;
+
+        let response = json!({
+            "id": Uuid::new_v4(),
+            "organizationId": other_organization_id,
+            "name": name,
+            "key": name,
+            "value": name,
+            "note": name,
+            "creationDate": "2026-01-01T00:00:00Z",
+            "revisionDate": "2026-01-01T00:00:00Z",
+        });
+        let secret =
+            secrets_manager.decrypt_secret(serde_json::from_value(response.clone()).unwrap());
+        let project =
+            secrets_manager.decrypt_project(serde_json::from_value(response.clone()).unwrap());
+        let service_account =
+            secrets_manager.decrypt_service_account(serde_json::from_value(response).unwrap());
+
+        assert!(matches!(
+            secret,
+            Err(SecretsManagerCryptoError::DecryptionFailed)
+        ));
+        assert!(matches!(
+            project,
+            Err(SecretsManagerCryptoError::DecryptionFailed)
+        ));
+        assert!(matches!(
+            service_account,
+            Err(SecretsManagerCryptoError::DecryptionFailed)
+        ));
+    }
+
+    #[tokio::test]
     async fn access_token_opens_the_organization_key() {
         let client = client_with_new_account().await;
         let organization_id = load_new_organization(&client).await;
