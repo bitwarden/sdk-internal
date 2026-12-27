@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use bitwarden_api_api::models::{
-    CipherRequestModel, CollectionDetailsResponseModel, FolderRequestModel, FolderResponseModel,
+    CipherDetailsResponseModel, CipherRequestModel, CollectionDetailsResponseModel,
+    FolderRequestModel, FolderResponseModel,
 };
 use bitwarden_collections::{
     collection::{Collection, CollectionView},
@@ -11,8 +12,8 @@ use bitwarden_collections::{
 use bitwarden_core::{FromClient, client::internal::InternalClient};
 use bitwarden_crypto::CryptoError;
 use bitwarden_vault::{
-    CipherView, EncryptMode, Folder, FolderAddEditRequest, FolderView, encrypt_cipher_request,
-    should_use_blob_encryption,
+    Cipher, CipherView, EncryptMode, Folder, FolderAddEditRequest, FolderView, decrypt_cipher,
+    encrypt_cipher_request, should_use_blob_encryption,
 };
 use thiserror::Error;
 
@@ -154,13 +155,21 @@ impl VaultCryptoClient {
             _ => VaultCryptoError::EncryptionFailed,
         })
     }
+
+    /// Decrypts a cipher and the file names of its attachments.
+    pub fn decrypt_cipher(
+        &self,
+        response: CipherDetailsResponseModel,
+    ) -> Result<CipherView, VaultCryptoError> {
+        let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
+        decrypt_cipher(self.internal.get_key_store(), cipher, true)
+            .map_err(|_| VaultCryptoError::DecryptionFailed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use bitwarden_collections::collection::CollectionType;
-    use bitwarden_core::key_management::SymmetricKeySlotId;
-    use bitwarden_crypto::{Decryptable, EncString};
     use serde_json::json;
 
     use super::*;
@@ -216,10 +225,9 @@ mod tests {
         assert_eq!(collection.name, "Collection");
     }
 
-    #[tokio::test]
-    async fn encrypted_cipher_decrypts_with_the_loaded_keys() {
-        let client = client_with_new_account().await;
-        let cipher: CipherView = serde_json::from_value(serde_json::json!({
+    /// Encrypts a cipher and returns the response that the server sends for it.
+    fn seed_cipher(client: &SeederClient, use_cipher_key: bool) -> CipherDetailsResponseModel {
+        let cipher = json!({
             "collectionIds": [],
             "name": "Login",
             "type": 1,
@@ -231,28 +239,41 @@ mod tests {
             "viewPassword": true,
             "creationDate": "2026-01-01T00:00:00Z",
             "revisionDate": "2026-01-01T00:00:00Z",
-        }))
-        .unwrap();
-
+        });
         let request = client
             .vault_crypto()
-            .encrypt_cipher(cipher.clone(), true)
+            .encrypt_cipher(serde_json::from_value(cipher).unwrap(), use_cipher_key)
             .unwrap();
-        let request_without_cipher_key =
-            client.vault_crypto().encrypt_cipher(cipher, false).unwrap();
 
-        let mut ctx = client.0.internal.get_key_store().context();
-        let cipher_key: EncString = request.key.unwrap().parse().unwrap();
-        let cipher_key = ctx
-            .unwrap_symmetric_key(SymmetricKeySlotId::User, &cipher_key)
-            .unwrap();
-        let name: EncString = request.name.unwrap().parse().unwrap();
-        let name: String = name.decrypt(&mut ctx, cipher_key).unwrap();
-        assert_eq!(name, "Login");
+        let mut response = serde_json::to_value(request).unwrap();
+        response["creationDate"] = json!("2026-01-01T00:00:00Z");
+        response["revisionDate"] = json!("2026-01-01T00:00:00Z");
+        serde_json::from_value(response).unwrap()
+    }
 
-        assert_eq!(request_without_cipher_key.key, None);
-        let name: EncString = request_without_cipher_key.name.unwrap().parse().unwrap();
-        let name: String = name.decrypt(&mut ctx, SymmetricKeySlotId::User).unwrap();
-        assert_eq!(name, "Login");
+    #[tokio::test]
+    async fn encrypted_cipher_decrypts() {
+        let client = client_with_new_account().await;
+
+        for use_cipher_key in [true, false] {
+            let response = seed_cipher(&client, use_cipher_key);
+            assert_eq!(response.key.is_some(), use_cipher_key);
+
+            let cipher = client.vault_crypto().decrypt_cipher(response).unwrap();
+            assert_eq!(cipher.name, "Login");
+            assert_eq!(cipher.login.unwrap().password.as_deref(), Some("password"));
+        }
+    }
+
+    #[tokio::test]
+    async fn cipher_of_another_account_does_not_decrypt() {
+        let response = seed_cipher(&client_with_new_account().await, false);
+
+        let result = client_with_new_account()
+            .await
+            .vault_crypto()
+            .decrypt_cipher(response);
+
+        assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
     }
 }

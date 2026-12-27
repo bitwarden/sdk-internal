@@ -13,7 +13,8 @@
 use std::{num::NonZeroU32, str::FromStr};
 
 use bitwarden_api_api::models::{
-    CipherRequestModel, CollectionDetailsResponseModel, FolderRequestModel, FolderResponseModel,
+    CipherDetailsResponseModel, CipherRequestModel, CollectionDetailsResponseModel,
+    FolderRequestModel, FolderResponseModel,
 };
 use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
 use bitwarden_core::{
@@ -115,6 +116,12 @@ uniffi::custom_type!(FolderId, String, {
 });
 
 // Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+uniffi::custom_type!(CipherDetailsResponseModel, String, {
+    remote,
+    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+});
+
 uniffi::custom_type!(FolderResponseModel, String, {
     remote,
     try_lift: |val| Ok(serde_json::from_str(&val)?),
