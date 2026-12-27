@@ -12,7 +12,10 @@
 
 use std::{num::NonZeroU32, str::FromStr};
 
-use bitwarden_api_api::models::{CipherRequestModel, FolderRequestModel};
+use bitwarden_api_api::models::{
+    CipherDetailsResponseModel, CipherRequestModel, CollectionDetailsResponseModel,
+    FolderRequestModel, FolderResponseModel,
+};
 use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
 use bitwarden_core::{
     OrganizationId,
@@ -27,7 +30,10 @@ use bitwarden_crypto::{
 };
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto_management::OrganizationKeyPair;
-use bitwarden_vault::{CipherView, FolderAddEditRequest};
+use bitwarden_vault::{CipherView, FolderAddEditRequest, FolderId, FolderView};
+
+type DateTime = chrono::DateTime<chrono::Utc>;
+uniffi::custom_type!(DateTime, std::time::SystemTime, { remote });
 
 uniffi::custom_type!(NonZeroU32, u32, {
     remote,
@@ -103,6 +109,31 @@ uniffi::custom_type!(CipherRequestModel, String, {
     lower: |obj| serde_json::to_string(&obj).expect("The request model is serializable"),
 });
 
+uniffi::custom_type!(FolderId, String, {
+    remote,
+    try_lift: |val| Ok(FolderId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+// Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+uniffi::custom_type!(CipherDetailsResponseModel, String, {
+    remote,
+    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+});
+
+uniffi::custom_type!(FolderResponseModel, String, {
+    remote,
+    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+});
+
+uniffi::custom_type!(CollectionDetailsResponseModel, String, {
+    remote,
+    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+});
+
 #[uniffi::remote(Enum)]
 pub enum WrappedAccountCryptographicState {
     V1 {
@@ -157,6 +188,13 @@ pub struct FolderAddEditRequest {
 #[uniffi::remote(Record)]
 pub struct FolderRequestModel {
     pub name: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct FolderView {
+    pub id: Option<FolderId>,
+    pub name: String,
+    pub revision_date: DateTime,
 }
 
 #[uniffi::remote(Enum)]

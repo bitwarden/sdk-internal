@@ -53,6 +53,21 @@ pub fn should_use_blob_encryption(
     organization_id.is_none() && ctx.get_security_state_version() >= BLOB_SECURITY_VERSION
 }
 
+/// Decrypts a cipher.
+///
+/// With `strict`, a field that does not decrypt returns an error. Otherwise the field is empty.
+pub fn decrypt_cipher(
+    key_store: &KeyStore<KeySlotIds>,
+    cipher: Cipher,
+    strict: bool,
+) -> Result<CipherView, CryptoError> {
+    if strict {
+        key_store.decrypt(&StrictDecrypt(cipher))
+    } else {
+        key_store.decrypt(&cipher)
+    }
+}
+
 /// Encrypts a cipher into the request model that creates or edits it on the server.
 pub fn encrypt_cipher_request(
     key_store: &KeyStore<KeySlotIds>,
@@ -249,11 +264,8 @@ impl CiphersClient {
     #[allow(missing_docs)]
     pub async fn decrypt(&self, cipher: Cipher) -> Result<CipherView, DecryptError> {
         let key_store = self.client.internal.get_key_store();
-        Ok(if self.is_strict_decrypt().await {
-            key_store.decrypt(&StrictDecrypt(cipher))?
-        } else {
-            key_store.decrypt(&cipher)?
-        })
+        let strict = self.is_strict_decrypt().await;
+        Ok(decrypt_cipher(key_store, cipher, strict)?)
     }
 
     /// Decrypt cipher list. Fails if any cipher fails to decrypt.
@@ -412,10 +424,9 @@ mod tests {
 
     use bitwarden_core::{
         client::test_accounts::{test_bitwarden_com_account, test_bitwarden_com_account_v2},
-        key_management::SymmetricKeySlotId,
+        key_management::{SymmetricKeySlotId, create_test_crypto_with_user_key},
     };
-    #[cfg(feature = "wasm")]
-    use bitwarden_crypto::{CryptoError, SymmetricKeyAlgorithm};
+    use bitwarden_crypto::{CryptoError, SymmetricCryptoKey, SymmetricKeyAlgorithm};
 
     use super::*;
     #[cfg(feature = "wasm")]
@@ -706,6 +717,19 @@ mod tests {
             encrypted.encrypted_by_key_id.as_deref(),
             Some(expected.as_str())
         );
+    }
+
+    #[test]
+    fn test_decrypt_cipher_with_wrong_key() {
+        let key_store = create_test_crypto_with_user_key(SymmetricCryptoKey::make(
+            SymmetricKeyAlgorithm::Aes256CbcHmac,
+        ));
+
+        let lenient = decrypt_cipher(&key_store, test_cipher(), false).unwrap();
+        let strict = decrypt_cipher(&key_store, test_cipher(), true);
+
+        assert_eq!(lenient.name, "");
+        assert!(matches!(strict, Err(CryptoError::Decrypt)));
     }
 
     #[tokio::test]
