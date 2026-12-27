@@ -13,11 +13,11 @@ use bitwarden_core::{
     FromClient, OrganizationId, client::internal::InternalClient,
     key_management::SymmetricKeySlotId,
 };
-use bitwarden_crypto::{CryptoError, EncString};
+use bitwarden_crypto::{CryptoError, Decryptable, EncString};
 use bitwarden_vault::{
     AttachmentEncryptResult, AttachmentView, AttachmentsClient, Cipher, CipherView, EncryptMode,
-    Folder, FolderAddEditRequest, FolderView, VaultClientExt, decrypt_cipher, encrypt_attachment,
-    encrypt_cipher_request, should_use_blob_encryption,
+    Folder, FolderAddEditRequest, FolderView, VaultClientExt, decrypt_cipher_strict,
+    encrypt_attachment, encrypt_cipher_request, should_use_blob_encryption,
 };
 use thiserror::Error;
 
@@ -74,7 +74,7 @@ pub enum VaultCryptoError {
     /// The loaded keys do not decrypt the data.
     #[error("The data could not be decrypted with the loaded keys")]
     DecryptionFailed,
-    /// The cipher has no readable attachment with the id.
+    /// The cipher has no attachment with the id.
     #[error("The attachment could not be found in the cipher")]
     AttachmentNotFound,
     /// The format of the cipher always has attachment keys.
@@ -115,11 +115,25 @@ impl VaultCryptoClient {
         &self,
         response: FolderResponseModel,
     ) -> Result<FolderView, VaultCryptoError> {
-        let folder = Folder::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
-        self.internal
-            .get_key_store()
-            .decrypt(&folder)
-            .map_err(|_| VaultCryptoError::DecryptionFailed)
+        let Folder {
+            id,
+            name,
+            revision_date,
+        } = Folder::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
+
+        // The SDK folder decryption returns an empty name if the name does not decrypt.
+        let name = name
+            .decrypt(
+                &mut self.internal.get_key_store().context(),
+                SymmetricKeySlotId::User,
+            )
+            .map_err(|_| VaultCryptoError::DecryptionFailed)?;
+
+        Ok(FolderView {
+            id,
+            name,
+            revision_date,
+        })
     }
 
     /// Encrypts a collection with the key of its organization.
@@ -190,7 +204,7 @@ impl VaultCryptoClient {
         response: CipherDetailsResponseModel,
     ) -> Result<CipherView, VaultCryptoError> {
         let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
-        decrypt_cipher(self.internal.get_key_store(), cipher, true)
+        decrypt_cipher_strict(self.internal.get_key_store(), cipher)
             .map_err(|_| VaultCryptoError::DecryptionFailed)
     }
 
@@ -255,7 +269,7 @@ impl VaultCryptoClient {
         contents: Vec<u8>,
     ) -> Result<Vec<u8>, VaultCryptoError> {
         let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
-        let attachment = decrypt_cipher(self.internal.get_key_store(), cipher.clone(), true)
+        let attachment = decrypt_cipher_strict(self.internal.get_key_store(), cipher.clone())
             .map_err(|_| VaultCryptoError::DecryptionFailed)?
             .attachments
             .into_iter()
@@ -277,18 +291,29 @@ mod tests {
     use super::*;
     use crate::key_creation::tests::{client_with_new_account, load_new_organization};
 
-    #[tokio::test]
-    async fn encrypted_folder_and_collection_decrypt() {
-        let client = client_with_new_account().await;
-        let organization_id = load_new_organization(&client).await;
-        let vault_crypto = client.vault_crypto();
-
-        let folder = vault_crypto
+    /// Encrypts a folder and returns the response that the server sends for it.
+    fn seed_folder(client: &SeederClient) -> FolderResponseModel {
+        let folder = client
+            .vault_crypto()
             .encrypt_folder(FolderAddEditRequest {
                 name: "Folder".to_string(),
             })
             .unwrap();
-        let collection = vault_crypto
+
+        FolderResponseModel {
+            name: Some(folder.name),
+            revision_date: Some("2026-01-01T00:00:00Z".to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// Encrypts a collection and returns the response that the server sends for it.
+    fn seed_collection(
+        client: &SeederClient,
+        organization_id: OrganizationId,
+    ) -> CollectionDetailsResponseModel {
+        let collection = client
+            .vault_crypto()
             .encrypt_collection(CollectionView {
                 id: None,
                 organization_id,
@@ -302,29 +327,55 @@ mod tests {
             })
             .unwrap();
 
-        let folder = vault_crypto
-            .decrypt_folder(FolderResponseModel {
-                name: Some(folder.name),
-                revision_date: Some("2026-01-01T00:00:00Z".to_string()),
-                ..Default::default()
-            })
-            .unwrap();
+        serde_json::from_value(json!({
+            "organizationId": organization_id,
+            "name": collection.name,
+            "readOnly": false,
+            "hidePasswords": false,
+            "manage": false,
+            "type": 0,
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn encrypted_folder_and_collection_decrypt() {
+        let client = client_with_new_account().await;
+        let organization_id = load_new_organization(&client).await;
+        let vault_crypto = client.vault_crypto();
+
+        let folder = vault_crypto.decrypt_folder(seed_folder(&client)).unwrap();
         let collection = vault_crypto
-            .decrypt_collection(
-                serde_json::from_value(json!({
-                    "organizationId": organization_id,
-                    "name": collection.name,
-                    "readOnly": false,
-                    "hidePasswords": false,
-                    "manage": false,
-                    "type": 0,
-                }))
-                .unwrap(),
-            )
+            .decrypt_collection(seed_collection(&client, organization_id))
             .unwrap();
 
         assert_eq!(folder.name, "Folder");
         assert_eq!(collection.name, "Collection");
+    }
+
+    #[tokio::test]
+    async fn folder_of_another_account_does_not_decrypt() {
+        let folder = seed_folder(&client_with_new_account().await);
+
+        let result = client_with_new_account()
+            .await
+            .vault_crypto()
+            .decrypt_folder(folder);
+
+        assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
+    }
+
+    #[tokio::test]
+    async fn collection_of_another_organization_does_not_decrypt() {
+        let client = client_with_new_account().await;
+        let organization_id = load_new_organization(&client).await;
+        let other_organization_id = load_new_organization(&client).await;
+        let mut collection = seed_collection(&client, organization_id);
+        collection.organization_id = Some(other_organization_id.into());
+
+        let result = client.vault_crypto().decrypt_collection(collection);
+
+        assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
     }
 
     /// Encrypts a cipher and returns the response that the server sends for it.
@@ -427,6 +478,41 @@ mod tests {
                 .unwrap();
             assert_eq!(contents, b"contents");
         }
+    }
+
+    #[tokio::test]
+    async fn attachment_of_another_account_does_not_decrypt() {
+        let client = client_with_new_account().await;
+        let other_client = client_with_new_account().await;
+        let vault_crypto = client.vault_crypto();
+        let encrypted = other_client
+            .vault_crypto()
+            .encrypt_attachment(attachment_request(None, None), true)
+            .unwrap();
+        let mut response = seed_cipher(&client, false);
+        response.attachments = Some(serde_json::from_value(json!([encrypted.attachment])).unwrap());
+
+        assert!(matches!(
+            vault_crypto.decrypt_cipher(response.clone()),
+            Err(VaultCryptoError::DecryptionFailed)
+        ));
+        assert!(matches!(
+            vault_crypto.decrypt_attachment(response, "attachment".to_string(), encrypted.contents),
+            Err(VaultCryptoError::DecryptionFailed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn attachment_that_is_not_in_the_cipher_is_not_found() {
+        let client = client_with_new_account().await;
+
+        let result = client.vault_crypto().decrypt_attachment(
+            seed_cipher(&client, true),
+            "attachment".to_string(),
+            Vec::new(),
+        );
+
+        assert!(matches!(result, Err(VaultCryptoError::AttachmentNotFound)));
     }
 
     #[tokio::test]

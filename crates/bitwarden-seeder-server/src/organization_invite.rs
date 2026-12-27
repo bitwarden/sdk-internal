@@ -123,6 +123,7 @@ mod tests {
                 WrappedAccountCryptographicState::V1 {
                     private_key: wrapped_private_key.clone(),
                 },
+                false,
             )
             .await
             .unwrap();
