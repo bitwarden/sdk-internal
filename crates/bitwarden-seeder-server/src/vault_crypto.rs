@@ -16,8 +16,8 @@ use bitwarden_core::{
 use bitwarden_crypto::{CryptoError, Decryptable, EncString};
 use bitwarden_vault::{
     AttachmentEncryptResult, AttachmentView, AttachmentsClient, Cipher, CipherView, EncryptMode,
-    Folder, FolderAddEditRequest, FolderView, VaultClientExt, decrypt_cipher_strict,
-    encrypt_attachment, encrypt_cipher_request, should_use_blob_encryption,
+    Folder, FolderAddEditRequest, FolderView, VaultClientExt, decrypt_cipher, encrypt_attachment,
+    encrypt_cipher_request, should_use_blob_encryption,
 };
 use thiserror::Error;
 
@@ -74,7 +74,7 @@ pub enum VaultCryptoError {
     /// The loaded keys do not decrypt the data.
     #[error("The data could not be decrypted with the loaded keys")]
     DecryptionFailed,
-    /// The cipher has no attachment with the id.
+    /// The cipher has no readable attachment with the id.
     #[error("The attachment could not be found in the cipher")]
     AttachmentNotFound,
     /// The format of the cipher always has attachment keys.
@@ -204,7 +204,7 @@ impl VaultCryptoClient {
         response: CipherDetailsResponseModel,
     ) -> Result<CipherView, VaultCryptoError> {
         let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
-        decrypt_cipher_strict(self.internal.get_key_store(), cipher)
+        decrypt_cipher(self.internal.get_key_store(), cipher, true)
             .map_err(|_| VaultCryptoError::DecryptionFailed)
     }
 
@@ -269,7 +269,7 @@ impl VaultCryptoClient {
         contents: Vec<u8>,
     ) -> Result<Vec<u8>, VaultCryptoError> {
         let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
-        let attachment = decrypt_cipher_strict(self.internal.get_key_store(), cipher.clone())
+        let attachment = decrypt_cipher(self.internal.get_key_store(), cipher.clone(), true)
             .map_err(|_| VaultCryptoError::DecryptionFailed)?
             .attachments
             .into_iter()
@@ -286,10 +286,13 @@ impl VaultCryptoClient {
 mod tests {
     use bitwarden_collections::collection::CollectionType;
     use bitwarden_core::key_management::BLOB_SECURITY_VERSION;
-    use serde_json::json;
+    use bitwarden_crypto::{PrivateKey, PublicKeyEncryptionAlgorithm};
+    use serde_json::{Value, json};
 
     use super::*;
-    use crate::key_creation::tests::{client_with_new_account, load_new_organization};
+    use crate::key_creation::tests::{
+        client_with_new_account, load_new_organization, load_new_organization_of,
+    };
 
     /// Encrypts a folder and returns the response that the server sends for it.
     fn seed_folder(client: &SeederClient) -> FolderResponseModel {
@@ -380,7 +383,16 @@ mod tests {
 
     /// Encrypts a cipher and returns the response that the server sends for it.
     fn seed_cipher(client: &SeederClient, use_cipher_key: bool) -> CipherDetailsResponseModel {
-        let cipher = json!({
+        seed_cipher_with(client, json!({}), use_cipher_key)
+    }
+
+    /// Like [`seed_cipher`], with `extra` set on top of the cipher.
+    fn seed_cipher_with(
+        client: &SeederClient,
+        extra: Value,
+        use_cipher_key: bool,
+    ) -> CipherDetailsResponseModel {
+        let mut cipher = json!({
             "collectionIds": [],
             "name": "Login",
             "type": 1,
@@ -393,6 +405,10 @@ mod tests {
             "creationDate": "2026-01-01T00:00:00Z",
             "revisionDate": "2026-01-01T00:00:00Z",
         });
+        cipher
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         let request = client
             .vault_crypto()
             .encrypt_cipher(serde_json::from_value(cipher).unwrap(), use_cipher_key)
@@ -416,6 +432,47 @@ mod tests {
             assert_eq!(cipher.name, "Login");
             assert_eq!(cipher.login.unwrap().password.as_deref(), Some("password"));
         }
+    }
+
+    #[tokio::test]
+    async fn encrypted_passkey_decrypts() {
+        let client = client_with_new_account().await;
+        let passkey = json!({
+            "credentialId": "b8a2a1b5-3d5c-4d3c-9d55-0f6b8f6a3c11",
+            "keyType": "public-key",
+            "keyAlgorithm": "ECDSA",
+            "keyCurve": "P-256",
+            "keyValue": "private key",
+            "rpId": "example.com",
+            "counter": "0",
+            "discoverable": "true",
+            "creationDate": "2026-01-01T00:00:00Z",
+        });
+
+        let response = seed_cipher_with(
+            &client,
+            json!({ "login": { "fido2Credentials": [passkey] } }),
+            true,
+        );
+        let cipher = client.vault_crypto().decrypt_cipher(response).unwrap();
+
+        let decrypted = cipher.login.unwrap().fido2_credentials.unwrap();
+        assert_eq!(serde_json::to_value(decrypted).unwrap(), json!([passkey]));
+    }
+
+    #[tokio::test]
+    async fn client_with_only_organization_keys_encrypts_a_cipher() {
+        let owner_public_key =
+            PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1).to_public_key();
+        let client = SeederClient::new();
+        let organization_id = load_new_organization_of(&client, owner_public_key).await;
+
+        let response =
+            seed_cipher_with(&client, json!({ "organizationId": organization_id }), true);
+        let cipher = client.vault_crypto().decrypt_cipher(response).unwrap();
+
+        assert_eq!(cipher.organization_id, Some(organization_id));
+        assert_eq!(cipher.name, "Login");
     }
 
     #[tokio::test]
@@ -481,7 +538,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn attachment_of_another_account_does_not_decrypt() {
+    async fn attachment_of_another_account_is_not_found() {
         let client = client_with_new_account().await;
         let other_client = client_with_new_account().await;
         let vault_crypto = client.vault_crypto();
@@ -492,14 +549,10 @@ mod tests {
         let mut response = seed_cipher(&client, false);
         response.attachments = Some(serde_json::from_value(json!([encrypted.attachment])).unwrap());
 
-        assert!(matches!(
-            vault_crypto.decrypt_cipher(response.clone()),
-            Err(VaultCryptoError::DecryptionFailed)
-        ));
-        assert!(matches!(
-            vault_crypto.decrypt_attachment(response, "attachment".to_string(), encrypted.contents),
-            Err(VaultCryptoError::DecryptionFailed)
-        ));
+        let result =
+            vault_crypto.decrypt_attachment(response, "attachment".to_string(), encrypted.contents);
+
+        assert!(matches!(result, Err(VaultCryptoError::AttachmentNotFound)));
     }
 
     #[tokio::test]
