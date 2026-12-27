@@ -305,6 +305,7 @@ mod secrets_manager {
     use uuid::Uuid;
 
     use super::DateTime;
+    use crate::SecretsManagerCryptoError;
 
     uniffi::custom_type!(Uuid, String, {
         remote,
@@ -320,21 +321,28 @@ mod secrets_manager {
     });
 
     // Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+    // UniFFI returns the conversion error to the caller, if it is the error type of the function.
     uniffi::custom_type!(SecretResponseModel, String, {
         remote,
-        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        try_lift: |val| {
+            Ok(serde_json::from_str(&val).map_err(|_| SecretsManagerCryptoError::InvalidResponse)?)
+        },
         lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
     });
 
     uniffi::custom_type!(ProjectResponseModel, String, {
         remote,
-        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        try_lift: |val| {
+            Ok(serde_json::from_str(&val).map_err(|_| SecretsManagerCryptoError::InvalidResponse)?)
+        },
         lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
     });
 
     uniffi::custom_type!(ServiceAccountResponseModel, String, {
         remote,
-        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        try_lift: |val| {
+            Ok(serde_json::from_str(&val).map_err(|_| SecretsManagerCryptoError::InvalidResponse)?)
+        },
         lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
     });
 
