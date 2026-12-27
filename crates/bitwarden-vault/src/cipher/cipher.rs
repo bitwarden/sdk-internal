@@ -1794,9 +1794,21 @@ fn strict_decrypt_cipher_view(
             .transpose()?,
         secure_note: cipher.secure_note.decrypt(ctx, ciphers_key)?,
         ssh_key: cipher.ssh_key.decrypt(ctx, ciphers_key)?,
-        bank_account: cipher.bank_account.decrypt(ctx, ciphers_key)?,
-        drivers_license: cipher.drivers_license.decrypt(ctx, ciphers_key)?,
-        passport: cipher.passport.decrypt(ctx, ciphers_key)?,
+        bank_account: cipher
+            .bank_account
+            .as_ref()
+            .map(|b| StrictDecrypt(b).decrypt(ctx, ciphers_key))
+            .transpose()?,
+        drivers_license: cipher
+            .drivers_license
+            .as_ref()
+            .map(|d| StrictDecrypt(d).decrypt(ctx, ciphers_key))
+            .transpose()?,
+        passport: cipher
+            .passport
+            .as_ref()
+            .map(|p| StrictDecrypt(p).decrypt(ctx, ciphers_key))
+            .transpose()?,
         favorite: cipher.favorite,
         reprompt: cipher.reprompt,
         organization_use_totp: cipher.organization_use_totp,
@@ -1816,7 +1828,16 @@ fn strict_decrypt_cipher_view(
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?,
-        password_history: cipher.password_history.decrypt(ctx, ciphers_key)?,
+        password_history: cipher
+            .password_history
+            .as_ref()
+            .map(|history| {
+                history
+                    .iter()
+                    .map(|h| StrictDecrypt(h).decrypt(ctx, ciphers_key))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?,
         creation_date: cipher.creation_date,
         deleted_date: cipher.deleted_date,
         revision_date: cipher.revision_date,
@@ -3022,6 +3043,115 @@ mod tests {
             strict_result.is_err(),
             "Strict decryption should fail when login username is encrypted with a different key"
         );
+    }
+
+    #[test]
+    fn test_strict_decrypt_rejects_each_unreadable_field() {
+        let key_store = create_test_crypto_with_user_key(SymmetricCryptoKey::make(
+            SymmetricKeyAlgorithm::Aes256CbcHmac,
+        ));
+        let cipher: Cipher = key_store
+            .encrypt(EncryptMode::Legacy(generate_cipher()))
+            .unwrap();
+        // The fields below are encrypted directly with the user key.
+        let name = "name"
+            .encrypt(&mut key_store.context(), SymmetricKeySlotId::User)
+            .unwrap();
+        let cipher = Cipher {
+            key: None,
+            name: Some(name),
+            login: None,
+            ..cipher
+        };
+        let readable = "2026-01-01"
+            .encrypt(&mut key_store.context(), SymmetricKeySlotId::User)
+            .unwrap()
+            .to_string();
+        let with_field = |part: &str, field: &str, value: &str| -> Cipher {
+            let mut json = serde_json::to_value(&cipher).unwrap();
+            json[part] = match part {
+                "passwordHistory" => {
+                    serde_json::json!([{ field: value, "lastUsedDate": "2026-01-01T00:00:00Z" }])
+                }
+                _ => serde_json::json!({ field: value }),
+            };
+            serde_json::from_value(json).unwrap()
+        };
+
+        let parts: [(&str, &[&str]); 4] = [
+            (
+                "bankAccount",
+                &[
+                    "bankName",
+                    "nameOnAccount",
+                    "accountType",
+                    "accountNumber",
+                    "routingNumber",
+                    "branchNumber",
+                    "pin",
+                    "swiftCode",
+                    "iban",
+                    "bankContactPhone",
+                ],
+            ),
+            (
+                "driversLicense",
+                &[
+                    "firstName",
+                    "middleName",
+                    "lastName",
+                    "dateOfBirth",
+                    "licenseNumber",
+                    "issuingCountry",
+                    "issuingState",
+                    "issueDate",
+                    "expirationDate",
+                    "issuingAuthority",
+                    "licenseClass",
+                ],
+            ),
+            (
+                "passport",
+                &[
+                    "surname",
+                    "givenName",
+                    "dateOfBirth",
+                    "sex",
+                    "birthPlace",
+                    "nationality",
+                    "issuingCountry",
+                    "passportNumber",
+                    "passportType",
+                    "nationalIdentificationNumber",
+                    "issuingAuthority",
+                    "issueDate",
+                    "expirationDate",
+                ],
+            ),
+            ("passwordHistory", &["password"]),
+        ];
+        for (part, fields) in parts {
+            for field in fields {
+                let cipher = with_field(part, field, &readable);
+                let view: CipherView = key_store.decrypt(&StrictDecrypt(cipher)).unwrap();
+                let view = serde_json::to_value(view).unwrap();
+                let value = match part {
+                    "passwordHistory" => &view[part][0][field],
+                    _ => &view[part][field],
+                };
+                assert_eq!(value, "2026-01-01", "{part}.{field}");
+
+                // Encrypted with a different key.
+                let cipher = with_field(part, field, TEST_CIPHER_NAME);
+                let lenient: Result<CipherView, _> = key_store.decrypt(&cipher);
+                assert!(lenient.is_ok(), "{part}.{field}");
+                let strict: Result<CipherView, _> = key_store.decrypt(&StrictDecrypt(cipher));
+                assert!(
+                    matches!(strict, Err(CryptoError::Decrypt)),
+                    "{part}.{field}"
+                );
+            }
+        }
     }
 
     #[test]

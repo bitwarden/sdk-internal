@@ -7,7 +7,7 @@ use bitwarden_crypto::{
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use super::cipher::CipherKind;
+use super::cipher::{CipherKind, StrictDecrypt};
 use crate::{Cipher, VaultParseError, cipher::cipher::CopyableCipherFields};
 
 #[serde_with::skip_serializing_none]
@@ -110,6 +110,42 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, DriversLicenseView> for Drivers
                 .and_then(|s: String| s.parse().ok()),
             issuing_authority: self.issuing_authority.decrypt(ctx, key).ok().flatten(),
             license_class: self.license_class.decrypt(ctx, key).ok().flatten(),
+        })
+    }
+}
+
+impl Decryptable<KeySlotIds, SymmetricKeySlotId, DriversLicenseView>
+    for StrictDecrypt<&DriversLicense>
+{
+    fn decrypt(
+        &self,
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+        key: SymmetricKeySlotId,
+    ) -> Result<DriversLicenseView, CryptoError> {
+        Ok(DriversLicenseView {
+            first_name: self.0.first_name.decrypt(ctx, key)?,
+            middle_name: self.0.middle_name.decrypt(ctx, key)?,
+            last_name: self.0.last_name.decrypt(ctx, key)?,
+            date_of_birth: self
+                .0
+                .date_of_birth
+                .decrypt(ctx, key)?
+                .and_then(|s: String| s.parse().ok()),
+            license_number: self.0.license_number.decrypt(ctx, key)?,
+            issuing_country: self.0.issuing_country.decrypt(ctx, key)?,
+            issuing_state: self.0.issuing_state.decrypt(ctx, key)?,
+            issue_date: self
+                .0
+                .issue_date
+                .decrypt(ctx, key)?
+                .and_then(|s: String| s.parse().ok()),
+            expiration_date: self
+                .0
+                .expiration_date
+                .decrypt(ctx, key)?
+                .and_then(|s: String| s.parse().ok()),
+            issuing_authority: self.0.issuing_authority.decrypt(ctx, key)?,
+            license_class: self.0.license_class.decrypt(ctx, key)?,
         })
     }
 }

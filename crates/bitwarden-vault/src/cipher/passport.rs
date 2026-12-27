@@ -7,7 +7,7 @@ use bitwarden_crypto::{
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use super::cipher::CipherKind;
+use super::cipher::{CipherKind, StrictDecrypt};
 use crate::{Cipher, VaultParseError, cipher::cipher::CopyableCipherFields};
 
 #[serde_with::skip_serializing_none]
@@ -123,6 +123,45 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, PassportView> for Passport {
                 .decrypt(ctx, key)
                 .ok()
                 .flatten()
+                .and_then(|s: String| s.parse().ok()),
+        })
+    }
+}
+
+impl Decryptable<KeySlotIds, SymmetricKeySlotId, PassportView> for StrictDecrypt<&Passport> {
+    fn decrypt(
+        &self,
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+        key: SymmetricKeySlotId,
+    ) -> Result<PassportView, CryptoError> {
+        Ok(PassportView {
+            surname: self.0.surname.decrypt(ctx, key)?,
+            given_name: self.0.given_name.decrypt(ctx, key)?,
+            date_of_birth: self
+                .0
+                .date_of_birth
+                .decrypt(ctx, key)?
+                .and_then(|s: String| s.parse().ok()),
+            sex: self.0.sex.decrypt(ctx, key)?,
+            birth_place: self.0.birth_place.decrypt(ctx, key)?,
+            nationality: self.0.nationality.decrypt(ctx, key)?,
+            issuing_country: self.0.issuing_country.decrypt(ctx, key)?,
+            passport_number: self.0.passport_number.decrypt(ctx, key)?,
+            passport_type: self.0.passport_type.decrypt(ctx, key)?,
+            national_identification_number: self
+                .0
+                .national_identification_number
+                .decrypt(ctx, key)?,
+            issuing_authority: self.0.issuing_authority.decrypt(ctx, key)?,
+            issue_date: self
+                .0
+                .issue_date
+                .decrypt(ctx, key)?
+                .and_then(|s: String| s.parse().ok()),
+            expiration_date: self
+                .0
+                .expiration_date
+                .decrypt(ctx, key)?
                 .and_then(|s: String| s.parse().ok()),
         })
     }
