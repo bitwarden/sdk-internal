@@ -18,7 +18,7 @@ use bitwarden_api_api::models::{
 };
 use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
 use bitwarden_core::{
-    OrganizationId,
+    OrganizationId, UserId,
     auth::AuthRequestResponse,
     key_management::{
         MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
@@ -35,6 +35,8 @@ use bitwarden_vault::{
     Attachment, AttachmentEncryptResult, AttachmentView, CipherView, FolderAddEditRequest,
     FolderId, FolderView,
 };
+
+use crate::VaultCryptoError;
 
 type DateTime = chrono::DateTime<chrono::Utc>;
 uniffi::custom_type!(DateTime, std::time::SystemTime, { remote });
@@ -99,6 +101,12 @@ uniffi::custom_type!(OrganizationId, String, {
     lower: |obj| obj.to_string(),
 });
 
+uniffi::custom_type!(UserId, String, {
+    remote,
+    try_lift: |val| Ok(UserId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
 uniffi::custom_type!(CollectionId, String, {
     remote,
     try_lift: |val| Ok(CollectionId::from_str(&val)?),
@@ -126,21 +134,28 @@ uniffi::custom_type!(FolderId, String, {
 });
 
 // Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+// UniFFI returns the conversion error to the caller, if it is the error type of the function.
 uniffi::custom_type!(CipherDetailsResponseModel, String, {
     remote,
-    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    try_lift: |val| {
+        Ok(serde_json::from_str(&val).map_err(|_| VaultCryptoError::InvalidResponse)?)
+    },
     lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
 });
 
 uniffi::custom_type!(FolderResponseModel, String, {
     remote,
-    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    try_lift: |val| {
+        Ok(serde_json::from_str(&val).map_err(|_| VaultCryptoError::InvalidResponse)?)
+    },
     lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
 });
 
 uniffi::custom_type!(CollectionDetailsResponseModel, String, {
     remote,
-    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    try_lift: |val| {
+        Ok(serde_json::from_str(&val).map_err(|_| VaultCryptoError::InvalidResponse)?)
+    },
     lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
 });
 
@@ -273,4 +288,26 @@ pub struct AttachmentView {
 pub struct AttachmentEncryptResult {
     pub attachment: Attachment,
     pub contents: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use uniffi::{Lift, LiftArgsError, Lower, LowerReturn, RustCallError};
+
+    use super::*;
+
+    #[test]
+    fn malformed_response_json_returns_a_typed_error() {
+        let json = <String as Lower<crate::UniFfiTag>>::lower("{".to_string());
+        let error = <FolderResponseModel as Lift<crate::UniFfiTag>>::try_lift(json).unwrap_err();
+
+        let result = <Result<FolderView, VaultCryptoError> as LowerReturn<
+            crate::UniFfiTag,
+        >>::handle_failed_lift(LiftArgsError {
+            arg_name: "response",
+            error,
+        });
+
+        assert!(matches!(result, Err(RustCallError::Error(_))));
+    }
 }
