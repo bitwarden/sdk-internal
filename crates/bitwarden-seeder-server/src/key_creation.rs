@@ -154,7 +154,7 @@ mod tests {
         client
             .key_loading()
             .load_user_keys(
-                UserId::new_v4().to_string(),
+                UserId::new_v4(),
                 registration.user_key,
                 registration.account_cryptographic_state,
                 false,
