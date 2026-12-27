@@ -14,8 +14,8 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::{CryptoError, Decryptable};
 use bitwarden_vault::{
-    Cipher, CipherView, EncryptMode, Folder, FolderAddEditRequest, FolderView,
-    decrypt_cipher_strict, encrypt_cipher_request, should_use_blob_encryption,
+    Cipher, CipherView, EncryptMode, Folder, FolderAddEditRequest, FolderView, decrypt_cipher,
+    encrypt_cipher_request, should_use_blob_encryption,
 };
 use thiserror::Error;
 
@@ -178,7 +178,7 @@ impl VaultCryptoClient {
         response: CipherDetailsResponseModel,
     ) -> Result<CipherView, VaultCryptoError> {
         let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
-        decrypt_cipher_strict(self.internal.get_key_store(), cipher)
+        decrypt_cipher(self.internal.get_key_store(), cipher, true)
             .map_err(|_| VaultCryptoError::DecryptionFailed)
     }
 }
