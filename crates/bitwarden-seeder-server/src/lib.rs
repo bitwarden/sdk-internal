@@ -24,4 +24,4 @@ pub use organization_invite::{
 };
 pub use provider::{ProviderClient, ProviderError};
 pub use seeder_client::SeederClient;
-pub use vault_encryption::{VaultEncryptionClient, VaultEncryptionError};
+pub use vault_encryption::{AttachmentEncryptRequest, VaultEncryptionClient, VaultEncryptionError};

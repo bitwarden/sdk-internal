@@ -6,11 +6,14 @@ use bitwarden_collections::{
     collection_client::CollectionsClient,
     error::CollectionEncryptError,
 };
-use bitwarden_core::{FromClient, client::internal::InternalClient};
-use bitwarden_crypto::CryptoError;
+use bitwarden_core::{
+    FromClient, OrganizationId, client::internal::InternalClient,
+    key_management::SymmetricKeySlotId,
+};
+use bitwarden_crypto::{CryptoError, EncString};
 use bitwarden_vault::{
-    CipherView, EncryptMode, FolderAddEditRequest, encrypt_cipher_request,
-    should_use_blob_encryption,
+    AttachmentEncryptResult, AttachmentView, CipherView, EncryptMode, FolderAddEditRequest,
+    encrypt_attachment, encrypt_cipher_request, should_use_blob_encryption,
 };
 use thiserror::Error;
 
@@ -21,6 +24,19 @@ use crate::SeederClient;
 pub struct VaultEncryptionClient {
     internal: Arc<InternalClient>,
     collections: CollectionsClient,
+}
+
+/// An attachment to encrypt.
+#[derive(uniffi::Record)]
+pub struct AttachmentEncryptRequest {
+    /// The organization that owns the cipher, or `None` for a personal cipher.
+    pub organization_id: Option<OrganizationId>,
+    /// The wrapped cipher key, or `None` if the cipher has no cipher key.
+    pub wrapped_cipher_key: Option<EncString>,
+    /// The attachment. The encryption sets its key and size.
+    pub attachment: AttachmentView,
+    /// The contents of the file.
+    pub contents: Vec<u8>,
 }
 
 /// Errors that can occur when encrypting vault data.
@@ -39,6 +55,9 @@ pub enum VaultEncryptionError {
     /// The format of the cipher always has a cipher key.
     #[error("The cipher must be encrypted with a cipher key")]
     CipherKeyRequired,
+    /// The loaded key does not unwrap the cipher key.
+    #[error("The cipher key could not be unwrapped with the loaded key")]
+    CipherKeyUnwrapFailed,
     /// The SDK could not encrypt the data with the loaded key.
     #[error("The data could not be encrypted")]
     EncryptionFailed,
@@ -120,13 +139,55 @@ impl VaultEncryptionClient {
             _ => VaultEncryptionError::EncryptionFailed,
         })
     }
+
+    /// Encrypts an attachment, by default with its own attachment key.
+    ///
+    /// The formats are:
+    /// - v2: the cipher key wraps the attachment key.
+    /// - v1: the cipher has no cipher key, so the user or organization key wraps the attachment
+    ///   key.
+    /// - v0: `use_attachment_key` is false, and the user or organization key encrypts the contents
+    ///   directly. The cipher can have a cipher key, which then encrypts only the file name.
+    ///   Clients create this state when they add a cipher key to an old cipher.
+    #[uniffi::method(default(use_attachment_key = true))]
+    pub fn encrypt_attachment(
+        &self,
+        request: AttachmentEncryptRequest,
+        use_attachment_key: bool,
+    ) -> Result<AttachmentEncryptResult, VaultEncryptionError> {
+        let key = match request.organization_id {
+            Some(organization_id) => SymmetricKeySlotId::Organization(organization_id),
+            None => SymmetricKeySlotId::User,
+        };
+        let mut ctx = self.internal.get_key_store().context();
+        if !ctx.has_symmetric_key(key) {
+            return Err(match request.organization_id {
+                Some(_) => VaultEncryptionError::MissingOrganizationKey,
+                None => VaultEncryptionError::MissingUserKey,
+            });
+        }
+        let cipher_key = match request.wrapped_cipher_key {
+            Some(wrapped_cipher_key) => ctx
+                .unwrap_symmetric_key(key, &wrapped_cipher_key)
+                .map_err(|_| VaultEncryptionError::CipherKeyUnwrapFailed)?,
+            None => key,
+        };
+
+        encrypt_attachment(
+            &mut ctx,
+            cipher_key,
+            request.attachment,
+            &request.contents,
+            (!use_attachment_key).then_some(key),
+        )
+        .map_err(|_| VaultEncryptionError::EncryptionFailed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use bitwarden_collections::collection::CollectionType;
-    use bitwarden_core::key_management::SymmetricKeySlotId;
-    use bitwarden_crypto::{Decryptable, EncString};
+    use bitwarden_crypto::{Decryptable, SymmetricKeyAlgorithm};
 
     use super::*;
     use crate::key_creation::tests::{client_with_new_account, load_new_organization};
@@ -208,5 +269,54 @@ mod tests {
         let name: EncString = request_without_cipher_key.name.unwrap().parse().unwrap();
         let name: String = name.decrypt(&mut ctx, SymmetricKeySlotId::User).unwrap();
         assert_eq!(name, "Login");
+    }
+
+    #[tokio::test]
+    async fn encrypted_attachment_decrypts_with_the_key_of_its_format() {
+        let client = client_with_new_account().await;
+        let mut ctx = client.0.internal.get_key_store().context();
+        let user_key = SymmetricKeySlotId::User;
+        let cipher_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let wrapped_cipher_key = ctx.wrap_symmetric_key(user_key, cipher_key).unwrap();
+
+        for (wrapped_cipher_key, key, use_attachment_key) in [
+            (Some(wrapped_cipher_key.clone()), cipher_key, true),
+            (Some(wrapped_cipher_key), cipher_key, false),
+            (None, user_key, true),
+            (None, user_key, false),
+        ] {
+            let result = client
+                .vault_encryption()
+                .encrypt_attachment(
+                    AttachmentEncryptRequest {
+                        organization_id: None,
+                        wrapped_cipher_key,
+                        attachment: AttachmentView {
+                            id: None,
+                            url: None,
+                            size: None,
+                            size_name: None,
+                            file_name: Some("file.txt".to_string()),
+                            key: None,
+                        },
+                        contents: b"contents".to_vec(),
+                    },
+                    use_attachment_key,
+                )
+                .unwrap();
+
+            let attachment: AttachmentView = result.attachment.decrypt(&mut ctx, key).unwrap();
+            assert_eq!(attachment.file_name.as_deref(), Some("file.txt"));
+            assert_eq!(attachment.key.is_some(), use_attachment_key);
+            let contents_key = match attachment.key {
+                Some(attachment_key) => ctx.add_local_symmetric_key(attachment_key),
+                None => user_key,
+            };
+            let contents: Vec<u8> = EncString::from_buffer(&result.contents)
+                .unwrap()
+                .decrypt(&mut ctx, contents_key)
+                .unwrap();
+            assert_eq!(contents, b"contents");
+        }
     }
 }
