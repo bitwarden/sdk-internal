@@ -74,7 +74,7 @@ pub enum VaultCryptoError {
     /// The loaded keys do not decrypt the data.
     #[error("The data could not be decrypted with the loaded keys")]
     DecryptionFailed,
-    /// The cipher has no readable attachment with the id.
+    /// The cipher has no attachment with the id.
     #[error("The attachment could not be found in the cipher")]
     AttachmentNotFound,
     /// The format of the cipher always has attachment keys.
@@ -478,6 +478,41 @@ mod tests {
                 .unwrap();
             assert_eq!(contents, b"contents");
         }
+    }
+
+    #[tokio::test]
+    async fn attachment_of_another_account_does_not_decrypt() {
+        let client = client_with_new_account().await;
+        let other_client = client_with_new_account().await;
+        let vault_crypto = client.vault_crypto();
+        let encrypted = other_client
+            .vault_crypto()
+            .encrypt_attachment(attachment_request(None, None), true)
+            .unwrap();
+        let mut response = seed_cipher(&client, false);
+        response.attachments = Some(serde_json::from_value(json!([encrypted.attachment])).unwrap());
+
+        assert!(matches!(
+            vault_crypto.decrypt_cipher(response.clone()),
+            Err(VaultCryptoError::DecryptionFailed)
+        ));
+        assert!(matches!(
+            vault_crypto.decrypt_attachment(response, "attachment".to_string(), encrypted.contents),
+            Err(VaultCryptoError::DecryptionFailed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn attachment_that_is_not_in_the_cipher_is_not_found() {
+        let client = client_with_new_account().await;
+
+        let result = client.vault_crypto().decrypt_attachment(
+            seed_cipher(&client, true),
+            "attachment".to_string(),
+            Vec::new(),
+        );
+
+        assert!(matches!(result, Err(VaultCryptoError::AttachmentNotFound)));
     }
 
     #[tokio::test]
