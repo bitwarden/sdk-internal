@@ -2,8 +2,9 @@ use bitwarden_encoding::B64;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CryptoError, EncString, KeyDecryptable, KeyEncryptable, Pkcs8PrivateKeyBytes, PrivateKey,
-    PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, UnsignedSharedKey, error::Result,
+    CryptoError, EncString, KeyDecryptable, KeyEncryptable, PrivateKey,
+    PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace, error::Result,
 };
 
 /// Device Key
@@ -62,20 +63,19 @@ impl DeviceKey {
         })
     }
 
-    /// Decrypt the user key using the device key
+    /// Decrypt the user key using the device key. The device key pair is RSA or composite ML-KEM.
     pub fn decrypt_user_key(
         &self,
         protected_device_private_key: EncString,
         protected_user_key: UnsignedSharedKey,
     ) -> Result<SymmetricCryptoKey> {
-        let device_private_key: Vec<u8> = protected_device_private_key.decrypt_with_key(&self.0)?;
-        let device_private_key = Pkcs8PrivateKeyBytes::from(device_private_key);
-        let device_private_key = PrivateKey::from_der(&device_private_key)?;
+        let device_private_key: PrivateKey =
+            protected_device_private_key.decrypt_with_key(&self.0)?;
 
-        #[expect(deprecated)]
-        let user_key: SymmetricCryptoKey =
-            protected_user_key.decapsulate_key_unsigned(&device_private_key)?;
-        Ok(user_key)
+        protected_user_key.decapsulate_with_private_key(
+            &device_private_key,
+            UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+        )
     }
 
     fn to_base64(&self) -> B64 {
@@ -94,7 +94,7 @@ impl TryFrom<String> for DeviceKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BitwardenLegacyKeyBytes, derive_symmetric_key};
+    use crate::{BitwardenLegacyKeyBytes, KeyStore, derive_symmetric_key, traits::tests::TestIds};
 
     #[test]
     fn test_trust_device() {
@@ -112,6 +112,39 @@ mod tests {
 
         assert_eq!(key, decrypted);
         assert_eq!(key, decrypted);
+    }
+
+    #[test]
+    fn test_decrypt_user_key_post_quantum() {
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let device_key = SymmetricCryptoKey::make_aes256_cbc_hmac_key();
+        let device_key_id = ctx.add_local_symmetric_key(device_key.clone());
+        let user_key_id = ctx.generate_symmetric_key();
+        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+        let public_key = ctx.get_public_key(private_key).unwrap();
+        let protected_private_key = ctx.wrap_private_key(device_key_id, private_key).unwrap();
+        let encapsulate = |namespace| {
+            UnsignedSharedKey::encapsulate(user_key_id, &public_key, namespace, &ctx).unwrap()
+        };
+        let device_key = DeviceKey(device_key);
+
+        let decrypted = device_key
+            .decrypt_user_key(
+                protected_private_key.clone(),
+                encapsulate(UnsignedSharedKeyNamespace::TrustedDeviceEncryption),
+            )
+            .unwrap();
+        #[expect(deprecated)]
+        let user_key = ctx.dangerous_get_symmetric_key(user_key_id).unwrap();
+        assert_eq!(&decrypted, user_key);
+
+        // A user key that was encapsulated for another purpose is rejected
+        let result = device_key.decrypt_user_key(
+            protected_private_key,
+            encapsulate(UnsignedSharedKeyNamespace::PasskeyPrf),
+        );
+        assert!(matches!(result, Err(CryptoError::KeyDecrypt)));
     }
 
     #[test]

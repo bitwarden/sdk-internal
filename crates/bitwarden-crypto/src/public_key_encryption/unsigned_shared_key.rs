@@ -322,16 +322,25 @@ impl UnsignedSharedKey {
         #[expect(deprecated)]
         let private_key = ctx.dangerous_get_private_key(decapsulation_key)?;
 
-        let key = match (self, private_key.inner()) {
+        let key = self.decapsulate_with_private_key(private_key, namespace)?;
+        Ok(ctx.add_local_symmetric_key(key))
+    }
+
+    /// [UnsignedSharedKey::decapsulate] for a private key that is not in a key store.
+    pub(crate) fn decapsulate_with_private_key(
+        &self,
+        private_key: &PrivateKey,
+        namespace: UnsignedSharedKeyNamespace,
+    ) -> Result<SymmetricCryptoKey> {
+        match (self, private_key.inner()) {
             (UnsignedSharedKey::CoseEncrypt { data }, RawPrivateKey::MlKem1024EcdhP384(_)) => {
                 let parsed = cose::unsigned_shared_key::parse(data)?;
                 cose::unsigned_shared_key::decapsulate(&parsed, private_key, namespace)
             }
             #[expect(deprecated)]
-            _ => Self::decapsulate_key_unsigned(self, private_key),
+            _ => self.decapsulate_key_unsigned(private_key),
         }
-        .map_err(|_| CryptoError::KeyDecrypt)?;
-        Ok(ctx.add_local_symmetric_key(key))
+        .map_err(|_| CryptoError::KeyDecrypt)
     }
 
     /// Decapsulate a symmetric key, shared asymmetrically.

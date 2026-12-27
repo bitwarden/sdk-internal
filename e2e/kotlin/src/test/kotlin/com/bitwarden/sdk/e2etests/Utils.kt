@@ -32,6 +32,7 @@ class InMemoryStateBridge : StateBridgeForeignImpl {
     @Volatile private var kdfConfig: Kdf? = null
     @Volatile
     private var v2EncryptedMigrationsGracePeriodStart: V2EncryptedMigrationsGracePeriodStart? = null
+    @Volatile private var deviceKey: SymmetricCryptoKey? = null
 
     override suspend fun setUserKey(value: SymmetricCryptoKey) { userKey = value }
     override suspend fun getUserKey(): SymmetricCryptoKey? = userKey
@@ -101,6 +102,10 @@ class InMemoryStateBridge : StateBridgeForeignImpl {
     override suspend fun clearV2EncryptedMigrationsGracePeriodStart() {
         v2EncryptedMigrationsGracePeriodStart = null
     }
+
+    override suspend fun setDeviceKey(value: SymmetricCryptoKey) { deviceKey = value }
+    override suspend fun getDeviceKey(): SymmetricCryptoKey? = deviceKey
+    override suspend fun clearDeviceKey() { deviceKey = null }
 }
 
 class MockTokenProvider : ClientManagedTokens {

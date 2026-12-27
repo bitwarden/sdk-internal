@@ -108,6 +108,7 @@ impl ApiConfigurations {
 #[allow(missing_docs)]
 pub struct InternalClient {
     pub(crate) user_id: OnceLock<UserId>,
+    pub(super) device_identifier: Option<String>,
     #[cfg_attr(not(any(feature = "internal", feature = "secrets")), allow(dead_code))]
     pub(crate) token_handler: Arc<dyn TokenHandler>,
 
@@ -272,6 +273,12 @@ impl InternalClient {
         let _ = self.state_registry.value::<USER_ID>().set(user_id).await;
 
         Ok(())
+    }
+
+    /// The identifier of this device from the [`ClientSettings`](crate::ClientSettings). `None`
+    /// when the host does not set it.
+    pub fn get_device_identifier(&self) -> Option<&str> {
+        self.device_identifier.as_deref()
     }
 
     #[allow(missing_docs)]

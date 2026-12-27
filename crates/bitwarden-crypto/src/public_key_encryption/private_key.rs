@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 use super::{KeyEncoding, PublicKeyEncryptionAlgorithm, public_key::PublicKey};
 use crate::{
-    CoseKeyBytes, CoseKeyThumbprint, CryptoKey, EncString, KeyEncryptable, KeyId,
+    CoseKeyBytes, CoseKeyThumbprint, CryptoKey, EncString, KeyDecryptable, KeyEncryptable, KeyId,
     Pkcs8PrivateKeyBytes, SymmetricCryptoKey,
     cose::{CoseKeyThumbprintExt, composite_kem_key::CompositeKemCosePrivateKey},
     error::{CryptoError, Result},
@@ -27,6 +27,14 @@ impl KeyEncryptable<SymmetricCryptoKey, EncString> for &EncodedPrivateKey {
             EncodedPrivateKey::Pkcs8(bytes) => bytes.encrypt_with_key(key),
             EncodedPrivateKey::CoseKey(bytes) => bytes.encrypt_with_key(key),
         }
+    }
+}
+
+impl KeyDecryptable<SymmetricCryptoKey, PrivateKey> for EncString {
+    #[bitwarden_logging::instrument(err)]
+    fn decrypt_with_key(&self, key: &SymmetricCryptoKey) -> Result<PrivateKey> {
+        let encoded: Zeroizing<Vec<u8>> = Zeroizing::new(self.decrypt_with_key(key)?);
+        PrivateKey::from_encoded(&encoded)
     }
 }
 

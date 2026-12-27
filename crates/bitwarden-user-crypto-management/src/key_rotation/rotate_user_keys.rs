@@ -424,6 +424,7 @@ mod tests {
             let _ = ctx.persist_symmetric_key(user_key, SymmetricKeySlotId::User);
             let (trusted_device_keyset, device_private_key) =
                 PartialRotateableKeyset::make_test_keyset(
+                    PublicKeyEncryptionAlgorithm::RsaOaepSha1,
                     SymmetricKeySlotId::User,
                     UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
                     &mut ctx,
