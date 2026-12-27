@@ -106,10 +106,12 @@ impl KeyCreationClient {
             email,
             master_password,
         } = request;
+        // The clients send the salt in this form.
+        let salt = email.trim().to_lowercase();
 
         let registration = self
             .auth
-            .make_register_keys(email.clone(), master_password.clone(), kdf.clone())
+            .make_register_keys(salt.clone(), master_password.clone(), kdf.clone())
             .map_err(|error| match error {
                 CryptoError::InsufficientKdfParameters => KeyCreationError::InsufficientKdf,
                 _ => KeyCreationError::KeyCreationFailed,
@@ -117,13 +119,13 @@ impl KeyCreationClient {
 
         let master_password_authentication = MasterPasswordAuthenticationData {
             kdf: kdf.clone(),
-            salt: email.clone(),
+            salt: salt.clone(),
             master_password_authentication_hash: registration.master_password_hash,
         };
         let master_password_unlock = MasterPasswordUnlockData {
             kdf,
             master_key_wrapped_user_key: registration.encrypted_user_key,
-            salt: email,
+            salt,
             contained_key_id: None,
         };
 
@@ -216,7 +218,7 @@ mod tests {
         client
             .key_loading()
             .load_user_keys(
-                UserId::new_v4().to_string(),
+                UserId::new_v4(),
                 registration.user_key,
                 registration.account_cryptographic_state,
                 false,
@@ -234,6 +236,31 @@ mod tests {
         assert!(ctx.has_private_key(PrivateKeySlotId::UserPrivateKey));
     }
 
+    #[test]
+    fn registration_salt_is_the_normalized_email() {
+        let registration = SeederClient::new()
+            .key_creation()
+            .make_v1_master_password_registration(
+                MasterPasswordRegistrationRequest {
+                    email: " Owner@Example.com ".to_string(),
+                    master_password: "asdfasdfasdf".to_string(),
+                },
+                Kdf::PBKDF2 {
+                    iterations: NonZeroU32::new(5000).unwrap(),
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            registration.master_password_authentication.salt,
+            "owner@example.com"
+        );
+        assert_eq!(
+            registration.master_password_unlock.salt,
+            "owner@example.com"
+        );
+    }
+
     #[tokio::test]
     async fn new_organization_loads_with_the_returned_keys() {
         let client = client_with_new_account().await;
@@ -247,7 +274,7 @@ mod tests {
         client
             .key_loading()
             .load_organization_keys(
-                organization_id.to_string(),
+                organization_id,
                 keys.organization_key,
                 OrganizationAccountKeys::V1 {
                     wrapped_private_key: keys.key_pair.wrapped_private_key.to_string(),

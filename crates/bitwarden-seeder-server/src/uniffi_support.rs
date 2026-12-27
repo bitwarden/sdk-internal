@@ -12,9 +12,12 @@
 
 use std::{num::NonZeroU32, str::FromStr};
 
-use bitwarden_core::key_management::{
-    MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
-    account_cryptographic_state::WrappedAccountCryptographicState,
+use bitwarden_core::{
+    OrganizationId, UserId,
+    key_management::{
+        MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
+        account_cryptographic_state::WrappedAccountCryptographicState,
+    },
 };
 use bitwarden_crypto::{
     CryptoError, EncString, EncodingError, Kdf, KeyId, PublicKey, SignedPublicKey,
@@ -69,6 +72,18 @@ uniffi::custom_type!(SignedSecurityState, String, {
     remote,
     try_lift: |val| Ok(SignedSecurityState::from_str(&val)?),
     lower: |obj| obj.into(),
+});
+
+uniffi::custom_type!(OrganizationId, String, {
+    remote,
+    try_lift: |val| Ok(OrganizationId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(UserId, String, {
+    remote,
+    try_lift: |val| Ok(UserId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
 });
 
 #[uniffi::remote(Enum)]
