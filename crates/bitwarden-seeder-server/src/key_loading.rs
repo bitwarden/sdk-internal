@@ -35,12 +35,6 @@ pub enum OrganizationAccountKeys {
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum KeyLoadingError {
-    /// The user id is not a valid UUID.
-    #[error("The user id could not be parsed")]
-    InvalidUserId,
-    /// The organization id is not a valid UUID.
-    #[error("The organization id could not be parsed")]
-    InvalidOrganizationId,
     /// The user key is not a valid base64-encoded symmetric key.
     #[error("The user key could not be parsed")]
     InvalidUserKey,
@@ -89,14 +83,11 @@ impl KeyLoadingClient {
     #[uniffi::method(default(allow_unreadable_private_key = false))]
     pub async fn load_user_keys(
         &self,
-        user_id: String,
+        user_id: UserId,
         user_key: String,
         account_cryptographic_state: WrappedAccountCryptographicState,
         allow_unreadable_private_key: bool,
     ) -> Result<(), KeyLoadingError> {
-        let user_id: UserId = user_id
-            .parse()
-            .map_err(|_| KeyLoadingError::InvalidUserId)?;
         let user_key =
             SymmetricCryptoKey::try_from(user_key).map_err(|_| KeyLoadingError::InvalidUserKey)?;
 
@@ -131,11 +122,10 @@ impl KeyLoadingClient {
     /// generated user id. Loading user keys fails after that.
     pub async fn load_organization_keys(
         &self,
-        organization_id: String,
+        organization_id: OrganizationId,
         organization_key: String,
         account_keys: OrganizationAccountKeys,
     ) -> Result<(), KeyLoadingError> {
-        let organization_id = parse_organization_id(&organization_id)?;
         let organization_key = SymmetricCryptoKey::try_from(organization_key)
             .map_err(|_| KeyLoadingError::InvalidOrganizationKey)?;
         let OrganizationAccountKeys::V1 {
@@ -180,12 +170,6 @@ impl KeyLoadingClient {
     }
 }
 
-fn parse_organization_id(organization_id: &str) -> Result<OrganizationId, KeyLoadingError> {
-    organization_id
-        .parse()
-        .map_err(|_| KeyLoadingError::InvalidOrganizationId)
-}
-
 fn parse_wrapped_private_key(wrapped_private_key: &str) -> Result<EncString, KeyLoadingError> {
     EncString::parse_strict(wrapped_private_key)
         .map_err(|_| KeyLoadingError::InvalidWrappedPrivateKey)
@@ -215,7 +199,7 @@ mod tests {
         client
             .key_loading()
             .load_user_keys(
-                UserId::new_v4().to_string(),
+                UserId::new_v4(),
                 make_user_key().to_base64().to_string(),
                 WrappedAccountCryptographicState::V1 { private_key },
                 allow_unreadable_private_key,
