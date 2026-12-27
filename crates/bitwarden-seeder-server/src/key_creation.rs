@@ -219,6 +219,7 @@ pub(crate) mod tests {
                 UserId::new_v4().to_string(),
                 registration.user_key,
                 registration.account_cryptographic_state,
+                false,
             )
             .await
             .unwrap();
