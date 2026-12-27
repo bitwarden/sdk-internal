@@ -17,7 +17,7 @@ use bitwarden_api_api::models::{
 };
 use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
 use bitwarden_core::{
-    OrganizationId,
+    OrganizationId, UserId,
     key_management::{
         MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
         account_cryptographic_state::WrappedAccountCryptographicState,
@@ -85,6 +85,12 @@ uniffi::custom_type!(SignedSecurityState, String, {
 uniffi::custom_type!(OrganizationId, String, {
     remote,
     try_lift: |val| Ok(OrganizationId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(UserId, String, {
+    remote,
+    try_lift: |val| Ok(UserId::from_str(&val)?),
     lower: |obj| obj.to_string(),
 });
 

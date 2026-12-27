@@ -28,9 +28,6 @@ pub struct OrganizationInviteResponse {
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum OrganizationInviteError {
-    /// The organization id is not a valid UUID.
-    #[error("The organization id could not be parsed")]
-    InvalidOrganizationId,
     /// The keys of the organization are not loaded.
     #[error("The keys of the organization could not be found")]
     MissingOrganizationKeys,
@@ -57,12 +54,9 @@ impl OrganizationInviteClient {
     /// and confirm their own membership. Otherwise an administrator has to confirm the invitee.
     pub fn make_invite(
         &self,
-        organization_id: String,
+        organization_id: OrganizationId,
         supports_confirmation: bool,
     ) -> Result<OrganizationInviteResponse, OrganizationInviteError> {
-        let organization_id: OrganizationId = organization_id
-            .parse()
-            .map_err(|_| OrganizationInviteError::InvalidOrganizationId)?;
         let organization_key = SymmetricKeySlotId::Organization(organization_id);
         let private_key = PrivateKeySlotId::Organization(organization_id);
 
@@ -113,12 +107,12 @@ mod tests {
             let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
             ctx.wrap_private_key(key, private_key).unwrap()
         };
-        let organization_id = OrganizationId::new_v4().to_string();
+        let organization_id = OrganizationId::new_v4();
 
         let key_loading = client.key_loading();
         key_loading
             .load_user_keys(
-                UserId::new_v4().to_string(),
+                UserId::new_v4(),
                 raw_key.clone(),
                 WrappedAccountCryptographicState::V1 {
                     private_key: wrapped_private_key.clone(),
@@ -129,7 +123,7 @@ mod tests {
             .unwrap();
         key_loading
             .load_organization_keys(
-                organization_id.clone(),
+                organization_id,
                 raw_key,
                 OrganizationAccountKeys::V1 {
                     wrapped_private_key: wrapped_private_key.to_string(),
