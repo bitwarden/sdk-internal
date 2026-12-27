@@ -1538,6 +1538,7 @@ dependencies = [
  "bitwarden-organization-crypto-management",
  "bitwarden-sm",
  "bitwarden-vault",
+ "chrono",
  "serde_json",
  "thiserror",
  "tokio",

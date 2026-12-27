@@ -12,7 +12,7 @@ mod provider;
 mod secrets_manager;
 mod seeder_client;
 mod uniffi_support;
-mod vault_encryption;
+mod vault_crypto;
 
 pub use key_creation::{
     KeyCreationClient, KeyCreationError, MasterPasswordRegistrationRequest,
@@ -30,4 +30,4 @@ pub use secrets_manager::{
     AccessTokenResponse, SecretsManagerEncryptionClient, SecretsManagerEncryptionError,
 };
 pub use seeder_client::SeederClient;
-pub use vault_encryption::{AttachmentEncryptRequest, VaultEncryptionClient, VaultEncryptionError};
+pub use vault_crypto::{AttachmentEncryptRequest, VaultCryptoClient, VaultCryptoError};
