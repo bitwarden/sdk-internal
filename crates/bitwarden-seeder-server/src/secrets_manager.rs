@@ -1,7 +1,8 @@
 use bitwarden_access_token_crypto::{AccessTokenKeyMaterial, KeyPurpose};
 use bitwarden_api_api::models::{
-    AccessTokenCreateRequestModel, ProjectCreateRequestModel, SecretCreateRequestModel,
-    ServiceAccountCreateRequestModel,
+    AccessTokenCreateRequestModel, ProjectCreateRequestModel, ProjectResponseModel,
+    SecretCreateRequestModel, SecretResponseModel, ServiceAccountCreateRequestModel,
+    ServiceAccountResponseModel,
 };
 use bitwarden_core::{
     OrganizationId,
@@ -10,17 +11,22 @@ use bitwarden_core::{
 use bitwarden_crypto::{CryptoError, KeyStore, PrimitiveEncryptable};
 use bitwarden_encoding::B64;
 use bitwarden_sm::{
-    projects::{ProjectCreateRequest, encrypt_project},
-    secrets::{SecretCreateRequest, encrypt_secret},
-    service_accounts::{ServiceAccountCreateRequest, encrypt_service_account},
+    SecretsManagerError,
+    projects::{ProjectCreateRequest, ProjectResponse, encrypt_project},
+    secrets::{SecretCreateRequest, SecretResponse, encrypt_secret},
+    service_accounts::{
+        ServiceAccountCreateRequest, ServiceAccountResponse, encrypt_service_account,
+    },
 };
 use thiserror::Error;
 
 use crate::SeederClient;
 
-/// Encrypts Secrets Manager data with the key of its organization.
+/// Encrypts and decrypts Secrets Manager data with the key of its organization.
+///
+/// The decryption takes the response that the server sends to a client.
 #[derive(uniffi::Object)]
-pub struct SecretsManagerEncryptionClient {
+pub struct SecretsManagerCryptoClient {
     key_store: KeyStore<KeySlotIds>,
 }
 
@@ -34,19 +40,25 @@ pub struct AccessTokenResponse {
     pub encryption_key: B64,
 }
 
-/// Errors that can occur when encrypting Secrets Manager data.
+/// Errors that can occur when encrypting or decrypting Secrets Manager data.
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
-pub enum SecretsManagerEncryptionError {
+pub enum SecretsManagerCryptoError {
     /// The client has no key for the organization.
     #[error("The organization keys must be loaded first")]
     MissingOrganizationKey,
     /// The SDK could not encrypt the data with the loaded key.
     #[error("The data could not be encrypted")]
     EncryptionFailed,
+    /// The server response has missing or malformed fields.
+    #[error("The server response could not be parsed")]
+    InvalidResponse,
+    /// The loaded keys do not decrypt the data.
+    #[error("The data could not be decrypted with the loaded keys")]
+    DecryptionFailed,
 }
 
-impl From<CryptoError> for SecretsManagerEncryptionError {
+impl From<CryptoError> for SecretsManagerCryptoError {
     fn from(error: CryptoError) -> Self {
         match error {
             CryptoError::MissingKeyId(_) => Self::MissingOrganizationKey,
@@ -55,23 +67,33 @@ impl From<CryptoError> for SecretsManagerEncryptionError {
     }
 }
 
+impl From<SecretsManagerError> for SecretsManagerCryptoError {
+    fn from(error: SecretsManagerError) -> Self {
+        match error {
+            SecretsManagerError::Crypto(_) => Self::DecryptionFailed,
+            _ => Self::InvalidResponse,
+        }
+    }
+}
+
 #[uniffi::export]
 impl SeederClient {
-    /// Secrets Manager encryption operations. The keys of the organization must be loaded.
-    pub fn secrets_manager_encryption(&self) -> SecretsManagerEncryptionClient {
-        SecretsManagerEncryptionClient {
+    /// Secrets Manager encryption and decryption operations. The keys of the organization must be
+    /// loaded.
+    pub fn secrets_manager_crypto(&self) -> SecretsManagerCryptoClient {
+        SecretsManagerCryptoClient {
             key_store: self.0.internal.get_key_store().clone(),
         }
     }
 }
 
 #[uniffi::export]
-impl SecretsManagerEncryptionClient {
+impl SecretsManagerCryptoClient {
     /// Encrypts a request to create a secret.
     pub fn encrypt_secret(
         &self,
         request: SecretCreateRequest,
-    ) -> Result<SecretCreateRequestModel, SecretsManagerEncryptionError> {
+    ) -> Result<SecretCreateRequestModel, SecretsManagerCryptoError> {
         let key = SymmetricKeySlotId::Organization(OrganizationId::new(request.organization_id));
         Ok(encrypt_secret(
             &mut self.key_store.context(),
@@ -80,11 +102,22 @@ impl SecretsManagerEncryptionClient {
         )?)
     }
 
+    /// Decrypts a secret.
+    pub fn decrypt_secret(
+        &self,
+        response: SecretResponseModel,
+    ) -> Result<SecretResponse, SecretsManagerCryptoError> {
+        Ok(SecretResponse::process_response(
+            response,
+            &mut self.key_store.context(),
+        )?)
+    }
+
     /// Encrypts a request to create a project.
     pub fn encrypt_project(
         &self,
         request: ProjectCreateRequest,
-    ) -> Result<ProjectCreateRequestModel, SecretsManagerEncryptionError> {
+    ) -> Result<ProjectCreateRequestModel, SecretsManagerCryptoError> {
         let key = SymmetricKeySlotId::Organization(OrganizationId::new(request.organization_id));
         Ok(encrypt_project(
             &mut self.key_store.context(),
@@ -93,11 +126,22 @@ impl SecretsManagerEncryptionClient {
         )?)
     }
 
+    /// Decrypts a project.
+    pub fn decrypt_project(
+        &self,
+        response: ProjectResponseModel,
+    ) -> Result<ProjectResponse, SecretsManagerCryptoError> {
+        Ok(ProjectResponse::process_response(
+            response,
+            &mut self.key_store.context(),
+        )?)
+    }
+
     /// Encrypts a request to create a service account.
     pub fn encrypt_service_account(
         &self,
         request: ServiceAccountCreateRequest,
-    ) -> Result<ServiceAccountCreateRequestModel, SecretsManagerEncryptionError> {
+    ) -> Result<ServiceAccountCreateRequestModel, SecretsManagerCryptoError> {
         let key = SymmetricKeySlotId::Organization(OrganizationId::new(request.organization_id));
         Ok(encrypt_service_account(
             &mut self.key_store.context(),
@@ -106,17 +150,28 @@ impl SecretsManagerEncryptionClient {
         )?)
     }
 
+    /// Decrypts a service account.
+    pub fn decrypt_service_account(
+        &self,
+        response: ServiceAccountResponseModel,
+    ) -> Result<ServiceAccountResponse, SecretsManagerCryptoError> {
+        Ok(ServiceAccountResponse::process_response(
+            response,
+            &mut self.key_store.context(),
+        )?)
+    }
+
     /// Makes an access token that gives a service account access to the organization key.
     pub fn make_access_token(
         &self,
         organization_id: OrganizationId,
         name: String,
-    ) -> Result<AccessTokenResponse, SecretsManagerEncryptionError> {
+    ) -> Result<AccessTokenResponse, SecretsManagerCryptoError> {
         let key = SymmetricKeySlotId::Organization(organization_id);
         let mut ctx = self.key_store.context();
         let name = name.encrypt(&mut ctx, key)?.to_string();
         let material = AccessTokenKeyMaterial::make(&mut ctx, key, KeyPurpose::SecretsManager)
-            .map_err(|_| SecretsManagerEncryptionError::EncryptionFailed)?;
+            .map_err(|_| SecretsManagerCryptoError::EncryptionFailed)?;
 
         Ok(AccessTokenResponse {
             request: AccessTokenCreateRequestModel {
@@ -134,15 +189,17 @@ impl SecretsManagerEncryptionClient {
 mod tests {
     use bitwarden_access_token_crypto::{AccessTokenKey, AccessTokenSeed};
     use bitwarden_crypto::{Decryptable, EncString};
+    use serde_json::json;
+    use uuid::Uuid;
 
     use super::*;
     use crate::key_creation::tests::{client_with_new_account, load_new_organization};
 
     #[tokio::test]
-    async fn encrypted_data_decrypts_with_the_organization_key() {
+    async fn encrypted_secrets_manager_data_decrypts() {
         let client = client_with_new_account().await;
         let organization_id = load_new_organization(&client).await;
-        let secrets_manager = client.secrets_manager_encryption();
+        let secrets_manager = client.secrets_manager_crypto();
 
         let secret = secrets_manager
             .encrypt_secret(SecretCreateRequest {
@@ -166,26 +223,45 @@ mod tests {
             })
             .unwrap();
 
-        let mut ctx = client.0.internal.get_key_store().context();
-        let key = SymmetricKeySlotId::Organization(organization_id);
-        for (encrypted, expected) in [
-            (secret.key, "Secret"),
-            (secret.value, "value"),
-            (secret.note, "note"),
-            (project.name, "Project"),
-            (service_account.name, "Service account"),
-        ] {
-            let encrypted: EncString = encrypted.parse().unwrap();
-            let decrypted: String = encrypted.decrypt(&mut ctx, key).unwrap();
-            assert_eq!(decrypted, expected);
-        }
+        let server_fields = json!({
+            "id": Uuid::new_v4(),
+            "organizationId": organization_id,
+            "creationDate": "2026-01-01T00:00:00Z",
+            "revisionDate": "2026-01-01T00:00:00Z",
+        });
+        let secret = secrets_manager
+            .decrypt_secret(SecretResponseModel {
+                key: Some(secret.key),
+                value: Some(secret.value),
+                note: Some(secret.note),
+                ..serde_json::from_value(server_fields.clone()).unwrap()
+            })
+            .unwrap();
+        let project = secrets_manager
+            .decrypt_project(ProjectResponseModel {
+                name: Some(project.name),
+                ..serde_json::from_value(server_fields.clone()).unwrap()
+            })
+            .unwrap();
+        let service_account = secrets_manager
+            .decrypt_service_account(ServiceAccountResponseModel {
+                name: Some(service_account.name),
+                ..serde_json::from_value(server_fields).unwrap()
+            })
+            .unwrap();
+
+        assert_eq!(secret.key, "Secret");
+        assert_eq!(secret.value, "value");
+        assert_eq!(secret.note, "note");
+        assert_eq!(project.name, "Project");
+        assert_eq!(service_account.name, "Service account");
     }
 
     #[tokio::test]
     async fn access_token_opens_the_organization_key() {
         let client = client_with_new_account().await;
         let organization_id = load_new_organization(&client).await;
-        let secrets_manager = client.secrets_manager_encryption();
+        let secrets_manager = client.secrets_manager_crypto();
 
         let response = secrets_manager
             .make_access_token(organization_id, "Token".to_string())

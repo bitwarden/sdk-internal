@@ -24,7 +24,8 @@ pub struct ProjectResponse {
 }
 
 impl ProjectResponse {
-    pub(crate) fn process_response(
+    /// Decrypts a project from the server with the organization key.
+    pub fn process_response(
         response: ProjectResponseModel,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<Self, SecretsManagerError> {

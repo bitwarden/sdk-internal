@@ -25,15 +25,17 @@ pub fn encrypt_service_account(
 
 #[cfg(test)]
 mod tests {
+    use bitwarden_api_api::models::ServiceAccountResponseModel;
     use bitwarden_core::{
         OrganizationId, key_management::create_test_crypto_with_user_and_org_key,
     };
-    use bitwarden_crypto::{Decryptable, EncString, SymmetricCryptoKey, SymmetricKeyAlgorithm};
+    use bitwarden_crypto::{SymmetricCryptoKey, SymmetricKeyAlgorithm};
 
     use super::*;
+    use crate::service_accounts::ServiceAccountResponse;
 
     #[test]
-    fn test_encrypt_service_account() {
+    fn test_encrypted_service_account_decrypts() {
         let organization_id = OrganizationId::new(Uuid::new_v4());
         let key_store = create_test_crypto_with_user_and_org_key(
             SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
@@ -53,8 +55,18 @@ mod tests {
         )
         .unwrap();
 
-        let name: EncString = request.name.parse().unwrap();
-        let name: String = name.decrypt(&mut ctx, organization_key).unwrap();
-        assert_eq!(name, "Service account");
+        let service_account = ServiceAccountResponse::process_response(
+            ServiceAccountResponseModel {
+                id: Some(Uuid::new_v4()),
+                organization_id: Some(organization_id.into()),
+                name: Some(request.name),
+                creation_date: Some("2024-01-01T00:00:00Z".into()),
+                revision_date: Some("2024-01-01T00:00:00Z".into()),
+                ..Default::default()
+            },
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(service_account.name, "Service account");
     }
 }

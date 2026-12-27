@@ -269,14 +269,18 @@ pub struct AttachmentEncryptResult {
 #[cfg(feature = "bitwarden-license")]
 mod secrets_manager {
     use bitwarden_api_api::models::{
-        AccessTokenCreateRequestModel, ProjectCreateRequestModel, SecretCreateRequestModel,
-        ServiceAccountCreateRequestModel,
+        AccessTokenCreateRequestModel, ProjectCreateRequestModel, ProjectResponseModel,
+        SecretCreateRequestModel, SecretResponseModel, ServiceAccountCreateRequestModel,
+        ServiceAccountResponseModel,
     };
     use bitwarden_sm::{
-        projects::ProjectCreateRequest, secrets::SecretCreateRequest,
-        service_accounts::ServiceAccountCreateRequest,
+        projects::{ProjectCreateRequest, ProjectResponse},
+        secrets::{SecretCreateRequest, SecretResponse},
+        service_accounts::{ServiceAccountCreateRequest, ServiceAccountResponse},
     };
     use uuid::Uuid;
+
+    use super::DateTime;
 
     uniffi::custom_type!(Uuid, String, {
         remote,
@@ -290,6 +294,55 @@ mod secrets_manager {
         try_lift: |val| Ok(serde_json::from_str(&val)?),
         lower: |obj| serde_json::to_string(&obj).expect("The request model is serializable"),
     });
+
+    // Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+    uniffi::custom_type!(SecretResponseModel, String, {
+        remote,
+        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+    });
+
+    uniffi::custom_type!(ProjectResponseModel, String, {
+        remote,
+        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+    });
+
+    uniffi::custom_type!(ServiceAccountResponseModel, String, {
+        remote,
+        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+    });
+
+    #[uniffi::remote(Record)]
+    pub struct SecretResponse {
+        pub id: Uuid,
+        pub organization_id: Uuid,
+        pub project_id: Option<Uuid>,
+        pub key: String,
+        pub value: String,
+        pub note: String,
+        pub creation_date: DateTime,
+        pub revision_date: DateTime,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ProjectResponse {
+        pub id: Uuid,
+        pub organization_id: Uuid,
+        pub name: String,
+        pub creation_date: DateTime,
+        pub revision_date: DateTime,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ServiceAccountResponse {
+        pub id: Uuid,
+        pub organization_id: Uuid,
+        pub name: String,
+        pub creation_date: DateTime,
+        pub revision_date: DateTime,
+    }
 
     #[uniffi::remote(Record)]
     pub struct SecretCreateRequest {

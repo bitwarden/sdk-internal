@@ -27,7 +27,7 @@ pub use organization_invite::{
 pub use provider::{ProviderClient, ProviderError};
 #[cfg(feature = "bitwarden-license")]
 pub use secrets_manager::{
-    AccessTokenResponse, SecretsManagerEncryptionClient, SecretsManagerEncryptionError,
+    AccessTokenResponse, SecretsManagerCryptoClient, SecretsManagerCryptoError,
 };
 pub use seeder_client::SeederClient;
 pub use vault_crypto::{AttachmentEncryptRequest, VaultCryptoClient, VaultCryptoError};

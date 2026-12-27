@@ -31,7 +31,8 @@ pub struct SecretResponse {
 }
 
 impl SecretResponse {
-    pub(crate) fn process_response(
+    /// Decrypts a secret from the server with the organization key.
+    pub fn process_response(
         response: SecretResponseModel,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<SecretResponse, SecretsManagerError> {

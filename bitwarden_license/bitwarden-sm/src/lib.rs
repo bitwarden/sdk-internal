@@ -22,3 +22,4 @@ pub use bitwarden_core::{
 pub use client::{ClientSettings, SecretsManagerClient};
 pub use client_projects::ProjectsClient;
 pub use client_secrets::SecretsClient;
+pub use error::SecretsManagerError;
