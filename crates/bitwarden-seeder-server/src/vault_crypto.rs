@@ -15,9 +15,9 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::{CryptoError, EncString};
 use bitwarden_vault::{
-    AttachmentEncryptResult, AttachmentView, Cipher, CipherView, EncryptMode, Folder,
-    FolderAddEditRequest, FolderView, decrypt_cipher, encrypt_attachment, encrypt_cipher_request,
-    should_use_blob_encryption,
+    AttachmentEncryptResult, AttachmentView, AttachmentsClient, Cipher, CipherView, EncryptMode,
+    Folder, FolderAddEditRequest, FolderView, VaultClientExt, decrypt_cipher, encrypt_attachment,
+    encrypt_cipher_request, should_use_blob_encryption,
 };
 use thiserror::Error;
 
@@ -30,6 +30,7 @@ use crate::SeederClient;
 pub struct VaultCryptoClient {
     internal: Arc<InternalClient>,
     collections: CollectionsClient,
+    attachments: AttachmentsClient,
 }
 
 /// An attachment to encrypt.
@@ -73,6 +74,9 @@ pub enum VaultCryptoError {
     /// The loaded keys do not decrypt the data.
     #[error("The data could not be decrypted with the loaded keys")]
     DecryptionFailed,
+    /// The cipher has no readable attachment with the id.
+    #[error("The attachment could not be found in the cipher")]
+    AttachmentNotFound,
 }
 
 #[uniffi::export]
@@ -82,6 +86,7 @@ impl SeederClient {
         VaultCryptoClient {
             internal: self.0.internal.clone(),
             collections: CollectionsClient::from_client(&self.0),
+            attachments: self.0.vault().attachments(),
         }
     }
 }
@@ -228,12 +233,31 @@ impl VaultCryptoClient {
         )
         .map_err(|_| VaultCryptoError::EncryptionFailed)
     }
+
+    /// Decrypts the contents of an attachment.
+    pub fn decrypt_attachment(
+        &self,
+        response: CipherDetailsResponseModel,
+        attachment_id: String,
+        contents: Vec<u8>,
+    ) -> Result<Vec<u8>, VaultCryptoError> {
+        let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
+        let attachment = decrypt_cipher(self.internal.get_key_store(), cipher.clone(), true)
+            .map_err(|_| VaultCryptoError::DecryptionFailed)?
+            .attachments
+            .into_iter()
+            .flatten()
+            .find(|attachment| attachment.id.as_ref() == Some(&attachment_id))
+            .ok_or(VaultCryptoError::AttachmentNotFound)?;
+        self.attachments
+            .decrypt_buffer(cipher, attachment, &contents)
+            .map_err(|_| VaultCryptoError::DecryptionFailed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use bitwarden_collections::collection::CollectionType;
-    use bitwarden_crypto::{Decryptable, SymmetricKeyAlgorithm};
     use serde_json::json;
 
     use super::*;
@@ -342,27 +366,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn encrypted_attachment_decrypts_with_the_key_of_its_format() {
+    async fn encrypted_attachment_decrypts() {
         let client = client_with_new_account().await;
-        let mut ctx = client.0.internal.get_key_store().context();
-        let user_key = SymmetricKeySlotId::User;
-        let cipher_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let wrapped_cipher_key = ctx.wrap_symmetric_key(user_key, cipher_key).unwrap();
+        let vault_crypto = client.vault_crypto();
 
-        for (wrapped_cipher_key, key, use_attachment_key) in [
-            (Some(wrapped_cipher_key.clone()), cipher_key, true),
-            (Some(wrapped_cipher_key), cipher_key, false),
-            (None, user_key, true),
-            (None, user_key, false),
-        ] {
-            let result = client
-                .vault_crypto()
+        for (use_cipher_key, use_attachment_key) in
+            [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let mut response = seed_cipher(&client, use_cipher_key);
+            let encrypted = vault_crypto
                 .encrypt_attachment(
                     AttachmentEncryptRequest {
                         organization_id: None,
-                        wrapped_cipher_key,
+                        wrapped_cipher_key: response.key.as_ref().map(|key| key.parse().unwrap()),
                         attachment: AttachmentView {
-                            id: None,
+                            id: Some("attachment".to_string()),
                             url: None,
                             size: None,
                             size_name: None,
@@ -374,17 +392,17 @@ mod tests {
                     use_attachment_key,
                 )
                 .unwrap();
+            assert_eq!(encrypted.attachment.key.is_some(), use_attachment_key);
+            response.attachments =
+                Some(serde_json::from_value(json!([encrypted.attachment])).unwrap());
 
-            let attachment: AttachmentView = result.attachment.decrypt(&mut ctx, key).unwrap();
-            assert_eq!(attachment.file_name.as_deref(), Some("file.txt"));
-            assert_eq!(attachment.key.is_some(), use_attachment_key);
-            let contents_key = match attachment.key {
-                Some(attachment_key) => ctx.add_local_symmetric_key(attachment_key),
-                None => user_key,
-            };
-            let contents: Vec<u8> = EncString::from_buffer(&result.contents)
-                .unwrap()
-                .decrypt(&mut ctx, contents_key)
+            let cipher = vault_crypto.decrypt_cipher(response.clone()).unwrap();
+            assert_eq!(
+                cipher.attachments.unwrap()[0].file_name.as_deref(),
+                Some("file.txt")
+            );
+            let contents = vault_crypto
+                .decrypt_attachment(response, "attachment".to_string(), encrypted.contents)
                 .unwrap();
             assert_eq!(contents, b"contents");
         }
