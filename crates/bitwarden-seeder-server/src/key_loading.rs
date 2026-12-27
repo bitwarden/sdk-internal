@@ -56,6 +56,9 @@ pub enum KeyLoadingError {
     /// The SDK rejected the user key or the account cryptographic state.
     #[error("The keys of the user could not be loaded")]
     UserKeysLoadFailed,
+    /// The user key does not unwrap the private key of the user.
+    #[error("The private key of the user could not be unwrapped with the user key")]
+    UserPrivateKeyUnwrapFailed,
     /// The organization key does not unwrap the account keys of the organization.
     #[error(
         "The account keys of the organization could not be unwrapped with the organization key"
@@ -79,11 +82,17 @@ impl KeyLoadingClient {
     /// and sets the user of the client.
     ///
     /// Load the user keys before any organization keys.
+    ///
+    /// A V1 private key that the user key does not unwrap usually means that the user key is wrong,
+    /// so it returns an error by default. Set `allow_unreadable_private_key` for an account that
+    /// was seeded with a corrupted private key. The client then has no private key.
+    #[uniffi::method(default(allow_unreadable_private_key = false))]
     pub async fn load_user_keys(
         &self,
         user_id: String,
         user_key: String,
         account_cryptographic_state: WrappedAccountCryptographicState,
+        allow_unreadable_private_key: bool,
     ) -> Result<(), KeyLoadingError> {
         let user_id: UserId = user_id
             .parse()
@@ -100,7 +109,19 @@ impl KeyLoadingClient {
         self.drop_user_keys();
         self.internal
             .initialize_user_crypto_decrypted_key(user_key, account_cryptographic_state, &None)
-            .map_err(|_| KeyLoadingError::UserKeysLoadFailed)
+            .map_err(|_| KeyLoadingError::UserKeysLoadFailed)?;
+
+        // The SDK loads a V1 account without its private key if the key does not unwrap.
+        let has_private_key = self
+            .internal
+            .get_key_store()
+            .context()
+            .has_private_key(PrivateKeySlotId::UserPrivateKey);
+        if !has_private_key && !allow_unreadable_private_key {
+            self.drop_user_keys();
+            return Err(KeyLoadingError::UserPrivateKeyUnwrapFailed);
+        }
+        Ok(())
     }
 
     /// Loads the raw organization key, base64 encoded, with the account keys of the organization.
@@ -168,4 +189,64 @@ fn parse_organization_id(organization_id: &str) -> Result<OrganizationId, KeyLoa
 fn parse_wrapped_private_key(wrapped_private_key: &str) -> Result<EncString, KeyLoadingError> {
     EncString::parse_strict(wrapped_private_key)
         .map_err(|_| KeyLoadingError::InvalidWrappedPrivateKey)
+}
+
+#[cfg(test)]
+mod tests {
+    use bitwarden_crypto::{PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm};
+
+    use super::*;
+
+    fn make_user_key() -> SymmetricCryptoKey {
+        SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac)
+    }
+
+    async fn load_with_unreadable_private_key(
+        client: &SeederClient,
+        allow_unreadable_private_key: bool,
+    ) -> Result<(), KeyLoadingError> {
+        let private_key = {
+            let mut ctx = client.0.internal.get_key_store().context();
+            let other_user_key = ctx.add_local_symmetric_key(make_user_key());
+            let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+            ctx.wrap_private_key(other_user_key, private_key).unwrap()
+        };
+
+        client
+            .key_loading()
+            .load_user_keys(
+                UserId::new_v4().to_string(),
+                make_user_key().to_base64().to_string(),
+                WrappedAccountCryptographicState::V1 { private_key },
+                allow_unreadable_private_key,
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn user_key_that_does_not_unwrap_the_private_key_is_not_loaded() {
+        let client = SeederClient::new();
+
+        let result = load_with_unreadable_private_key(&client, false).await;
+
+        assert!(matches!(
+            result,
+            Err(KeyLoadingError::UserPrivateKeyUnwrapFailed)
+        ));
+        let ctx = client.0.internal.get_key_store().context();
+        assert!(!ctx.has_symmetric_key(SymmetricKeySlotId::User));
+    }
+
+    #[tokio::test]
+    async fn account_with_an_unreadable_private_key_loads_when_allowed() {
+        let client = SeederClient::new();
+
+        load_with_unreadable_private_key(&client, true)
+            .await
+            .unwrap();
+
+        let ctx = client.0.internal.get_key_store().context();
+        assert!(ctx.has_symmetric_key(SymmetricKeySlotId::User));
+        assert!(!ctx.has_private_key(PrivateKeySlotId::UserPrivateKey));
+    }
 }
