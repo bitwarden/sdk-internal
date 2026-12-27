@@ -1,5 +1,5 @@
 use bitwarden_core::{
-    auth::auth_client::AuthClient,
+    auth::{AuthRequestResponse, auth_client::AuthClient},
     key_management::{
         KeySlotIds, MasterPasswordAuthenticationData, MasterPasswordUnlockData, PrivateKeySlotId,
         account_cryptographic_state::WrappedAccountCryptographicState,
@@ -187,6 +187,17 @@ impl KeyCreationClient {
             key_pair: keys.key_pair,
             organization_key,
         })
+    }
+
+    /// Makes the key pair and the access code of a new auth request.
+    pub async fn make_auth_request(
+        &self,
+        email: String,
+    ) -> Result<AuthRequestResponse, KeyCreationError> {
+        self.auth
+            .new_auth_request(&email)
+            .await
+            .map_err(|_| KeyCreationError::KeyCreationFailed)
     }
 }
 
