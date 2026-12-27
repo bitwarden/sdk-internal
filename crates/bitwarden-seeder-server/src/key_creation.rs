@@ -1,14 +1,16 @@
 use bitwarden_core::{
     auth::auth_client::AuthClient,
     key_management::{
-        KeySlotIds, MasterPasswordAuthenticationData, MasterPasswordUnlockData, PrivateKeySlotId,
+        KeySlotIds, MasterPasswordAuthenticationData, MasterPasswordUnlockData,
         account_cryptographic_state::WrappedAccountCryptographicState,
     },
 };
-use bitwarden_crypto::{CryptoError, Kdf, KeyStore, UnsignedSharedKey, UnsignedSharedKeyNamespace};
+use bitwarden_crypto::{
+    CryptoError, Kdf, KeyStore, PublicKey, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm,
+    UnsignedSharedKey,
+};
 use bitwarden_organization_crypto_management::{
-    MakeOrganizationKeysError, OrganizationCryptoManagementClient,
-    OrganizationCryptoManagementClientExt, OrganizationKeyPair,
+    OrganizationKeyAlgorithms, OrganizationKeyPair, make_new_organization_keys,
 };
 use thiserror::Error;
 
@@ -20,7 +22,6 @@ use crate::SeederClient;
 #[derive(uniffi::Object)]
 pub struct KeyCreationClient {
     auth: AuthClient,
-    organization_crypto_management: OrganizationCryptoManagementClient,
     key_store: KeyStore<KeySlotIds>,
 }
 
@@ -52,7 +53,7 @@ pub struct V1MasterPasswordRegistrationResponse {
 /// The keys of a new organization.
 #[derive(uniffi::Record)]
 pub struct OrganizationKeysResponse {
-    /// The organization key, encapsulated to the public key of the loaded user.
+    /// The organization key, encapsulated to the public key of the owner.
     pub encapsulated_organization_key: UnsignedSharedKey,
     /// The key pair of the organization.
     pub key_pair: OrganizationKeyPair,
@@ -74,12 +75,6 @@ pub enum KeyCreationError {
     /// The new user key could not be unwrapped with the master password.
     #[error("The user key could not be unwrapped with the master password")]
     UserKeyUnwrapFailed,
-    /// The client has no user keys.
-    #[error("The user keys must be loaded first")]
-    MissingUserKeys,
-    /// The new organization key could not be decapsulated with the private key of the user.
-    #[error("The organization key could not be decapsulated with the private key of the user")]
-    OrganizationKeyDecapsulationFailed,
 }
 
 #[uniffi::export]
@@ -88,13 +83,12 @@ impl SeederClient {
     pub fn key_creation(&self) -> KeyCreationClient {
         KeyCreationClient {
             auth: self.0.auth(),
-            organization_crypto_management: self.0.organization_crypto_management(),
             key_store: self.0.internal.get_key_store().clone(),
         }
     }
 }
 
-#[uniffi::export(async_runtime = "tokio")]
+#[uniffi::export]
 impl KeyCreationClient {
     /// Makes the keys of a new master password account with user encryption V1.
     pub fn make_v1_master_password_registration(
@@ -152,31 +146,22 @@ impl KeyCreationClient {
         })
     }
 
-    /// Makes the keys of a new organization for the loaded user.
-    pub async fn make_organization_keys(
+    /// Makes the keys of a new organization: an AES-256-CBC-HMAC organization key and an RSA-2048
+    /// key pair. The keys of the owner do not have to be loaded.
+    pub fn make_organization_keys(
         &self,
+        owner_public_key: PublicKey,
     ) -> Result<OrganizationKeysResponse, KeyCreationError> {
-        let keys = self
-            .organization_crypto_management
-            .make_org_keys()
-            .await
-            .map_err(|error| match error {
-                MakeOrganizationKeysError::NotUnlocked => KeyCreationError::MissingUserKeys,
-                MakeOrganizationKeysError::NoKey | MakeOrganizationKeysError::Crypto(_) => {
-                    KeyCreationError::KeyCreationFailed
-                }
-            })?;
-
-        // The SDK returns the organization key only in its encapsulated form.
         let mut ctx = self.key_store.context();
-        let organization_key = keys
-            .organization_key
-            .decapsulate(
-                PrivateKeySlotId::UserPrivateKey,
-                UnsignedSharedKeyNamespace::OrganizationKey,
-                &mut ctx,
-            )
-            .map_err(|_| KeyCreationError::OrganizationKeyDecapsulationFailed)?;
+        let (organization_key, keys) = make_new_organization_keys(
+            &owner_public_key,
+            OrganizationKeyAlgorithms {
+                organization_key: SymmetricKeyAlgorithm::Aes256CbcHmac,
+                key_pair: PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+            },
+            &mut ctx,
+        )
+        .map_err(|_| KeyCreationError::KeyCreationFailed)?;
         #[expect(deprecated)]
         let organization_key = ctx
             .dangerous_get_symmetric_key(organization_key)
@@ -196,7 +181,8 @@ impl KeyCreationClient {
 mod tests {
     use std::num::NonZeroU32;
 
-    use bitwarden_core::{OrganizationId, UserId};
+    use bitwarden_core::{OrganizationId, UserId, key_management::PrivateKeySlotId};
+    use bitwarden_crypto::UnsignedSharedKeyNamespace;
 
     use super::*;
     use crate::OrganizationAccountKeys;
@@ -226,6 +212,12 @@ mod tests {
             .await
             .unwrap();
         client
+    }
+
+    fn user_public_key(client: &SeederClient) -> PublicKey {
+        let ctx = client.0.internal.get_key_store().context();
+        ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
+            .unwrap()
     }
 
     #[tokio::test]
@@ -268,8 +260,7 @@ mod tests {
 
         let keys = client
             .key_creation()
-            .make_organization_keys()
-            .await
+            .make_organization_keys(user_public_key(&client))
             .unwrap();
         client
             .key_loading()
@@ -285,5 +276,31 @@ mod tests {
 
         let ctx = client.0.internal.get_key_store().context();
         assert!(ctx.has_private_key(PrivateKeySlotId::Organization(organization_id)));
+    }
+
+    #[tokio::test]
+    async fn owner_opens_the_organization_key_made_without_the_owner_keys() {
+        let owner = client_with_new_account().await;
+
+        let keys = SeederClient::new()
+            .key_creation()
+            .make_organization_keys(user_public_key(&owner))
+            .unwrap();
+
+        let mut ctx = owner.0.internal.get_key_store().context();
+        let organization_key = keys
+            .encapsulated_organization_key
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::OrganizationKey,
+                &mut ctx,
+            )
+            .unwrap();
+        #[expect(deprecated)]
+        let organization_key = ctx.dangerous_get_symmetric_key(organization_key).unwrap();
+        assert_eq!(
+            organization_key.to_base64().to_string(),
+            keys.organization_key
+        );
     }
 }
