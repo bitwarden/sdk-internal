@@ -9,8 +9,10 @@ use bitwarden_collections::{
     collection_client::CollectionsClient,
     error::CollectionEncryptError,
 };
-use bitwarden_core::{FromClient, client::internal::InternalClient};
-use bitwarden_crypto::CryptoError;
+use bitwarden_core::{
+    FromClient, client::internal::InternalClient, key_management::SymmetricKeySlotId,
+};
+use bitwarden_crypto::{CryptoError, Decryptable};
 use bitwarden_vault::{
     Cipher, CipherView, EncryptMode, Folder, FolderAddEditRequest, FolderView,
     decrypt_cipher_strict, encrypt_cipher_request, should_use_blob_encryption,
@@ -87,11 +89,25 @@ impl VaultCryptoClient {
         &self,
         response: FolderResponseModel,
     ) -> Result<FolderView, VaultCryptoError> {
-        let folder = Folder::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
-        self.internal
-            .get_key_store()
-            .decrypt(&folder)
-            .map_err(|_| VaultCryptoError::DecryptionFailed)
+        let Folder {
+            id,
+            name,
+            revision_date,
+        } = Folder::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
+
+        // The SDK folder decryption returns an empty name if the name does not decrypt.
+        let name = name
+            .decrypt(
+                &mut self.internal.get_key_store().context(),
+                SymmetricKeySlotId::User,
+            )
+            .map_err(|_| VaultCryptoError::DecryptionFailed)?;
+
+        Ok(FolderView {
+            id,
+            name,
+            revision_date,
+        })
     }
 
     /// Encrypts a collection with the key of its organization.
@@ -170,23 +186,35 @@ impl VaultCryptoClient {
 #[cfg(test)]
 mod tests {
     use bitwarden_collections::collection::CollectionType;
+    use bitwarden_core::OrganizationId;
     use serde_json::json;
 
     use super::*;
     use crate::key_creation::tests::{client_with_new_account, load_new_organization};
 
-    #[tokio::test]
-    async fn encrypted_folder_and_collection_decrypt() {
-        let client = client_with_new_account().await;
-        let organization_id = load_new_organization(&client).await;
-        let vault_crypto = client.vault_crypto();
-
-        let folder = vault_crypto
+    /// Encrypts a folder and returns the response that the server sends for it.
+    fn seed_folder(client: &SeederClient) -> FolderResponseModel {
+        let folder = client
+            .vault_crypto()
             .encrypt_folder(FolderAddEditRequest {
                 name: "Folder".to_string(),
             })
             .unwrap();
-        let collection = vault_crypto
+
+        FolderResponseModel {
+            name: Some(folder.name),
+            revision_date: Some("2026-01-01T00:00:00Z".to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// Encrypts a collection and returns the response that the server sends for it.
+    fn seed_collection(
+        client: &SeederClient,
+        organization_id: OrganizationId,
+    ) -> CollectionDetailsResponseModel {
+        let collection = client
+            .vault_crypto()
             .encrypt_collection(CollectionView {
                 id: None,
                 organization_id,
@@ -200,29 +228,55 @@ mod tests {
             })
             .unwrap();
 
-        let folder = vault_crypto
-            .decrypt_folder(FolderResponseModel {
-                name: Some(folder.name),
-                revision_date: Some("2026-01-01T00:00:00Z".to_string()),
-                ..Default::default()
-            })
-            .unwrap();
+        serde_json::from_value(json!({
+            "organizationId": organization_id,
+            "name": collection.name,
+            "readOnly": false,
+            "hidePasswords": false,
+            "manage": false,
+            "type": 0,
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn encrypted_folder_and_collection_decrypt() {
+        let client = client_with_new_account().await;
+        let organization_id = load_new_organization(&client).await;
+        let vault_crypto = client.vault_crypto();
+
+        let folder = vault_crypto.decrypt_folder(seed_folder(&client)).unwrap();
         let collection = vault_crypto
-            .decrypt_collection(
-                serde_json::from_value(json!({
-                    "organizationId": organization_id,
-                    "name": collection.name,
-                    "readOnly": false,
-                    "hidePasswords": false,
-                    "manage": false,
-                    "type": 0,
-                }))
-                .unwrap(),
-            )
+            .decrypt_collection(seed_collection(&client, organization_id))
             .unwrap();
 
         assert_eq!(folder.name, "Folder");
         assert_eq!(collection.name, "Collection");
+    }
+
+    #[tokio::test]
+    async fn folder_of_another_account_does_not_decrypt() {
+        let folder = seed_folder(&client_with_new_account().await);
+
+        let result = client_with_new_account()
+            .await
+            .vault_crypto()
+            .decrypt_folder(folder);
+
+        assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
+    }
+
+    #[tokio::test]
+    async fn collection_of_another_organization_does_not_decrypt() {
+        let client = client_with_new_account().await;
+        let organization_id = load_new_organization(&client).await;
+        let other_organization_id = load_new_organization(&client).await;
+        let mut collection = seed_collection(&client, organization_id);
+        collection.organization_id = Some(other_organization_id.into());
+
+        let result = client.vault_crypto().decrypt_collection(collection);
+
+        assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
     }
 
     /// Encrypts a cipher and returns the response that the server sends for it.
