@@ -222,10 +222,19 @@ pub(crate) mod tests {
 
     /// Makes an organization that the user of the client owns, and loads its keys.
     pub(crate) async fn load_new_organization(client: &SeederClient) -> OrganizationId {
+        let owner_public_key = user_public_key(client);
+        load_new_organization_of(client, owner_public_key).await
+    }
+
+    /// Makes an organization with another owner, and loads its keys.
+    pub(crate) async fn load_new_organization_of(
+        client: &SeederClient,
+        owner_public_key: PublicKey,
+    ) -> OrganizationId {
         let organization_id = OrganizationId::new_v4();
         let keys = client
             .key_creation()
-            .make_organization_keys(user_public_key(client))
+            .make_organization_keys(owner_public_key)
             .unwrap();
         client
             .key_loading()
