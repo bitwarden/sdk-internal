@@ -9,8 +9,11 @@
 
 use std::str::FromStr;
 
-use bitwarden_core::key_management::{
-    SignedSecurityState, account_cryptographic_state::WrappedAccountCryptographicState,
+use bitwarden_core::{
+    OrganizationId, UserId,
+    key_management::{
+        SignedSecurityState, account_cryptographic_state::WrappedAccountCryptographicState,
+    },
 };
 use bitwarden_crypto::{EncString, SignedPublicKey};
 
@@ -30,6 +33,18 @@ uniffi::custom_type!(SignedSecurityState, String, {
     remote,
     try_lift: |val| Ok(SignedSecurityState::from_str(&val)?),
     lower: |obj| obj.into(),
+});
+
+uniffi::custom_type!(OrganizationId, String, {
+    remote,
+    try_lift: |val| Ok(OrganizationId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(UserId, String, {
+    remote,
+    try_lift: |val| Ok(UserId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
 });
 
 #[uniffi::remote(Enum)]
