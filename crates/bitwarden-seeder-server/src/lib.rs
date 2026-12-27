@@ -10,7 +10,7 @@ mod organization_invite;
 mod provider;
 mod seeder_client;
 mod uniffi_support;
-mod vault_encryption;
+mod vault_crypto;
 
 pub use key_creation::{
     KeyCreationClient, KeyCreationError, MasterPasswordRegistrationRequest,
@@ -24,4 +24,4 @@ pub use organization_invite::{
 };
 pub use provider::{ProviderClient, ProviderError};
 pub use seeder_client::SeederClient;
-pub use vault_encryption::{AttachmentEncryptRequest, VaultEncryptionClient, VaultEncryptionError};
+pub use vault_crypto::{AttachmentEncryptRequest, VaultCryptoClient, VaultCryptoError};

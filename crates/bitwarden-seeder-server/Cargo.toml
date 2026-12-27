@@ -26,6 +26,7 @@ bitwarden-encoding = { workspace = true }
 bitwarden-organization-crypto = { workspace = true }
 bitwarden-organization-crypto-management = { workspace = true }
 bitwarden-vault = { workspace = true }
+chrono = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 # Pinned to the version that `uniffi-bindgen-cs` supports. See the README.
