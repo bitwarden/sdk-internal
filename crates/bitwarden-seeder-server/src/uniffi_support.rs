@@ -19,6 +19,7 @@ use bitwarden_api_api::models::{
 use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
 use bitwarden_core::{
     OrganizationId,
+    auth::AuthRequestResponse,
     key_management::{
         MasterPasswordAuthenticationData, MasterPasswordUnlockData, SignedSecurityState,
         account_cryptographic_state::WrappedAccountCryptographicState,
@@ -187,6 +188,14 @@ pub struct MasterPasswordUnlockData {
 pub struct OrganizationKeyPair {
     pub public_key: PublicKey,
     pub wrapped_private_key: EncString,
+}
+
+#[uniffi::remote(Record)]
+pub struct AuthRequestResponse {
+    pub private_key: B64,
+    pub public_key: B64,
+    pub fingerprint: String,
+    pub access_code: String,
 }
 
 #[uniffi::remote(Record)]
