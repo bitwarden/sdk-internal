@@ -7,8 +7,8 @@ mod secret_response;
 mod sync;
 mod update;
 
-pub use create::SecretCreateRequest;
 pub(crate) use create::create_secret;
+pub use create::{SecretCreateRequest, encrypt_secret};
 pub(crate) use delete::delete_secrets;
 pub use delete::{SecretsDeleteRequest, SecretsDeleteResponse};
 pub use get::SecretGetRequest;

@@ -5,8 +5,8 @@ mod list;
 mod project_response;
 mod update;
 
-pub use create::ProjectCreateRequest;
 pub(crate) use create::create_project;
+pub use create::{ProjectCreateRequest, encrypt_project};
 pub(crate) use delete::delete_projects;
 pub use delete::{ProjectsDeleteRequest, ProjectsDeleteResponse};
 pub use get::ProjectGetRequest;

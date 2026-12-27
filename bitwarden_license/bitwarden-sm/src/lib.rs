@@ -10,6 +10,7 @@ mod error;
 pub mod projects;
 #[allow(missing_docs)]
 pub mod secrets;
+pub mod service_accounts;
 
 pub use bitwarden_core::{
     DeviceType,

@@ -6,6 +6,11 @@ create the encrypted data that a client would send to the server.
 
 `SeederClient` wraps a `bitwarden_core::Client`. Create one client for each seeded user.
 
+## Commercial license
+
+The Secrets Manager operations use crates from `bitwarden_license/`, so they are behind the
+`bitwarden-license` feature.
+
 ## UniFFI version
 
 The C# bindings are generated with

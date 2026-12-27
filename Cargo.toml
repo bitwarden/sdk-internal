@@ -76,6 +76,7 @@ bitwarden-send = { path = "crates/bitwarden-send", version = "=4.0.0" }
 bitwarden-sensitive-value = { path = "crates/bitwarden-sensitive-value", version = "=4.0.0" }
 bitwarden-server-communication-config = { path = "crates/bitwarden-server-communication-config", version = "=4.0.0" }
 bitwarden-shared-unlock = { path = "crates/bitwarden-shared-unlock", version = "=4.0.0" }
+bitwarden-sm = { path = "bitwarden_license/bitwarden-sm", version = "=4.0.0" }
 bitwarden-ssh = { path = "crates/bitwarden-ssh", version = "=4.0.0" }
 bitwarden-state = { path = "crates/bitwarden-state", version = "=4.0.0" }
 bitwarden-state-bridge-macro = { path = "crates/bitwarden-state-bridge-macro", version = "=4.0.0" }

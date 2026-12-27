@@ -226,3 +226,68 @@ pub struct AttachmentEncryptResult {
     pub attachment: Attachment,
     pub contents: Vec<u8>,
 }
+
+#[cfg(feature = "bitwarden-license")]
+mod secrets_manager {
+    use bitwarden_api_api::models::{
+        AccessTokenCreateRequestModel, ProjectCreateRequestModel, SecretCreateRequestModel,
+        ServiceAccountCreateRequestModel,
+    };
+    use bitwarden_sm::{
+        projects::ProjectCreateRequest, secrets::SecretCreateRequest,
+        service_accounts::ServiceAccountCreateRequest,
+    };
+    use uuid::Uuid;
+
+    uniffi::custom_type!(Uuid, String, {
+        remote,
+        try_lift: |val| Ok(Uuid::parse_str(&val)?),
+        lower: |obj| obj.to_string(),
+    });
+
+    // Crosses the FFI boundary as the JSON body that a client sends to the server.
+    uniffi::custom_type!(SecretCreateRequestModel, String, {
+        remote,
+        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        lower: |obj| serde_json::to_string(&obj).expect("The request model is serializable"),
+    });
+
+    #[uniffi::remote(Record)]
+    pub struct SecretCreateRequest {
+        pub organization_id: Uuid,
+        pub key: String,
+        pub value: String,
+        pub note: String,
+        pub project_ids: Option<Vec<Uuid>>,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ProjectCreateRequest {
+        pub organization_id: Uuid,
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ProjectCreateRequestModel {
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ServiceAccountCreateRequest {
+        pub organization_id: Uuid,
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ServiceAccountCreateRequestModel {
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct AccessTokenCreateRequestModel {
+        pub name: String,
+        pub encrypted_payload: String,
+        pub key: String,
+        pub expire_at: Option<String>,
+    }
+}
