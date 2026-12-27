@@ -31,6 +31,8 @@ use bitwarden_encoding::B64;
 use bitwarden_organization_crypto_management::OrganizationKeyPair;
 use bitwarden_vault::{FolderAddEditRequest, FolderId, FolderView};
 
+use crate::VaultCryptoError;
+
 type DateTime = chrono::DateTime<chrono::Utc>;
 uniffi::custom_type!(DateTime, std::time::SystemTime, { remote });
 
@@ -107,15 +109,20 @@ uniffi::custom_type!(FolderId, String, {
 });
 
 // Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+// UniFFI returns the conversion error to the caller, if it is the error type of the function.
 uniffi::custom_type!(FolderResponseModel, String, {
     remote,
-    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    try_lift: |val| {
+        Ok(serde_json::from_str(&val).map_err(|_| VaultCryptoError::InvalidResponse)?)
+    },
     lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
 });
 
 uniffi::custom_type!(CollectionDetailsResponseModel, String, {
     remote,
-    try_lift: |val| Ok(serde_json::from_str(&val)?),
+    try_lift: |val| {
+        Ok(serde_json::from_str(&val).map_err(|_| VaultCryptoError::InvalidResponse)?)
+    },
     lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
 });
 
@@ -214,4 +221,26 @@ pub struct Collection {
     pub default_user_collection_email: Option<String>,
     pub r#type: CollectionType,
     pub has_enabled_access_rule: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use uniffi::{Lift, LiftArgsError, Lower, LowerReturn, RustCallError};
+
+    use super::*;
+
+    #[test]
+    fn malformed_response_json_returns_a_typed_error() {
+        let json = <String as Lower<crate::UniFfiTag>>::lower("{".to_string());
+        let error = <FolderResponseModel as Lift<crate::UniFfiTag>>::try_lift(json).unwrap_err();
+
+        let result = <Result<FolderView, VaultCryptoError> as LowerReturn<
+            crate::UniFfiTag,
+        >>::handle_failed_lift(LiftArgsError {
+            arg_name: "response",
+            error,
+        });
+
+        assert!(matches!(result, Err(RustCallError::Error(_))));
+    }
 }
