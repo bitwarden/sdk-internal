@@ -1,7 +1,6 @@
 // The client side of a test: the state a real client persists, plus the two operations that move an
 // account into it — a sync from the server, and an unlock.
 
-import { PureCrypto, UnsignedSharedKeyNamespace } from "@bitwarden/sdk-internal";
 import type {
   ClientSettings,
   InitUserCryptoMethod,
@@ -344,8 +343,8 @@ export class ClientEmulator {
   /**
    * Unlocks with the stored device key and the enrollment that the last login returned.
    *
-   * Decrypts the user key first and unlocks with that, as the TypeScript clients do. They do not use
-   * the `deviceKey` unlock method, which does not write the user key to the state bridge.
+   * The SDK does not write the user key to the state bridge for this unlock method, so this method
+   * writes it. Without the user key there, the encrypted migrator treats the client as locked.
    */
   async unlockWithDeviceKey(): Promise<void> {
     const deviceKey = await this.local.bridge.get_device_key();
@@ -354,17 +353,16 @@ export class ClientEmulator {
       throw new Error("this device is not trusted");
     }
 
-    const devicePrivateKey = PureCrypto.unwrap_public_key_encryption_private_key(
-      String(encryptedPrivateKey),
-      Buffer.from(String(deviceKey), "base64"),
-    );
-    const userKey = PureCrypto.decapsulate_key_unsigned(
-      String(encryptedUserKey),
-      devicePrivateKey,
-      UnsignedSharedKeyNamespace.TrustedDeviceEncryption,
-    );
+    await this.unlockWith({
+      deviceKey: {
+        device_key: String(deviceKey),
+        protected_device_private_key: encryptedPrivateKey,
+        device_protected_user_key: encryptedUserKey,
+      },
+    });
 
-    await this.unlockWithUserKey(String(userKey));
+    const userKey = await this.getPasswordManagerClient().crypto().get_user_encryption_key();
+    await this.local.bridge.set_user_key(userKey as unknown as SymmetricKey);
   }
 
   /** Brings a client up with an unlock method the test supplies rather than the account's own. */
