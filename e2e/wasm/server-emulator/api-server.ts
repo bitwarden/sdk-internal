@@ -37,7 +37,8 @@ const PBKDF2_MIN_ITERATIONS = 600_000;
 /** Key ids travel as a lowercase hex encoding of 16 bytes. */
 const KEY_ID_PATTERN = /^[0-9a-f]{32}$/;
 import { Database } from "./database";
-import { trustedDevicesOf } from "./devices";
+import { deviceOf, trustedDevicesOf } from "./devices";
+import { DeviceKeysRequest, DeviceResponse } from "./dto/devices";
 import { KdfModel, KdfType } from "./dto/kdf";
 import {
   type AccountDataRequest,
@@ -205,6 +206,13 @@ export class ApiServer {
             user,
             request.json<RotateUserAccountKeysAndDataRequest>(),
           ),
+      ),
+
+      "GET /devices/identifier/:identifier": authenticatedRoute(this.db, (user, request) =>
+        this.getDeviceByIdentifier(user, request.params.identifier),
+      ),
+      "PUT /devices/:identifier/keys": authenticatedRoute(this.db, (user, request) =>
+        this.putDeviceKeys(user, request.params.identifier, request.json<DeviceKeysRequest>()),
       ),
 
       "POST /ciphers": authenticatedRoute(this.db, (user, request) =>
@@ -805,6 +813,42 @@ export class ApiServer {
     this.writeAccountData(accountData);
 
     return {};
+  }
+
+  private getDeviceByIdentifier(user: UserEntity, identifier: string): MockReply {
+    const device = deviceOf(this.db, user, identifier);
+    if (device === undefined) {
+      return error(HTTP_NOT_FOUND, `no device ${identifier}`);
+    }
+
+    return { json: DeviceResponse.fromDevice(device) };
+  }
+
+  /**
+   * Stores the TDE enrollment of a device.
+   *
+   * Like the server, accepts an enrollment for any user key, and for a device that is not trusted.
+   */
+  private putDeviceKeys(
+    user: UserEntity,
+    identifier: string,
+    posted: DeviceKeysRequest,
+  ): MockReply {
+    const device = deviceOf(this.db, user, identifier);
+    if (device === undefined) {
+      return error(HTTP_NOT_FOUND, `no device ${identifier}`);
+    }
+
+    if (!posted.encryptedUserKey || !posted.encryptedPublicKey || !posted.encryptedPrivateKey) {
+      return error(HTTP_BAD_REQUEST, "all three device keys are required");
+    }
+
+    device.encryptedUserKey = asUnsignedSharedKey(posted.encryptedUserKey);
+    device.encryptedPublicKey = asEncString(posted.encryptedPublicKey);
+    device.encryptedPrivateKey = asEncString(posted.encryptedPrivateKey);
+    this.db.revisions.next();
+
+    return { json: DeviceResponse.fromDevice(device) };
   }
 
   /**

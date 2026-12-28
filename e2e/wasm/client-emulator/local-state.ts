@@ -18,7 +18,11 @@ import type { TrustedDeviceOption } from "../server-emulator/dto/identity";
 import { API_URL, IDENTITY_URL } from "../server-emulator/urls";
 
 /** Points the SDK at the server emulator. Nothing listens; every request is served by the fetch mock. */
-export const SETTINGS: ClientSettings = { apiUrl: API_URL, identityUrl: IDENTITY_URL };
+export const SETTINGS: ClientSettings = {
+  apiUrl: API_URL,
+  identityUrl: IDENTITY_URL,
+  deviceType: "ChromeBrowser",
+};
 
 /** A `Repository` backed by a `Map`, with a dump for assertions. */
 export class TestRepository<T> implements Repository<T> {

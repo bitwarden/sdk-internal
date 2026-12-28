@@ -5,8 +5,7 @@ import { ApiServer } from "./api-server";
 import { AttachmentStorage, attachmentFileKey } from "./attachment-storage";
 import { AuthRequestServer } from "./auth-request-server";
 import { Database } from "./database";
-import { DeviceServer } from "./device-server";
-import { deviceOf, SDK_DEVICE_TYPE } from "./devices";
+import { CHROME_BROWSER_DEVICE_TYPE, deviceOf } from "./devices";
 import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
 import type {
@@ -224,6 +223,13 @@ export interface SeededTestVector<V extends UserVector = UserVector> extends See
   seed: SeedAccount;
 }
 
+/** A seeded trusted device, alongside the device key that only the device itself holds. */
+export interface SeededTrustedDevice {
+  email: string;
+  identifier: string;
+  deviceKey: SymmetricKey;
+}
+
 export class ServerEmulator {
   /**
    * The rows every service reads and writes.
@@ -241,7 +247,6 @@ export class ServerEmulator {
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
   readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
   readonly authRequests = new AuthRequestServer(this.db);
-  readonly devices = new DeviceServer(this.db);
   readonly attachmentStorage = new AttachmentStorage(this.db);
 
   /**
@@ -324,12 +329,12 @@ export class ServerEmulator {
 
   /**
    * Seeds a device of a seeded account with the trusted device encryption (TDE) enrollment its
-   * vector records, and returns the device key that the device itself holds.
+   * vector records.
    *
    * The vector does not record the device's encrypted public key, so it is made here from the
    * recorded keys. Devices seeded from one vector share a key pair, which real devices do not.
    */
-  seedTrustedDevice(vector: UserVector, deviceIdentifier: string): SymmetricKey {
+  seedTrustedDevice(vector: UserVector, deviceIdentifier: string): SeededTrustedDevice {
     const method = vector.unlockMethods.find((candidate) => "deviceKey" in candidate);
     if (method === undefined || !("deviceKey" in method)) {
       throw new Error(`user vector ${vector.name} records no trusted device`);
@@ -352,14 +357,18 @@ export class ServerEmulator {
       userId: this.getUser(vector.account.email).userId,
       identifier: deviceIdentifier,
       name: deviceIdentifier,
-      type: SDK_DEVICE_TYPE,
+      type: CHROME_BROWSER_DEVICE_TYPE,
       creationDate: this.db.revisions.current(),
       encryptedUserKey: device_protected_user_key,
       encryptedPublicKey: asEncString(encryptedPublicKey),
       encryptedPrivateKey: protected_device_private_key,
     });
 
-    return device_key as unknown as SymmetricKey;
+    return {
+      email: vector.account.email,
+      identifier: deviceIdentifier,
+      deviceKey: device_key as unknown as SymmetricKey,
+    };
   }
 
   /**
@@ -635,7 +644,6 @@ export class ServerEmulator {
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
       ...bindToOrigin(this.authRequests.routes(), API_URL),
-      ...bindToOrigin(this.devices.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),
       ...bindToOrigin(this.attachmentStorage.routes(), ATTACHMENTS_URL),

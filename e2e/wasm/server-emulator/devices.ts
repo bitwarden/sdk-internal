@@ -3,8 +3,8 @@
 import type { Database } from "./database";
 import type { DeviceEntity, TrustedDeviceEntity, UserEntity } from "./entities";
 
-/** The number the server knows the `SDK` device type by, which a client sends as `Device-Type`. */
-export const SDK_DEVICE_TYPE = 21;
+/** The server's `DeviceType.ChromeBrowser`, which the client emulator logs in as. */
+export const CHROME_BROWSER_DEVICE_TYPE = 9;
 
 /** Whether the server holds a complete trusted device encryption (TDE) enrollment for `device`. */
 export function isTrusted(device: DeviceEntity): device is TrustedDeviceEntity {

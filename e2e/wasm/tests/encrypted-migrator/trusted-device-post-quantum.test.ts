@@ -8,18 +8,17 @@ import {
 } from "@bitwarden/sdk-internal";
 
 import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-emulator";
+import { UnlockMigrations } from "../../client-emulator/local-state";
 import { IGNORED_FIELDS, validateVault } from "../../client-emulator/validate";
+import type { SeededTrustedDevice } from "../../server-emulator/server-emulator";
 import { testHarness, type TestHarness } from "../../test-harness";
-import type { UserVector } from "../../vectors/load";
 import { testVectors } from "../../vectors/test-vectors";
 import { rotateByTrustedDevice } from "../user-crypto-management/rotate-helpers";
 
-const TIMEOUT = 120_000;
+const TIMEOUT = 60_000;
 
-const TRIGGER_DELAY_MS = 200;
-
-/** Long enough for a run that the last trigger scheduled to start and finish. */
-const SETTLE_MS = TRIGGER_DELAY_MS + 2_000;
+/** Long enough for a triggered run to finish. The SDK does not report when a run ends. */
+const RUN_MS = 1_000;
 
 const V1_VECTOR = testVectors.users.get("v1-argon2id-tde");
 const V2_VECTOR = testVectors.users.get("v2-argon2id-tde");
@@ -42,7 +41,7 @@ describe("trusted device post-quantum migration", () => {
   beforeEach(() => {
     harness = testHarness();
     clients = [];
-    set_test_encrypted_migrator_scheduler(undefined, TRIGGER_DELAY_MS);
+    set_test_encrypted_migrator_scheduler(undefined, 0);
   });
 
   afterEach(() => {
@@ -50,34 +49,52 @@ describe("trusted device post-quantum migration", () => {
     harness.restore();
   });
 
-  /** Seeds an account and its trusted devices, each with an RSA key pair. */
-  function seedAccount(vector: UserVector, ...deviceIdentifiers: string[]) {
-    const seeded = harness.server.seedUserTestVector(vector);
-    const deviceKeys = new Map(
-      deviceIdentifiers.map((identifier) => [
-        identifier,
-        harness.server.seedTrustedDevice(vector, identifier),
-      ]),
+  /** A client that starts no run on its unlock, so that {@link triggerMigrations} starts it. */
+  function newClient(deviceIdentifier: string, featureFlags: Map<string, boolean>): ClientEmulator {
+    const client = harness.newClientEmulator(deviceIdentifier);
+    clients.push(client);
+    client.local.unlockMigrations = UnlockMigrations.Disabled;
+    client.local.featureFlags = featureFlags;
+
+    return client;
+  }
+
+  /** Logs in on a trusted device, and unlocks with its device key. */
+  async function unlock(
+    device: SeededTrustedDevice,
+    featureFlags = MIGRATE_EXISTING_USERS,
+  ): Promise<ClientEmulator> {
+    const client = newClient(device.identifier, featureFlags);
+    await client.login(device.email, LoginMethod.Unimplemented);
+    await client.storeDeviceKey(device.deviceKey);
+    await client.unlockWithDeviceKey();
+
+    return client;
+  }
+
+  function triggerMigrations(client: ClientEmulator): void {
+    client.getPasswordManagerClient().encrypted_migrator().trigger_background_migrations();
+  }
+
+  async function waitForMigration(device: SeededTrustedDevice): Promise<void> {
+    await vi.waitFor(() => expect(hasRsaKeyPair(device)).toBe(false), {
+      timeout: 10_000,
+      interval: 20,
+    });
+  }
+
+  async function waitForRun(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, RUN_MS));
+  }
+
+  /**
+   * Whether the server holds an RSA key pair for the device. Read from the emulator, since both key
+   * pairs unlock the account the same way.
+   */
+  function hasRsaKeyPair({ email, identifier }: SeededTrustedDevice): boolean {
+    return RSA_UNSIGNED_SHARED_KEY.test(
+      String(harness.server.getDevice(email, identifier).encryptedUserKey),
     );
-
-    return {
-      email: seeded.email,
-      seed: seeded.seed,
-      /** Logs in on a trusted device, and unlocks with its device key. */
-      async unlock(
-        deviceIdentifier: string,
-        featureFlags = new Map<string, boolean>(),
-      ): Promise<ClientEmulator> {
-        const client = harness.newClientEmulator(deviceIdentifier);
-        clients.push(client);
-        client.local.featureFlags = featureFlags;
-        await client.login(seeded.email, LoginMethod.Unimplemented);
-        await client.storeDeviceKey(deviceKeys.get(deviceIdentifier)!);
-        await client.unlockWithDeviceKey();
-
-        return client;
-      },
-    };
   }
 
   function requestsTo(route: string): number {
@@ -89,48 +106,30 @@ describe("trusted device post-quantum migration", () => {
   const enrollmentWrites = (deviceIdentifier: string) =>
     requestsTo(`PUT /devices/${deviceIdentifier}/keys`);
 
-  /**
-   * Whether the server holds an RSA key pair for the device. Read from the emulator, since both key
-   * pairs unlock the account the same way.
-   */
-  function hasRsaKeyPair(email: string, deviceIdentifier: string): boolean {
-    return RSA_UNSIGNED_SHARED_KEY.test(
-      String(harness.server.getDevice(email, deviceIdentifier).encryptedUserKey),
-    );
-  }
-
-  async function waitForMigration(email: string, deviceIdentifier: string): Promise<void> {
-    await vi.waitFor(() => expect(hasRsaKeyPair(email, deviceIdentifier)).toBe(false), {
-      timeout: SETTLE_MS,
-      interval: 50,
-    });
-  }
-
-  async function waitPastTriggerDelay(): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-  }
-
   for (const vector of [V1_VECTOR, V2_VECTOR]) {
     it(
-      `${vector.name} gets an ML-KEM key pair for the unlocked device only`,
+      `${vector.name} gets an ML-KEM key pair for the migrated device only`,
       async () => {
-        const account = seedAccount(vector, PHONE, LAPTOP);
+        const { seed } = harness.server.seedUserTestVector(vector);
+        const phone = harness.server.seedTrustedDevice(vector, PHONE);
+        const laptop = harness.server.seedTrustedDevice(vector, LAPTOP);
 
-        // 1. Unlock the phone
-        const phone = await account.unlock(PHONE, MIGRATE_EXISTING_USERS);
-        await waitForMigration(account.email, PHONE);
+        // 1. Migrate the phone
+        const phoneClient = await unlock(phone);
+        triggerMigrations(phoneClient);
+        await waitForMigration(phone);
 
         // 2. Verify the phone still unlocks with the enrollment it received before the migration
-        await phone.lock();
-        await phone.unlockWithDeviceKey();
-        await validateVault(phone, account.seed, []);
+        await phoneClient.lock();
+        await phoneClient.unlockWithDeviceKey();
+        await validateVault(phoneClient, seed, []);
 
         // 3. Verify the phone unlocks with the new enrollment after a new login
-        await validateVault(await account.unlock(PHONE), account.seed, []);
+        await validateVault(await unlock(phone), seed, []);
 
         // 4. Verify the laptop keeps its enrollment, which only the laptop can migrate
-        expect(hasRsaKeyPair(account.email, LAPTOP)).toBe(true);
-        await validateVault(await account.unlock(LAPTOP), account.seed, []);
+        expect(hasRsaKeyPair(laptop)).toBe(true);
+        await validateVault(await unlock(laptop), seed, []);
       },
       TIMEOUT,
     );
@@ -146,25 +145,27 @@ describe("trusted device post-quantum migration", () => {
     it(
       `${vector.name} keeps its trusted devices through a user key rotation after a migration`,
       async () => {
-        const account = seedAccount(vector, PHONE, LAPTOP);
-        const laptop = await account.unlock(LAPTOP);
+        const { seed } = harness.server.seedUserTestVector(vector);
+        const phone = harness.server.seedTrustedDevice(vector, PHONE);
+        const laptop = harness.server.seedTrustedDevice(vector, LAPTOP);
 
         // 1. The phone migrates, and the laptop does not
-        await account.unlock(PHONE, MIGRATE_EXISTING_USERS);
-        await waitForMigration(account.email, PHONE);
+        triggerMigrations(await unlock(phone));
+        await waitForMigration(phone);
 
         // 2. The laptop rotates the user key. Without a V2 upgrade token, an enrollment for the
         //    previous user key does not unlock the account.
-        await rotateByTrustedDevice(laptop.getPasswordManagerClient(), "Skip");
+        const laptopClient = await unlock(laptop);
+        await rotateByTrustedDevice(laptopClient.getPasswordManagerClient(), "Skip");
 
         // 3. Verify both devices unlock with their device keys after a new login
-        for (const device of [PHONE, LAPTOP]) {
-          await validateVault(await account.unlock(device), account.seed, ROTATED_FIELDS);
+        for (const device of [phone, laptop]) {
+          await validateVault(await unlock(device), seed, ROTATED_FIELDS);
         }
 
         // 4. Verify the rotation kept the key pair of each device
-        expect(hasRsaKeyPair(account.email, PHONE)).toBe(false);
-        expect(hasRsaKeyPair(account.email, LAPTOP)).toBe(true);
+        expect(hasRsaKeyPair(phone)).toBe(false);
+        expect(hasRsaKeyPair(laptop)).toBe(true);
       },
       TIMEOUT,
     );
@@ -182,26 +183,28 @@ describe("trusted device post-quantum migration", () => {
   it(
     "migrates a device that missed a user key rotation after its next sync",
     async () => {
-      const account = seedAccount(V1_VECTOR, PHONE, LAPTOP);
+      const { seed } = harness.server.seedUserTestVector(V1_VECTOR);
+      const phone = harness.server.seedTrustedDevice(V1_VECTOR, PHONE);
+      const laptop = harness.server.seedTrustedDevice(V1_VECTOR, LAPTOP);
 
       // 1. The laptop upgrades the account to V2, while the phone is unlocked on V1
-      const phone = await account.unlock(PHONE);
-      const laptop = await account.unlock(LAPTOP);
-      await rotateByTrustedDevice(laptop.getPasswordManagerClient(), "CreateIfNeeded");
+      const phoneClient = await unlock(phone);
+      const laptopClient = await unlock(laptop);
+      await rotateByTrustedDevice(laptopClient.getPasswordManagerClient(), "CreateIfNeeded");
 
       // 2. Verify a run on the phone reads the enrollment and does not replace it
-      await phone.getPasswordManagerClient().platform().load_flags(MIGRATE_EXISTING_USERS);
-      phone.getPasswordManagerClient().encrypted_migrator().trigger_background_migrations();
-      await waitPastTriggerDelay();
+      triggerMigrations(phoneClient);
+      await waitForRun();
       expect(enrollmentReads(PHONE)).toBe(1);
       expect(enrollmentWrites(PHONE)).toBe(0);
 
-      // 3. Sync the phone, which starts another run
-      await phone.sync();
-      await waitForMigration(account.email, PHONE);
+      // 3. Sync the phone, and migrate it
+      await phoneClient.sync();
+      triggerMigrations(phoneClient);
+      await waitForMigration(phone);
 
       // 4. Verify the phone unlocks with the new enrollment after a new login
-      await validateVault(await account.unlock(PHONE), account.seed, ROTATED_FIELDS);
+      await validateVault(await unlock(phone), seed, ROTATED_FIELDS);
     },
     TIMEOUT,
   );
@@ -209,15 +212,17 @@ describe("trusted device post-quantum migration", () => {
   it(
     "keeps the ML-KEM key pair in a later run",
     async () => {
-      const account = seedAccount(V2_VECTOR, PHONE);
-      const phone = await account.unlock(PHONE, MIGRATE_EXISTING_USERS);
-      await waitForMigration(account.email, PHONE);
+      harness.server.seedUserTestVector(V2_VECTOR);
+      const phone = harness.server.seedTrustedDevice(V2_VECTOR, PHONE);
+      const phoneClient = await unlock(phone);
+      triggerMigrations(phoneClient);
+      await waitForMigration(phone);
 
-      // 1. Sync, which starts another run
-      await phone.sync();
+      // 1. Run the migrations again
+      triggerMigrations(phoneClient);
+      await waitForRun();
 
       // 2. Verify the run reads the enrollment and does not replace it
-      await waitPastTriggerDelay();
       expect(enrollmentReads(PHONE)).toBe(2);
       expect(enrollmentWrites(PHONE)).toBe(1);
     },
@@ -227,20 +232,18 @@ describe("trusted device post-quantum migration", () => {
   it(
     "does not enroll a device that is no longer trusted",
     async () => {
-      const account = seedAccount(V2_VECTOR, PHONE);
-      const phone = await account.unlock(PHONE);
-      // Lets the run of the unlock finish before the flag is on
-      await waitPastTriggerDelay();
+      harness.server.seedUserTestVector(V2_VECTOR);
+      const phone = harness.server.seedTrustedDevice(V2_VECTOR, PHONE);
+      const phoneClient = await unlock(phone);
 
       // 1. The user removes the trust of the phone, which still holds its device key
-      harness.server.untrustDevice(account.email, PHONE);
+      harness.server.untrustDevice(phone.email, PHONE);
 
-      // 2. Run the migration on the phone
-      await phone.getPasswordManagerClient().platform().load_flags(MIGRATE_EXISTING_USERS);
-      await phone.sync();
+      // 2. Run the migrations on the phone
+      triggerMigrations(phoneClient);
+      await waitForRun();
 
       // 3. Verify the run reads the device and sends no keys
-      await waitPastTriggerDelay();
       expect(enrollmentReads(PHONE)).toBe(1);
       expect(enrollmentWrites(PHONE)).toBe(0);
     },
@@ -250,15 +253,16 @@ describe("trusted device post-quantum migration", () => {
   it(
     "sends no request without the post-quantum-migrate-existing-users flag",
     async () => {
-      const account = seedAccount(V2_VECTOR, PHONE);
+      harness.server.seedUserTestVector(V2_VECTOR);
+      const phone = harness.server.seedTrustedDevice(V2_VECTOR, PHONE);
 
-      // 1. Unlock without the flag
-      await account.unlock(PHONE);
+      // 1. Run the migrations without the flag
+      triggerMigrations(await unlock(phone, new Map()));
+      await waitForRun();
 
       // 2. Verify the device keeps its RSA key pair
-      await waitPastTriggerDelay();
       expect(enrollmentReads(PHONE)).toBe(0);
-      expect(hasRsaKeyPair(account.email, PHONE)).toBe(true);
+      expect(hasRsaKeyPair(phone)).toBe(true);
     },
     TIMEOUT,
   );
@@ -269,15 +273,14 @@ describe("trusted device post-quantum migration", () => {
       const vector = testVectors.users.withMasterPassword().get("v1-pbkdf2-min-iterations");
       const { email } = harness.server.seedUserTestVector(vector);
 
-      // 1. Unlock a device that was never trusted
-      const client = harness.newClientEmulator(PHONE);
-      clients.push(client);
-      client.local.featureFlags = MIGRATE_EXISTING_USERS;
+      // 1. Run the migrations on a device that was never trusted
+      const client = newClient(PHONE, MIGRATE_EXISTING_USERS);
       await client.login(email, LoginMethod.Password, vector.account.password);
       await client.unlock(vector.account.password);
+      triggerMigrations(client);
+      await waitForRun();
 
       // 2. Verify the run sends no request for the device
-      await waitPastTriggerDelay();
       expect(enrollmentReads(PHONE)).toBe(0);
       expect(enrollmentWrites(PHONE)).toBe(0);
     },

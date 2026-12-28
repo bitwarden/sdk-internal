@@ -34,7 +34,7 @@ export const REQUEST_IP_ADDRESS = "192.0.2.1";
  */
 const DEVICE_TYPE_NAMES: Record<number, string> = {
   0: "Android",
-  21: "SDK",
+  9: "Chrome",
 };
 
 export class AuthRequestServer {

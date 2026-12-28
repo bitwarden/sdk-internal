@@ -13,7 +13,7 @@ import type {
   WasmStateBridge,
 } from "@bitwarden/sdk-internal";
 
-import { SDK_DEVICE_TYPE } from "../server-emulator/devices";
+import { CHROME_BROWSER_DEVICE_TYPE } from "../server-emulator/devices";
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
 import {
   AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
@@ -50,7 +50,7 @@ export enum LoginMethod {
 export const LOGIN_REQUEST: LoginRequest = {
   clientId: "web",
   device: {
-    deviceType: "SDK",
+    deviceType: "ChromeBrowser",
     deviceIdentifier: "integration-test-device",
     deviceName: "Integration Tests",
     devicePushToken: undefined,
@@ -233,7 +233,7 @@ export class ClientEmulator {
    */
   async requestAdminApproval(): Promise<AdminApprovalRequest> {
     const { device } = this.loginRequest;
-    if (device.deviceType !== "SDK") {
+    if (device.deviceType !== "ChromeBrowser") {
       throw new Error(`no Device-Type number known for device type ${device.deviceType}`);
     }
 
@@ -249,7 +249,7 @@ export class ClientEmulator {
       headers: {
         Authorization: `Bearer ${this.local.token}`,
         "Content-Type": "application/json",
-        "Device-Type": String(SDK_DEVICE_TYPE),
+        "Device-Type": String(CHROME_BROWSER_DEVICE_TYPE),
         "Device-Identifier": device.deviceIdentifier,
       },
       body: JSON.stringify({
