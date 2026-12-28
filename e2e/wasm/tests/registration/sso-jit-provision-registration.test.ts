@@ -3,6 +3,7 @@
 import {
   MemberDecryptionType,
   OrganizationUserStatusType,
+  OrganizationUserType,
   PolicyType,
   type JitMasterPasswordRegistrationRequest,
   type TdeRegistrationRequest,
@@ -25,9 +26,13 @@ const TIMEOUT = 120_000;
 const ORGANIZATION = testVectors.organizations.get("example-org");
 const SSO_IDENTIFIER = "example-org-sso";
 
+/** A member of {@link ORGANIZATION} that the seed makes its Owner, who recovers accounts. */
+const OWNER = testVectors.users.withMasterPassword().get("v1-pbkdf2-password");
+
 /** A member that SSO provisioned, which has not registered keys yet. */
 const EMAIL = "sso-provisioned@test.bitwarden.com";
 const PASSWORD = "sso-provisioned-master-password";
+const RECOVERED_PASSWORD = "recovered-master-password";
 
 /**
  * The flag that sends a registration through `POST /sso-jit-provision-finish/*`. New registrations
@@ -60,7 +65,9 @@ describe("registration after an SSO login", () => {
    * enrolls members automatically, then provisions the member as its SSO login does.
    */
   function seed(memberDecryptionType: MemberDecryptionType): void {
-    org = harness.server.seedOrganizationTestVector(ORGANIZATION);
+    org = harness.server.seedOrganizationTestVector(ORGANIZATION, {
+      roles: { [OWNER.name]: OrganizationUserType.Owner },
+    });
     organizationId = String(org.organizationId);
     harness.server.setOrganizationSso(organizationId, {
       identifier: SSO_IDENTIFIER,
@@ -138,6 +145,28 @@ describe("registration after an SSO login", () => {
     expect(member.accountRecoveryKeyContainedKeyId).toBe(await relogin.bridge.get_user_key_id());
   }
 
+  /**
+   * Checks that the Owner can recover the member's account with its account recovery key, and that
+   * the member then unlocks the registered user key with the new master password.
+   */
+  async function expectOwnerRecoversAccount(registeredUserKey: string): Promise<void> {
+    const owner = harness.newClientEmulator();
+    await owner.login(OWNER.account.email, LoginMethod.Password, OWNER.account.password);
+    await owner.unlock(OWNER.account.password);
+    await owner.recoverOrganizationMemberAccount(
+      org.organizationId,
+      membership().organizationUserId,
+      RECOVERED_PASSWORD,
+    );
+
+    const recovered = harness.newClientEmulator();
+    await recovered.login(EMAIL, LoginMethod.Password, RECOVERED_PASSWORD);
+    await recovered.unlock(RECOVERED_PASSWORD);
+    expect(await recovered.getPasswordManagerClient().crypto().get_user_encryption_key()).toBe(
+      registeredUserKey,
+    );
+  }
+
   /** Checks the server holds no account recovery key for the member. */
   function expectNotEnrolledIntoAccountRecovery(): void {
     const member = membership();
@@ -200,6 +229,9 @@ describe("registration after an SSO login", () => {
         //    the user key the account registered
         expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
         await expectEnrolledIntoAccountRecoveryWithCurrentUserKey(relogin);
+
+        // 5. Verify server state: the Owner recovers the account with the account recovery key
+        await expectOwnerRecoversAccount(registered.user_key);
       },
       TIMEOUT,
     );
@@ -311,6 +343,9 @@ describe("registration after an SSO login", () => {
         //    the user key the account registered
         expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
         await expectEnrolledIntoAccountRecoveryWithCurrentUserKey(relogin);
+
+        // 5. Verify server state: the Owner recovers the account with the account recovery key
+        await expectOwnerRecoversAccount(registered.user_key);
       },
       TIMEOUT,
     );
