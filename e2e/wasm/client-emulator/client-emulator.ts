@@ -45,7 +45,7 @@ export enum LoginMethod {
 
 /**
  * The device a test logs in from. Its identifier selects the trusted device encryption (TDE)
- * enrollment that a login returns; nothing here depends on the other values.
+ * enrollment that a login returns, and an admin approval request sends its device type.
  */
 export const LOGIN_REQUEST: LoginRequest = {
   clientId: "web",

@@ -198,9 +198,8 @@ describe("trusted device post-quantum migration", () => {
       expect(enrollmentReads(PHONE)).toBe(1);
       expect(enrollmentWrites(PHONE)).toBe(0);
 
-      // 3. Sync the phone, and migrate it
+      // 3. Sync the phone, which starts another run
       await phoneClient.sync();
-      triggerMigrations(phoneClient);
       await waitForMigration(phone);
 
       // 4. Verify the phone unlocks with the new enrollment after a new login
