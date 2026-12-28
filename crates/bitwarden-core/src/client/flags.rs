@@ -26,6 +26,9 @@ pub struct Flags {
     /// accounts.
     pub post_quantum_e2e_crypto_m1: bool,
 
+    /// Replace the RSA key pairs of existing users with composite ML-KEM key pairs.
+    pub post_quantum_migrate_existing_users: bool,
+
     /// Upgrade V1 user keys to V2 on key rotation. While off, a V1 user key rotates to a new V1
     /// user key, so older devices that cannot read V2 data keep working.
     pub force_upgrade_v2_encryption: bool,
@@ -92,6 +95,14 @@ mod tests {
         map.insert("post-quantum-e2e-crypto-m1".into(), true);
         let flags = Flags::load_from_map(map);
         assert!(flags.post_quantum_e2e_crypto_m1);
+    }
+
+    #[test]
+    fn test_load_post_quantum_migrate_existing_users() {
+        let mut map = std::collections::HashMap::new();
+        map.insert("post-quantum-migrate-existing-users".into(), true);
+        let flags = Flags::load_from_map(map);
+        assert!(flags.post_quantum_migrate_existing_users);
     }
 
     #[test]
