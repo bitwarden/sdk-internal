@@ -47,6 +47,9 @@ pub enum MakeCredentialError {
     UnknownEnum(#[from] UnknownEnumError),
     #[error("Missing attested_credential_data")]
     MissingAttestedCredentialData,
+    /// None of the requested algorithms are supported, or enabled for new passkeys.
+    #[error("No supported algorithms")]
+    NoSupportedAlgorithms,
     #[error("make_credential error: {0}")]
     Other(String),
 }
@@ -136,11 +139,17 @@ impl<'a> Fido2Authenticator<'a> {
             .expect("Mutex is not poisoned")
             .replace(request.options.uv);
 
+        // Skip parameters with an unknown type or algorithm, as WebAuthn
+        // requires. passkey-rs only supports registered algorithms, so this
+        // also drops custom algorithms.
+        //
+        // If none are left, the authenticator rejects the request as having no
+        // supported algorithm.
         let pub_key_cred_params: Vec<_> = request
             .pub_key_cred_params
             .into_iter()
-            .map(TryInto::try_into)
-            .collect::<Result<_, _>>()?;
+            .filter_map(|param| param.try_into().ok())
+            .collect();
 
         let mut authenticator = self.get_authenticator(true).await;
         self.set_new_credential_algorithm(&authenticator, &pub_key_cred_params);
@@ -180,6 +189,9 @@ impl<'a> Fido2Authenticator<'a> {
 
         let response = match response {
             Ok(x) => x,
+            Err(StatusCode::Known(Ctap2Error::UnsupportedAlgorithm)) => {
+                return Err(MakeCredentialError::NoSupportedAlgorithms);
+            }
             Err(e) => return Err(MakeCredentialError::Other(format!("{e:?}"))),
         };
 

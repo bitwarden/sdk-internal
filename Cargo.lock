@@ -508,6 +508,7 @@ dependencies = [
  "clap",
  "http",
  "ldap3",
+ "libc",
  "reqwest",
  "reqwest-middleware",
  "rustls",
@@ -522,6 +523,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "windows-sys 0.59.0",
  "wiremock",
 ]
 

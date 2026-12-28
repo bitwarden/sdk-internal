@@ -242,11 +242,10 @@ impl UnsignedSharedKey {
                 #[expect(deprecated)]
                 Self::encapsulate_key_unsigned(encapsulated_key, encapsulation_key)
             }
-            RawPublicKey::MlKem1024EcdhP384 { key, key_id } => Ok(UnsignedSharedKey::CoseEncrypt {
+            RawPublicKey::MlKem1024EcdhP384(_) => Ok(UnsignedSharedKey::CoseEncrypt {
                 data: cose::unsigned_shared_key::encapsulate(
                     encapsulated_key,
-                    key,
-                    key_id,
+                    encapsulation_key,
                     namespace,
                 )?,
             }),
@@ -324,12 +323,9 @@ impl UnsignedSharedKey {
         let private_key = ctx.dangerous_get_private_key(decapsulation_key)?;
 
         let key = match (self, private_key.inner()) {
-            (
-                UnsignedSharedKey::CoseEncrypt { data },
-                RawPrivateKey::MlKem1024EcdhP384 { key, key_id },
-            ) => {
+            (UnsignedSharedKey::CoseEncrypt { data }, RawPrivateKey::MlKem1024EcdhP384(_)) => {
                 let parsed = cose::unsigned_shared_key::parse(data)?;
-                cose::unsigned_shared_key::decapsulate(&parsed, key, key_id, namespace)
+                cose::unsigned_shared_key::decapsulate(&parsed, private_key, namespace)
             }
             #[expect(deprecated)]
             _ => Self::decapsulate_key_unsigned(self, private_key),
@@ -686,7 +682,7 @@ XKZBokBGnjFnTnKcs7nv/O8=
 
                 assert_eq!(
                     shared_key.encrypted_by_key_id().unwrap(),
-                    public_key.key_id()
+                    Some(public_key.key_id())
                 );
                 assert_eq!(shared_key.contained_key_id().unwrap(), contained);
                 assert!(contained.is_some());

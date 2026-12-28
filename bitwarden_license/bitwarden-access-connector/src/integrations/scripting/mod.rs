@@ -11,8 +11,8 @@
 //!    its complete environment. A PowerShell script runs as an argument to a discovered or
 //!    configured host.
 //! 3. **Run** ([`runner`]): a [`ScriptRunner`] spawns the process, writes the payload and waits for
-//!    it to exit, killing it at the timeout. Tests substitute a recording runner, so nothing is
-//!    spawned.
+//!    it to exit, killing it and everything it started at the timeout ([`process_tree`]). Tests
+//!    substitute a recording runner, so nothing is spawned.
 //! 4. **Classify** ([`outcome`]): the exit code, signal or invocation error becomes success or an
 //!    [`IntegrationError`].
 //!
@@ -44,6 +44,7 @@
 
 mod command;
 mod outcome;
+mod process_tree;
 mod runner;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};

@@ -17,6 +17,8 @@
 use bitwarden_crypto_primitives::sha256;
 use ciborium::{Value, value::Integer};
 
+use crate::{KeyId, keys::KEY_ID_SIZE};
+
 /// An [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679) COSE Key Thumbprint.
 ///
 /// ```no_run
@@ -33,6 +35,13 @@ impl CoseKeyThumbprint {
     /// The raw 32-byte SHA-256 digest.
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    /// Returns the first [`KEY_ID_SIZE`] bytes as a [`KeyId`].
+    pub(crate) fn to_key_id(&self) -> KeyId {
+        let mut key_id = [0u8; KEY_ID_SIZE];
+        key_id.copy_from_slice(&self.0[..KEY_ID_SIZE]);
+        KeyId::from(key_id)
     }
 
     /// Constructs a thumbprint from a raw 32-byte SHA-256 digest.

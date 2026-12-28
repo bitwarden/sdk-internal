@@ -38,15 +38,15 @@ use coset::{
 use zeroize::Zeroizing;
 
 use crate::{
-    ContentFormat, CryptoError, SymmetricCryptoKey, UnsignedSharedKeyNamespace,
+    ContentFormat, CryptoError, PrivateKey, PublicKey, RawPrivateKey, RawPublicKey,
+    SymmetricCryptoKey, UnsignedSharedKeyNamespace,
     cose::{
         ALG_MLKEM1024_P384, KEM_CIPHERTEXT, SafeObjectNamespace, extract_bytes,
         symmetric::CoseEncryptCipher,
     },
+    error::UnsupportedOperationError,
     hazmat::{
-        composite_kem::{
-            CompositeDecapsulationKey, CompositeEncapsulationKey, CompositeKem, MlKem1024EcdhP384,
-        },
+        composite_kem::{CompositeKem, MlKem1024EcdhP384},
         symmetric_encryption::aes_gcm::{Aes256Gcm, KEY_SIZE, NONCE_SIZE},
     },
     keys::KeyId,
@@ -87,20 +87,25 @@ impl ParsedSharedKey {
 
 /// Encapsulates `shared_key` to `recipient_key`, returning the tagged COSE_Encrypt bytes.
 ///
-/// Fails with [`CryptoError::WrongKeyType`] for `Aes256CbcKey`, which has no key ID.
+/// Fails with [`CryptoError::OperationNotSupported`] for an RSA `recipient_key`, and with
+/// [`CryptoError::WrongKeyType`] for `Aes256CbcKey`, which has no key ID.
 pub(crate) fn encapsulate(
     shared_key: &SymmetricCryptoKey,
-    recipient_key: &CompositeEncapsulationKey<MlKem1024EcdhP384>,
-    recipient_key_id: &KeyId,
+    recipient_key: &PublicKey,
     namespace: UnsignedSharedKeyNamespace,
 ) -> Result<Vec<u8>, CryptoError> {
+    let RawPublicKey::MlKem1024EcdhP384(encapsulation_key) = recipient_key.inner() else {
+        return Err(CryptoError::OperationNotSupported(
+            UnsupportedOperationError::EncryptionNotImplementedForKey,
+        ));
+    };
     let Some(contained_key_id) = shared_key.key_id() else {
         return Err(CryptoError::WrongKeyType);
     };
 
-    let (kem_ciphertext, shared_secret) = Kem::encapsulate(recipient_key)?;
+    let (kem_ciphertext, shared_secret) = Kem::encapsulate(encapsulation_key)?;
 
-    let recipient_protected = recipient_protected_header(recipient_key_id);
+    let recipient_protected = recipient_protected_header(&recipient_key.key_id());
     let cek = derive_cek(
         shared_secret.as_slice(),
         &recipient_protected.clone().to_vec().map_err(unparseable)?,
@@ -125,17 +130,22 @@ pub(crate) fn encapsulate(
 
 /// Decapsulates the shared key in `parsed` with `private_key`.
 ///
-/// Fails if `namespace` or `private_key_id` do not match the headers, or authentication fails.
+/// Fails with [`CryptoError::OperationNotSupported`] for an RSA `private_key`. Fails if
+/// `namespace` or the key ID of `private_key` do not match the headers, or authentication fails.
 pub(crate) fn decapsulate(
     parsed: &ParsedSharedKey,
-    private_key: &CompositeDecapsulationKey<MlKem1024EcdhP384>,
-    private_key_id: &KeyId,
+    private_key: &PrivateKey,
     namespace: UnsignedSharedKeyNamespace,
 ) -> Result<SymmetricCryptoKey, CryptoError> {
+    let RawPrivateKey::MlKem1024EcdhP384(decapsulation_key) = private_key.inner() else {
+        return Err(CryptoError::OperationNotSupported(
+            UnsupportedOperationError::DecryptionNotImplementedForKey,
+        ));
+    };
     if parsed.namespace != namespace {
         return Err(CryptoError::KeyDecrypt);
     }
-    if parsed.recipient_key_id != *private_key_id {
+    if parsed.recipient_key_id != private_key.key_id() {
         return Err(CryptoError::WrongCoseKeyId);
     }
 
@@ -146,7 +156,7 @@ pub(crate) fn decapsulate(
         .as_ref()
         .ok_or(CryptoError::UnparseableUnsignedSharedKey)?;
 
-    let shared_secret = Kem::decapsulate(private_key, &parsed.kem_ciphertext)?;
+    let shared_secret = Kem::decapsulate(decapsulation_key, &parsed.kem_ciphertext)?;
     let cek = derive_cek(shared_secret.as_slice(), recipient_protected)?;
     let key_bytes = Zeroizing::new(Aes256Gcm::decrypt_cose(&parsed.cose_encrypt, &cek)?);
 
@@ -297,6 +307,7 @@ fn unparseable<E>(_: E) -> CryptoError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm};
 
     #[test]
     fn derive_cek_known_answer() {
@@ -322,5 +333,48 @@ mod tests {
             hex::encode(cek.as_slice()),
             "ee064f765e1e82670d098777264fc58ae5fd77ce699e34b38b866c2856e692bb"
         );
+    }
+
+    const NAMESPACE: UnsignedSharedKeyNamespace = UnsignedSharedKeyNamespace::OrganizationKey;
+
+    #[test]
+    fn decapsulate_rejects_wrong_key_id() {
+        let shared_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256Gcm);
+        let private_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+        let other_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+
+        let encapsulated =
+            encapsulate(&shared_key, &private_key.to_public_key(), NAMESPACE).unwrap();
+        let parsed = parse(&encapsulated).unwrap();
+
+        assert!(decapsulate(&parsed, &private_key, NAMESPACE).is_ok());
+        assert!(matches!(
+            decapsulate(&parsed, &other_key, NAMESPACE),
+            Err(CryptoError::WrongCoseKeyId)
+        ));
+    }
+
+    #[test]
+    fn rejects_rsa_keys() {
+        let shared_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256Gcm);
+        let rsa_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let composite_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+
+        assert!(matches!(
+            encapsulate(&shared_key, &rsa_key.to_public_key(), NAMESPACE),
+            Err(CryptoError::OperationNotSupported(
+                UnsupportedOperationError::EncryptionNotImplementedForKey
+            ))
+        ));
+
+        let encapsulated =
+            encapsulate(&shared_key, &composite_key.to_public_key(), NAMESPACE).unwrap();
+        let parsed = parse(&encapsulated).unwrap();
+        assert!(matches!(
+            decapsulate(&parsed, &rsa_key, NAMESPACE),
+            Err(CryptoError::OperationNotSupported(
+                UnsupportedOperationError::DecryptionNotImplementedForKey
+            ))
+        ));
     }
 }

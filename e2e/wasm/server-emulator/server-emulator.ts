@@ -181,7 +181,7 @@ export interface SeededOrganization {
   members: Record<string, SeededTestVector>;
 }
 
-/** What {@link ApiServer.seedUser} hands back, so a test does not have to dig the account out again. */
+/** What {@link ServerEmulator.seedUser} hands back, so a test does not have to dig the account out again. */
 export interface SeededAccount {
   userId: AccountId;
   email: string;
@@ -218,7 +218,14 @@ export interface SeededTestVector<V extends UserVector = UserVector> extends See
 }
 
 export class ServerEmulator {
-  /** The rows every service reads and writes. Tests assert on these. */
+  /**
+   * The rows every service reads and writes.
+   *
+   * For setup a client can't do, such as replaying or corrupting a row. Don't assert on these when
+   * a client request can show the same outcome: verify through a fresh client instead, so the test
+   * can also run against a live server. When no client request exposes a value, a test may read it
+   * here, with a comment saying why.
+   */
   readonly db = new Database();
 
   readonly api = new ApiServer(this.db);
@@ -229,7 +236,11 @@ export class ServerEmulator {
   readonly authRequests = new AuthRequestServer(this.db);
   readonly attachmentStorage = new AttachmentStorage(this.db);
 
-  /** The seeded account with this email. Throws if there is none. */
+  /**
+   * The seeded account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
   getUser(email: string): UserEntity {
     const [user] = this.db.users.filter((candidate) => candidate.email === email);
     if (user === undefined) {
@@ -243,8 +254,9 @@ export class ServerEmulator {
    * Inserts an account and the vault it owns: its profile and cryptographic state, plus every
    * cipher and folder the vector carries, each owned by that account and in no organization.
    *
-   * Returns handles onto the stored rows, so a test reads what the server holds now rather than
-   * what the vector held at seed time.
+   * Returns handles onto the stored rows, which reflect what the server holds now rather than what
+   * the vector held at seed time. Reading them is reading emulator state: see
+   * {@link ServerEmulator.db} for when a test may assert on it.
    */
   seedUser(vector: SeedAccount): SeededAccount {
     const { account } = vector;
@@ -403,7 +415,11 @@ export class ServerEmulator {
     return { organizationId: vector.organizationId, vector, seed, members };
   }
 
-  /** The organization with this id. Throws if there is none. */
+  /**
+   * The organization with this id. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
   getOrganization(organizationId: OrganizationId | string): OrganizationEntity {
     const organization = this.db.organizations.get(String(organizationId));
     if (organization === undefined) {
@@ -416,6 +432,8 @@ export class ServerEmulator {
   /**
    * The membership of the user with this email in the organization. Throws if the user is not a
    * member.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
    */
   getOrganizationMember(
     organizationId: OrganizationId | string,

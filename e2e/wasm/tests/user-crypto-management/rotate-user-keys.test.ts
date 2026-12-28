@@ -436,6 +436,7 @@ describe("rotate user keys", () => {
       await otherDevice.login(email, LoginMethod.Password, vector.account.password);
       await otherDevice.unlock(vector.account.password);
 
+      // Setup, not verification: kept from the emulator's row so the server can replay it in step 3
       const v1State = harness.server.getUser(email).accountCryptographicState;
 
       // 2. One device upgrades the account, and both pick the upgrade up
@@ -453,7 +454,8 @@ describe("rotate user keys", () => {
       expect(upgradedState).toHaveProperty("V2");
       const upgradedKeyId = await rotatingDevice.bridge.get_user_key_id();
 
-      // 3. The server replays the state it held before the upgrade
+      // 3. The server replays the state it held before the upgrade. No client can produce this,
+      //    so the test rewrites the emulator's row to simulate a malicious server.
       const stored = harness.server.getUser(email);
       stored.accountCryptographicState = v1State;
       stored.userKeyId = REPLAYED_KEY_ID;
