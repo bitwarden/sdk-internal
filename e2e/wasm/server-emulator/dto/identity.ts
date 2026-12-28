@@ -1,5 +1,7 @@
 // The identity server's prelogin and token models.
 
+import type { EncString, UnsignedSharedKey } from "@bitwarden/sdk-internal";
+
 import type { UserEntity } from "../entities";
 import { AccountKeysResponse } from "./account-keys";
 import { KdfModel, type KdfTypeValue } from "./kdf";
@@ -66,6 +68,16 @@ export class TokenResponse {
       },
     };
   }
+}
+
+/**
+ * `TrustedDeviceUserDecryptionOption` — the enrollment a trusted device receives when it logs in.
+ *
+ * Only the keys are modelled. Both are absent for a device that is not trusted.
+ */
+export interface TrustedDeviceOption {
+  encryptedPrivateKey?: EncString;
+  encryptedUserKey?: UnsignedSharedKey;
 }
 
 /** OAuth2 error, as the token endpoint answers. */

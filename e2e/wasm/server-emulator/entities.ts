@@ -192,6 +192,36 @@ export interface EmergencyAccessEntity {
 }
 
 /**
+ * A device an account logged in from, as the server holds it.
+ *
+ * The three keys are the device's trusted device encryption (TDE) enrollment. All of them are
+ * `null` for a device that is not trusted.
+ */
+export interface DeviceEntity {
+  id: string;
+  userId: AccountId;
+  /** Chosen by the client, and unique only within one account. */
+  identifier: string;
+  name: string;
+  /** The numeric `DeviceType`. */
+  type: number;
+  creationDate: string;
+  /** The user key, encapsulated to the device's public key. */
+  encryptedUserKey: UnsignedSharedKey | null;
+  /** The device's public key, encrypted with the user key. */
+  encryptedPublicKey: EncString | null;
+  /** The device's private key, encrypted with the device key, which never leaves the device. */
+  encryptedPrivateKey: EncString | null;
+}
+
+/** A device with a TDE enrollment. */
+export type TrustedDeviceEntity = DeviceEntity & {
+  encryptedUserKey: UnsignedSharedKey;
+  encryptedPublicKey: EncString;
+  encryptedPrivateKey: EncString;
+};
+
+/**
  * A request from a device that is logged in but cannot unlock, as the server holds it.
  *
  * Only admin approval requests are modelled, so every request belongs to an organization. The

@@ -37,6 +37,21 @@ export async function rotateByPassword(
   });
 }
 
+/** Rotates the user key of a trusted device encryption (TDE) account, which has no password. */
+export async function rotateByTrustedDevice(
+  sdk: PasswordManagerClient,
+  upgradeTokenAction: UpgradeTokenAction,
+  forceUpgradeV2: ForceUpgradeV2 = "on",
+): Promise<void> {
+  await setForceUpgradeV2(sdk, forceUpgradeV2);
+  await sdk.user_crypto_management().rotate_user_keys({
+    key_rotation_method: "Tde",
+    trusted_emergency_access_public_keys: [],
+    trusted_organization_public_keys: [],
+    upgrade_token_action: upgradeTokenAction,
+  });
+}
+
 /** Changes the account's password and rotates its user key in one request. */
 export async function changePasswordAndRotate(
   sdk: PasswordManagerClient,

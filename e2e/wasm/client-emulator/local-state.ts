@@ -14,6 +14,7 @@ import type {
 import { asOrganizationId, asUnsignedSharedKey, asUserId } from "../tests/type-assertion-helpers";
 import { makePasswordManagerClient, makeStateBridge } from "../tests/utils";
 
+import type { TrustedDeviceOption } from "../server-emulator/dto/identity";
 import { API_URL, IDENTITY_URL } from "../server-emulator/urls";
 
 /** Points the SDK at the server emulator. Nothing listens; every request is served by the fetch mock. */
@@ -92,6 +93,9 @@ export class LocalState {
 
   /** Organization keys sealed to this account, keyed by organization id. */
   organizationKeys: Record<string, string> = {};
+
+  /** The enrollment that the last login returned, which a client keeps to unlock with later. */
+  trustedDeviceOption: TrustedDeviceOption = {};
 
   /** Applies to clients built after it is set. */
   unlockMigrations = UnlockMigrations.Perform;

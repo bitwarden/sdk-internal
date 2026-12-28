@@ -5,6 +5,7 @@ import type { Send } from "@bitwarden/sdk-internal";
 import type {
   AuthRequestEntity,
   CipherEntity,
+  DeviceEntity,
   EmergencyAccessEntity,
   FolderEntity,
   OrganizationEntity,
@@ -129,6 +130,7 @@ export class Database {
   readonly authRequests = new Table<AuthRequestEntity>(
     new SequentialUuidGenerator("auth-requests"),
   );
+  readonly devices = new Table<DeviceEntity>(new SequentialUuidGenerator("devices"));
   readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
   /** Encrypted attachment files, keyed by `attachmentFileKey`. */
   readonly attachmentFiles = new Map<string, Uint8Array<ArrayBuffer>>();

@@ -5,10 +5,13 @@ import { ApiServer } from "./api-server";
 import { AttachmentStorage, attachmentFileKey } from "./attachment-storage";
 import { AuthRequestServer } from "./auth-request-server";
 import { Database } from "./database";
+import { DeviceServer } from "./device-server";
+import { deviceOf, SDK_DEVICE_TYPE } from "./devices";
 import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
 import type {
   AccountId,
+  DeviceEntity,
   OrganizationEntity,
   OrganizationMember,
   PolicyEntity,
@@ -52,7 +55,11 @@ import type {
   V2UpgradeToken,
   WrappedAccountCryptographicState,
 } from "@bitwarden/sdk-internal";
-import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
+import {
+  OrganizationUserStatusType,
+  OrganizationUserType,
+  PureCrypto,
+} from "@bitwarden/sdk-internal";
 
 /** Binds every route key in `routes` to `origin`. */
 export function bindToOrigin(routes: Routes, origin: string): Routes {
@@ -234,6 +241,7 @@ export class ServerEmulator {
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
   readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
   readonly authRequests = new AuthRequestServer(this.db);
+  readonly devices = new DeviceServer(this.db);
   readonly attachmentStorage = new AttachmentStorage(this.db);
 
   /**
@@ -312,6 +320,68 @@ export class ServerEmulator {
     const seed = modify(toSeedAccount(vector));
 
     return { vector, seed, ...this.seedUser(seed) };
+  }
+
+  /**
+   * Seeds a device of a seeded account with the trusted device encryption (TDE) enrollment its
+   * vector records, and returns the device key that the device itself holds.
+   *
+   * The vector does not record the device's encrypted public key, so it is made here from the
+   * recorded keys. Devices seeded from one vector share a key pair, which real devices do not.
+   */
+  seedTrustedDevice(vector: UserVector, deviceIdentifier: string): SymmetricKey {
+    const method = vector.unlockMethods.find((candidate) => "deviceKey" in candidate);
+    if (method === undefined || !("deviceKey" in method)) {
+      throw new Error(`user vector ${vector.name} records no trusted device`);
+    }
+    const { device_key, protected_device_private_key, device_protected_user_key } =
+      method.deviceKey;
+
+    const privateKey = PureCrypto.unwrap_public_key_encryption_private_key(
+      String(protected_device_private_key),
+      Buffer.from(device_key, "base64"),
+    );
+    const encryptedPublicKey = PureCrypto.wrap_public_key_encryption_public_key(
+      PureCrypto.derive_public_key_encryption_public_key(privateKey),
+      Buffer.from(String(vector.rawCryptographicState.userKey), "base64"),
+    );
+
+    const id = this.db.devices.newId();
+    this.db.devices.set(id, {
+      id,
+      userId: this.getUser(vector.account.email).userId,
+      identifier: deviceIdentifier,
+      name: deviceIdentifier,
+      type: SDK_DEVICE_TYPE,
+      creationDate: this.db.revisions.current(),
+      encryptedUserKey: device_protected_user_key,
+      encryptedPublicKey: asEncString(encryptedPublicKey),
+      encryptedPrivateKey: protected_device_private_key,
+    });
+
+    return device_key as unknown as SymmetricKey;
+  }
+
+  /**
+   * The device of the account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
+  getDevice(email: string, deviceIdentifier: string): DeviceEntity {
+    const device = deviceOf(this.db, this.getUser(email), deviceIdentifier);
+    if (device === undefined) {
+      throw new Error(`${email} has no seeded device ${deviceIdentifier}`);
+    }
+
+    return device;
+  }
+
+  /** Removes a device's TDE enrollment, as `POST /devices/untrust` does. */
+  untrustDevice(email: string, deviceIdentifier: string): void {
+    const device = this.getDevice(email, deviceIdentifier);
+    device.encryptedUserKey = null;
+    device.encryptedPublicKey = null;
+    device.encryptedPrivateKey = null;
   }
 
   /**
@@ -565,6 +635,7 @@ export class ServerEmulator {
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
       ...bindToOrigin(this.authRequests.routes(), API_URL),
+      ...bindToOrigin(this.devices.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),
       ...bindToOrigin(this.attachmentStorage.routes(), ATTACHMENTS_URL),

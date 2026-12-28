@@ -11,7 +11,7 @@ import {
   MasterPasswordAuthenticationDataModel,
   MasterPasswordUnlockDataModel,
 } from "./master-password";
-import type { OrganizationEntity } from "../entities";
+import type { OrganizationEntity, TrustedDeviceEntity } from "../entities";
 import { V2UpgradeTokenResponse } from "./sync";
 import { CipherRequest } from "./vault";
 
@@ -31,7 +31,7 @@ export class CommonUnlockDataRequest {
   emergencyAccessUnlockData!: unknown[] | null;
   organizationAccountRecoveryUnlockData!: OrganizationAccountRecoveryRequest[] | null;
   passkeyUnlockData!: unknown[] | null;
-  deviceKeyUnlockData!: unknown[] | null;
+  deviceKeyUnlockData!: OtherDeviceKeysUpdateRequest[] | null;
   v2UpgradeToken?: V2UpgradeTokenResponse;
 }
 
@@ -43,6 +43,18 @@ export class CommonUnlockDataRequest {
 export class OrganizationAccountRecoveryRequest {
   organizationId!: string;
   resetPasswordKey?: string | null;
+}
+
+/**
+ * `OtherDeviceKeysUpdateRequestModel` — the enrollment of one trusted device, for the new user key.
+ *
+ * The device's private key is not part of it: it is encrypted with the device key, which a rotation
+ * does not change.
+ */
+export class OtherDeviceKeysUpdateRequest {
+  deviceId!: string;
+  encryptedPublicKey!: string;
+  encryptedUserKey!: string;
 }
 
 /** `AccountDataRequestModel` — the vault, re-encrypted under the new user key. */
@@ -126,7 +138,7 @@ export class RotateUserAccountKeysAndDataRequest {
 export class KeyRotationDataResponse {
   organizationPasswordResetKeyData!: OrganizationPasswordResetKeyDataResponse[];
   emergencyAccessKeyData!: unknown[];
-  trustedDeviceKeyData!: unknown[];
+  trustedDeviceKeyData!: TrustedDeviceKeyDataResponse[];
   passkeyKeyData!: unknown[];
 
   /** An account with no organizations, grantees, trusted devices or passkeys. */
@@ -139,10 +151,19 @@ export class KeyRotationDataResponse {
     };
   }
 
-  /** An account enrolled in account recovery in `organizations`. */
-  static forOrganizations(organizations: OrganizationEntity[]): KeyRotationDataResponse {
+  /** An account enrolled in account recovery in `organizations`, with these trusted devices. */
+  static forAccount(
+    organizations: OrganizationEntity[],
+    trustedDevices: TrustedDeviceEntity[],
+  ): KeyRotationDataResponse {
     return {
       ...KeyRotationDataResponse.empty(),
+      trustedDeviceKeyData: trustedDevices.map((device) => ({
+        object: "trustedDeviceKeyData" as const,
+        id: device.id,
+        encryptedPublicKey: String(device.encryptedPublicKey),
+        encryptedUserKey: String(device.encryptedUserKey),
+      })),
       organizationPasswordResetKeyData: organizations.flatMap((organization) =>
         organization.publicKey === undefined
           ? []
@@ -165,6 +186,14 @@ export class OrganizationPasswordResetKeyDataResponse {
   organizationId!: string;
   organizationName!: string;
   organizationPublicKey!: string;
+}
+
+/** `TrustedDeviceKeyDataResponseModel` — a trusted device of the account. */
+export class TrustedDeviceKeyDataResponse {
+  object!: "trustedDeviceKeyData";
+  id!: string;
+  encryptedPublicKey!: string;
+  encryptedUserKey!: string;
 }
 
 /** The body of `POST /accounts/key-management/user-key-id`. */

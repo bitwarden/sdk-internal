@@ -1,6 +1,7 @@
 // The client side of a test: the state a real client persists, plus the two operations that move an
 // account into it — a sync from the server, and an unlock.
 
+import { PureCrypto, UnsignedSharedKeyNamespace } from "@bitwarden/sdk-internal";
 import type {
   ClientSettings,
   InitUserCryptoMethod,
@@ -9,9 +10,11 @@ import type {
   LoginRequest,
   OrganizationId,
   PasswordManagerClient,
+  SymmetricKey,
   WasmStateBridge,
 } from "@bitwarden/sdk-internal";
 
+import { SDK_DEVICE_TYPE } from "../server-emulator/devices";
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
 import {
   AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
@@ -41,7 +44,10 @@ export enum LoginMethod {
   Unimplemented = "unimplemented",
 }
 
-/** The device a test logs in from. Identity records it; nothing here depends on the values. */
+/**
+ * The device a test logs in from. Its identifier selects the trusted device encryption (TDE)
+ * enrollment that a login returns; nothing here depends on the other values.
+ */
 export const LOGIN_REQUEST: LoginRequest = {
   clientId: "web",
   device: {
@@ -51,9 +57,6 @@ export const LOGIN_REQUEST: LoginRequest = {
     devicePushToken: undefined,
   },
 };
-
-/** The number the server knows the `SDK` device type by, which a client sends as `Device-Type`. */
-const SDK_DEVICE_TYPE = 21;
 
 /** What a client keeps after asking an admin to approve its device. */
 export interface AdminApprovalRequest {
@@ -188,6 +191,10 @@ export class ClientEmulator {
       // too, and it is the only place an account learns its KDF.
       this.preloginKdf = (await this.loginClient().get_password_prelogin(email)).kdf;
       this.local.setAccessToken(this.server.identity.issueToken(email));
+      this.local.trustedDeviceOption = this.server.identity.trustedDeviceOption(
+        email,
+        this.loginRequest.device.deviceIdentifier,
+      );
     }
 
     await this.sync();
@@ -321,6 +328,43 @@ export class ClientEmulator {
     }
 
     return { masterPasswordUnlock: { password, master_password_unlock: unlockData } };
+  }
+
+  /**
+   * Stores the device key of a trusted device, as a client does when it trusts the device.
+   *
+   * In the WASM bindings, only `post_keys_for_tde_registration` trusts a device, and it creates a
+   * new account. For an account from a test vector, the test passes the device key that
+   * `ServerEmulator.seedTrustedDevice` returns.
+   */
+  async storeDeviceKey(deviceKey: SymmetricKey): Promise<void> {
+    await this.local.bridge.set_device_key(deviceKey);
+  }
+
+  /**
+   * Unlocks with the stored device key and the enrollment that the last login returned.
+   *
+   * Decrypts the user key first and unlocks with that, as the TypeScript clients do. They do not use
+   * the `deviceKey` unlock method, which does not write the user key to the state bridge.
+   */
+  async unlockWithDeviceKey(): Promise<void> {
+    const deviceKey = await this.local.bridge.get_device_key();
+    const { encryptedPrivateKey, encryptedUserKey } = this.local.trustedDeviceOption;
+    if (deviceKey === null || encryptedPrivateKey === undefined || encryptedUserKey === undefined) {
+      throw new Error("this device is not trusted");
+    }
+
+    const devicePrivateKey = PureCrypto.unwrap_public_key_encryption_private_key(
+      String(encryptedPrivateKey),
+      Buffer.from(String(deviceKey), "base64"),
+    );
+    const userKey = PureCrypto.decapsulate_key_unsigned(
+      String(encryptedUserKey),
+      devicePrivateKey,
+      UnsignedSharedKeyNamespace.TrustedDeviceEncryption,
+    );
+
+    await this.unlockWithUserKey(String(userKey));
   }
 
   /** Brings a client up with an unlock method the test supplies rather than the account's own. */

@@ -71,7 +71,8 @@ export class AuthRequestServer {
    *
    * One server check is not modelled: with `PasswordlessAuth.KnownDevicesOnly` on, which is the
    * default, the server refuses a `deviceIdentifier` that is not one of the account's devices. The
-   * emulator records no devices, so it accepts any identifier.
+   * emulator records only the devices that a test seeds, not each device that logs in, so it
+   * accepts any identifier.
    */
   private createAdminRequest(user: UserEntity, request: MockRequest): MockReply {
     const posted = request.json<AuthRequestCreateRequest>();

@@ -1,11 +1,13 @@
 // An in-memory model of the identity service, which issues and refreshes access tokens.
 
 import type { Database } from "./database";
+import { deviceOf, isTrusted } from "./devices";
 import {
   OAuth2ErrorResponse,
   PasswordPreloginRequest,
   PasswordPreloginResponse,
   TokenResponse,
+  type TrustedDeviceOption,
 } from "./dto/identity";
 import type { MockReply, Routes } from "./http-mock";
 import type { UserEntity } from "./entities";
@@ -79,6 +81,29 @@ export class IdentityServer {
     this.db.sessions.set(token, user.userId);
 
     return token;
+  }
+
+  /**
+   * The trusted device option that a login of the account from this device returns.
+   *
+   * The real server sends it in the token response of an SSO login, which is not modelled. Like
+   * {@link issueToken}, this is emulator-only.
+   */
+  trustedDeviceOption(email: string, deviceIdentifier: string): TrustedDeviceOption {
+    const user = this.userFor(email);
+    if (user === undefined) {
+      throw new Error(`no seeded account with email ${email}`);
+    }
+
+    const device = deviceOf(this.db, user, deviceIdentifier);
+    if (device === undefined || !isTrusted(device)) {
+      return {};
+    }
+
+    return {
+      encryptedPrivateKey: device.encryptedPrivateKey,
+      encryptedUserKey: device.encryptedUserKey,
+    };
   }
 
   private userFor(email: string): UserEntity | undefined {

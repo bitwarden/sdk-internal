@@ -49,8 +49,15 @@ export class TestHarness<S extends ServerEmulator = ServerEmulator> {
     return this.emulator;
   }
 
-  newClientEmulator(): ClientEmulator {
-    return new ClientEmulator(this.settings, this.emulator, this.loginRequest);
+  /**
+   * A client with no local state. Pass a `deviceIdentifier` for a test that needs the server to
+   * tell the devices of an account apart; clients share one identifier otherwise.
+   */
+  newClientEmulator(deviceIdentifier = this.loginRequest.device.deviceIdentifier): ClientEmulator {
+    return new ClientEmulator({ ...this.settings, deviceIdentifier }, this.emulator, {
+      ...this.loginRequest,
+      device: { ...this.loginRequest.device, deviceIdentifier },
+    });
   }
 
   /**
