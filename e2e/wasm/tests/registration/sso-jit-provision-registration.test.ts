@@ -13,8 +13,8 @@ import {
   LoginMethod,
   type ClientEmulator,
 } from "../../client-emulator/client-emulator";
-import type { OrganizationMember } from "../../server-emulator/entities";
-import type { SeededOrganization } from "../../server-emulator/server-emulator";
+import type { DeviceEntity, OrganizationMember } from "../../server-emulator/entities";
+import type { SeededAccount, SeededOrganization } from "../../server-emulator/server-emulator";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
 import { asB64, asEncString, asUnsignedSharedKey, asUserId } from "../type-assertion-helpers";
@@ -47,6 +47,7 @@ describe("registration after an SSO login", () => {
   let harness: TestHarness;
   let org: SeededOrganization;
   let organizationId: string;
+  let provisioned: SeededAccount;
 
   beforeEach(() => {
     harness = testHarness();
@@ -70,7 +71,7 @@ describe("registration after an SSO login", () => {
       enabled: true,
       data: { autoEnrollEnabled: true },
     });
-    harness.server.seedSsoProvisionedUser(organizationId, EMAIL);
+    provisioned = harness.server.seedSsoProvisionedUser(organizationId, EMAIL);
   }
 
   /** The member's client, as the SSO login leaves it: authenticated, with no keys. */
@@ -92,32 +93,49 @@ describe("registration after an SSO login", () => {
     return asB64(publicKey);
   }
 
+  /**
+   * The member's membership, read from emulator state: `GET /sync` serves only confirmed
+   * memberships, and no response carries the key id contained in an account recovery key.
+   */
   function membership(): OrganizationMember {
-    const { userId } = harness.server.getUser(EMAIL);
-    const member = harness.server
-      .getOrganization(organizationId)
-      .members.find((candidate) => candidate.userId === userId);
-    if (member == null) {
-      throw new Error(`${EMAIL} is not a member of ${organizationId}`);
-    }
-
-    return member;
+    return harness.server.getOrganizationMember(organizationId, EMAIL);
   }
 
   /**
-   * Checks the server holds an encryption V2 account for the member, with the id of its user key.
+   * The device the member registered from, read from emulator state: a client receives the device
+   * keys in its login response, which the emulator does not model.
    */
-  function expectRegisteredEncryptionV2Account(): void {
-    const user = harness.server.getUser(EMAIL);
-    expect(user.accountCryptographicState).toHaveProperty("V2");
-    expect(user.userKeyId).toMatch(/^[0-9a-f]{32}$/);
+  function registeredDevice(): DeviceEntity {
+    return harness.server.getDevice(EMAIL, LOGIN_REQUEST.device.deviceIdentifier);
   }
 
-  /** Checks the server holds an account recovery key containing the member's current user key. */
-  function expectEnrolledIntoAccountRecoveryWithCurrentUserKey(): void {
+  /**
+   * Checks that `relogin`, a fresh client that unlocked, synced an encryption V2 account with the
+   * id of its user key, and holds the user key that the registration returned.
+   */
+  async function expectRegisteredEncryptionV2Account(
+    relogin: ClientEmulator,
+    registeredUserKey: string,
+  ): Promise<void> {
+    expect(await relogin.getPasswordManagerClient().crypto().get_user_encryption_key()).toBe(
+      registeredUserKey,
+    );
+    // No public call exposes the synced account keys or the synced user key id.
+    expect(await relogin.bridge.get_account_cryptographic_state()).toHaveProperty("V2");
+    expect(await relogin.bridge.get_user_key_id()).toMatch(/^[0-9a-f]{32}$/);
+  }
+
+  /**
+   * Checks the server holds an account recovery key containing the member's current user key, whose
+   * id `relogin` synced.
+   */
+  async function expectEnrolledIntoAccountRecoveryWithCurrentUserKey(
+    relogin: ClientEmulator,
+  ): Promise<void> {
     const member = membership();
     expect(member.accountRecoveryKey).toMatch(/^\d+\./);
-    expect(member.accountRecoveryKeyContainedKeyId).toBe(harness.server.getUser(EMAIL).userKeyId);
+    // No public call exposes the synced user key id.
+    expect(member.accountRecoveryKeyContainedKeyId).toBe(await relogin.bridge.get_user_key_id());
   }
 
   /** Checks the server holds no account recovery key for the member. */
@@ -135,13 +153,22 @@ describe("registration after an SSO login", () => {
         org_id: org.organizationId,
         org_public_key: organizationPublicKey(),
         organization_sso_identifier: SSO_IDENTIFIER,
-        user_id: asUserId(harness.server.getUser(EMAIL).userId),
+        user_id: asUserId(provisioned.userId),
         salt: EMAIL,
         master_password: PASSWORD,
         master_password_hint: undefined,
         reset_password_enroll: true,
         ...overrides,
       };
+    }
+
+    /** A fresh client that logs in and unlocks with the master password the member registered. */
+    async function reloginWithMasterPassword(): Promise<ClientEmulator> {
+      const relogin = harness.newClientEmulator();
+      await relogin.login(EMAIL, LoginMethod.Password, PASSWORD);
+      await relogin.unlock(PASSWORD);
+
+      return relogin;
     }
 
     it(
@@ -157,23 +184,22 @@ describe("registration after an SSO login", () => {
           .registration()
           .post_keys_for_jit_password_registration(request());
 
-        // 2. Verify server state: an encryption V2 account, an accepted membership, and an account
-        //    recovery key that contains the user key the account registered
-        expectRegisteredEncryptionV2Account();
-        expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
-        expectEnrolledIntoAccountRecoveryWithCurrentUserKey();
-
-        // 3. Verify local state: the client unlocks with the user key the registration returned,
+        // 2. Verify local state: the client unlocks with the user key the registration returned,
         //    and then with the master password it registered
         await client.sync();
         await client.unlockWithUserKey(registered.user_key);
         await client.lock();
         await client.unlock(PASSWORD);
 
-        // 4. Verify server state: a fresh login with the master password unlocks
-        const relogin = harness.newClientEmulator();
-        await relogin.login(EMAIL, LoginMethod.Password, PASSWORD);
-        await relogin.unlock(PASSWORD);
+        // 3. Verify server state: a fresh login with the master password unlocks an encryption V2
+        //    account
+        const relogin = await reloginWithMasterPassword();
+        await expectRegisteredEncryptionV2Account(relogin, registered.user_key);
+
+        // 4. Verify server state: an accepted membership, and an account recovery key that contains
+        //    the user key the account registered
+        expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
+        await expectEnrolledIntoAccountRecoveryWithCurrentUserKey(relogin);
       },
       TIMEOUT,
     );
@@ -185,14 +211,16 @@ describe("registration after an SSO login", () => {
         const client = await provisionedClient();
 
         // 1. Register without enrolling
-        await client
+        const registered = await client
           .getPasswordManagerClient()
           .auth()
           .registration()
           .post_keys_for_jit_password_registration(request({ reset_password_enroll: false }));
 
-        // 2. Verify server state: an accepted membership without an account recovery key
-        expectRegisteredEncryptionV2Account();
+        // 2. Verify server state: an encryption V2 account that a fresh login unlocks, and an
+        //    accepted membership without an account recovery key
+        const relogin = await reloginWithMasterPassword();
+        await expectRegisteredEncryptionV2Account(relogin, registered.user_key);
         expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
         expectNotEnrolledIntoAccountRecovery();
       },
@@ -206,14 +234,16 @@ describe("registration after an SSO login", () => {
         const client = await provisionedClient();
 
         // 1. Register for an open invite link, which accepts the invite after the registration
-        await client
+        const registered = await client
           .getPasswordManagerClient()
           .auth()
           .registration()
           .post_keys_for_jit_password_registration(request({ accept_organization_invite: false }));
 
-        // 2. Verify server state: an invited membership without an account recovery key
-        expectRegisteredEncryptionV2Account();
+        // 2. Verify server state: an encryption V2 account that a fresh login unlocks, and an
+        //    invited membership without an account recovery key
+        const relogin = await reloginWithMasterPassword();
+        await expectRegisteredEncryptionV2Account(relogin, registered.user_key);
         expect(membership().status).toBe(OrganizationUserStatusType.Invited);
         expectNotEnrolledIntoAccountRecovery();
       },
@@ -226,11 +256,23 @@ describe("registration after an SSO login", () => {
       return {
         org_id: org.organizationId,
         org_public_key: organizationPublicKey(),
-        user_id: asUserId(harness.server.getUser(EMAIL).userId),
+        user_id: asUserId(provisioned.userId),
         device_identifier: LOGIN_REQUEST.device.deviceIdentifier,
         trust_device: true,
         ...overrides,
       };
+    }
+
+    /**
+     * A fresh client that logs in and unlocks with the user key the registration returned, so it
+     * needs no trusted device.
+     */
+    async function reloginWithUserKey(userKey: string): Promise<ClientEmulator> {
+      const relogin = harness.newClientEmulator();
+      await relogin.login(EMAIL, LoginMethod.Unimplemented);
+      await relogin.unlockWithUserKey(userKey);
+
+      return relogin;
     }
 
     it(
@@ -246,20 +288,14 @@ describe("registration after an SSO login", () => {
           .registration()
           .post_keys_for_tde_registration(request());
 
-        // 2. Verify server state: an encryption V2 account, an accepted membership, and an account
-        //    recovery key that contains the user key the account registered
-        expectRegisteredEncryptionV2Account();
-        expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
-        expectEnrolledIntoAccountRecoveryWithCurrentUserKey();
-
-        // 3. Verify local state: the client unlocks with the user key the registration returned
+        // 2. Verify local state: the client unlocks with the user key the registration returned
         await client.sync();
         await client.unlockWithUserKey(registered.user_key);
 
-        // 4. Verify server state: a fresh login on the trusted device unlocks with the device key
-        //    the registration returned and the device keys the server holds, as a login hands
-        //    them to the device
-        const device = harness.server.getDevice(EMAIL, LOGIN_REQUEST.device.deviceIdentifier);
+        // 3. Verify server state: a fresh login on the trusted device unlocks an encryption V2
+        //    account with the device key the registration returned and the device keys the server
+        //    holds
+        const device = registeredDevice();
         const relogin = harness.newClientEmulator();
         await relogin.login(EMAIL, LoginMethod.Unimplemented);
         await relogin.unlockWith({
@@ -269,6 +305,12 @@ describe("registration after an SSO login", () => {
             device_protected_user_key: asUnsignedSharedKey(device.encryptedUserKey!),
           },
         });
+        await expectRegisteredEncryptionV2Account(relogin, registered.user_key);
+
+        // 4. Verify server state: an accepted membership, and an account recovery key that contains
+        //    the user key the account registered
+        expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
+        await expectEnrolledIntoAccountRecoveryWithCurrentUserKey(relogin);
       },
       TIMEOUT,
     );
@@ -280,17 +322,19 @@ describe("registration after an SSO login", () => {
         const client = await provisionedClient();
 
         // 1. Register without trusting the device
-        await client
+        const registered = await client
           .getPasswordManagerClient()
           .auth()
           .registration()
           .post_keys_for_tde_registration(request({ trust_device: false }));
 
-        // 2. Verify server state: an accepted, enrolled member on a device that holds no keys
-        expectRegisteredEncryptionV2Account();
+        // 2. Verify server state: an encryption V2 account, and an accepted, enrolled member on a
+        //    device that holds no keys
+        const relogin = await reloginWithUserKey(registered.user_key);
+        await expectRegisteredEncryptionV2Account(relogin, registered.user_key);
         expect(membership().status).toBe(OrganizationUserStatusType.Accepted);
-        expectEnrolledIntoAccountRecoveryWithCurrentUserKey();
-        const device = harness.server.getDevice(EMAIL, LOGIN_REQUEST.device.deviceIdentifier);
+        await expectEnrolledIntoAccountRecoveryWithCurrentUserKey(relogin);
+        const device = registeredDevice();
         expect(device.encryptedUserKey).toBeUndefined();
         expect(device.encryptedPublicKey).toBeUndefined();
         expect(device.encryptedPrivateKey).toBeUndefined();
@@ -305,14 +349,16 @@ describe("registration after an SSO login", () => {
         const client = await provisionedClient();
 
         // 1. Register for an open invite link, which accepts the invite after the registration
-        await client
+        const registered = await client
           .getPasswordManagerClient()
           .auth()
           .registration()
           .post_keys_for_tde_registration(request({ accept_organization_invite: false }));
 
-        // 2. Verify server state: an invited membership without an account recovery key
-        expectRegisteredEncryptionV2Account();
+        // 2. Verify server state: an encryption V2 account, and an invited membership without an
+        //    account recovery key
+        const relogin = await reloginWithUserKey(registered.user_key);
+        await expectRegisteredEncryptionV2Account(relogin, registered.user_key);
         expect(membership().status).toBe(OrganizationUserStatusType.Invited);
         expectNotEnrolledIntoAccountRecovery();
       },

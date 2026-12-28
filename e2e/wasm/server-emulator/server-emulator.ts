@@ -504,7 +504,11 @@ export class ServerEmulator {
     };
   }
 
-  /** The device `deviceIdentifier` of the account with this email. Throws if there is none. */
+  /**
+   * The device `deviceIdentifier` of the account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
   getDevice(email: string, deviceIdentifier: string): DeviceEntity {
     const user = this.getUser(email);
     const [device] = this.db.devices.filter(
