@@ -3,8 +3,8 @@
 //! The device key, which protects the private key, exists only on the device. Each device
 //! therefore migrates its own trusted device encryption (TDE) enrollment. The migration keeps the
 //! device key, so it changes the enrollment on the server and leaves the state of the device as it
-//! is. A client can hold a copy of the previous enrollment. The device key and the user key stay the
-//! same, so that copy still unlocks the account.
+//! is. A client can hold a copy of the previous enrollment. The device key and the user key stay
+//! the same, so that copy still unlocks the account.
 
 use std::sync::Arc;
 
