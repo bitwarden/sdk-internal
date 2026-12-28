@@ -3,7 +3,7 @@
 import { LoginMethod } from "../../client-emulator/client-emulator";
 import { validateCiphers } from "../../client-emulator/validate";
 import { testHarness } from "../../test-harness";
-import type { OrganizationVector } from "../../vectors/load";
+import { hasMasterPassword, type OrganizationVector } from "../../vectors/load";
 import { testVectors } from "../../vectors/test-vectors";
 
 const TIMEOUT = 120_000;
@@ -27,11 +27,18 @@ async function validateMembership(
   try {
     const seeded = harness.server.seedOrganizationTestVector(organization);
     const member = seeded.members[memberName];
-    const password = testVectors.users.withMasterPassword().get(memberName).account.password;
+    const vector = testVectors.users.get(memberName);
 
     const client = harness.newClientEmulator();
-    await client.login(member.email, LoginMethod.Password, password);
-    await client.unlock(password);
+    if (hasMasterPassword(vector)) {
+      await client.login(member.email, LoginMethod.Password, vector.account.password);
+      await client.unlock(vector.account.password);
+    } else {
+      // Only password login is implemented; trusted-device accounts skip authentication.
+      await client.login(member.email, LoginMethod.Unimplemented);
+      // Any unlock method will do: they all yield the same user key.
+      await client.unlockWith(vector.unlockMethods[0]);
+    }
 
     const ciphers = [...(member.seed.vault?.ciphers ?? []), ...(seeded.seed.vault?.ciphers ?? [])];
     validateCiphers(await client.getPasswordManagerClient().vault().ciphers().get_all(), {
@@ -53,7 +60,7 @@ describe("organization vectors", () => {
         .all()
         .map((vector) => vector.name)
         .sort(),
-    ).toEqual(["example-org", "pq-members-org"]);
+    ).toEqual(["device-approval-org", "example-org", "pq-members-org"]);
   });
 
   it.each(MEMBERSHIPS)(

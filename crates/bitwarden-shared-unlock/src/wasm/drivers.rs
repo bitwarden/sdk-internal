@@ -12,6 +12,10 @@ const TS_CUSTOM_TYPES: &'static str = r#"
 export interface SharedUnlockDriver {
     lock_user(user_id: UserId): Promise<void>;
     unlock_user(user_id: UserId, user_key: SymmetricKey): Promise<void>;
+    /**
+     * All users logged in to this device, locked or unlocked. Must not include logged-out users:
+     * the peer forgets the recorded state of every user missing from this list.
+     */
     list_users(): Promise<UserId[]>;
     suppress_vault_timeout(user_id: UserId, suppression_duration: number): Promise<void>;
     get_client_name(): Promise<string>;

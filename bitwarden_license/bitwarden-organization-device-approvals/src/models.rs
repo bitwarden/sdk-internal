@@ -1,6 +1,6 @@
 use bitwarden_api_api::models::PendingOrganizationAuthRequestResponseModel;
 use bitwarden_core::{UserId, require};
-use bitwarden_crypto::{SpkiPublicKeyBytes, fingerprint};
+use bitwarden_crypto::{PublicKey, calculate_fingerprint};
 use bitwarden_encoding::B64;
 use bitwarden_organizations::OrganizationUserId;
 use bitwarden_uuid::uuid_newtype;
@@ -51,7 +51,9 @@ impl TryFrom<PendingOrganizationAuthRequestResponseModel> for PendingAdminDevice
         let public_key: B64 = require!(response.public_key)
             .parse()
             .map_err(|_| OrganizationDeviceApprovalsError::ParseFailure("public_key"))?;
-        let fingerprint = fingerprint(&email, &SpkiPublicKeyBytes::from(&public_key))?;
+        let fingerprint =
+            calculate_fingerprint(&email, &PublicKey::from_encoded(public_key.as_bytes())?)?
+                .to_string();
 
         Ok(Self {
             id: AuthRequestId::new(require!(response.id)),

@@ -17,10 +17,7 @@ use subtle::{Choice, ConstantTimeEq};
 use typenum::{U32, U64};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use super::{
-    key_encryptable::CryptoKey,
-    key_id::{KEY_ID_SIZE, KeyId},
-};
+use super::{key_encryptable::CryptoKey, key_id::KeyId};
 use crate::{
     BitwardenLegacyKeyBytes, ContentFormat, CoseKeyBytes, CoseKeyThumbprint, CryptoError, cose,
     cose::{
@@ -180,13 +177,10 @@ impl Aes256CbcHmacKey {
     /// Unlike the other COSE key types, this key has no field to store a key ID in — it is
     /// serialized as a bare 64-byte blob with no `kid`. The ID is therefore *derived*: it is the
     /// key's own [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679) thumbprint truncated to
-    /// [`KEY_ID_SIZE`] bytes. Two keys with identical key material consequently share an ID, and a
-    /// key's ID is stable across serialization round-trips.
+    /// [`KEY_ID_SIZE`](crate::KEY_ID_SIZE) bytes. Two keys with identical key material
+    /// consequently share an ID, and a key's ID is stable across serialization round-trips.
     pub(crate) fn key_id(&self) -> KeyId {
-        let thumbprint = symmetric_key_thumbprint(self.as_slice());
-        let mut key_id = [0u8; KEY_ID_SIZE];
-        key_id.copy_from_slice(&thumbprint.as_bytes()[..KEY_ID_SIZE]);
-        KeyId::from(key_id)
+        symmetric_key_thumbprint(self.as_slice()).to_key_id()
     }
 }
 
@@ -942,11 +936,10 @@ mod tests {
     use typenum::U32;
 
     use super::{
-        AES256_CBC_HMAC_ENC_KEY_SIZE, EncodedSymmetricKey, KEY_ID_SIZE, SymmetricCryptoKey,
-        derive_symmetric_key,
+        AES256_CBC_HMAC_ENC_KEY_SIZE, EncodedSymmetricKey, SymmetricCryptoKey, derive_symmetric_key,
     };
     use crate::{
-        Aes256CbcHmacKey, Aes256CbcKey, BitwardenLegacyKeyBytes, CoseKeyThumbprintExt,
+        Aes256CbcHmacKey, Aes256CbcKey, BitwardenLegacyKeyBytes, CoseKeyThumbprintExt, KEY_ID_SIZE,
         SymmetricKeyAlgorithm, XAes256GcmKey, XChaCha20Poly1305Key,
         keys::{
             KeyId,

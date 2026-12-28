@@ -42,7 +42,7 @@ use bitwarden_core::{
     key_management::{MasterPasswordAuthenticationData, SymmetricKeySlotId},
     require,
 };
-use bitwarden_crypto::{PublicKey, SpkiPublicKeyBytes};
+use bitwarden_crypto::PublicKey;
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto::{
     account_recovery::AccountRecovery,
@@ -93,10 +93,10 @@ impl AccountRecoveryMemberClient {
     ) -> Result<String, AccountRecoveryMemberError> {
         let public_key = self.fetch_organization_public_key(organization_id).await?;
 
-        Ok(bitwarden_crypto::fingerprint(
-            &organization_id.to_string(),
-            &public_key.to_der()?,
-        )?)
+        Ok(
+            bitwarden_crypto::calculate_fingerprint(&organization_id.to_string(), &public_key)?
+                .to_string(),
+        )
     }
 
     /// Enrolls the signed-in member into the organization's account recovery.
@@ -245,7 +245,7 @@ impl AccountRecoveryMemberClient {
             .parse::<B64>()
             .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)?;
 
-        PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))
+        PublicKey::from_encoded(public_key.as_bytes())
             .map_err(|_| AccountRecoveryMemberError::InvalidOrganizationPublicKey)
     }
 }
@@ -280,14 +280,19 @@ mod tests {
     /// Builds a key pair and returns its base64 SPKI public key alongside the parsed key, standing
     /// in for the organization key pair the server holds.
     fn organization_key_pair() -> (String, PublicKey) {
+        organization_key_pair_with(PublicKeyEncryptionAlgorithm::RsaOaepSha1)
+    }
+
+    /// Same as [`organization_key_pair`], for the given algorithm.
+    fn organization_key_pair_with(algorithm: PublicKeyEncryptionAlgorithm) -> (String, PublicKey) {
         let key_store = create_test_crypto_with_user_key(SymmetricCryptoKey::make(
             SymmetricKeyAlgorithm::Aes256CbcHmac,
         ));
         let mut ctx = key_store.context_mut();
-        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let private_key = ctx.make_private_key(algorithm);
         let public_key = ctx.get_public_key(private_key).unwrap();
-        let der = public_key.to_der().unwrap();
-        (B64::from(der.as_ref()).to_string(), public_key)
+        let encoded = public_key.to_encoded().unwrap();
+        (B64::from(encoded).to_string(), public_key)
     }
 
     /// Builds a signed-in client whose key store holds a user key, with the given API mock.
@@ -362,11 +367,9 @@ mod tests {
         // fingerprint would see, so it is derived independently here.
         assert_eq!(
             phrase,
-            bitwarden_crypto::fingerprint(
-                &organization_id.to_string(),
-                &public_key.to_der().unwrap()
-            )
-            .unwrap()
+            bitwarden_crypto::calculate_fingerprint(&organization_id.to_string(), &public_key)
+                .unwrap()
+                .to_string()
         );
     }
 
@@ -388,11 +391,10 @@ mod tests {
     async fn test_enroll_with_the_confirmed_fingerprint_posts_the_account_recovery_key() {
         let organization_id = OrganizationId::new_v4();
         let (public_key_b64, public_key) = organization_key_pair();
-        let phrase = bitwarden_crypto::fingerprint(
-            &organization_id.to_string(),
-            &public_key.to_der().unwrap(),
-        )
-        .unwrap();
+        let phrase =
+            bitwarden_crypto::calculate_fingerprint(&organization_id.to_string(), &public_key)
+                .unwrap()
+                .to_string();
 
         let client = test_client(Some(public_key_b64), move |mock| {
             mock.organization_users_api
@@ -420,6 +422,46 @@ mod tests {
                 AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint {
                     fingerprint_phrase: phrase,
                 },
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The fingerprint shown for a composite organization key is accepted on enrollment.
+    #[tokio::test]
+    async fn test_enroll_with_a_composite_organization_key() {
+        let organization_id = OrganizationId::new_v4();
+        let (public_key_b64, public_key) =
+            organization_key_pair_with(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
+
+        let client = test_client(Some(public_key_b64), move |mock| {
+            mock.organization_users_api
+                .expect_put_reset_password_enrollment()
+                .once()
+                .withf(move |_, _, body| {
+                    let reset_password_key: UnsignedSharedKey = body
+                        .as_ref()
+                        .unwrap()
+                        .reset_password_key
+                        .as_ref()
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    reset_password_key.encrypted_by_key_id().unwrap() == Some(public_key.key_id())
+                })
+                .returning(|_, _, _| Ok(()));
+        })
+        .await;
+
+        let fingerprint_phrase = client
+            .get_organization_public_key_fingerprint(organization_id)
+            .await
+            .unwrap();
+        client
+            .enroll_in_account_recovery(
+                organization_id,
+                AccountRecoveryEnrollmentVerification::Otp("123456".to_string()),
+                AccountRecoveryEnrollmentTrust::ManuallyTrustedFingerprint { fingerprint_phrase },
             )
             .await
             .unwrap();
@@ -556,11 +598,12 @@ mod tests {
         // The member confirmed the phrase of one key, but the server returns a different one.
         let (_, trusted_public_key) = organization_key_pair();
         let (swapped_public_key_b64, _) = organization_key_pair();
-        let phrase = bitwarden_crypto::fingerprint(
+        let phrase = bitwarden_crypto::calculate_fingerprint(
             &organization_id.to_string(),
-            &trusted_public_key.to_der().unwrap(),
+            &trusted_public_key,
         )
-        .unwrap();
+        .unwrap()
+        .to_string();
 
         let client = test_client(Some(swapped_public_key_b64), |mock| {
             // Nothing may be posted: the user key must not reach a key the member did not confirm.

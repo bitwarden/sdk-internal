@@ -55,7 +55,8 @@
 //!    origin that passed this check is kept with the peer, and the same check is applied again on
 //!    the way out (see [Origin scoping](#origin-scoping)).
 //! 2. Drops it if the user is not in [`SharedUnlockDriver::list_users`] — that is how a peer knows
-//!    it has no account for a user, and it never advertises such a user either.
+//!    a user is not logged in, and it never advertises such a user either. The state recorded for
+//!    such a user is forgotten, so the state of one login does not outlive it.
 //! 3. Drops it if `changed_at` is older than the date this device has recorded. A user this device
 //!    has recorded nothing for counts as locked at [`SharedUnlockDriver::get_last_manual_lock`], or
 //!    at date `0` if there is none. The persisted date keeps a lock made just before a process
