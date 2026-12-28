@@ -6,6 +6,9 @@ import type { Kdf } from "@bitwarden/sdk-internal";
 export const KdfType = { pbkdf2Sha256: 0, argon2id: 1 } as const;
 export type KdfTypeValue = (typeof KdfType)[keyof typeof KdfType];
 
+/** The KDF the server stores for a new account, whether or not it has a master password. */
+export const DEFAULT_KDF: Kdf = { pBKDF2: { iterations: 600_000 } };
+
 export class KdfModel {
   kdfType!: KdfTypeValue;
   iterations!: number;
