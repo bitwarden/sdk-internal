@@ -201,6 +201,7 @@ pub(super) async fn initialize_user_crypto(
             | InitUserCryptoMethod::DecryptedKey { .. }
             | InitUserCryptoMethod::PinEnvelope { .. }
             | InitUserCryptoMethod::PinState { .. }
+            | InitUserCryptoMethod::DeviceKey { .. }
             | InitUserCryptoMethod::KeyConnectorUrl { .. }
             | InitUserCryptoMethod::AuthRequest { .. }
             | InitUserCryptoMethod::ClientManagedState { .. }
@@ -2011,6 +2012,52 @@ mod tests {
             retrieved_symmetric_key, decrypted_user_key,
             "decrypted admin reset key should match the user's encryption key"
         );
+    }
+
+    #[cfg(feature = "wasm")]
+    #[tokio::test]
+    async fn test_initialize_user_crypto_device_key_sets_user_key_in_state() {
+        let organization_key = PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let organization_public_key = organization_key
+            .to_public_key()
+            .to_der()
+            .expect("valid public key DER");
+        let registration = Client::new_test(None)
+            .crypto()
+            .make_user_tde_registration(B64::from(organization_public_key.as_ref().to_vec()))
+            .await
+            .expect("TDE registration should succeed");
+        let device_keys = registration.trusted_device_keys;
+
+        let client = Client::new_test(None);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+
+        client
+            .crypto()
+            .initialize_user_crypto(InitUserCryptoRequest {
+                user_id: Some(UserId::new_v4()),
+                kdf_params: Kdf::default_pbkdf2(),
+                email: TEST_USER_EMAIL.to_owned(),
+                account_cryptographic_state: registration.account_cryptographic_state,
+                method: InitUserCryptoMethod::DeviceKey {
+                    device_key: device_keys.device_key.to_string(),
+                    protected_device_private_key: device_keys.protected_device_private_key,
+                    device_protected_user_key: device_keys.protected_user_key,
+                },
+                upgrade_token: None,
+            })
+            .await
+            .expect("unlock with the device key should succeed");
+
+        let user_key = client
+            .crypto()
+            .get_user_encryption_key()
+            .await
+            .expect("the client should be unlocked");
+        let state_user_key = client.km_state_bridge().get_user_key().await;
+        assert_eq!(state_user_key.map(|key| key.to_base64()), Some(user_key));
     }
 
     #[tokio::test]
