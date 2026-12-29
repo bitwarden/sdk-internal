@@ -3,8 +3,13 @@
 //! The device key, which protects the private key, exists only on the device. Each device
 //! therefore migrates its own trusted device encryption (TDE) enrollment. The migration keeps the
 //! device key, so it changes the enrollment on the server and leaves the state of the device as it
-//! is. A client can hold a copy of the previous enrollment. The device key and the user key stay
-//! the same, so that copy still unlocks the account.
+//! is. A client can hold a copy of the previous enrollment. That copy still gives the user key that
+//! it was made for.
+//!
+//! A user encryption V2 upgrade on another device can overlap with a new enrollment of this device,
+//! either from this migration or from trusting the device. The server then holds an enrollment for
+//! the V1 user key, and every user key rotation of the account fails. While the account has a V2
+//! upgrade token, the migration replaces that enrollment, whichever key pair it has.
 
 use std::sync::Arc;
 
@@ -16,8 +21,8 @@ use bitwarden_core::{
     require,
 };
 use bitwarden_crypto::{
-    CryptoError, Decryptable, EncString, KeyStore, PrimitiveEncryptable, PublicKey,
-    PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, UnsignedSharedKey,
+    CryptoError, Decryptable, EncString, KeyStore, KeyStoreContext, PrimitiveEncryptable,
+    PublicKey, PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, UnsignedSharedKey,
     UnsignedSharedKeyNamespace,
 };
 use bitwarden_sensitive_value::MasterPassword;
@@ -83,9 +88,9 @@ impl EncryptedMigration for TrustedDevicePostQuantumMigration {
         };
 
         match self.migrate(device_identifier, device_key).await {
-            Ok(true) => info!("Replaced the RSA key pair of the trusted device"),
+            Ok(true) => info!("Replaced the key pair of the trusted device"),
             Ok(false) => {}
-            Err(e) => warn!("Failed to replace the RSA key pair of the trusted device: {e}"),
+            Err(e) => warn!("Failed to replace the key pair of the trusted device: {e}"),
         }
     }
 }
@@ -98,7 +103,7 @@ impl TrustedDevicePostQuantumMigration {
         self.state_bridge.get_device_key().await
     }
 
-    /// Returns whether the device had an RSA key pair that was replaced.
+    /// Returns whether the key pair of the device was replaced.
     async fn migrate(
         &self,
         device_identifier: &str,
@@ -107,35 +112,64 @@ impl TrustedDevicePostQuantumMigration {
         let devices_api = self.api_configurations.api_client.devices_api();
 
         let device = devices_api.get_by_identifier(device_identifier).await?;
-        if device.is_trusted != Some(true) || has_ml_kem_key_pair(&device)? {
+        if device.is_trusted != Some(true) {
             return Ok(false);
         }
 
+        let has_ml_kem_key_pair = has_ml_kem_key_pair(&device)?;
         let encrypted_public_key = require!(device.encrypted_public_key)
             .parse()
             .map_err(TrustedDeviceMigrationError::InvalidEnrollment)?;
-        let device_keys = self.make_device_keys(device_key, &encrypted_public_key)?;
+        if self.belongs_to_current_user_key(&encrypted_public_key) {
+            if has_ml_kem_key_pair {
+                return Ok(false);
+            }
+        } else if !self
+            .belongs_to_upgraded_v1_user_key(&encrypted_public_key)
+            .await
+        {
+            // After a user key rotation on another device, this device can still hold the previous
+            // user key. The server accepts an enrollment for any user key, so an enrollment for the
+            // previous user key would replace the valid one.
+            return Err(TrustedDeviceMigrationError::UserKeyMismatch);
+        }
 
+        let device_keys = self.make_device_keys(device_key)?;
         devices_api
             .put_keys(device_identifier, Some(device_keys))
             .await?;
         Ok(true)
     }
 
+    fn belongs_to_current_user_key(&self, encrypted_public_key: &EncString) -> bool {
+        decrypts_public_key(
+            encrypted_public_key,
+            SymmetricKeySlotId::User,
+            &mut self.key_store.context_mut(),
+        )
+    }
+
+    /// Whether the enrollment belongs to the V1 user key that the current V2 user key replaced. The
+    /// V2 upgrade token gives the V1 user key only to a client that holds the matching V2 user key.
+    async fn belongs_to_upgraded_v1_user_key(&self, encrypted_public_key: &EncString) -> bool {
+        let Some(v2_upgrade_token) = self.state_bridge.get_v2_upgrade_token().await else {
+            return false;
+        };
+
+        let mut ctx = self.key_store.context_mut();
+        v2_upgrade_token
+            .unwrap_v1(SymmetricKeySlotId::User, &mut ctx)
+            .is_ok_and(|v1_user_key| {
+                decrypts_public_key(encrypted_public_key, v1_user_key, &mut ctx)
+            })
+    }
+
     /// Makes a composite ML-KEM key pair for the device, protected by the existing `device_key`.
     fn make_device_keys(
         &self,
         device_key: SymmetricCryptoKey,
-        current_encrypted_public_key: &EncString,
     ) -> Result<DeviceKeysRequestModel, TrustedDeviceMigrationError> {
         let mut ctx = self.key_store.context_mut();
-
-        // After a user key rotation on another device, this device can still hold the previous user
-        // key. The server accepts an enrollment for any user key, so an enrollment for the previous
-        // user key would replace the valid one.
-        let _current_public_key: PublicKey = current_encrypted_public_key
-            .decrypt(&mut ctx, SymmetricKeySlotId::User)
-            .map_err(|_| TrustedDeviceMigrationError::UserKeyMismatch)?;
 
         let device_key = ctx.add_local_symmetric_key(device_key);
         let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
@@ -165,6 +199,15 @@ impl TrustedDevicePostQuantumMigration {
     }
 }
 
+fn decrypts_public_key(
+    encrypted_public_key: &EncString,
+    user_key: SymmetricKeySlotId,
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+) -> bool {
+    let public_key: Result<PublicKey, CryptoError> = encrypted_public_key.decrypt(ctx, user_key);
+    public_key.is_ok()
+}
+
 /// Whether the user key of the trusted device is encapsulated to a composite ML-KEM key.
 fn has_ml_kem_key_pair(device: &DeviceResponseModel) -> Result<bool, TrustedDeviceMigrationError> {
     let encrypted_user_key: UnsignedSharedKey = require!(&device.encrypted_user_key)
@@ -183,7 +226,7 @@ mod tests {
     use bitwarden_api_api::apis::{ApiClient, ApiClientMock};
     use bitwarden_core::{
         ClientBuilder, ClientSettings,
-        key_management::state_bridge::test_support::InMemoryStateBridge,
+        key_management::{V2UpgradeToken, state_bridge::test_support::InMemoryStateBridge},
     };
     use bitwarden_crypto::{DeviceKey, SymmetricKeyAlgorithm, TrustDeviceResponse};
 
@@ -208,6 +251,19 @@ mod tests {
             }
         }
 
+        /// The account after a user encryption V2 upgrade that left the enrollment of the V1 user
+        /// key on the server.
+        fn upgrade_without_enrollment(self) -> (Self, V2UpgradeToken) {
+            let user_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::XAes256Gcm);
+            let key_store = KeyStore::<KeySlotIds>::default();
+            let mut ctx = key_store.context_mut();
+            let v1_user_key = ctx.add_local_symmetric_key(self.user_key);
+            let v2_user_key = ctx.add_local_symmetric_key(user_key.clone());
+            let v2_upgrade_token = V2UpgradeToken::create(v1_user_key, v2_user_key, &ctx)
+                .expect("the user keys are valid");
+            (Self { user_key, ..self }, v2_upgrade_token)
+        }
+
         fn device_key(&self) -> SymmetricCryptoKey {
             SymmetricCryptoKey::try_from(self.enrollment.device_key.to_string())
                 .expect("the device key is valid")
@@ -220,6 +276,17 @@ mod tests {
                 encrypted_user_key: Some(self.enrollment.protected_user_key.to_string()),
                 encrypted_public_key: Some(self.enrollment.protected_device_public_key.to_string()),
                 ..DeviceResponseModel::new()
+            }
+        }
+
+        async fn ml_kem_device_response(&self) -> DeviceResponseModel {
+            let keys = TrustedDevicePostQuantumMigration::from_client(&self.client(|_| {}).await)
+                .make_device_keys(self.device_key())
+                .expect("the user key is valid");
+            DeviceResponseModel {
+                encrypted_user_key: Some(keys.encrypted_user_key),
+                encrypted_public_key: Some(keys.encrypted_public_key),
+                ..self.device_response()
             }
         }
 
@@ -342,13 +409,16 @@ mod tests {
         assert_eq!(needs_migration(&client).await, MigrationNeed::NotNeeded);
     }
 
-    async fn assert_rsa_enrollment_is_replaced(user_key_algorithm: SymmetricKeyAlgorithm) {
-        let account = TestAccount::new(user_key_algorithm);
+    async fn assert_enrollment_is_replaced(
+        account: TestAccount,
+        device: DeviceResponseModel,
+        v2_upgrade_token: Option<V2UpgradeToken>,
+    ) {
         let request = Arc::new(Mutex::new(None));
         let sent_request = Arc::clone(&request);
         let client = account
             .client(|mock| {
-                expect_get_device(mock, account.device_response());
+                expect_get_device(mock, device);
                 mock.devices_api
                     .expect_put_keys()
                     .withf(|identifier, _| identifier == DEVICE_IDENTIFIER)
@@ -359,6 +429,12 @@ mod tests {
                     .once();
             })
             .await;
+        if let Some(v2_upgrade_token) = v2_upgrade_token {
+            client
+                .km_state_bridge()
+                .set_v2_upgrade_token(&v2_upgrade_token)
+                .await;
+        }
 
         TrustedDevicePostQuantumMigration::from_client(&client)
             .run(None)
@@ -404,37 +480,24 @@ mod tests {
 
     #[tokio::test]
     async fn test_rsa_enrollment_of_v1_user_key_is_replaced() {
-        assert_rsa_enrollment_is_replaced(SymmetricKeyAlgorithm::Aes256CbcHmac).await;
+        let account = TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let device = account.device_response();
+        assert_enrollment_is_replaced(account, device, None).await;
     }
 
     #[tokio::test]
     async fn test_rsa_enrollment_of_v2_user_key_is_replaced() {
-        assert_rsa_enrollment_is_replaced(SymmetricKeyAlgorithm::XAes256Gcm).await;
+        let account = TestAccount::new(SymmetricKeyAlgorithm::XAes256Gcm);
+        let device = account.device_response();
+        assert_enrollment_is_replaced(account, device, None).await;
     }
 
     /// The API mock fails any request that the test does not expect, here `put_keys`.
     #[tokio::test]
     async fn test_post_quantum_enrollment_is_kept() {
         let account = TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let unlocked = account.client(|_| {}).await;
-        let migrated = TrustedDevicePostQuantumMigration::from_client(&unlocked)
-            .make_device_keys(
-                account.device_key(),
-                &account.enrollment.protected_device_public_key,
-            )
-            .unwrap();
-        let client = account
-            .client(|mock| {
-                expect_get_device(
-                    mock,
-                    DeviceResponseModel {
-                        encrypted_user_key: Some(migrated.encrypted_user_key),
-                        encrypted_public_key: Some(migrated.encrypted_public_key),
-                        ..account.device_response()
-                    },
-                )
-            })
-            .await;
+        let device = account.ml_kem_device_response().await;
+        let client = account.client(|mock| expect_get_device(mock, device)).await;
 
         assert!(matches!(migrate(&client, &account).await, Ok(false)));
     }
@@ -466,6 +529,20 @@ mod tests {
         let client = account
             .client(|mock| expect_get_device(mock, rotated.device_response()))
             .await;
+
+        assert!(matches!(
+            migrate(&client, &account).await,
+            Err(TrustedDeviceMigrationError::UserKeyMismatch)
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_post_quantum_enrollment_of_another_user_key_is_kept() {
+        let account = TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let device = TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac)
+            .ml_kem_device_response()
+            .await;
+        let client = account.client(|mock| expect_get_device(mock, device)).await;
 
         assert!(matches!(
             migrate(&client, &account).await,
@@ -507,6 +584,67 @@ mod tests {
         assert!(matches!(
             migrate(&client, &account).await,
             Err(TrustedDeviceMigrationError::Api(ApiError::Io(_)))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_rsa_enrollment_of_v1_user_key_is_replaced_after_v2_upgrade() {
+        let account = TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let device = account.device_response();
+        let (account, v2_upgrade_token) = account.upgrade_without_enrollment();
+
+        assert_enrollment_is_replaced(account, device, Some(v2_upgrade_token)).await;
+    }
+
+    #[tokio::test]
+    async fn test_post_quantum_enrollment_of_v1_user_key_is_replaced_after_v2_upgrade() {
+        let account = TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let device = account.ml_kem_device_response().await;
+        let (account, v2_upgrade_token) = account.upgrade_without_enrollment();
+
+        assert_enrollment_is_replaced(account, device, Some(v2_upgrade_token)).await;
+    }
+
+    #[tokio::test]
+    async fn test_enrollment_of_another_user_key_is_kept_after_v2_upgrade() {
+        let (account, v2_upgrade_token) =
+            TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac).upgrade_without_enrollment();
+        let rotated = TestAccount::new(SymmetricKeyAlgorithm::XAes256Gcm);
+        let client = account
+            .client(|mock| expect_get_device(mock, rotated.device_response()))
+            .await;
+        client
+            .km_state_bridge()
+            .set_v2_upgrade_token(&v2_upgrade_token)
+            .await;
+
+        assert!(matches!(
+            migrate(&client, &account).await,
+            Err(TrustedDeviceMigrationError::UserKeyMismatch)
+        ));
+    }
+
+    /// A client that holds the V1 user key does not replace the enrollment of the V2 user key, even
+    /// when its state already has the V2 upgrade token.
+    #[tokio::test]
+    async fn test_enrollment_of_v2_user_key_is_kept_by_client_with_v1_user_key() {
+        let stale = TestAccount::new(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        let v1_user_key = stale.user_key.clone();
+        let (upgraded, v2_upgrade_token) = stale.upgrade_without_enrollment();
+        let device = upgraded.ml_kem_device_response().await;
+        let stale = TestAccount {
+            user_key: v1_user_key,
+            ..upgraded
+        };
+        let client = stale.client(|mock| expect_get_device(mock, device)).await;
+        client
+            .km_state_bridge()
+            .set_v2_upgrade_token(&v2_upgrade_token)
+            .await;
+
+        assert!(matches!(
+            migrate(&client, &stale).await,
+            Err(TrustedDeviceMigrationError::UserKeyMismatch)
         ));
     }
 }
