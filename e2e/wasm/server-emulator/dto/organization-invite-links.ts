@@ -61,7 +61,10 @@ export class InviteLinkEmailDomainResponse {
   isAllowed!: boolean;
 }
 
-/** `OrganizationInviteLinkStatusResponseModel`. The emulator models no SSO, so `sso` is `null`. */
+/**
+ * `OrganizationInviteLinkStatusResponseModel`. The emulator does not report the organization's SSO
+ * configuration here, so `sso` is always `null`.
+ */
 export class InviteLinkStatusResponse {
   object!: "inviteLinkStatus";
   organizationName!: string | null;

@@ -77,6 +77,7 @@ import type {
   PolicyEntity,
   UserEntity,
 } from "./entities";
+import { acceptInvite } from "./memberships";
 import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND } from "./replies";
 
 /** The items a rotation re-encrypts, each paired with what is stored for it. */
@@ -922,8 +923,8 @@ export class ApiServer {
     // Proof of possession: enrolling shares the member's user key, so the server checks the
     // member proved who they are before storing it. The same field carries a one-time code for
     // a member with no master password, which this emulator does not model — so the check is
-    // scoped to accounts that have a hash to compare against, as `changeKdf` does. A member of an
-    // organization that uses trusted device encryption has no master password to prove.
+    // scoped to accounts that have a hash to compare against, as `changeKdf` does. The server skips
+    // the check in an organization that uses trusted device encryption.
     if (
       !isWithdrawal &&
       !usesTrustedDeviceEncryption(organization) &&
@@ -946,9 +947,7 @@ export class ApiServer {
     }
 
     // Enrolling is how an invited member finishes joining after it registered its keys.
-    if (member.status === OrganizationUserStatusType.Invited) {
-      member.status = OrganizationUserStatusType.Accepted;
-    }
+    acceptInvite(member);
     return {};
   }
 
