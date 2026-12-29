@@ -9,9 +9,9 @@ export const CHROME_BROWSER_DEVICE_TYPE = 9;
 /** Whether the server holds a complete trusted device encryption (TDE) enrollment for `device`. */
 export function isTrusted(device: DeviceEntity): device is TrustedDeviceEntity {
   return (
-    device.encryptedUserKey !== null &&
-    device.encryptedPublicKey !== null &&
-    device.encryptedPrivateKey !== null
+    device.encryptedUserKey != null &&
+    device.encryptedPublicKey != null &&
+    device.encryptedPrivateKey != null
   );
 }
 
@@ -24,6 +24,26 @@ export function deviceOf(
   const [device] = db.devices.filter(
     (candidate) => candidate.userId === user.userId && candidate.identifier === identifier,
   );
+
+  return device;
+}
+
+/** The device of `user` with this identifier, recorded now if the account has not used it before. */
+export function recordDevice(db: Database, user: UserEntity, identifier: string): DeviceEntity {
+  const known = deviceOf(db, user, identifier);
+  if (known != null) {
+    return known;
+  }
+
+  const device: DeviceEntity = {
+    id: db.devices.newId(),
+    userId: user.userId,
+    identifier,
+    name: identifier,
+    type: CHROME_BROWSER_DEVICE_TYPE,
+    creationDate: db.revisions.current(),
+  };
+  db.devices.set(device.id, device);
 
   return device;
 }

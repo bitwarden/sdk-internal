@@ -4,6 +4,7 @@ import type {
   Folder,
   Kdf,
   KeyId,
+  MemberDecryptionType,
   OrganizationUserStatusType,
   OrganizationUserType,
   PolicyType,
@@ -30,16 +31,19 @@ export type AccountId = string & { readonly __brand: "AccountId" };
 export interface UserEntity {
   userId: AccountId;
   email: string;
-  accountCryptographicState: WrappedAccountCryptographicState;
-  publicKey: string;
+  /** `null` for an account that SSO provisioned and that has not registered its keys yet. */
+  accountCryptographicState: WrappedAccountCryptographicState | null;
+  /** `null` when {@link accountCryptographicState} is `null`. */
+  publicKey: string | null;
   verifyingKey: string | null;
   /** Absent for a V1 account, which has no security state. */
   securityVersion?: number;
   /**
-   * The account's KDF settings, held separately from {@link masterPasswordUnlock} because an account
-   * with none — key connector, trusted device — still has them and still needs them to initialize.
+   * The KDF settings of the account's master password, or `null` for an account that has no master
+   * password. Prelogin answers with the server's default KDF for `null`, which the server stores for
+   * every new account.
    */
-  kdf: Kdf;
+  kdf: Kdf | null;
   /**
    * The id of the account's user key.
    *
@@ -141,6 +145,53 @@ export interface OrganizationEntity {
   usePolicies: boolean;
   /** Whether the organization's plan includes account recovery. */
   useResetPassword: boolean;
+  /** The organization's SSO configuration, absent when it has none. */
+  sso?: OrganizationSsoConfig;
+}
+
+/** An organization's SSO configuration, as the server holds it. */
+export interface OrganizationSsoConfig {
+  /** The identifier a member enters to start an SSO login. */
+  identifier: string;
+  enabled: boolean;
+  /** How members decrypt their vault once SSO authenticated them. */
+  memberDecryptionType: MemberDecryptionType;
+}
+
+/**
+ * A device an account logged in from, as the server holds it.
+ *
+ * The three keys are the device's trusted device encryption (TDE) enrollment. All of them are
+ * absent until the account trusts the device.
+ */
+export interface DeviceEntity {
+  id: string;
+  userId: AccountId;
+  /** The identifier the client generated for itself, unique per account. */
+  identifier: string;
+  name: string;
+  /** The numeric `DeviceType`. */
+  type: number;
+  creationDate: string;
+  /** The user key, encapsulated to the device's public key. */
+  encryptedUserKey?: UnsignedSharedKey;
+  /** The device's public key, encrypted with the user key. */
+  encryptedPublicKey?: EncString;
+  /** The device's private key, encrypted with the device key, which never leaves the device. */
+  encryptedPrivateKey?: EncString;
+}
+
+/** A device with a TDE enrollment. */
+export type TrustedDeviceEntity = DeviceEntity & {
+  encryptedUserKey: UnsignedSharedKey;
+  encryptedPublicKey: EncString;
+  encryptedPrivateKey: EncString;
+};
+
+/** An access token's session: the account it authenticates, from the device it was issued to. */
+export interface SessionEntity {
+  userId: AccountId;
+  deviceIdentifier: string;
 }
 
 /**
@@ -190,36 +241,6 @@ export interface EmergencyAccessEntity {
   /** The token the invite email carries, which the grantee accepts with. */
   inviteToken: string;
 }
-
-/**
- * A device an account logged in from, as the server holds it.
- *
- * The three keys are the device's trusted device encryption (TDE) enrollment. All of them are
- * `null` for a device that is not trusted.
- */
-export interface DeviceEntity {
-  id: string;
-  userId: AccountId;
-  /** Chosen by the client, and unique only within one account. */
-  identifier: string;
-  name: string;
-  /** The numeric `DeviceType`. */
-  type: number;
-  creationDate: string;
-  /** The user key, encapsulated to the device's public key. */
-  encryptedUserKey: UnsignedSharedKey | null;
-  /** The device's public key, encrypted with the user key. */
-  encryptedPublicKey: EncString | null;
-  /** The device's private key, encrypted with the device key, which never leaves the device. */
-  encryptedPrivateKey: EncString | null;
-}
-
-/** A device with a TDE enrollment. */
-export type TrustedDeviceEntity = DeviceEntity & {
-  encryptedUserKey: UnsignedSharedKey;
-  encryptedPublicKey: EncString;
-  encryptedPrivateKey: EncString;
-};
 
 /**
  * A request from a device that is logged in but cannot unlock, as the server holds it.

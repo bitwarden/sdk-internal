@@ -5,7 +5,7 @@ import { ApiServer } from "./api-server";
 import { AttachmentStorage, attachmentFileKey } from "./attachment-storage";
 import { AuthRequestServer } from "./auth-request-server";
 import { Database } from "./database";
-import { CHROME_BROWSER_DEVICE_TYPE, deviceOf } from "./devices";
+import { deviceOf, recordDevice } from "./devices";
 import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
 import type {
@@ -13,6 +13,7 @@ import type {
   DeviceEntity,
   OrganizationEntity,
   OrganizationMember,
+  OrganizationSsoConfig,
   PolicyEntity,
   StoredMasterPasswordUnlock,
   UserEntity,
@@ -22,6 +23,7 @@ import { IdentityServer } from "./identity-server";
 import { KeyConnectorServer } from "./key-connector-server";
 import { OrganizationInviteLinkServer } from "./organization-invite-link-server";
 import { policyOf } from "./policies";
+import { SsoJitProvisionFinishServer } from "./sso-jit-provision-finish-server";
 import { API_URL, ATTACHMENTS_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
 
 import { asAccountId, asEncString, fromUuid } from "../tests/type-assertion-helpers";
@@ -246,6 +248,7 @@ export class ServerEmulator {
   readonly keyConnector = new KeyConnectorServer(this.db);
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
   readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
+  readonly ssoJitProvisionFinish = new SsoJitProvisionFinishServer(this.db);
   readonly authRequests = new AuthRequestServer(this.db);
   readonly attachmentStorage = new AttachmentStorage(this.db);
 
@@ -351,18 +354,10 @@ export class ServerEmulator {
       Buffer.from(String(vector.rawCryptographicState.userKey), "base64"),
     );
 
-    const id = this.db.devices.newId();
-    this.db.devices.set(id, {
-      id,
-      userId: this.getUser(vector.account.email).userId,
-      identifier: deviceIdentifier,
-      name: deviceIdentifier,
-      type: CHROME_BROWSER_DEVICE_TYPE,
-      creationDate: this.db.revisions.current(),
-      encryptedUserKey: device_protected_user_key,
-      encryptedPublicKey: asEncString(encryptedPublicKey),
-      encryptedPrivateKey: protected_device_private_key,
-    });
+    const device = recordDevice(this.db, this.getUser(vector.account.email), deviceIdentifier);
+    device.encryptedUserKey = device_protected_user_key;
+    device.encryptedPublicKey = asEncString(encryptedPublicKey);
+    device.encryptedPrivateKey = protected_device_private_key;
 
     return {
       email: vector.account.email,
@@ -371,26 +366,12 @@ export class ServerEmulator {
     };
   }
 
-  /**
-   * The device of the account with this email. Throws if there is none.
-   *
-   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
-   */
-  getDevice(email: string, deviceIdentifier: string): DeviceEntity {
-    const device = deviceOf(this.db, this.getUser(email), deviceIdentifier);
-    if (device === undefined) {
-      throw new Error(`${email} has no seeded device ${deviceIdentifier}`);
-    }
-
-    return device;
-  }
-
   /** Removes a device's TDE enrollment, as `POST /devices/untrust` does. */
   untrustDevice(email: string, deviceIdentifier: string): void {
     const device = this.getDevice(email, deviceIdentifier);
-    device.encryptedUserKey = null;
-    device.encryptedPublicKey = null;
-    device.encryptedPrivateKey = null;
+    delete device.encryptedUserKey;
+    delete device.encryptedPublicKey;
+    delete device.encryptedPrivateKey;
   }
 
   /**
@@ -538,6 +519,61 @@ export class ServerEmulator {
     this.db.organizations.update(organization.organizationId, { ...organization, ...plan });
   }
 
+  /** Sets up SSO for a seeded organization, as an Owner or Admin does in the Admin Console. */
+  setOrganizationSso(organizationId: OrganizationId | string, sso: OrganizationSsoConfig): void {
+    const organization = this.getOrganization(organizationId);
+    this.db.organizations.update(organization.organizationId, { ...organization, sso });
+  }
+
+  /**
+   * Provisions an account the way an SSO login does the first time a member of `organizationId`
+   * logs in: an account with no keys and no master password, invited to the organization.
+   */
+  seedSsoProvisionedUser(organizationId: OrganizationId | string, email: string): SeededAccount {
+    const organization = this.getOrganization(organizationId);
+    const user: UserEntity = {
+      userId: asAccountId(this.db.users.newId()),
+      email,
+      accountCryptographicState: null,
+      publicKey: null,
+      verifyingKey: null,
+      kdf: null,
+      masterPasswordUnlock: null,
+      masterPasswordAuthenticationHash: null,
+      organizationKeys: {},
+    };
+    this.db.users.set(user.userId, user);
+
+    organization.members.push({
+      organizationUserId: this.db.organizationUserIds.next(),
+      userId: user.userId,
+      type: OrganizationUserType.User,
+      status: OrganizationUserStatusType.Invited,
+      organizationKeySealedToMember: null,
+    });
+
+    return {
+      userId: user.userId,
+      email,
+      ciphers: () => this.api.vaultFor(user).ciphers,
+      folders: () => this.api.vaultFor(user).folders,
+    };
+  }
+
+  /**
+   * The device `deviceIdentifier` of the account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
+  getDevice(email: string, deviceIdentifier: string): DeviceEntity {
+    const device = deviceOf(this.db, this.getUser(email), deviceIdentifier);
+    if (device == null) {
+      throw new Error(`${email} has no device ${deviceIdentifier}`);
+    }
+
+    return device;
+  }
+
   /**
    * Saves an organization's policy of `type`, as an Owner or Admin does in the Admin Console, and
    * returns the stored row.
@@ -643,6 +679,7 @@ export class ServerEmulator {
       ...bindToOrigin(this.api.routes(), API_URL),
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
+      ...bindToOrigin(this.ssoJitProvisionFinish.routes(), API_URL),
       ...bindToOrigin(this.authRequests.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),

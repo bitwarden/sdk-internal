@@ -11,7 +11,10 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 
 use crate::models;
-///
+/// PolicyType : The enterprise policies an organization can apply to its members. Each policy type
+/// corresponds to a setting or collection of settings that affect app behavior. The enterprise
+/// policies an organization can apply to its members. Each policy type corresponds to a setting or
+/// collection of settings that affect app behavior.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum PolicyType {
     TwoFactorAuthentication,

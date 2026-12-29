@@ -54,9 +54,9 @@ export class UserDecryptionResponse {
 export class KeysResponse {
   object!: "keys";
   key!: string | null;
-  publicKey!: string;
-  privateKey!: string;
-  accountKeys!: AccountKeysResponse;
+  publicKey!: string | null;
+  privateKey!: string | null;
+  accountKeys!: AccountKeysResponse | null;
 
   static fromUser(user: UserEntity): KeysResponse {
     return {
@@ -236,8 +236,11 @@ export class ProfileResponse {
   privateKey!: string | null;
   securityStamp!: string | null;
   organizations!: ProfileOrganizationResponse[];
-  /** The account's cryptographic state, which a rotation reads the current keys from. */
-  accountKeys!: AccountKeysResponse;
+  /**
+   * The account's cryptographic state, which a rotation reads the current keys from. `null` for an
+   * account that has not registered its keys yet.
+   */
+  accountKeys!: AccountKeysResponse | null;
 
   static fromUser(user: UserEntity, organizations: ProfileOrganizationResponse[]): ProfileResponse {
     return {

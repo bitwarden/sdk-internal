@@ -17,6 +17,7 @@ src/apis/devices_api.rs
 src/apis/emergency_access_api.rs
 src/apis/events_api.rs
 src/apis/folders_api.rs
+src/apis/governance_api.rs
 src/apis/groups_api.rs
 src/apis/hibp_api.rs
 src/apis/import_ciphers_api.rs
@@ -287,6 +288,10 @@ src/models/get_organization_invite_request_model.rs
 src/models/get_secrets_request_model.rs
 src/models/global_domains.rs
 src/models/global_equivalent_domains_type.rs
+src/models/governance_collection_counts_model.rs
+src/models/governance_item_counts_model.rs
+src/models/governance_rule_counts_model.rs
+src/models/governance_summary_response_model.rs
 src/models/granted_access_policy_request.rs
 src/models/granted_project_access_policy_permission_details_response_model.rs
 src/models/granted_project_access_policy_response_model.rs

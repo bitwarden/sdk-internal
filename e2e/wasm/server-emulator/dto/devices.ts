@@ -31,9 +31,9 @@ export class DeviceResponse {
       identifier: device.identifier,
       creationDate: device.creationDate,
       isTrusted: isTrusted(device),
-      encryptedUserKey: device.encryptedUserKey === null ? null : String(device.encryptedUserKey),
+      encryptedUserKey: device.encryptedUserKey == null ? null : String(device.encryptedUserKey),
       encryptedPublicKey:
-        device.encryptedPublicKey === null ? null : String(device.encryptedPublicKey),
+        device.encryptedPublicKey == null ? null : String(device.encryptedPublicKey),
     };
   }
 }

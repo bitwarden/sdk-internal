@@ -11,6 +11,7 @@ import type {
   OrganizationEntity,
   OrganizationInviteLinkEntity,
   PolicyEntity,
+  SessionEntity,
   UserEntity,
 } from "./entities";
 
@@ -127,11 +128,11 @@ export class Database {
   readonly emergencyAccess = new Table<EmergencyAccessEntity>(
     new SequentialUuidGenerator("emergency-access"),
   );
+  readonly devices = new Table<DeviceEntity>(new SequentialUuidGenerator("devices"));
   readonly authRequests = new Table<AuthRequestEntity>(
     new SequentialUuidGenerator("auth-requests"),
   );
-  readonly devices = new Table<DeviceEntity>(new SequentialUuidGenerator("devices"));
-  readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
+  readonly sessions = new Table<SessionEntity>(new SequentialUuidGenerator("sessions"));
   /** Encrypted attachment files, keyed by `attachmentFileKey`. */
   readonly attachmentFiles = new Map<string, Uint8Array<ArrayBuffer>>();
 }
