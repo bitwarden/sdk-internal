@@ -1,15 +1,18 @@
-//! Replaces the RSA key pair of this trusted device with a composite ML-KEM key pair.
+//! Replaces the RSA key pair of this trusted device with a composite ML-KEM key pair, since RSA is
+//! not post-quantum safe.
 //!
-//! The device key, which protects the private key, exists only on the device. Each device
-//! therefore migrates its own trusted device encryption (TDE) enrollment. The migration keeps the
-//! device key, so it changes the enrollment on the server and leaves the state of the device as it
-//! is. A client can hold a copy of the previous enrollment. That copy still gives the user key that
-//! it was made for.
+//! Each device migrates its own trusted device encryption (TDE) enrollment, since the device key
+//! that protects the private key exists only on the device. The device key stays the same, so the
+//! local state needs no update.
 //!
-//! A user encryption V2 upgrade on another device can overlap with a new enrollment of this device,
-//! either from this migration or from trusting the device. The server then holds an enrollment for
-//! the V1 user key, and every user key rotation of the account fails. While the account has a V2
-//! upgrade token, the migration replaces that enrollment, whichever key pair it has.
+//! A user encryption V2 upgrade on another device can overlap with saving an enrollment on this
+//! device. The next run repairs both possible results:
+//! - The enrollment contains the V1 user key, so later user key rotations fail. The V2 upgrade
+//!   token shows that the enrollment belongs to this account, and the migration replaces it.
+//! - The V2 upgrade wrote back the RSA public key, which does not match the new private key. The
+//!   migration finds an RSA enrollment again, and replaces it.
+//!
+//! An enrollment for any other user key stays unchanged.
 
 use std::sync::Arc;
 
