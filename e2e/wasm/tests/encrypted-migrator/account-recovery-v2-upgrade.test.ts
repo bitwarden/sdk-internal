@@ -52,12 +52,9 @@ interface PostedUpgrades {
 
 describe("account recovery V2 upgrade migration", () => {
   let harness: TestHarness;
-  /** The scheduler does not run the migrations of a dropped client, so the tests keep theirs. */
-  let clients: ClientEmulator[];
 
   beforeEach(() => {
     harness = testHarness();
-    clients = [];
     set_test_encrypted_migrator_scheduler(undefined, TRIGGER_DELAY_MS);
   });
 
@@ -78,7 +75,6 @@ describe("account recovery V2 upgrade migration", () => {
     featureFlags = new Map<string, boolean>(),
   ): Promise<ClientEmulator> {
     const client = harness.newClientEmulator();
-    clients.push(client);
     client.local.featureFlags = featureFlags;
     await client.login(vector.account.email, LoginMethod.Password, vector.account.password);
     await client.unlock(vector.account.password);

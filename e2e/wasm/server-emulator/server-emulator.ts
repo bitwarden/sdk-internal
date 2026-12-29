@@ -9,8 +9,10 @@ import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
 import type {
   AccountId,
+  DeviceEntity,
   OrganizationEntity,
   OrganizationMember,
+  OrganizationSsoConfig,
   PolicyEntity,
   StoredMasterPasswordUnlock,
   UserEntity,
@@ -20,6 +22,7 @@ import { IdentityServer } from "./identity-server";
 import { KeyConnectorServer } from "./key-connector-server";
 import { OrganizationInviteLinkServer } from "./organization-invite-link-server";
 import { policyOf } from "./policies";
+import { SsoJitProvisionFinishServer } from "./sso-jit-provision-finish-server";
 import { API_URL, ATTACHMENTS_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
 
 import { asAccountId, asEncString, fromUuid } from "../tests/type-assertion-helpers";
@@ -181,7 +184,7 @@ export interface SeededOrganization {
   members: Record<string, SeededTestVector>;
 }
 
-/** What {@link ApiServer.seedUser} hands back, so a test does not have to dig the account out again. */
+/** What {@link ServerEmulator.seedUser} hands back, so a test does not have to dig the account out again. */
 export interface SeededAccount {
   userId: AccountId;
   email: string;
@@ -218,7 +221,14 @@ export interface SeededTestVector<V extends UserVector = UserVector> extends See
 }
 
 export class ServerEmulator {
-  /** The rows every service reads and writes. Tests assert on these. */
+  /**
+   * The rows every service reads and writes.
+   *
+   * For setup a client can't do, such as replaying or corrupting a row. Don't assert on these when
+   * a client request can show the same outcome: verify through a fresh client instead, so the test
+   * can also run against a live server. When no client request exposes a value, a test may read it
+   * here, with a comment saying why.
+   */
   readonly db = new Database();
 
   readonly api = new ApiServer(this.db);
@@ -226,10 +236,15 @@ export class ServerEmulator {
   readonly keyConnector = new KeyConnectorServer(this.db);
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
   readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
+  readonly ssoJitProvisionFinish = new SsoJitProvisionFinishServer(this.db);
   readonly authRequests = new AuthRequestServer(this.db);
   readonly attachmentStorage = new AttachmentStorage(this.db);
 
-  /** The seeded account with this email. Throws if there is none. */
+  /**
+   * The seeded account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
   getUser(email: string): UserEntity {
     const [user] = this.db.users.filter((candidate) => candidate.email === email);
     if (user === undefined) {
@@ -243,8 +258,9 @@ export class ServerEmulator {
    * Inserts an account and the vault it owns: its profile and cryptographic state, plus every
    * cipher and folder the vector carries, each owned by that account and in no organization.
    *
-   * Returns handles onto the stored rows, so a test reads what the server holds now rather than
-   * what the vector held at seed time.
+   * Returns handles onto the stored rows, which reflect what the server holds now rather than what
+   * the vector held at seed time. Reading them is reading emulator state: see
+   * {@link ServerEmulator.db} for when a test may assert on it.
    */
   seedUser(vector: SeedAccount): SeededAccount {
     const { account } = vector;
@@ -403,7 +419,11 @@ export class ServerEmulator {
     return { organizationId: vector.organizationId, vector, seed, members };
   }
 
-  /** The organization with this id. Throws if there is none. */
+  /**
+   * The organization with this id. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
   getOrganization(organizationId: OrganizationId | string): OrganizationEntity {
     const organization = this.db.organizations.get(String(organizationId));
     if (organization === undefined) {
@@ -416,6 +436,8 @@ export class ServerEmulator {
   /**
    * The membership of the user with this email in the organization. Throws if the user is not a
    * member.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
    */
   getOrganizationMember(
     organizationId: OrganizationId | string,
@@ -439,6 +461,64 @@ export class ServerEmulator {
   ): void {
     const organization = this.getOrganization(organizationId);
     this.db.organizations.update(organization.organizationId, { ...organization, ...plan });
+  }
+
+  /** Sets up SSO for a seeded organization, as an Owner or Admin does in the Admin Console. */
+  setOrganizationSso(organizationId: OrganizationId | string, sso: OrganizationSsoConfig): void {
+    const organization = this.getOrganization(organizationId);
+    this.db.organizations.update(organization.organizationId, { ...organization, sso });
+  }
+
+  /**
+   * Provisions an account the way an SSO login does the first time a member of `organizationId`
+   * logs in: an account with no keys and no master password, invited to the organization.
+   */
+  seedSsoProvisionedUser(organizationId: OrganizationId | string, email: string): SeededAccount {
+    const organization = this.getOrganization(organizationId);
+    const user: UserEntity = {
+      userId: asAccountId(this.db.users.newId()),
+      email,
+      accountCryptographicState: null,
+      publicKey: null,
+      verifyingKey: null,
+      kdf: null,
+      masterPasswordUnlock: null,
+      masterPasswordAuthenticationHash: null,
+      organizationKeys: {},
+    };
+    this.db.users.set(user.userId, user);
+
+    organization.members.push({
+      organizationUserId: this.db.organizationUserIds.next(),
+      userId: user.userId,
+      type: OrganizationUserType.User,
+      status: OrganizationUserStatusType.Invited,
+      organizationKeySealedToMember: null,
+    });
+
+    return {
+      userId: user.userId,
+      email,
+      ciphers: () => this.api.vaultFor(user).ciphers,
+      folders: () => this.api.vaultFor(user).folders,
+    };
+  }
+
+  /**
+   * The device `deviceIdentifier` of the account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
+  getDevice(email: string, deviceIdentifier: string): DeviceEntity {
+    const user = this.getUser(email);
+    const [device] = this.db.devices.filter(
+      (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
+    );
+    if (device == null) {
+      throw new Error(`${email} never logged in from device ${deviceIdentifier}`);
+    }
+
+    return device;
   }
 
   /**
@@ -546,6 +626,7 @@ export class ServerEmulator {
       ...bindToOrigin(this.api.routes(), API_URL),
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
       ...bindToOrigin(this.inviteLinks.routes(), API_URL),
+      ...bindToOrigin(this.ssoJitProvisionFinish.routes(), API_URL),
       ...bindToOrigin(this.authRequests.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),

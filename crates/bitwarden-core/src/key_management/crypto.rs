@@ -194,18 +194,6 @@ pub(super) async fn initialize_user_crypto(
 
     let account_crypto_state = req.account_cryptographic_state.to_owned();
 
-    #[cfg(feature = "wasm")]
-    let should_copy_user_key = matches!(
-        req.method,
-        InitUserCryptoMethod::MasterPasswordUnlock { .. }
-            | InitUserCryptoMethod::DecryptedKey { .. }
-            | InitUserCryptoMethod::PinEnvelope { .. }
-            | InitUserCryptoMethod::PinState { .. }
-            | InitUserCryptoMethod::KeyConnectorUrl { .. }
-            | InitUserCryptoMethod::AuthRequest { .. }
-            | InitUserCryptoMethod::ClientManagedState { .. }
-    );
-
     // Cloned, so the unlock handlers receive the method after the unlock.
     match req.method.clone() {
         InitUserCryptoMethod::MasterPasswordUnlock {
@@ -356,12 +344,11 @@ pub(super) async fn initialize_user_crypto(
         }
     }
 
+    // SDK instances that the client creates later unlock with the user key from state.
     #[cfg(feature = "wasm")]
-    if should_copy_user_key {
-        copy_user_key_to_state(client)
-            .await
-            .map_err(|_| EncryptionSettingsError::UserKeyStateUpdateFailed)?;
-    }
+    copy_user_key_to_state(client)
+        .await
+        .map_err(|_| EncryptionSettingsError::UserKeyStateUpdateFailed)?;
 
     on_unlock_handler(client, Some(&req.method)).await?;
 
@@ -2555,7 +2542,10 @@ mod tests {
             .expect("account public key is base64");
         let public_key =
             PublicKey::from_encoded(public_key.as_bytes()).expect("account public key parses");
-        assert!(public_key.key_id().is_some());
+        assert_eq!(
+            public_key.algorithm(),
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        );
 
         let unlock_client = Client::new_test(None);
         unlock_client

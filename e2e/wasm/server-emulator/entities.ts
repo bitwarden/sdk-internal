@@ -4,6 +4,7 @@ import type {
   Folder,
   Kdf,
   KeyId,
+  MemberDecryptionType,
   OrganizationUserStatusType,
   OrganizationUserType,
   PolicyType,
@@ -30,16 +31,19 @@ export type AccountId = string & { readonly __brand: "AccountId" };
 export interface UserEntity {
   userId: AccountId;
   email: string;
-  accountCryptographicState: WrappedAccountCryptographicState;
-  publicKey: string;
+  /** `null` for an account that SSO provisioned and that has not registered its keys yet. */
+  accountCryptographicState: WrappedAccountCryptographicState | null;
+  /** `null` when {@link accountCryptographicState} is `null`. */
+  publicKey: string | null;
   verifyingKey: string | null;
   /** Absent for a V1 account, which has no security state. */
   securityVersion?: number;
   /**
-   * The account's KDF settings, held separately from {@link masterPasswordUnlock} because an account
-   * with none — key connector, trusted device — still has them and still needs them to initialize.
+   * The KDF settings of the account's master password, or `null` for an account that has no master
+   * password. Prelogin answers with the server's default KDF for `null`, which the server stores for
+   * every new account.
    */
-  kdf: Kdf;
+  kdf: Kdf | null;
   /**
    * The id of the account's user key.
    *
@@ -141,6 +145,39 @@ export interface OrganizationEntity {
   usePolicies: boolean;
   /** Whether the organization's plan includes account recovery. */
   useResetPassword: boolean;
+  /** The organization's SSO configuration, absent when it has none. */
+  sso?: OrganizationSsoConfig;
+}
+
+/** An organization's SSO configuration, as the server holds it. */
+export interface OrganizationSsoConfig {
+  /** The identifier a member enters to start an SSO login. */
+  identifier: string;
+  enabled: boolean;
+  /** How members decrypt their vault once SSO authenticated them. */
+  memberDecryptionType: MemberDecryptionType;
+}
+
+/** A device an account logged in from, as the server holds it. */
+export interface DeviceEntity {
+  id: string;
+  userId: AccountId;
+  /** The identifier the client generated for itself, unique per account. */
+  identifier: string;
+  /**
+   * The keys that make the device trusted, absent until the account trusts it: the user key
+   * encrypted with the device's public key, and the device key pair, protected by the user key and
+   * by the device key.
+   */
+  encryptedUserKey?: string;
+  encryptedPublicKey?: string;
+  encryptedPrivateKey?: string;
+}
+
+/** An access token's session: the account it authenticates, from the device it was issued to. */
+export interface SessionEntity {
+  userId: AccountId;
+  deviceIdentifier: string;
 }
 
 /**

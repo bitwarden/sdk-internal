@@ -35,7 +35,8 @@ export class TestHarness<S extends ServerEmulator = ServerEmulator> {
   }
 
   /**
-   * The emulated backend, for seeding and for assertions on what the server holds.
+   * The emulated backend, for seeding and for setup a client can't do. See {@link ServerEmulator.db}
+   * for when a test may assert on what it holds.
    *
    * Throws in live mode: a real server has neither, and a test that quietly fell through to an
    * empty emulator would pass while proving nothing.

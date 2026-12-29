@@ -72,7 +72,8 @@ pub(super) fn extract_single_recipient(
 }
 
 /// Extract the contained key ID from a COSE header, if present.
-/// Only COSE keys have a key ID; legacy keys do not.
+/// COSE keys store a key ID in their encoding. Legacy keys do not, so an AES-CBC-HMAC key derives
+/// its key ID from the key material.
 pub(super) fn extract_key_id(header: &coset::Header) -> Result<Option<KeyId>, ()> {
     let key_id_bytes = extract_bytes(header, CONTAINED_KEY_ID, "key id");
 

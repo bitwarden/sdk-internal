@@ -227,7 +227,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
             }
         }
 
-        if !self.0.driver.list_users().await.contains(&user_id) {
+        if !self.logged_in_users().await.contains(&user_id) {
             tracing::debug!(
                 %user_id,
                 "Ignoring shared unlock sync for a user this device has no account for"
@@ -376,7 +376,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
     /// Sends this peer's state for every logged-in user to every peer it syncs with.
     async fn sync_all_users(&self) {
-        for user_id in self.0.driver.list_users().await {
+        for user_id in self.logged_in_users().await {
             self.sync_user(user_id).await;
         }
     }
@@ -407,7 +407,7 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
 
     /// Sends this peer's state for every logged-in user to one specific peer.
     async fn sync_all_users_to(&self, target: &SyncTarget) {
-        for user_id in self.0.driver.list_users().await {
+        for user_id in self.logged_in_users().await {
             self.sync_user_to(user_id, target).await;
         }
     }
@@ -513,6 +513,17 @@ impl<D: SharedUnlockDriver + Send + Sync + 'static> SharedUnlockPeer<D> {
     }
 
     // --- Lock state -----------------------------------------------------------------------------
+
+    /// The users logged in on this device. Drops all logged out users.
+    async fn logged_in_users(&self) -> Vec<UserId> {
+        let users = self.0.driver.list_users().await;
+        self.0
+            .states
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|user_id, _| users.contains(user_id));
+        users
+    }
 
     /// The date this peer has recorded for a user, for tests that assert two peers converged on one
     /// date and not merely on one state. Compiled only for tests and under `test-support`.

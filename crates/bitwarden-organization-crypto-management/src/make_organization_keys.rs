@@ -265,7 +265,10 @@ mod tests {
 
         let keys = client.make_org_keys().await.unwrap();
 
-        assert!(keys.key_pair.public_key.key_id().is_some());
+        assert_eq!(
+            keys.key_pair.public_key.algorithm(),
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        );
         assert_keys(&client, &keys, SymmetricKeyAlgorithm::XAes256Gcm);
     }
 
@@ -294,7 +297,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_make_org_keys_for_backfill() {
-        for (post_quantum, is_composite) in [(PostQuantum::On, true), (PostQuantum::Off, false)] {
+        for (post_quantum, algorithm) in [
+            (
+                PostQuantum::On,
+                PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+            ),
+            (PostQuantum::Off, PublicKeyEncryptionAlgorithm::RsaOaepSha1),
+        ] {
             let organization_id = OrganizationId::new_v4();
             let client = client(post_quantum, organization_id).await;
 
@@ -303,7 +312,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            assert_eq!(key_pair.public_key.key_id().is_some(), is_composite);
+            assert_eq!(key_pair.public_key.algorithm(), algorithm);
             assert_key_pair(
                 &mut client.key_store.context(),
                 SymmetricKeySlotId::Organization(organization_id),
