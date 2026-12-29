@@ -5,7 +5,8 @@ use bitwarden_crypto::KeyStore;
 
 use crate::{
     access_requests::AccessRequestsClient, access_rules::AccessRulesClient,
-    approvals::ApprovalsClient, leases::LeasesClient, rotation::RotationClient,
+    approvals::ApprovalsClient, governance::GovernanceClient, leases::LeasesClient,
+    rotation::RotationClient,
 };
 
 /// Entry point for Privileged Access Management (PAM) operations.
@@ -35,6 +36,13 @@ impl PamClient {
     /// Approver-side access request operations (inbox, history, and recording a decision).
     pub fn approvals(&self) -> ApprovalsClient {
         ApprovalsClient {
+            api_configurations: self.api_configurations.clone(),
+        }
+    }
+
+    /// Governance reads behind the Coverage page (the organization's gating gaps).
+    pub fn governance(&self) -> GovernanceClient {
+        GovernanceClient {
             api_configurations: self.api_configurations.clone(),
         }
     }

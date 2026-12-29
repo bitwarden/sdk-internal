@@ -8,6 +8,7 @@ mod access_requests;
 mod access_rules;
 mod approvals;
 mod error;
+mod governance;
 mod leases;
 mod pam_client;
 mod rotation;
@@ -39,6 +40,7 @@ pub use approvals::{
     ApprovalError, ApprovalsClient,
 };
 pub use error::PamDecodeError;
+pub use governance::{GatingGapView, GovernanceClient, GovernanceError};
 pub use leases::{
     AccessLeaseError, AccessLeaseExtensionRequest, AccessLeaseRevokeRequest, AccessLeaseStatus,
     AccessLeaseTermination, AccessLeaseView, LeasesClient,
