@@ -19,6 +19,7 @@ pub mod devices_api;
 pub mod emergency_access_api;
 pub mod events_api;
 pub mod folders_api;
+pub mod governance_api;
 pub mod groups_api;
 pub mod hibp_api;
 pub mod import_ciphers_api;
@@ -119,6 +120,7 @@ struct ApiClientReal {
     emergency_access_api: emergency_access_api::EmergencyAccessApiClient,
     events_api: events_api::EventsApiClient,
     folders_api: folders_api::FoldersApiClient,
+    governance_api: governance_api::GovernanceApiClient,
     groups_api: groups_api::GroupsApiClient,
     hibp_api: hibp_api::HibpApiClient,
     import_ciphers_api: import_ciphers_api::ImportCiphersApiClient,
@@ -207,6 +209,7 @@ pub struct ApiClientMock {
     pub emergency_access_api: emergency_access_api::MockEmergencyAccessApi,
     pub events_api: events_api::MockEventsApi,
     pub folders_api: folders_api::MockFoldersApi,
+    pub governance_api: governance_api::MockGovernanceApi,
     pub groups_api: groups_api::MockGroupsApi,
     pub hibp_api: hibp_api::MockHibpApi,
     pub import_ciphers_api: import_ciphers_api::MockImportCiphersApi,
@@ -296,6 +299,7 @@ impl ApiClient {
             emergency_access_api: emergency_access_api::EmergencyAccessApiClient::new(configuration.clone()),
             events_api: events_api::EventsApiClient::new(configuration.clone()),
             folders_api: folders_api::FoldersApiClient::new(configuration.clone()),
+            governance_api: governance_api::GovernanceApiClient::new(configuration.clone()),
             groups_api: groups_api::GroupsApiClient::new(configuration.clone()),
             hibp_api: hibp_api::HibpApiClient::new(configuration.clone()),
             import_ciphers_api: import_ciphers_api::ImportCiphersApiClient::new(configuration.clone()),
@@ -386,6 +390,7 @@ impl ApiClient {
             emergency_access_api: emergency_access_api::MockEmergencyAccessApi::new(),
             events_api: events_api::MockEventsApi::new(),
             folders_api: folders_api::MockFoldersApi::new(),
+            governance_api: governance_api::MockGovernanceApi::new(),
             groups_api: groups_api::MockGroupsApi::new(),
             hibp_api: hibp_api::MockHibpApi::new(),
             import_ciphers_api: import_ciphers_api::MockImportCiphersApi::new(),
@@ -587,6 +592,13 @@ impl ApiClient {
             ApiClient::Real(real) => &real.folders_api,
             #[cfg(feature = "mockall")]
             ApiClient::Mock(mock) => &mock.folders_api,
+        }
+    }
+    pub fn governance_api(&self) -> &dyn governance_api::GovernanceApi {
+        match self {
+            ApiClient::Real(real) => &real.governance_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.governance_api,
         }
     }
     pub fn groups_api(&self) -> &dyn groups_api::GroupsApi {
