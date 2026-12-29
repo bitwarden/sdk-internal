@@ -274,7 +274,8 @@ impl PasswordProtectedKeyEnvelope {
     }
 
     /// Get the key ID of the contained key, if the key ID is stored on the envelope headers.
-    /// Only COSE keys have a key ID, legacy keys do not.
+    /// COSE keys store a key ID in their encoding. Legacy keys do not, so an AES-CBC-HMAC key
+    /// derives its key ID from the key material.
     pub fn contained_key_id(&self) -> Result<Option<KeyId>, PasswordProtectedKeyEnvelopeError> {
         extract_key_id(&self.cose_encrypt.protected.header)
             .map_err(|_| PasswordProtectedKeyEnvelopeError::Parsing("Invalid key id".to_string()))
