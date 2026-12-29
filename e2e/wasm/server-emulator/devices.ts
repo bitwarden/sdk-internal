@@ -1,7 +1,10 @@
 // Device rules that several services share.
 
 import type { Database } from "./database";
+import type { DeviceKeysRequest } from "./dto/devices";
 import type { DeviceEntity, TrustedDeviceEntity, UserEntity } from "./entities";
+
+import { asEncString, asUnsignedSharedKey } from "../tests/type-assertion-helpers";
 
 /** The server's `DeviceType.ChromeBrowser`, which the client emulator logs in as. */
 export const CHROME_BROWSER_DEVICE_TYPE = 9;
@@ -46,6 +49,13 @@ export function recordDevice(db: Database, user: UserEntity, identifier: string)
   db.devices.set(device.id, device);
 
   return device;
+}
+
+/** Stores a TDE enrollment for `device`, which makes it trusted. */
+export function storeDeviceKeys(device: DeviceEntity, posted: DeviceKeysRequest): void {
+  device.encryptedUserKey = asUnsignedSharedKey(posted.encryptedUserKey);
+  device.encryptedPublicKey = asEncString(posted.encryptedPublicKey);
+  device.encryptedPrivateKey = asEncString(posted.encryptedPrivateKey);
 }
 
 /** The devices of `user` that hold a TDE enrollment. */

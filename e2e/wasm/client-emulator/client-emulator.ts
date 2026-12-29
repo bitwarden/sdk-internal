@@ -354,9 +354,9 @@ export class ClientEmulator {
   /**
    * Stores the device key of a trusted device, as a client does when it trusts the device.
    *
-   * In the WASM bindings, only `post_keys_for_tde_registration` trusts a device, and it creates a
-   * new account. For an account from a test vector, the test passes the device key that
-   * `ServerEmulator.seedTrustedDevice` returns.
+   * A new account gets its device key from `post_keys_for_tde_registration`, the only method in the
+   * WASM bindings that trusts a device. For an account from a test vector, the test passes the
+   * device key that `ServerEmulator.seedTrustedDevice` returns.
    */
   async storeDeviceKey(deviceKey: SymmetricKey): Promise<void> {
     await this.local.bridge.set_device_key(deviceKey);

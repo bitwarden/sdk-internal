@@ -33,7 +33,7 @@ const PBKDF2_MIN_ITERATIONS = 600_000;
 /** Key ids travel as a lowercase hex encoding of 16 bytes. */
 const KEY_ID_PATTERN = /^[0-9a-f]{32}$/;
 import { Database } from "./database";
-import { deviceOf, trustedDevicesOf } from "./devices";
+import { deviceOf, storeDeviceKeys, trustedDevicesOf } from "./devices";
 import { DeviceKeysRequest, DeviceResponse } from "./dto/devices";
 import { DEFAULT_KDF, KdfModel, KdfType } from "./dto/kdf";
 import {
@@ -831,9 +831,7 @@ export class ApiServer {
       return error(HTTP_BAD_REQUEST, "all three device keys are required");
     }
 
-    device.encryptedUserKey = asUnsignedSharedKey(posted.encryptedUserKey);
-    device.encryptedPublicKey = asEncString(posted.encryptedPublicKey);
-    device.encryptedPrivateKey = asEncString(posted.encryptedPrivateKey);
+    storeDeviceKeys(device, posted);
     this.db.revisions.next();
 
     return { json: DeviceResponse.fromDevice(device) };

@@ -1,6 +1,7 @@
 // The request models of `POST /sso-jit-provision-finish/*`, which register the keys of an account
 // that SSO provisioned without any.
 
+import type { DeviceKeysRequest } from "./devices";
 import type { AccountKeysRequest } from "./key-rotation";
 import type {
   MasterPasswordAuthenticationDataModel,
@@ -27,19 +28,13 @@ export class KeysRequest {
   userKeyId?: string | null;
 }
 
-/** `DeviceKeysRequestModel`: the keys that make the device the request came from trusted. */
-export class DeviceKeysRequest {
-  encryptedUserKey!: string;
-  encryptedPublicKey!: string;
-  encryptedPrivateKey!: string;
-}
-
 /** `SsoJitProvisionFinishTrustedDeviceRequestModel`. */
 export class SsoJitProvisionFinishTrustedDeviceRequest {
   keys!: KeysRequest;
   organizationId!: string;
   /** Required when {@link acceptOrganizationInvite} is set, since accepting enrolls the account. */
   accountRecoveryKey?: string | null;
+  /** The keys that make the device the request came from trusted. */
   deviceKeys?: DeviceKeysRequest | null;
   acceptOrganizationInvite!: boolean;
 }

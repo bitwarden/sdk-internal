@@ -3,7 +3,10 @@
 import type { DeviceEntity } from "../entities";
 import { isTrusted } from "../devices";
 
-/** `DeviceKeysRequestModel` — the body of `PUT /devices/:identifier/keys`. */
+/**
+ * `DeviceKeysRequestModel` — the body of `PUT /devices/:identifier/keys`, and the device keys of
+ * `POST /sso-jit-provision-finish/trusted-device`.
+ */
 export class DeviceKeysRequest {
   encryptedUserKey!: string;
   encryptedPublicKey!: string;
