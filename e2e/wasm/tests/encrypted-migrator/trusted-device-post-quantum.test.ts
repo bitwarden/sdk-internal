@@ -208,6 +208,96 @@ describe("trusted device post-quantum migration", () => {
     TIMEOUT,
   );
 
+  for (const keyPair of ["RSA", "ML-KEM"] as const) {
+    /**
+     * The laptop upgrades the account while the phone saves an enrollment for the V1 user key. An
+     * RSA enrollment comes from trusting the phone, and an ML-KEM one from this migration.
+     *
+     *   phone   ──unlock(K1)── enroll(K1) ───────────┐
+     *                                                ├──▶ sync(K2) ──▶ run: enrolls for K2
+     *   laptop  ──unlock(K1)──────▶ rotate ──────────┘                      │
+     *                              K1 ─▶ K2                                 └─▶ rotate K2 ─▶ K3
+     */
+    it(
+      `replaces an ${keyPair} enrollment for the V1 user key after a V2 upgrade`,
+      async () => {
+        const { seed } = harness.server.seedUserTestVector(V1_VECTOR);
+        const phone = harness.server.seedTrustedDevice(V1_VECTOR, PHONE);
+        const laptop = harness.server.seedTrustedDevice(V1_VECTOR, LAPTOP);
+        const phoneClient = await unlock(phone);
+        const laptopClient = await unlock(laptop);
+        if (keyPair === "ML-KEM") {
+          triggerMigrations(phoneClient);
+          await waitForMigration(phone);
+        }
+
+        // 1. The laptop upgrades the account, and the enrollment of the phone reaches the server
+        //    after the rotation
+        const enrollment = { ...harness.server.getDevice(phone.email, PHONE) };
+        await rotateByTrustedDevice(laptopClient.getPasswordManagerClient(), "CreateIfNeeded");
+        Object.assign(harness.server.getDevice(phone.email, PHONE), enrollment);
+
+        // 2. Sync the phone, which starts a run
+        const writes = enrollmentWrites(PHONE);
+        await phoneClient.sync();
+        await vi.waitFor(() => expect(enrollmentWrites(PHONE)).toBe(writes + 1), {
+          timeout: 10_000,
+          interval: 20,
+        });
+
+        // 3. Verify a user key rotation includes the phone. Without a V2 upgrade token, an
+        //    enrollment for a previous user key does not unlock the account.
+        await rotateByTrustedDevice((await unlock(laptop)).getPasswordManagerClient(), "Skip");
+
+        // 4. Verify both devices unlock with their device keys after a new login
+        for (const device of [phone, laptop]) {
+          await validateVault(await unlock(device), seed, ROTATED_FIELDS);
+        }
+        expect(hasRsaKeyPair(phone)).toBe(false);
+      },
+      TIMEOUT,
+    );
+  }
+
+  /**
+   * The laptop downloads the public key of the phone before the phone migrates, and its rotation
+   * reaches the server after the migration. The server then holds the user key for the RSA key pair,
+   * and the private key of the ML-KEM key pair.
+   *
+   *   phone   ──unlock(K1)──────────▶ migrates to ML-KEM ──┐
+   *                                                        ├──▶ sync(K2) ──▶ run: migrates again
+   *   laptop  ──unlock(K1)─▶ read RSA public key ─▶ rotate ┘
+   *                                               K1 ─▶ K2
+   */
+  it(
+    "migrates again after a V2 upgrade that overlapped with the migration",
+    async () => {
+      const { seed } = harness.server.seedUserTestVector(V1_VECTOR);
+      const phone = harness.server.seedTrustedDevice(V1_VECTOR, PHONE);
+      const laptop = harness.server.seedTrustedDevice(V1_VECTOR, LAPTOP);
+      const phoneClient = await unlock(phone);
+      const laptopClient = await unlock(laptop);
+
+      // 1. The phone migrates, and the laptop rotates with the RSA public key
+      const { encryptedPublicKey, encryptedUserKey } = harness.server.getDevice(phone.email, PHONE);
+      triggerMigrations(phoneClient);
+      await waitForMigration(phone);
+      Object.assign(harness.server.getDevice(phone.email, PHONE), {
+        encryptedPublicKey,
+        encryptedUserKey,
+      });
+      await rotateByTrustedDevice(laptopClient.getPasswordManagerClient(), "CreateIfNeeded");
+
+      // 2. Sync the phone, which starts a run
+      await phoneClient.sync();
+      await waitForMigration(phone);
+
+      // 3. Verify the phone unlocks with the new enrollment after a new login
+      await validateVault(await unlock(phone), seed, ROTATED_FIELDS);
+    },
+    TIMEOUT,
+  );
+
   it(
     "keeps the ML-KEM key pair in a later run",
     async () => {
