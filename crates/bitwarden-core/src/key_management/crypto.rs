@@ -194,19 +194,6 @@ pub(super) async fn initialize_user_crypto(
 
     let account_crypto_state = req.account_cryptographic_state.to_owned();
 
-    #[cfg(feature = "wasm")]
-    let should_copy_user_key = matches!(
-        req.method,
-        InitUserCryptoMethod::MasterPasswordUnlock { .. }
-            | InitUserCryptoMethod::DecryptedKey { .. }
-            | InitUserCryptoMethod::PinEnvelope { .. }
-            | InitUserCryptoMethod::PinState { .. }
-            | InitUserCryptoMethod::DeviceKey { .. }
-            | InitUserCryptoMethod::KeyConnectorUrl { .. }
-            | InitUserCryptoMethod::AuthRequest { .. }
-            | InitUserCryptoMethod::ClientManagedState { .. }
-    );
-
     // Cloned, so the unlock handlers receive the method after the unlock.
     match req.method.clone() {
         InitUserCryptoMethod::MasterPasswordUnlock {
@@ -357,12 +344,11 @@ pub(super) async fn initialize_user_crypto(
         }
     }
 
+    // SDK instances that the client creates later unlock with the user key from state.
     #[cfg(feature = "wasm")]
-    if should_copy_user_key {
-        copy_user_key_to_state(client)
-            .await
-            .map_err(|_| EncryptionSettingsError::UserKeyStateUpdateFailed)?;
-    }
+    copy_user_key_to_state(client)
+        .await
+        .map_err(|_| EncryptionSettingsError::UserKeyStateUpdateFailed)?;
 
     on_unlock_handler(client, Some(&req.method)).await?;
 
@@ -2014,6 +2000,25 @@ mod tests {
         );
     }
 
+    /// Unlocks a client that has a state bridge, and checks that the bridge holds the user key.
+    #[cfg(feature = "wasm")]
+    async fn assert_unlock_sets_state(request: InitUserCryptoRequest) {
+        let client = Client::new_test(None);
+        client
+            .km_state_bridge()
+            .register_bridge(Box::new(InMemoryStateBridge::default()));
+
+        initialize_user_crypto(&client, request)
+            .await
+            .expect("unlock should succeed");
+
+        let user_key = get_user_encryption_key(&client)
+            .await
+            .expect("the client should be unlocked");
+        let state_user_key = client.km_state_bridge().get_user_key().await;
+        assert_eq!(state_user_key.map(|key| key.to_base64()), Some(user_key));
+    }
+
     #[cfg(feature = "wasm")]
     #[tokio::test]
     async fn test_initialize_user_crypto_device_key_sets_user_key_in_state() {
@@ -2029,35 +2034,62 @@ mod tests {
             .expect("TDE registration should succeed");
         let device_keys = registration.trusted_device_keys;
 
+        assert_unlock_sets_state(InitUserCryptoRequest {
+            user_id: Some(UserId::new_v4()),
+            kdf_params: Kdf::default_pbkdf2(),
+            email: TEST_USER_EMAIL.to_owned(),
+            account_cryptographic_state: registration.account_cryptographic_state,
+            method: InitUserCryptoMethod::DeviceKey {
+                device_key: device_keys.device_key.to_string(),
+                protected_device_private_key: device_keys.protected_device_private_key,
+                device_protected_user_key: device_keys.protected_user_key,
+            },
+            upgrade_token: None,
+        })
+        .await;
+    }
+
+    #[cfg(feature = "wasm")]
+    #[tokio::test]
+    async fn test_initialize_user_crypto_pin_sets_user_key_in_state() {
+        const PIN: &str = "1234";
+
         let client = Client::new_test(None);
-        client
-            .km_state_bridge()
-            .register_bridge(Box::new(InMemoryStateBridge::default()));
-
-        client
-            .crypto()
-            .initialize_user_crypto(InitUserCryptoRequest {
-                user_id: Some(UserId::new_v4()),
-                kdf_params: Kdf::default_pbkdf2(),
-                email: TEST_USER_EMAIL.to_owned(),
-                account_cryptographic_state: registration.account_cryptographic_state,
-                method: InitUserCryptoMethod::DeviceKey {
-                    device_key: device_keys.device_key.to_string(),
-                    protected_device_private_key: device_keys.protected_device_private_key,
-                    device_protected_user_key: device_keys.protected_user_key,
-                },
-                upgrade_token: None,
-            })
+        initialize_user_crypto(&client, master_password_unlock_request(TEST_USER_PASSWORD))
             .await
-            .expect("unlock with the device key should succeed");
-
-        let user_key = client
-            .crypto()
-            .get_user_encryption_key()
+            .expect("unlock with the master password should succeed");
+        let pin_key = derive_pin_key(&client, PIN.to_owned())
             .await
-            .expect("the client should be unlocked");
-        let state_user_key = client.km_state_bridge().get_user_key().await;
-        assert_eq!(state_user_key.map(|key| key.to_base64()), Some(user_key));
+            .expect("deriving the PIN key should succeed");
+
+        assert_unlock_sets_state(InitUserCryptoRequest {
+            method: InitUserCryptoMethod::Pin {
+                pin: PIN.to_owned(),
+                pin_protected_user_key: pin_key.pin_protected_user_key,
+            },
+            ..master_password_unlock_request(TEST_USER_PASSWORD)
+        })
+        .await;
+    }
+
+    #[cfg(feature = "wasm")]
+    #[tokio::test]
+    async fn test_initialize_user_crypto_key_connector_sets_user_key_in_state() {
+        let registration = make_user_key_connector_registration(&Client::new(None), false)
+            .expect("key connector registration should succeed");
+
+        assert_unlock_sets_state(InitUserCryptoRequest {
+            user_id: Some(UserId::new_v4()),
+            kdf_params: Kdf::default_argon2(),
+            email: TEST_USER_EMAIL.to_owned(),
+            account_cryptographic_state: registration.account_cryptographic_state,
+            method: InitUserCryptoMethod::KeyConnector {
+                master_key: registration.key_connector_key.into(),
+                user_key: registration.key_connector_key_wrapped_user_key,
+            },
+            upgrade_token: None,
+        })
+        .await;
     }
 
     #[tokio::test]
