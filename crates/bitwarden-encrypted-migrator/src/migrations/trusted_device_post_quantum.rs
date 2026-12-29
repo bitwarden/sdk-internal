@@ -6,11 +6,11 @@
 //! local state needs no update.
 //!
 //! A user encryption V2 upgrade on another device can overlap with saving an enrollment on this
-//! device. The next run repairs both possible results:
-//! - The enrollment contains the V1 user key, so later user key rotations fail. The V2 upgrade
-//!   token shows that the enrollment belongs to this account, and the migration replaces it.
-//! - The V2 upgrade wrote back the RSA public key, which does not match the new private key. The
-//!   migration finds an RSA enrollment again, and replaces it.
+//! device. The enrollment on the server is then outdated, and the next run replaces it:
+//! - An enrollment that contains the V1 user key makes later user key rotations fail. The migration
+//!   recognizes the V1 user key with the V2 upgrade token.
+//! - An enrollment with the RSA public key, written back by the V2 upgrade, does not match the new
+//!   private key. The migration handles it like any other RSA enrollment.
 //!
 //! An enrollment for any other user key stays unchanged.
 
