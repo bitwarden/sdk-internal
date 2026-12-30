@@ -213,14 +213,14 @@ the check fails.
 3. If the key is present, read the tree entry, and check that its hash is the `value_hash`.
 4. Compare the result with the log and the checkpoint:
 
-   | Tree                                                                | Result                                   |
-   | ------------------------------------------------------------------- | ---------------------------------------- |
-   | Entry with a larger `length` than the log                           | Fail. The server hides links             |
-   | Entry with a `headHash` that the log does not have at this `length` | Fail. The server shows another log       |
-   | Entry with a smaller `length` than the one in the checkpoint        | Fail. The tree went back                 |
-   | Any other entry                                                     | The log is confirmed up to this `length` |
-   | No entry, but the checkpoint has one                                | Fail. The tree went back                 |
-   | No entry, and the checkpoint has none                               | The log is not confirmed                 |
+   | Tree                                                                | Result                                                                         |
+   | ------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+   | Entry with a larger `length` than the log                           | Fail. The server hides links                                                   |
+   | Entry with a `headHash` that the log does not have at this `length` | Fail. The server shows another log                                             |
+   | Entry with a smaller `length` than the one in the checkpoint        | Fail. The tree went back                                                       |
+   | Any other entry                                                     | The log is confirmed up to this `length`                                       |
+   | No entry, but the checkpoint has one                                | Fail. The tree went back                                                       |
+   | No entry, and the checkpoint has none                               | Own log: not confirmed. Another log: [`KeysNotAvailable`](#keys-not-available) |
 
 5. Store the epoch and the entry in the checkpoint.
 
@@ -258,6 +258,18 @@ A checkpoint only has the state of its `types`. To replay other types, the clien
 0, and MUST check that the last link of the old checkpoint still has its `headHash`. It keeps the
 old checkpoint until then.
 
+### Keys not available
+
+`KeysNotAvailable` means that the tree proves that it has no entry for another actor. The actor has
+no log, or its log is not in the tree yet. The client cannot tell which one it is.
+
+- It is not a failed check, and MUST NOT be reported as an attack.
+- The client MUST NOT use keys from this log, also if the server returns one. It MAY try again with
+  a later epoch.
+- It MUST NOT be returned if the client has an entry or a pin for the log. The log was in the tree
+  before, so this is a failed check.
+- It MUST NOT be returned without the proof, for example if the server does not return the tree.
+
 ### Failures
 
 If a check fails, the client
@@ -270,8 +282,9 @@ There is one exception. If the log belongs to another actor, was never confirmed
 server can have made up the checkpoint. If the tree check fails, the client MUST discard this
 checkpoint, and starts from link 0 in the next sync.
 
-A 404 for a log with a checkpoint is a failed check. The client cannot tell a lost access from a
-hidden log.
+A 404 for a log without a checkpoint counts as a log with the `length` 0, and the client continues
+with the tree. A 404 for a log with a checkpoint is a failed check. The client cannot tell a lost
+access from a hidden log.
 
 If a sync is interrupted, the next one continues from the last checkpoint. Two syncs of the same log
 MUST NOT replace a checkpoint with a shorter one.

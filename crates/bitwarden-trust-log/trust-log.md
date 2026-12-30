@@ -147,6 +147,14 @@ pin for it. On later syncs, the log must extend what the client has already veri
 match the tree. The exact checks are defined in
 [Trust log sync over HTTP](./trust-log-sync-http.md#check-the-tree).
 
+The server could also claim that an actor has no log at all. The tree covers this too, since it can
+prove that there is no entry for an id. With this proof, the client gets a separate error,
+`KeysNotAvailable`: the actor has no log, or it is not in the tree yet, so its keys cannot be
+verified yet. Without the proof, a missing log is a failed check.
+
+After creating its log, an actor must check that it shows up in the tree. Until then, the server can
+still hide it from others.
+
 ---
 
 ## Data structures
