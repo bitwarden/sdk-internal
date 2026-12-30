@@ -90,6 +90,11 @@ The `CompositeEncryptable` impl on `EncryptMode<CipherView>` seals the blob or e
 under an explicit wrapping key, so key rotation can encrypt under the new key's `Local` slot rather
 than the view's `User` / `Organization` slot.
 
+Blob sealing rejects a name or notes whose legacy-format `EncString` would exceed the server's
+legacy limits (1,000 characters for the name, 10,000 for the notes) with `CryptoError::NameTooLong`
+/ `CryptoError::NotesTooLong`. The server never sees blob content, so the SDK enforces these before
+sealing. Existing oversized blob names and notes are rejected on the next save too.
+
 `LoginView.http_authentication_enabled` is stored in both formats. The blob stores it as a `bool`,
 with an unset value stored as `false`. The legacy format stores it unencrypted on `Login`, like
 `autofill_on_page_load`, and keeps an unset value unset. Re-encrypting a legacy cipher in the blob
