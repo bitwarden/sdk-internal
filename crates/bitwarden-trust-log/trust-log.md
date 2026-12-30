@@ -363,6 +363,17 @@ policies, and the positions at which this log has witnessed another actor's log.
 by the application, for instance in
 [Organization Cryptography V2](./organization-cryptography-v2.md).
 
+### Deletion
+
+Logs are never deleted, even if the user or organization is. Otherwise, a log could be created again
+for the same id, and clients that already know the log could not tell the deletion from an attack.
+
+A log therefore does not say whether its actor still exists.
+
+> [!NOTE]
+>
+> Whether logs can be kept after an account is deleted still has to be checked against privacy laws.
+
 ### Verification
 
 #### Chain validation
