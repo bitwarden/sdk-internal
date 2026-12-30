@@ -28,6 +28,7 @@ pub use importers::onepassword::access::{
     model::{ItemCategory, SkippedItem, SkippedReason, SkippedVault},
 };
 pub use onepassword_account::OnePasswordAccount;
+mod parsing;
 mod pipeline;
 #[cfg(feature = "wasm")]
 mod wasm;

@@ -37,6 +37,25 @@ cryptography and deliberately do not live in `bitwarden-crypto`; they use
 will be created once the structured access layer (records, folders, the `sync-down` protobuf) is
 ported, so the exposed surface can be record/folder-level operations rather than raw byte arrays.
 
+## Parsing harness
+
+The crate-internal `parsing` module ports the format-agnostic utilities of the legacy TypeScript
+`BaseImporter` so the file-based importers can be ported on top of it. So far only its size limit is
+used (by the KDBX importer).
+
+- `parsing::csv` — `parse_csv`, `parse_csv_with_header`, `parse_single_row_csv`, plus
+  `*_with_options` variants taking `CsvOptions` (delimiter, escape character, skipping empty lines,
+  header transform): papaparse-compatible CSV (delimiter auto-detected unless one is given, line
+  endings normalized, input trimmed, empty lines kept by default, ragged rows tolerated, duplicate
+  headers renamed `name_1`, `name_2`, …). Input over 10 MiB is rejected (`ImportFileTooLarge`).
+- `parsing::xml` — `parse_xml` rejects input over 10 MiB (`MAX_IMPORT_FILE_SIZE`, which the KDBX
+  importer also uses; `ImportFileTooLarge`), then any `<!ENTITY` or `SYSTEM`/`PUBLIC` DOCTYPE
+  (`UnsafeXml`), then malformed XML (`InvalidXml`), using `roxmltree`. `direct_children` replaces
+  `querySelectorAllDirectChild`.
+- `parsing::field_names` — the legacy password / username / notes / URI column-name lists.
+- `parsing::folders` — `FolderBuilder`, the port of `processFolder`, which produces the `folders`
+  and `folder_relationships` of a `ParsedImport`.
+
 ## Architecture
 
 The shared "interchange" model (`ImportingCipher`, `CipherType`, `Login`/`Card`/…, and the

@@ -1122,6 +1122,7 @@ dependencies = [
  "bitwarden-vault",
  "chrono",
  "crypto-bigint",
+ "csv",
  "data-encoding",
  "futures",
  "icu_normalizer",
@@ -1130,11 +1131,13 @@ dependencies = [
  "prost",
  "rand 0.10.5",
  "reqwest",
+ "roxmltree",
  "serde",
  "serde_json",
  "subtle",
  "thiserror",
  "tokio",
+ "tracing",
  "tsify",
  "uniffi",
  "url",
@@ -5525,6 +5528,15 @@ dependencies = [
  "time",
  "tiny_http",
  "url",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

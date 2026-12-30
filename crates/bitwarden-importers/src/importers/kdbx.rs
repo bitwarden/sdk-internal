@@ -18,7 +18,7 @@ use keepass::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{ImportError, pipeline::ParsedImport};
+use crate::{ImportError, parsing::MAX_IMPORT_FILE_SIZE, pipeline::ParsedImport};
 
 /// Maximum group nesting that will be traversed
 const MAX_GROUP_DEPTH: usize = 256;
@@ -38,11 +38,8 @@ const TOTP_FIELD_KEYS: &[&str] = &[
 /// The first four bytes of every KDBX file: signature `0x9AA2D903`, little-endian.
 const KDBX_SIGNATURE: [u8; 4] = [0x03, 0xd9, 0xa2, 0x9a];
 
-/// Ceiling on the input file size
-const MAX_KDBX_SIZE: usize = 10 * 1024 * 1024;
-
 fn check_kdbx_size(len: usize) -> Result<(), ImportError> {
-    if len > MAX_KDBX_SIZE {
+    if len > MAX_IMPORT_FILE_SIZE {
         return Err(ImportError::KdbxFileTooLarge);
     }
     Ok(())
@@ -537,9 +534,9 @@ mod tests {
     #[test]
     fn input_over_size_limit_is_rejected() {
         // Boundary-checked on length so the test doesn't allocate a multi-hundred-MB buffer.
-        assert!(check_kdbx_size(MAX_KDBX_SIZE).is_ok());
+        assert!(check_kdbx_size(MAX_IMPORT_FILE_SIZE).is_ok());
         assert!(matches!(
-            check_kdbx_size(MAX_KDBX_SIZE + 1),
+            check_kdbx_size(MAX_IMPORT_FILE_SIZE + 1),
             Err(ImportError::KdbxFileTooLarge)
         ));
     }

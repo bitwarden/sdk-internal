@@ -87,7 +87,14 @@
     },
     {
       matchManagers: ["cargo"],
-      matchPackageNames: ["crypto-bigint", "curve25519-dalek", "icu_normalizer", "keepass"],
+      matchPackageNames: [
+        "crypto-bigint",
+        "csv",
+        "curve25519-dalek",
+        "icu_normalizer",
+        "keepass",
+        "roxmltree",
+      ],
       commitMessagePrefix: "[deps] Tools:",
       reviewers: ["team:team-tools-dev"],
     },
