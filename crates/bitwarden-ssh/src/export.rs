@@ -27,11 +27,11 @@ fn export_ed25519_pkcs8_der(
     keypair: &ssh_key::private::Ed25519Keypair,
 ) -> Result<Vec<u8>, SshKeyExportError> {
     // Derive the public key from the seed and reject keypairs whose halves don't match.
-    let seed = keypair.private.as_ref();
+    let seed = keypair.private().as_ref();
     let public_key = ed25519_primitives::SigningKey::from_seed(seed)
         .verifying_key()
         .to_bytes();
-    if public_key != keypair.public.0 {
+    if public_key != keypair.public().0 {
         return Err(SshKeyExportError::KeyConversion);
     }
 

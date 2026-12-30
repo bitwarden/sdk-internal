@@ -6,7 +6,7 @@ use pkcs8::{
 };
 use ssh_key::{
     Algorithm, Mpint,
-    private::{Ed25519Keypair, RsaKeypair},
+    private::{EcdsaKeypair, EcdsaPrivateKey, Ed25519Keypair, RsaKeypair},
     public::EcdsaPublicKey,
     sec1,
 };
@@ -212,32 +212,27 @@ fn import_ecdsa_pkcs8_der(encoded_key: &[u8]) -> Result<ssh_key::PrivateKey, Ssh
     if let Ok(sk) = p256_primitives::SecretKey::from_pkcs8_der(encoded_key) {
         // Cross from primitives into ssh-key via the SEC1 point and the raw scalar.
         let public_key = sk.public_key().to_sec1_uncompressed();
-        let Ok(EcdsaPublicKey::NistP256(public)) = EcdsaPublicKey::from_sec1_bytes(&public_key)
-        else {
-            return Err(SshKeyImportError::Parsing);
-        };
-        let keypair = ssh_key::private::EcdsaKeypair::NistP256 {
-            public,
-            private: ssh_key::private::EcdsaPrivateKey::from(*sk.to_bytes()),
-        };
+        let public =
+            EcdsaPublicKey::from_sec1_bytes(&public_key).map_err(|_| SshKeyImportError::Parsing)?;
+        let private = EcdsaPrivateKey::from(*sk.to_bytes());
+        let keypair = EcdsaKeypair::new(public, private.as_slice())
+            .map_err(|_| SshKeyImportError::Parsing)?;
         return ssh_key::PrivateKey::new(ssh_key::private::KeypairData::Ecdsa(keypair), "")
             .map_err(|_| SshKeyImportError::Parsing);
     }
     if let Ok(sk) = p384::SecretKey::from_pkcs8_der(encoded_key) {
-        let public_key = sk.public_key();
-        let keypair = ssh_key::private::EcdsaKeypair::NistP384 {
-            public: public_key.into(),
-            private: ssh_key::private::EcdsaPrivateKey::from(sk),
-        };
+        let public = EcdsaPublicKey::NistP384(sk.public_key().into());
+        let private = EcdsaPrivateKey::from(sk);
+        let keypair = EcdsaKeypair::new(public, private.as_slice())
+            .map_err(|_| SshKeyImportError::Parsing)?;
         return ssh_key::PrivateKey::new(ssh_key::private::KeypairData::Ecdsa(keypair), "")
             .map_err(|_| SshKeyImportError::Parsing);
     }
     if let Ok(sk) = p521::SecretKey::from_pkcs8_der(encoded_key) {
-        let public_key = sk.public_key();
-        let keypair = ssh_key::private::EcdsaKeypair::NistP521 {
-            public: public_key.into(),
-            private: ssh_key::private::EcdsaPrivateKey::from(sk),
-        };
+        let public = EcdsaPublicKey::NistP521(sk.public_key().into());
+        let private = EcdsaPrivateKey::from(sk);
+        let keypair = EcdsaKeypair::new(public, private.as_slice())
+            .map_err(|_| SshKeyImportError::Parsing)?;
         return ssh_key::PrivateKey::new(ssh_key::private::KeypairData::Ecdsa(keypair), "")
             .map_err(|_| SshKeyImportError::Parsing);
     }

@@ -38,7 +38,7 @@ pkcs8 = { workspace = true, features = ["encryption"] }
 rand = { workspace = true }
 serde.workspace = true
 ssh-cipher = "0.4.0-rc.0"
-ssh-key = { version = "0.7.0", features = [
+ssh-key = { version = "0.8.0-rc.0", features = [
     "ed25519",
     "encryption",
     "p256",

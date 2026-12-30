@@ -90,12 +90,7 @@ struct EcdsaDocument<'a> {
 
 impl EcdsaDocument<'_> {
     fn scalar(&self) -> ssh_key::encoding::Result<MpintRef<'_>> {
-        let bytes = match self.keypair {
-            EcdsaKeypair::NistP256 { private, .. } => private.as_slice(),
-            EcdsaKeypair::NistP384 { private, .. } => private.as_slice(),
-            EcdsaKeypair::NistP521 { private, .. } => private.as_slice(),
-        };
-        MpintRef::from_bytes(bytes)
+        MpintRef::from_bytes(self.keypair.private_key_bytes())
     }
 
     /// Length of the private section before padding.
