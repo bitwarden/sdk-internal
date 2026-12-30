@@ -442,8 +442,8 @@ events ([Replay rules](#replay-rules) rule 1).
 
 ##### Checkpoints and incremental replay
 
-A client may persist a verified checkpoint and on the next sync replay only the links after it. This
-is out of scope for this version of the document.
+A client may persist a verified checkpoint and on the next sync replay only the links after it, as
+in [Trust log sync over HTTP](./trust-log-sync-http.md).
 
 ---
 

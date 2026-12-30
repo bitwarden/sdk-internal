@@ -35,21 +35,17 @@ epoch = "0" / (%x31-39 *DIGIT)      ; at most 18446744073709551615
 
 ## Response
 
-| Status | Meaning                                           | Body             |
-| ------ | ------------------------------------------------- | ---------------- |
-| 200    | The record exists                                 | The record bytes |
-| 404    | The record does not exist, or the path is invalid | Ignored          |
-| 405    | The method is not `GET` or `HEAD`                 | Ignored          |
-| 5xx    | The server failed. The client MAY retry           | Ignored          |
+| Status | Meaning                                           | Body             | `Cache-Control`                       |
+| ------ | ------------------------------------------------- | ---------------- | ------------------------------------- |
+| 200    | The record exists                                 | The record bytes | `public, max-age=31536000, immutable` |
+| 404    | The record does not exist, or the path is invalid | Ignored          | `no-store`                            |
+| 405    | The method is not `GET` or `HEAD`                 | Ignored          | `no-store`                            |
+| 5xx    | The server failed. The client MAY retry           | Ignored          | `no-store`                            |
 
-A 200 response has these headers:
+A 200 response has `Content-Type: application/octet-stream`.
 
-```text
-Content-Type: application/octet-stream
-Cache-Control: public, max-age=31536000, immutable
-```
-
-A 404 response has `Cache-Control: no-store`, because the epoch can be added later.
+Records never change, so every record can be cached. A 404 cannot, because the epoch can be added
+later.
 
 ## Server
 
