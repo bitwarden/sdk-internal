@@ -1,0 +1,115 @@
+# Versioned Merkle tree over HTTP
+
+Status: draft
+
+A server publishes the records of a [versioned Merkle tree](./versioned-merkle-tree.md) as static
+files. A client reads them, and looks up keys itself. The client does not trust the server.
+
+The key words MUST, MUST NOT, SHOULD and MAY are used as in
+[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). "Tree spec" is the document linked above. It
+defines all records and hashes.
+
+```text
+  Writer ---> records ---> HTTP server ---> Client
+              0/root       GET /0/root      has the public key,
+              0/signature                   and the epoch that it wants
+              0/4
+              1/root
+              1/signature
+```
+
+The server has no signing key and runs no tree code.
+
+## Request
+
+```text
+GET {base}/{epoch}/{name}
+```
+
+`{base}` is an `https` URL that identifies one tree. `{name}` is the name of a record in the tree
+spec.
+
+```abnf
+epoch = "0" / (%x31-39 *DIGIT)      ; at most 18446744073709551615
+```
+
+## Response
+
+| Status | Meaning                                           | Body             |
+| ------ | ------------------------------------------------- | ---------------- |
+| 200    | The record exists                                 | The record bytes |
+| 404    | The record does not exist, or the path is invalid | Ignored          |
+| 405    | The method is not `GET` or `HEAD`                 | Ignored          |
+| 5xx    | The server failed. The client MAY retry           | Ignored          |
+
+A 200 response has these headers:
+
+```text
+Content-Type: application/octet-stream
+Cache-Control: public, max-age=31536000, immutable
+```
+
+A 404 response has `Cache-Control: no-store`, because the epoch can be added later.
+
+## Server
+
+- All records of an epoch MUST be available before one of them is served.
+- A record MUST NOT change or be removed after it was served.
+- A path that does not match the grammar MUST return 404. It MUST NOT be used as a file path.
+- A failure to read a record MUST return 5xx, not 404.
+
+## Client
+
+The client has `{base}`, the public key of the tree, and the number `N` of the epoch that it wants,
+from a source other than the server.
+
+1. Read `/{N}/root`, `/{N}/signature`, and `/{N-1}/root` if `N > 0`. The requests can be sent at the
+   same time.
+2. Verify the epoch, as in "Verify an epoch" of the tree spec.
+3. Look up the key, as in "With tiles" of the tree spec. Each tile is one request, after the one for
+   its parent.
+
+If the client reads the root tile again, it MUST check its hash again.
+
+A 404 for `/{N}/root` means that the server does not have the epoch. A 404 for any other record is a
+failure. The client MUST NOT report the key as absent.
+
+The client
+
+- MUST stop reading a body that is longer than the record can be: 1037 bytes for a tile, and the
+  length of the signature algorithm for a signature, such as 3309 bytes for ML-DSA-65,
+- MUST NOT follow redirects to another host,
+- SHOULD set a timeout,
+- MAY cache verified records without a time limit.
+
+## Example
+
+A tree with 1000 keys in epoch 0, and one changed key in epoch 1. The client looks up an absent key
+at epoch 1, whose `key_hash` starts with `4d`.
+
+| Request            | Size       | Use                                                  |
+| ------------------ | ---------- | ---------------------------------------------------- |
+| `GET /1/root`      | 653 bytes  | Root hash. Slot `4` is an inner slot of epoch 0      |
+| `GET /0/root`      | 653 bytes  | Previous root hash                                   |
+| `GET /1/signature` | 3309 bytes | Signature of the epoch                               |
+| `GET /0/4`         | 645 bytes  | Slot `d` is an inner slot of epoch 0                 |
+| `GET /0/4d`        | 461 bytes  | The slot does not have the key, so the key is absent |
+
+## Security considerations
+
+The security considerations of the tree spec apply, with the server as the storage. In addition:
+
+- **Denial of service.** The server can withhold records. This makes a lookup fail, but cannot
+  change its result.
+- **Lookup privacy.** The requested paths show the server the first digits of `key_hash`.
+- **Content privacy.** Anyone who can read the records can check whether a guessed key exists.
+- **Transport.** The verification does not depend on TLS. TLS hides the requested paths from others.
+
+## Open questions
+
+1. How does a client learn the newest epoch? For example a signed `/latest` with a time, or another
+   service.
+2. Is the API public, or does it need authentication? Public caches only work without it.
+3. Should the server also return a signed header and a proof in one response? It needs one round
+   trip and does not reveal whole tiles, but the server has to run tree code and learns the full
+   `key_hash`.
