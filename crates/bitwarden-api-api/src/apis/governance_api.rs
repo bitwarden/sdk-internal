@@ -25,7 +25,13 @@ use crate::{
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 pub trait GovernanceApi: Send + Sync {
-    /// GET /organizations/{orgId}/pam/governance/summary
+    /// GET /organizations/{orgId}/governance-coverage/gating-gaps
+    async fn get_gating_gaps<'a>(
+        &self,
+        org_id: uuid::Uuid,
+    ) -> Result<models::GovernanceGatingGapResponseModelListResponseModel, Error>;
+
+    /// GET /organizations/{orgId}/governance-coverage/summary
     async fn get_summary<'a>(
         &self,
         org_id: uuid::Uuid,
@@ -45,6 +51,23 @@ impl GovernanceApiClient {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl GovernanceApi for GovernanceApiClient {
+    async fn get_gating_gaps<'a>(
+        &self,
+        org_id: uuid::Uuid,
+    ) -> Result<models::GovernanceGatingGapResponseModelListResponseModel, Error> {
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/governance-coverage/gating-gaps",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
+    }
+
     async fn get_summary<'a>(
         &self,
         org_id: uuid::Uuid,
@@ -53,7 +76,7 @@ impl GovernanceApi for GovernanceApiClient {
             .request(
                 Method::GET,
                 &format!(
-                    "/organizations/{orgId}/pam/governance/summary",
+                    "/organizations/{orgId}/governance-coverage/summary",
                     orgId = org_id
                 ),
             )
