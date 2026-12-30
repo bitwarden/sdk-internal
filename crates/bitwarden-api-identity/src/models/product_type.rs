@@ -77,6 +77,12 @@ impl std::fmt::Display for ProductType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for ProductType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for ProductType {
     fn default() -> ProductType {
         Self::PasswordManager

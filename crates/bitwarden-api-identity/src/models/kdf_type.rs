@@ -74,6 +74,12 @@ impl std::fmt::Display for KdfType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for KdfType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for KdfType {
     fn default() -> KdfType {
         Self::PBKDF2_SHA256

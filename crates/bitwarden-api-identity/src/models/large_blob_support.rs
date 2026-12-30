@@ -35,6 +35,12 @@ impl std::fmt::Display for LargeBlobSupport {
     }
 }
 
+impl bitwarden_api_base::ParamValue for LargeBlobSupport {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for LargeBlobSupport {
     fn default() -> LargeBlobSupport {
         Self::Required

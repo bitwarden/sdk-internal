@@ -35,6 +35,12 @@ impl std::fmt::Display for PublicKeyCredentialType {
     }
 }
 
+impl bitwarden_api_base::ParamValue for PublicKeyCredentialType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PublicKeyCredentialType {
     fn default() -> PublicKeyCredentialType {
         Self::PublicKey
