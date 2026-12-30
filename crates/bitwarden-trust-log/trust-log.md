@@ -472,8 +472,8 @@ Detecting a split view requires comparing views across parties — gossip betwee
 transparency log with an independent witness set, or a signed-tree-head auditing protocol as in
 [RFC9162] and [CONIKS]. **Resolving the split view attack is out of scope for this document.**
 
-We will revisit this later; most likely using a tlog that holds a merkle tree that in each epoch
-commits to all latest head hashes.
+[Trust log sync over HTTP](./trust-log-sync-http.md#merkle-tree) checks each log against a Merkle
+tree that in each epoch commits to all latest head hashes.
 
 ---
 

@@ -3,7 +3,9 @@
 Status: draft
 
 A client downloads the [trust log](./trust-log.md) of an actor and the public keys on it. After the
-first sync, it downloads only new links and new keys. The client does not trust the server.
+first sync, it downloads only new links and new keys. It checks each log against a
+[versioned Merkle tree](./versioned-merkle-tree.md), which shows links that the server hides. The
+client does not trust the server.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in
 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Uploading links is out of scope.
@@ -20,20 +22,25 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in
      | GET .../keys/{thumbprint}      only for a new key  |
      | -------------------------------------------------> |
      | <--------------------------------------------- key |
-  checkpoint: 123 links
+     | GET .../entry?epoch=7                              |
+     | -------------------------------------------------> |
+     | <------- 122 links, compared with the tree at 7    |
+  checkpoint: 123 links, of which 122 are in the tree
 ```
 
 ## Checkpoint
 
 For each log, the client stores what it verified:
 
-| Field      | Content                                                                  |
-| ---------- | ------------------------------------------------------------------------ |
-| `length`   | Number of verified links. The next link has this sequence number         |
-| `headHash` | Hash of the last verified outer link                                     |
-| `state`    | [Log state](./trust-log.md#log-state) after that link, with revoked keys |
-| `types`    | Message types that were replayed                                         |
-| `hashes`   | Hash of every outer link. Only if the client has to check older pins     |
+| Field      | Content                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| `length`   | Number of verified links. The next link has this sequence number                           |
+| `headHash` | Hash of the last verified outer link                                                       |
+| `state`    | [Log state](./trust-log.md#log-state) after that link, with revoked keys                   |
+| `types`    | Message types that were replayed                                                           |
+| `epoch`    | Newest epoch of the tree that was checked, or none                                         |
+| `entry`    | [Tree entry](#tree-entry) of the log in that epoch, or none                                |
+| `hashes`   | Hash of every outer link after `entry`. Of all links if the client has to check older pins |
 
 Before the first sync, `length` is 0 and `headHash` is 32 zero bytes, as in the
 `previous_outer_link_hash` of the genesis link.
@@ -103,6 +110,38 @@ Returns the public key that an `add_key` link of this log names, as an encoded C
 `{thumbprint}` is 64 lowercase hex digits. The server MUST also return revoked keys, which are
 needed to verify older links.
 
+### Tree entry
+
+```text
+GET /entry?epoch={epoch}
+```
+
+```json
+{ "length": 122, "headHash": "..." }
+```
+
+Returns the length and the head hash that the log has in an epoch of the tree. The log can be longer
+by now.
+
+## Merkle tree
+
+The tree has one key for each log:
+
+```text
+key   = {kind} ‖ "/" ‖ {id}
+state = length ‖ head_hash
+```
+
+`key` is ASCII, as in the URL. `length` is a big-endian `uint64`, and `head_hash` has 32 bytes.
+Their hashes are the `key_hash` and `value_hash` of the tree.
+
+Before the writer of the tree changes an entry, it MUST check that the new log extends the old one:
+the `length` is larger, and the outer links from the old `head_hash` to the new one are a valid
+chain. An entry MUST NOT be added for a log without links.
+
+The server that serves the logs MUST NOT have the signing key of the tree. Otherwise it can sign an
+epoch that fits what it shows.
+
 ## Caching
 
 | Response                                | `Cache-Control`                        |
@@ -110,6 +149,7 @@ needed to verify older links.
 | Head, 200 and 304                       | `private, no-cache`, with an `ETag`    |
 | Links                                   | `private, max-age=31536000, immutable` |
 | Links, if an inner message was withheld | `no-store`                             |
+| Tree entry                              | `private, max-age=31536000, immutable` |
 | Key                                     | `public, max-age=31536000, immutable`  |
 | Any other status                        | `no-store`                             |
 
@@ -117,32 +157,35 @@ needed to verify older links.
 - A range never changes, because links are never changed or removed. A range without `to` would
   change, so the server MUST reject it.
 - Links are `private`, because inner messages depend on the reader.
+- An epoch never changes, so its entries do not either.
 - A withheld inner message can become readable later, so that response is not stored.
 - A key is identified by its hash. Every actor and reader gets the same bytes.
 
 ## Status codes
 
-| Status   | Meaning                                                                     |
-| -------- | --------------------------------------------------------------------------- |
-| 200      | The body is as described above                                              |
-| 304      | The head did not change                                                     |
-| 400      | The path or a parameter is invalid                                          |
-| 401      | The client is not authenticated                                             |
-| 404      | The actor, the range or the key does not exist, or the reader has no access |
-| 429, 5xx | The client MAY retry later                                                  |
+| Status   | Meaning                                                                                |
+| -------- | -------------------------------------------------------------------------------------- |
+| 200      | The body is as described above                                                         |
+| 304      | The head did not change                                                                |
+| 400      | The path or a parameter is invalid                                                     |
+| 401      | The client is not authenticated                                                        |
+| 404      | The actor, the range, the entry or the key does not exist, or the reader has no access |
+| 429, 5xx | The client MAY retry later                                                             |
 
 ## Sync
 
-1. Load the checkpoint. If there is one, send its `headHash` as `If-None-Match`.
-2. Read the head. On a 304, the sync is complete.
+1. Get the number of the newest epoch of the tree, from a source other than the server. This MUST be
+   done before the head is read. Otherwise a link that is added in between looks like a hidden one.
+2. Load the checkpoint, and read the head. If there is a checkpoint, send its `headHash` as
+   `If-None-Match`. On a 304, continue with step 7.
 3. Compare it with the checkpoint:
 
    | Head                              | Result                             |
    | --------------------------------- | ---------------------------------- |
    | Smaller `length`                  | Fail. The server removed links     |
-   | Same `length`, same `headHash`    | The sync is complete               |
+   | Same `length`, same `headHash`    | Continue with step 7               |
    | Same `length`, another `headHash` | Fail. The server shows another log |
-   | Larger `length`                   | Continue                           |
+   | Larger `length`                   | Continue with step 4               |
 
 4. Read the links from the `length` of the checkpoint up to the `length` of the head, in ranges of
    at most 1000 links.
@@ -155,8 +198,40 @@ needed to verify older links.
    4. Verify the signature of the last link.
    5. Replace the checkpoint.
 6. Check that the `headHash` of the checkpoint is the one of the head.
+7. [Check the tree](#check-the-tree).
 
 Links that are added during a sync are read by the next one.
+
+### Check the tree
+
+The client can skip this if the checkpoint already has the epoch. If the checkpoint has a newer one,
+the check fails.
+
+1. [Verify the epoch](./versioned-merkle-tree.md#verify-an-epoch).
+2. [Look up](./versioned-merkle-tree.md#look-up-a-key) the key of the log, for example
+   [over HTTP](./versioned-merkle-tree-http.md).
+3. If the key is present, read the tree entry, and check that its hash is the `value_hash`.
+4. Compare the result with the log and the checkpoint:
+
+   | Tree                                                                | Result                                   |
+   | ------------------------------------------------------------------- | ---------------------------------------- |
+   | Entry with a larger `length` than the log                           | Fail. The server hides links             |
+   | Entry with a `headHash` that the log does not have at this `length` | Fail. The server shows another log       |
+   | Entry with a smaller `length` than the one in the checkpoint        | Fail. The tree went back                 |
+   | Any other entry                                                     | The log is confirmed up to this `length` |
+   | No entry, but the checkpoint has one                                | Fail. The tree went back                 |
+   | No entry, and the checkpoint has none                               | The log is not confirmed                 |
+
+5. Store the epoch and the entry in the checkpoint.
+
+A client that syncs several logs uses the same epoch for all of them, so that it verifies the epoch
+once and reads shared tiles once.
+
+Links after the entry are not in the tree yet. The client can use them, because they are signed with
+a key of the log. It MUST NOT use a log of another actor that is not confirmed and that it has no
+pin for, because the server can have made it up.
+
+An actor that finds its own link missing from the tree for too long SHOULD report it.
 
 ### Keys
 
@@ -190,6 +265,10 @@ If a check fails, the client
 - MUST NOT use the links of that range, or later ones,
 - MUST keep the last checkpoint. Starting again without it would accept another log,
 - MUST report the failure as a possible attack, and not as a network error.
+
+There is one exception. If the log belongs to another actor, was never confirmed and has no pin, the
+server can have made up the checkpoint. If the tree check fails, the client MUST discard this
+checkpoint, and starts from link 0 in the next sync.
 
 A 404 for a log with a checkpoint is a failed check. The client cannot tell a lost access from a
 hidden log.
@@ -234,21 +313,29 @@ of the last one.
 
 ## Security considerations
 
-- **First sync.** Without a checkpoint or a pin, the client accepts any valid log. The server can
-  show a log that it made up.
-- **Hidden links.** The server can answer with an old head. The client only detects a head that is
-  older than its checkpoint or a pin, so a revocation can be hidden.
-- **Split view.** The server can show different logs to different clients. See
+- **First sync.** Without the tree or a pin, the client would accept any valid log. The tree shows
+  that the log is the one that everyone else sees.
+- **Hidden links.** The tree shows links that the server hides, such as a revocation, once an epoch
+  has them. Until then, the server can hide them from a client that never saw them.
+- **Old epochs.** The check is only as good as the source of the newest epoch. A server that can
+  choose the epoch can also hide links that are in newer ones.
+- **Split view.** Two clients that check the same epoch hash see the same logs. If the signer signs
+  two versions of an epoch, each client can see another one. See
   [Split view attack](./trust-log.md#split-view-attack).
+- **Tree unavailable.** A server can withhold the tree. The client MUST NOT report the log as
+  confirmed then.
 - **The head is not signed.** It only says what to download. The links prove it.
 - **Shared devices.** An HTTP cache does not separate the accounts on a device. The client MUST use
   one cache for each account, or not use the HTTP cache for links.
-- **Metadata.** The server learns which logs a client reads, and when.
+- **Metadata.** The server learns which logs a client reads, and when. Anyone who can read the tree
+  and knows the ID of an actor can see whether it has a log, and when the log changes.
 
 ## Open questions
 
-1. Should the client check the head against a [versioned Merkle tree](./versioned-merkle-tree.md)
-   that maps each log to its last link? This would detect hidden links and a split view.
-2. How does a client sync many logs, such as those of all members of an organization? One request
+1. How does a client learn the newest epoch?
+2. Who signs the tree, and do independent parties check it?
+3. How long can a link be missing from the tree? An epoch has no time yet, so a client cannot tell
+   how old it is.
+4. How does a client sync many logs, such as those of all members of an organization? One request
    for each head is slow. A request with several heads could return only those that changed.
-3. Should links be sent as CBOR? Base64 adds a third to the size of signatures.
+5. Should links be sent as CBOR? Base64 adds a third to the size of signatures.
