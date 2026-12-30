@@ -114,7 +114,7 @@ And the chain, with one inner message withheld from an unauthorized reader:
               |
               v  next link carries previous_outer_link_hash = HASH(this link)
  +--------------------------+
- | seq 1  add_key           |  ----->  AddKeyBody
+ | seq 1  bind_actor        |  ----->  BindActorBody
  |        public            |
  +--------------------------+
               |
@@ -149,10 +149,10 @@ match the tree. The exact checks are defined in
 
 The server could also claim that an actor has no log at all. The tree covers this too, since it can
 prove that there is no entry for an id. With this proof, the client gets a separate error,
-`KeysNotAvailable`: the actor has no log, or it is not in the tree yet, so its keys cannot be
-verified yet. Without the proof, a missing log is a failed check.
+`KeysNotAvailable`: the actor has no log, or it is not bound or not in the tree yet, so its keys
+cannot be verified yet. Without the proof, a missing log is a failed check.
 
-After creating its log, an actor must check that it shows up in the tree. Until then, the server can
+After binding its log, an actor must check that it shows up in the tree. Until then, the server can
 still hide it from others.
 
 ---
@@ -247,18 +247,44 @@ skippable entry.
 
 ## Message types
 
-Each link carries a message type. For this document, only two message types are relevant: `add_key`
-and `revoke_key`.
+Each link carries a message type. For this document, only three message types are relevant:
+`add_key`, `bind_actor` and `revoke_key`.
 
 | Type         | Description                            | Principals                   | Visibility |
 | ------------ | -------------------------------------- | ---------------------------- | ---------- |
 | `add_key`    | The actor added a key it controls.     | user, organization, provider | `public`   |
+| `bind_actor` | The actor stated whose log this is.    | user, organization, provider | `public`   |
 | `revoke_key` | The actor revoked one of its own keys. | user, organization, provider | `public`   |
 
 Applications specify their own message types on top of these, for instance those in
 [Organization Cryptography V2](./organization-cryptography-v2.md).
 
 The `private` visibility value is currently unused.
+
+### Binding a log to its actor
+
+Without further information, a log does not say which user or organization it belongs to. The server
+could serve the valid log of Bob as the log of Alice. To prevent this, the actor binds the log to
+itself:
+
+```
+BindActorBody = {
+  actor_type:  enum { user, organization, provider },
+  actor_id:    uuid,
+}
+```
+
+This is a separate step, because the server assigns the id, so it is not known when the log is
+created:
+
+1. At account creation, the client creates the log with `add_key` links for the keys of the account.
+2. At the first login, the client knows its user id. It checks that the genesis of the log is its
+   own signature key, and appends `bind_actor`. An organization is bound as soon as its id is known.
+
+`bind_actor` must occur exactly once, and only `add_key` links may come before it. Until then, the
+log must not be used by others or added to the [merkle tree](./trust-log-sync-http.md#merkle-tree),
+so others get `KeysNotAvailable`. A verifier must check that `actor_type` and `actor_id` are those
+of the actor it looked up.
 
 ---
 
@@ -302,10 +328,11 @@ signature made before the revocation, which must stay checkable forever.
 
 ### Log application rules
 
-| Message type | Effect on state                                                                                       |
-| ------------ | ----------------------------------------------------------------------------------------------------- |
-| `add_key`    | Insert into this trust log's key set (`trust_log_keys`). Genesis establishes the first signature key. |
-| `revoke_key` | Set `revoked_at_sequence` + `revocation_reason` on that key of `trust_log_keys`.                      |
+| Message type | Effect on state                                                                                            |
+| ------------ | ---------------------------------------------------------------------------------------------------------- |
+| `add_key`    | Insert into this trust log's key set (`trust_log_keys`). Genesis establishes the first signature key.      |
+| `bind_actor` | Set the actor of this log. Rejected if it is already set. Any type except `add_key` is rejected before it. |
+| `revoke_key` | Set `revoked_at_sequence` + `revocation_reason` on that key of `trust_log_keys`.                           |
 
 ---
 
@@ -318,6 +345,8 @@ self-signed by that key, and must carry `previous_outer_link_hash` of all zeroes
 only the key's thumbprint, so checking the genesis self-signature requires the verifying key itself,
 which is fetched separately and checked against that thumbprint. A trust log must always at least
 have one valid signing key.
+
+The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id is known.
 
 ### Appending
 
@@ -352,6 +381,8 @@ A verifier processing a trust log must, in sequence order:
    requested it ([Sparse replay](#sparse-replay)), and did not receive it: **fail**. Do not skip.
 8. **Body validity.** The body parses under `outer.type`, and its semantic preconditions hold
    against derived state ([Log application rules](#log-application-rules)).
+9. **Actor.** Exactly one link has `outer.type == bind_actor`, and every link before it is
+   `add_key`. Its body names the actor that the verifier looked up.
 
 Failure of any check invalidates the log **from that link onward**.
 
@@ -390,30 +421,32 @@ Link inventory:
 
 ```
 add_member                 25,000
-add_key                         2     (signature key + encryption key, at genesis)
+add_key                         2     (signature key + encryption key)
+bind_actor                      1
                            ------
-total                      25,002
+total                      25,003
 ```
 
-| Reader profile                                              | Outer links | Signatures      | Inner messages | Total       |
-| ----------------------------------------------------------- | ----------- | --------------- | -------------- | ----------- |
-| **Full replay** — every link, signature, inner message      | ~1.9 MB     | ~61 MB (25,002) | ~5.0 MB        | **~67 MB**  |
-| **Sparse, no types requested** — key events only            | ~1.9 MB     | ~4.8 KB (2)     | ~0.4 KB (2)    | **~1.9 MB** |
-| **Sparse + checkpoint** — one day's activity, ~50 new links | ~3.8 KB     | ~121 KB (50)    | ~10 KB         | **~135 KB** |
+| Reader profile                                                    | Outer links | Signatures      | Inner messages | Total       |
+| ----------------------------------------------------------------- | ----------- | --------------- | -------------- | ----------- |
+| **Full replay** — every link, signature, inner message            | ~1.9 MB     | ~61 MB (25,003) | ~5.0 MB        | **~67 MB**  |
+| **Sparse, no types requested** — key events and `bind_actor` only | ~1.9 MB     | ~7.3 KB (3)     | ~0.6 KB (3)    | **~1.9 MB** |
+| **Sparse + checkpoint** — one day's activity, ~50 new links       | ~3.8 KB     | ~121 KB (50)    | ~10 KB         | **~135 KB** |
 
 ##### Replay rules
 
-The key idea of sparse replay is that a reader needs to verify only two things in full: **every
-change to the log's key set**, and **the head**. Everything in between is verified implicitly by the
-signature on the head ([Why skipping signatures is sound](#why-skipping-signatures-is-sound)).
+The key idea of sparse replay is that a reader needs to verify only three things in full: **every
+change to the log's key set**, **the actor**, and **the head**. Everything in between is verified
+implicitly by the signature on the head
+([Why skipping signatures is sound](#why-skipping-signatures-is-sound)).
 
 A reader therefore requests the message types it actually cares about, and the server serves:
 
 - the **complete outer chain**, every link, always —
   [Preventing omission by the server](#preventing-omission-by-the-server) is unchanged and
   non-negotiable;
-- signatures and inner messages for the requested types, **plus every `add_key` and `revoke_key`
-  link, whether or not they were requested**.
+- signatures and inner messages for the requested types, **plus every `add_key`, `bind_actor` and
+  `revoke_key` link, whether or not they were requested**.
 
 A request for the outer chain accordingly names the types wanted and whether signatures are wanted.
 
@@ -428,11 +461,13 @@ A request for the outer chain accordingly names the types wanted and whether sig
 | Visibility            | must               | relative to the types wanted |
 | Body validity + state | must               | may skip                     |
 | Principal kind        | must               | must                         |
+| Actor                 | must               | must                         |
 
-1. **`add_key` and `revoke_key` are never skippable.** A verifier must fully validate every key
-   event of the log it is replaying — signature, inner message, and body — whatever else it asked
-   for. Skipping a `revoke_key` would leave a revoked key in the derived validity set, and every
-   signature check is evaluated against that set.
+1. **`add_key`, `bind_actor` and `revoke_key` are never skippable.** A verifier must fully validate
+   every key event of the log it is replaying — signature, inner message, and body — whatever else
+   it asked for. Skipping a `revoke_key` would leave a revoked key in the derived validity set, and
+   every signature check is evaluated against that set. Skipping `bind_actor` would leave open whose
+   log it is.
 2. **Hash and sequence integrity are never skippable.** Contiguous sequence numbers and an unbroken
    outer hash chain must be checked over every link, including skipped ones. This is what makes
    skipping signatures sound at all

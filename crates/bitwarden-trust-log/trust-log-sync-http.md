@@ -88,14 +88,14 @@ Returns the links with the sequence numbers from `from` up to, but not including
   leading zeros.
 - `types` selects the links for [sparse replay](./trust-log.md#sparse-replay). It is a list of
   message types, separated by commas, in ASCII order and without duplicates. Without `types`, all
-  links are selected. If it is empty, only key events are.
+  links are selected. If it is empty, only the links that are never skippable are.
 - Parameters MUST be in the order above, so that the same request has the same URL.
 
-| Field       | Present for                                                                 |
-| ----------- | --------------------------------------------------------------------------- |
-| `outer`     | Every link                                                                  |
-| `signature` | Selected links, `add_key`, `revoke_key`, and the last link of the range     |
-| `inner`     | Selected links, `add_key` and `revoke_key`, if the reader is entitled to it |
+| Field       | Present for                                                                               |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| `outer`     | Every link                                                                                |
+| `signature` | Selected links, `add_key`, `bind_actor`, `revoke_key`, and the last link of the range     |
+| `inner`     | Selected links, `add_key`, `bind_actor` and `revoke_key`, if the reader is entitled to it |
 
 The last link of every range is signed, so that each range can be verified before the next one is
 read.
@@ -137,7 +137,8 @@ Their hashes are the `key_hash` and `value_hash` of the tree.
 
 Before the writer of the tree changes an entry, it MUST check that the new log extends the old one:
 the `length` is larger, and the outer links from the old `head_hash` to the new one are a valid
-chain. An entry MUST NOT be added for a log without links.
+chain. Before it adds an entry, it MUST check that the log is complete from link 0, and that its
+[`bind_actor`](./trust-log.md#binding-a-log-to-its-actor) link has the kind and ID of the key.
 
 The server that serves the logs MUST NOT have the signing key of the tree. Otherwise it can sign an
 epoch that fits what it shows.
@@ -261,7 +262,8 @@ old checkpoint until then.
 ### Keys not available
 
 `KeysNotAvailable` means that the tree proves that it has no entry for another actor. The actor has
-no log, or its log is not in the tree yet. The client cannot tell which one it is.
+no log, its log is not [bound](./trust-log.md#binding-a-log-to-its-actor) yet, or it is not in the
+tree yet. The client cannot tell which one it is.
 
 - It is not a failed check, and MUST NOT be reported as an attack.
 - The client MUST NOT use keys from this log, also if the server returns one. It MAY try again with
@@ -321,8 +323,8 @@ GET /trust-logs/organization/{id}/keys/{thumbprint}
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-The client asked only for key events. It gets the outer links of the new members, and the signature
-of the last one.
+The client asked for no other message types. It gets the outer links of the new members, and the
+signature of the last one.
 
 ## Security considerations
 

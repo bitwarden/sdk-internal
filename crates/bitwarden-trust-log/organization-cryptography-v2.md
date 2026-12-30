@@ -32,6 +32,7 @@ Pin = enum {
 | Message             | Written in | Meaning                                                                  |
 | ------------------- | ---------- | ------------------------------------------------------------------------ |
 | `add_key`           | user, org  | The actor added a key it controls, in a given scope.                     |
+| `bind_actor`        | user, org  | The actor stated whose log this is.                                      |
 | `join_team`         | user       | The user joined an organization, pinned as legacy or by log.             |
 | `leave_team`        | user       | The user ended that membership.                                          |
 | `add_member`        | org        | The organization admitted a member, pinned as legacy or by log.          |
@@ -161,14 +162,15 @@ sequenceDiagram
     participant UL as User log
     A->>OL: add_key (organization signature key)
     A->>OL: add_key (organization public encryption key)
+    A->>OL: bind_actor (organization id)
     A->>OL: add_member per member, trust_log or legacy
     U->>OL: fetch and verify
     U->>U: compare pinned thumbprint with org log keys
     U->>UL: upgrade_team { current: org head }
 ```
 
-1. The organization creates its log and appends `add_key` for its signature key, then a second
-   `add_key` for its public encryption key.
+1. The organization creates its log and appends `add_key` for its signature key, a second `add_key`
+   for its public encryption key, then `bind_actor` with its id.
 2. For every existing member, the organization appends `add_member` — `trust_log(...)` for members
    that have a log, `legacy(thumbprint)` for the rest. There is no earlier organization-side pin to
    update, so this is `add_member`, not `upgrade_member`.
@@ -215,6 +217,7 @@ sequenceDiagram
     participant A as Admin (v2 org)
     U->>UL: add_key (user signature key)
     U->>UL: add_key (user public encryption key)
+    U->>UL: bind_actor (user id)
     U->>OL: fetch and verify
     U->>UL: join_team { log: trust_log(org head) }
     A->>UL: fetch and verify
@@ -222,8 +225,8 @@ sequenceDiagram
     A->>OL: upgrade_member { current: user head }
 ```
 
-1. The user creates its log and appends `add_key` for its signature key, then a second `add_key` for
-   its public encryption key.
+1. The user creates its log and appends `add_key` for its signature key, a second `add_key` for its
+   public encryption key, then `bind_actor` with its id.
 2. The user verifies the organization's log and appends
    `join_team { team_id, log: trust_log(link to the org head) }`. There is no earlier user-side pin
    to update, so this is `join_team`, not `upgrade_team`.
@@ -334,7 +337,7 @@ Until then, joining via an invite link is a V1 membership.
 
 | #   | Phase                        | Messages                                                      | Ships as                 |
 | --- | ---------------------------- | ------------------------------------------------------------- | ------------------------ |
-| 1   | Trust logs exist             | `add_key`                                                     | own release              |
+| 1   | Trust logs exist             | `add_key`, `bind_actor`                                       | own release              |
 | 2   | Record membership            | `join_team`, `leave_team`, `add_member`, `remove_member`      | own release              |
 | 3   | Upgrade pins                 | `upgrade_team`, `upgrade_member`                              | own release              |
 | 4   | Disable legacy compatibility | `set_security_flag { disable_no_trustlog_organization_keys }` | separate release, opt-in |
