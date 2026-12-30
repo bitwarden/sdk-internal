@@ -57,7 +57,7 @@ impl CryptoClient {
         initialize_user_crypto(&self.client, req).await
     }
 
-    /// Initialization method for the organization crypto. Needs to be called after
+    /// Initialization method for the organization and provider crypto. Needs to be called after
     /// `initialize_user_crypto` but before any other crypto operations.
     pub async fn initialize_org_crypto(
         &self,

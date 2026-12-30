@@ -1,1 +1,1 @@
-pub use bitwarden_uuid::{OrganizationId, UserId};
+pub use bitwarden_uuid::{OrganizationId, ProviderId, UserId};

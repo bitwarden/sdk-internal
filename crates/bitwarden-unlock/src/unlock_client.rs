@@ -2,7 +2,7 @@
 
 #[cfg(feature = "cli")]
 use bitwarden_core::client::persisted_state::{
-    ACCOUNT_CRYPTO_STATE, OrganizationSharedKey, SESSION_PROTECTED_USER_KEY,
+    ACCOUNT_CRYPTO_STATE, OrganizationSharedKey, ProviderSharedKey, SESSION_PROTECTED_USER_KEY,
 };
 use bitwarden_core::{
     Client,
@@ -112,7 +112,7 @@ impl UnlockClient {
     ///
     /// Reads [`SESSION_PROTECTED_USER_KEY`] and [`ACCOUNT_CRYPTO_STATE`] from
     /// the state registry, unwraps the user key, initializes the user's crypto
-    /// state, and restores any persisted organization keys.
+    /// state, and restores any persisted provider and organization keys.
     #[cfg(feature = "cli")]
     async fn unlock_with_session_key(&self, session_key: SessionKey) -> Result<(), UnlockError> {
         let state = self.client.platform().state();
@@ -168,9 +168,30 @@ impl UnlockClient {
                 UnlockError::Unknown
             })?;
 
+        let provider_keys = state
+            .get::<ProviderSharedKey>()
+            .map_err(|e| {
+                tracing::error!("Failed to read provider keys repository: {e}");
+                UnlockError::Unknown
+            })?
+            .list()
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to list provider keys: {e}");
+                UnlockError::Unknown
+            })?;
+
         self.client
             .internal
-            .initialize_org_crypto(org_keys.into_iter().map(|k| (k.org_id, k.key)).collect())
+            .initialize_org_crypto(
+                org_keys.into_iter().map(|k| (k.org_id, k.key)).collect(),
+                Some(
+                    provider_keys
+                        .into_iter()
+                        .map(|k| (k.provider_id, k.key))
+                        .collect(),
+                ),
+            )
             .map_err(|e| {
                 tracing::error!("Failed to decrypt organization keys: {e}");
                 UnlockError::Unknown
@@ -575,7 +596,7 @@ mod tests {
     use std::sync::{Arc, Once};
 
     use bitwarden_core::{
-        Client, DeviceType, HostPlatformInfo, SaveStateData, UserId,
+        Client, DeviceType, HostPlatformInfo, ProviderId, SaveStateData, UserId,
         auth::auth_tokens::{NoopTokenHandler, TokenHandler},
         client::persisted_state::{BASE_URLS, BaseUrls, SESSION_PROTECTED_USER_KEY, USER_ID},
         key_management::{
@@ -585,7 +606,7 @@ mod tests {
     };
     use bitwarden_crypto::{
         KeyStore, PublicKeyEncryptionAlgorithm, SignatureAlgorithm, SymmetricCryptoKey,
-        SymmetricKeyAlgorithm,
+        SymmetricKeyAlgorithm, UnsignedSharedKey, UnsignedSharedKeyNamespace,
         safe::{SymmetricKeyEnvelope, SymmetricKeyEnvelopeNamespace},
     };
     use bitwarden_state::registry::StateRegistry;
@@ -668,6 +689,29 @@ mod tests {
                 security_state: signed_security_state,
             },
         )
+    }
+
+    /// Encapsulate a new provider key to the public key of `crypto_state`.
+    fn make_provider_shared_key(
+        user_key: &SymmetricCryptoKey,
+        crypto_state: &WrappedAccountCryptographicState,
+    ) -> UnsignedSharedKey {
+        let WrappedAccountCryptographicState::V2 { private_key, .. } = crypto_state else {
+            panic!("Expected a V2 account cryptographic state");
+        };
+        let store: KeyStore<KeySlotIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+        let user_key_id = ctx.add_local_symmetric_key(user_key.clone());
+        let private_key_id = ctx.unwrap_private_key(user_key_id, private_key).unwrap();
+        let public_key = ctx.get_public_key(private_key_id).unwrap();
+        let provider_key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::XAes256Gcm);
+        UnsignedSharedKey::encapsulate(
+            provider_key_id,
+            &public_key,
+            UnsignedSharedKeyNamespace::ProviderKey,
+            &ctx,
+        )
+        .unwrap()
     }
 
     /// Wrap `user_key` with a freshly generated session key, returning the
@@ -779,6 +823,44 @@ mod tests {
             user_key_base64(&client),
             expected_user_key,
             "Unlocked user key should match the original"
+        );
+    }
+
+    #[tokio::test]
+    async fn unlock_with_session_key_restores_provider_keys() {
+        ensure_platform_info();
+        let (user_key, crypto_state) = make_test_user_crypto();
+        let provider_id = ProviderId::new_v4();
+        let provider_shared_key = make_provider_shared_key(&user_key, &crypto_state);
+        let (envelope, session_key) = seal_with_new_session_key(&user_key);
+
+        let reg = populate_registry_for_unlock(envelope, crypto_state).await;
+        reg.get::<ProviderSharedKey>()
+            .unwrap()
+            .set(
+                provider_id,
+                ProviderSharedKey {
+                    provider_id,
+                    key: provider_shared_key,
+                },
+            )
+            .await
+            .unwrap();
+        let token_handler: Arc<dyn TokenHandler> = Arc::new(NoopTokenHandler);
+        let client = Client::load_from_state(token_handler, reg).await.unwrap();
+
+        client
+            .unlock()
+            .unlock(UnlockMethod::SessionKey(session_key))
+            .await
+            .unwrap();
+
+        assert!(
+            client
+                .internal
+                .get_key_store()
+                .context()
+                .has_symmetric_key(SymmetricKeySlotId::Provider(provider_id))
         );
     }
 
