@@ -228,8 +228,8 @@ A client that syncs several logs uses the same epoch for all of them, so that it
 once and reads shared tiles once.
 
 Links after the entry are not in the tree yet. The client can use them, because they are signed with
-a key of the log. It MUST NOT use a log of another actor that is not confirmed and that it has no
-pin for, because the server can have made it up.
+a key of the log. It MUST NOT use a log of another actor that was never confirmed, because the
+server can have made it up. This also applies if it has a pin for the log.
 
 An actor that finds its own link missing from the tree for too long SHOULD report it.
 
@@ -313,8 +313,8 @@ of the last one.
 
 ## Security considerations
 
-- **First sync.** Without the tree or a pin, the client would accept any valid log. The tree shows
-  that the log is the one that everyone else sees.
+- **First sync.** Without the tree, the client would accept any valid log. The tree shows that the
+  log is the one that everyone else sees.
 - **Hidden links.** The tree shows links that the server hides, such as a revocation, once an epoch
   has them. Until then, the server can hide them from a client that never saw them.
 - **Old epochs.** The check is only as good as the source of the newest epoch. A server that can

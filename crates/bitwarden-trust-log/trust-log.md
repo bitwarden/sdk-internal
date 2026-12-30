@@ -49,10 +49,9 @@ caught.
 
 > [!NOTE]
 >
-> Note on G1: In this version of the document, modification, re-ordering and infix omission are
-> prevented. Log truncation is not yet prevented and requires a protocol extension. This can be done
-> by implementing a centralized log that keeps a merkle tree of all tree-heads of all trees, along
-> with a signing quorum to prevent split view attacks. However, this is not implemented here.
+> Note on G1: The log itself prevents modification, re-ordering and infix omission. Truncation is
+> detected with a Merkle tree over the heads of all logs, see
+> [Finding an actor's log](#finding-an-actors-log).
 
 ---
 
@@ -69,7 +68,7 @@ Each message on the log places a message on the outer chain, and references an i
   visibility.
 
 The outer chain construction is linear. This prevents re-ordering and omission of infixes by the
-server. It does not yet prevent truncation, which will be dealt with separately later.
+server. It does not prevent truncation, which the [Merkle tree](#finding-an-actors-log) detects.
 
 The outer chain is comprised of `OuterLink`s, which declare its type, position in the chain, and
 visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the chain's previous head
@@ -131,6 +130,22 @@ And the chain, with one inner message withheld from an unauthorized reader:
  |        public            |
  +--------------------------+
 ```
+
+### Finding an actor's log
+
+Each actor has exactly one trust log. However, a log by itself only proves that it is internally
+consistent, not that it belongs to a given user or organization. The server could make up an
+entirely new log, with its own keys, and serve that instead.
+
+To prevent this, the initial connection to a log is made by user id / organization id, through a
+[merkle tree](./trust-log-sync-http.md#merkle-tree). The tree has one entry per actor, which commits
+to the length and the head hash of that actor's log. Since the tree is signed, the server cannot
+swap out the log, or truncate it below what the tree contains, without the client noticing.
+
+A client must do this lookup the first time it sees another actor's log, even if it already has a
+pin for it. On later syncs, the log must extend what the client has already verified, and still
+match the tree. The exact checks are defined in
+[Trust log sync over HTTP](./trust-log-sync-http.md#check-the-tree).
 
 ---
 
@@ -209,10 +224,10 @@ The outer chain is served **in full, to every authorized reader, regardless of v
 Visibility gates inner messages only. Since sequence numbers are contiguous and each link commits to
 the previous link's hash, a missing link in the interior of the chain is immediately visible (the
 _Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). A missing link at the
-_tail_ is **not** covered by this document: an actor notices truncation of its own log because it
+_tail_ is **not** detected by the log itself: an actor notices truncation of its own log because it
 knows its own head, and a relying party notices it only as far as its last pin
-([Log application rules](#log-application-rules)). Detecting truncation against an independent
-witness is an open problem here.
+([Log application rules](#log-application-rules)). The [Merkle tree](#finding-an-actors-log) detects
+it for all others.
 
 If the server serves the outer link but refuses an inner message the reader is entitled to — this is
 detectable but not preventable by this design. This counts as an attack by the server. It is a
@@ -470,10 +485,11 @@ Each party's view is self-consistent, so no local check fires.
 
 Detecting a split view requires comparing views across parties — gossip between clients, a
 transparency log with an independent witness set, or a signed-tree-head auditing protocol as in
-[RFC9162] and [CONIKS]. **Resolving the split view attack is out of scope for this document.**
+[RFC9162] and [CONIKS]. A trust log alone does not detect it.
 
-[Trust log sync over HTTP](./trust-log-sync-http.md#merkle-tree) checks each log against a Merkle
-tree that in each epoch commits to all latest head hashes.
+Each epoch of the [Merkle tree](#finding-an-actors-log) commits to the latest head hash of every
+log. Clients that check the same epoch see the same logs. If the signer of the tree signs two
+versions of an epoch, clients detect this only by comparing them.
 
 ---
 
@@ -485,7 +501,8 @@ The following table lists attacks, and how they are defended against.
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                     |
 | Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
-| Truncate the log                              | Not yet implemented, likely a tlog ([Split view attack](#split-view-attack))                              |
+| Truncate the log                              | Merkle tree over all heads ([Finding an actor's log](#finding-an-actors-log))                             |
+| Show another log for an actor                 | Merkle tree with one entry per actor ([Finding an actor's log](#finding-an-actors-log))                   |
 | Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
 | Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                 |
 | Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |
