@@ -358,6 +358,14 @@ To append link `n + 1`, the actor:
 3. signs the outer link with a key of `type = signature` that is valid at `n + 1`;
 4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
 
+Links are write once, read many. Once the server accepts a link at a sequence number, it serves
+exactly that link from then on. It must reject a second link at the same sequence number, also if
+two devices append at the same time. The device whose link was rejected syncs the log, and builds a
+new link on top of the new head.
+
+A client does not rely on this. If the server replaces a link that the client already verified, the
+next sync fails.
+
 Application-specific message types carry their own effects on the rest of the state — memberships,
 policies, and the positions at which this log has witnessed another actor's log. Those are specified
 by the application, for instance in
