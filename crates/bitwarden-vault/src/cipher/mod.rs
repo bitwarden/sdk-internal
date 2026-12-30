@@ -21,7 +21,8 @@ pub(crate) mod secure_note;
 pub(crate) mod ssh_key;
 
 pub use attachment::{
-    Attachment, AttachmentEncryptResult, AttachmentFile, AttachmentFileView, AttachmentView,
+    Attachment, AttachmentEncryptResult, AttachmentEncryptionVersion, AttachmentFile,
+    AttachmentFileView, AttachmentView,
 };
 pub use attachment_client::{
     AttachmentAdminClient, AttachmentFileUploadType, AttachmentsClient,
@@ -36,9 +37,9 @@ pub use blob::{BlobEncryptionError, SealedCipherBlobError};
 pub use card::{CardBrand, CardListView, CardView};
 pub use change_login_password::ChangeLoginPasswordError;
 pub use cipher::{
-    Cipher, CipherError, CipherId, CipherListView, CipherListViewType, CipherRepromptType,
-    CipherType, CipherView, DecryptCipherListResult, DecryptCipherResult, EncryptMode,
-    EncryptionContext, ListOrganizationCiphersResult,
+    Cipher, CipherError, CipherId, CipherListView, CipherListViewType, CipherOwner,
+    CipherRepromptType, CipherType, CipherView, DecryptCipherListResult, DecryptCipherResult,
+    EncryptMode, EncryptionContext, ListOrganizationCiphersResult, StrictDecrypt,
 };
 pub use cipher_client::{
     BulkUpdateCollectionsCipherError, CipherCreateRequest, CipherEditRequest,

@@ -13,6 +13,7 @@ use bitwarden_error::bitwarden_error;
 use bitwarden_vault::Cipher;
 use thiserror::Error;
 
+pub(crate) use self::should_regenerate::is_private_key_corrupt;
 use self::{
     regenerate::internal_regenerate_public_key_encryption_key_pair,
     should_regenerate::{
