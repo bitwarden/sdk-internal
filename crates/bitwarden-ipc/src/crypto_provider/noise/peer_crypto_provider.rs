@@ -17,6 +17,10 @@ use crate::{endpoint::Endpoint, message::OutgoingMessage, traits::CommunicationB
 pub(super) struct PeerCryptoProvider {
     peer: Endpoint,
     session: AsyncMutex<PeerSession>,
+    /// Held for one [`Self::send`], including its handshake. The lock is fair, so concurrent calls
+    /// send in call order. A fragmented message makes one call per fragment, so other messages can
+    /// go out between its fragments. The receive loop does not take this lock.
+    send_lock: AsyncMutex<()>,
 }
 
 impl PeerCryptoProvider {
@@ -24,10 +28,12 @@ impl PeerCryptoProvider {
         Self {
             peer,
             session: AsyncMutex::default(),
+            send_lock: AsyncMutex::default(),
         }
     }
 
-    /// Encrypts and sends `message`, handshaking first if no session is established.
+    /// Encrypts and sends `message`, handshaking first if no session is established. Concurrent
+    /// calls run one at a time, in call order.
     pub(super) async fn send<Com>(
         &self,
         communication: &Com,
@@ -36,6 +42,7 @@ impl PeerCryptoProvider {
     where
         Com: CommunicationBackend,
     {
+        let _send_guard = self.send_lock.lock().await;
         let session = self.handle();
         session
             .establish_connection_if_necessary(communication)
