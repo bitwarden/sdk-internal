@@ -1,0 +1,1032 @@
+{
+  "description": "Comparing a trust log with the central log.",
+  "actor": {
+    "kind": "organization",
+    "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+  },
+  "registry": [
+    {
+      "messageType": 1000,
+      "visibility": "public"
+    },
+    {
+      "messageType": 1001,
+      "visibility": "privileged"
+    },
+    {
+      "messageType": 1002,
+      "visibility": "private"
+    }
+  ],
+  "keys": [
+    "00b847335164fdcc2248ab5cd5159f166b00000001"
+  ],
+  "policy": {
+    "logId": "01010101010101010101010101010101",
+    "auditors": [
+      "00c068b4d9a01262c1ad5e5df56736c9740000000a",
+      "00fa5650440bd523b24ec7e2c639d36e4f0000000b",
+      "005abe7827ce7ccac7245867065582c38d0000000c"
+    ],
+    "dishonest": 0,
+    "maxAge": 10800000,
+    "maxDelay": 7200000
+  },
+  "cases": {
+    "pulls": [
+      {
+        "name": "proven",
+        "description": "Every link has an entry, and there are no other entries.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 2,
+              "time": 1800003600000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "laterLink",
+        "description": "Link 2 is newer than the epoch.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            },
+            {
+              "outer": "860102582017b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb582059f62c0474f7ca779adf9339b875afadc5e0b4025b7846a33061198ebb621b7d1903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b3fdcf50d4228f8714143db48b1a24282f70cea451e54d8946f09e93199d3f680",
+              "inner": "8501021903e81b000001a3185c50004162"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 2,
+              "time": 1800003600000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": [
+              1800003660000
+            ]
+          }
+        }
+      },
+      {
+        "name": "laterLinkIsProven",
+        "description": "The next epoch has the entry of the link that was waiting. The proof starts at link 2.",
+        "input": {
+          "time": 1800007260000,
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": [
+              1800000000000
+            ]
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            },
+            {
+              "outer": "860102582017b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb582059f62c0474f7ca779adf9339b875afadc5e0b4025b7846a33061198ebb621b7d1903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b3fdcf50d4228f8714143db48b1a24282f70cea451e54d8946f09e93199d3f680",
+              "inner": "8501021903e81b000001a3185c50004162"
+            }
+          ],
+          "proof": {
+            "epoch": "86015001010101010101010101010101010101015820b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd1458202f1e9ce9f4519d946707d79469744cf4f0e808b080b4f481b817da6adeba6aba1b000001a318ca2d00",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c974dfa63d2de5bd7d3f334fcf4fd53c25f044ae01dee2841ac672bdfda17cf52130",
+              "fa5650440bd523b24ec7e2c639d36e4f07729cbc5fe8bceea23f3c3516350f70b06764df5758b9276a3948be6a7204b8"
+            ],
+            "tree": "020002010206006cb28a46683946423855f5f418a8db3db40412adb5b343a1a72d670eabf862f7010af0ef297ae64fe325c443d17a0947bdbb26114aca0418c2b9f62dab0be749f587c146d62a67bd5e7a731f7e1fd2ce40b132ffebf9c780c52ba0ec01f4719cdd0006b5ac49e3ef46e962b698ac494ad2f5e5ae1d9c63cca79944076b06e40eabdb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 3,
+              "time": 1800007200000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 1,
+              "hash": "3dfa22e738347f699bf0a605c6d93d1877ee0c7974da8d7b94a383a4ef64cd2d"
+            },
+            "proven": 3,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "noLog",
+        "description": "The actor has no log, and no entries.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [],
+          "proof": {
+            "epoch": "8601500101010101010101010101010101010100582000000000000000000000000000000000000000000000000000000000000000005820aaab31f2e8f05850b2fb02cd86a3980b201179c3a04a308285f73bbd07b138a21b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c974aea8a982bac4a8cb7b93eb63b052e3e2809bb6c5464a371f7f06f14730eac065",
+              "fa5650440bd523b24ec7e2c639d36e4f6926a8f30131f82db453aa904d3c0831ae7667939c113f2416d7a574a6c86f69"
+            ],
+            "tree": "020000bfc34d2c71548d5334e386dfb7970e8b3aadaecb014541c4e9dab755ddf801ad01c3f3c952acd8a0a97336f283ab481bc1a6918180a144aa5a27570caa5fddd50905130361a14de5f952821e54cf6e040e073c9e3cbd0af0b4085593d7f6514f16"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 0,
+              "time": 1800003600000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "4dbb1ff7b3e5a554bcf62456ff96d5b572a2514d6c68ba623f0c028251ea0261"
+            },
+            "proven": 0,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "longestAge",
+        "description": "The age of the epoch is maxAge.",
+        "input": {
+          "time": 1800014400000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 2,
+              "time": 1800003600000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "longestDelay",
+        "description": "Link 2 was first seen maxDelay before the epoch.",
+        "input": {
+          "time": 1800003660000,
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": null,
+            "proven": 0,
+            "waiting": [
+              1799996400000,
+              1799996400000,
+              1799996400000
+            ]
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            },
+            {
+              "outer": "860102582017b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb582059f62c0474f7ca779adf9339b875afadc5e0b4025b7846a33061198ebb621b7d1903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b3fdcf50d4228f8714143db48b1a24282f70cea451e54d8946f09e93199d3f680",
+              "inner": "8501021903e81b000001a3185c50004162"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 2,
+              "time": 1800003600000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": [
+              1799996400000
+            ]
+          }
+        }
+      },
+      {
+        "name": "clockWasAhead",
+        "description": "Link 2 was first seen at a time that is in the future. It is set to the current time.",
+        "input": {
+          "time": 1800003660000,
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": [
+              1800007260000
+            ]
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            },
+            {
+              "outer": "860102582017b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb582059f62c0474f7ca779adf9339b875afadc5e0b4025b7846a33061198ebb621b7d1903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b3fdcf50d4228f8714143db48b1a24282f70cea451e54d8946f09e93199d3f680",
+              "inner": "8501021903e81b000001a3185c50004162"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 2,
+              "time": 1800003600000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": [
+              1800003660000
+            ]
+          }
+        }
+      },
+      {
+        "name": "stateOfOtherCentralLog",
+        "description": "The state belongs to another central log, and is not used.",
+        "input": {
+          "time": 1800003660000,
+          "state": {
+            "logId": "02020202020202020202020202020202",
+            "epoch": {
+              "number": 1,
+              "hash": "3dfa22e738347f699bf0a605c6d93d1877ee0c7974da8d7b94a383a4ef64cd2d"
+            },
+            "proven": 3,
+            "waiting": []
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "proven": {
+              "links": 2,
+              "time": 1800003600000
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "noProof",
+        "description": "The server gives no proof.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": null
+        },
+        "expected": {
+          "result": {
+            "unproven": "missing"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": null,
+            "proven": 0,
+            "waiting": [
+              1800003660000,
+              1800003660000
+            ]
+          }
+        }
+      },
+      {
+        "name": "tooFewSignatures",
+        "description": "One auditor signed the epoch.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": "invalid"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": null,
+            "proven": 0,
+            "waiting": [
+              1800003660000,
+              1800003660000
+            ]
+          }
+        }
+      },
+      {
+        "name": "otherTree",
+        "description": "The root hash of the tree is not that of the epoch.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62701588f3b38299d77ee412b525ea7d5208441867fe2dba1750cab6277eec6299d80f1667c61d969278cddd911e1d0a62b3003281e24245666f7d83d25bbf8c4c51701c3f3c952acd8a0a97336f283ab481bc1a6918180a144aa5a27570caa5fddd50905130361a14de5f952821e54cf6e040e073c9e3cbd0af0b4085593d7f6514f16"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": "invalid"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": null,
+            "proven": 0,
+            "waiting": [
+              1800003660000,
+              1800003660000
+            ]
+          }
+        }
+      },
+      {
+        "name": "otherCentralLog",
+        "description": "The epoch belongs to another central log.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150020202020202020202020202020202020058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c974340f160be71239635569da105d7ae567a9a64c9dea7a6f8fbfa06e54b2ab39c6",
+              "fa5650440bd523b24ec7e2c639d36e4f11fb3d182db879d5cb539887f432641dd9b41cafdc278fa7f49c747ada57cc9b"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": "invalid"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": null,
+            "proven": 0,
+            "waiting": [
+              1800003660000,
+              1800003660000
+            ]
+          }
+        }
+      },
+      {
+        "name": "endNotCovered",
+        "description": "The proof leaves out whether there is a link 2. The epoch is stored.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "02000201006cb28a46683946423855f5f418a8db3db40412adb5b343a1a72d670eabf862f702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": "invalid"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 0,
+            "waiting": [
+              1800003660000,
+              1800003660000
+            ]
+          }
+        }
+      },
+      {
+        "name": "oldEpoch",
+        "description": "The epoch is older than maxAge.",
+        "input": {
+          "time": 1800014400001,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": "outdated"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "epochInFuture",
+        "description": "The epoch is more than maxAge after the local time.",
+        "input": {
+          "time": 1799992799999,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": "outdated"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "olderThanBefore",
+        "description": "The client saw epoch 1 with this log before.",
+        "input": {
+          "time": 1800003660000,
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 1,
+              "hash": "3dfa22e738347f699bf0a605c6d93d1877ee0c7974da8d7b94a383a4ef64cd2d"
+            },
+            "proven": 0,
+            "waiting": [
+              1800000000000,
+              1800000000000
+            ]
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": "outdated"
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 1,
+              "hash": "3dfa22e738347f699bf0a605c6d93d1877ee0c7974da8d7b94a383a4ef64cd2d"
+            },
+            "proven": 2,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "overdueLink",
+        "description": "Link 2 was first seen more than maxDelay before the epoch, which has no entry for it.",
+        "input": {
+          "time": 1800003660000,
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": null,
+            "proven": 2,
+            "waiting": [
+              1799996399999
+            ]
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            },
+            {
+              "outer": "860102582017b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb582059f62c0474f7ca779adf9339b875afadc5e0b4025b7846a33061198ebb621b7d1903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b3fdcf50d4228f8714143db48b1a24282f70cea451e54d8946f09e93199d3f680",
+              "inner": "8501021903e81b000001a3185c50004162"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "unproven": {
+              "overdue": 2
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 2,
+            "waiting": [
+              1799996399999
+            ]
+          }
+        }
+      },
+      {
+        "name": "hiddenLink",
+        "description": "Link 1 has an entry, but is not served.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "refused": {
+              "hiddenLink": 1
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 0,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "hiddenLog",
+        "description": "No link is served, but link 0 has an entry.",
+        "input": {
+          "time": 1800003660000,
+          "state": null,
+          "links": [],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "refused": {
+              "hiddenLink": 0
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 0,
+            "waiting": []
+          }
+        }
+      },
+      {
+        "name": "otherLink",
+        "description": "The entry of link 1 is that of another link. Only the epoch is added to the state.",
+        "input": {
+          "time": 1800003660000,
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": null,
+            "proven": 0,
+            "waiting": [
+              1800000000000
+            ]
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a58206d8f9a2afe6d3e379dcee8b4e21dd31776f9eb8becf32b34aa6732e200ef12e91903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b482376bc7ee0fb9543d7b544fc2aff594b95ac560e864d8c3049c2e39118c2cb",
+              "inner": "8501011903e81b000001a3185c50004163"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "refused": {
+              "forkedLink": 1
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "b7a1b1308e97801b479fc45ee407b75d4c1f52ee646034d2944892c406c6cd14"
+            },
+            "proven": 0,
+            "waiting": [
+              1800000000000
+            ]
+          }
+        }
+      },
+      {
+        "name": "otherVersionOfEpoch",
+        "description": "The client saw another epoch with this number.",
+        "input": {
+          "time": 1800003660000,
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "0101010101010101010101010101010101010101010101010101010101010101"
+            },
+            "proven": 1,
+            "waiting": [
+              1800000000000
+            ]
+          },
+          "links": [
+            {
+              "outer": "8601005820000000000000000000000000000000000000000000000000000000000000000058209d4d65d8f7853edced8f3704221aeba0d5fdc512ab8d67176dfac14e9f7340200000",
+              "signature": "b847335164fdcc2248ab5cd5159f166b2e48d80a484254ea6e5aab10f50a84af183d023e68498d9f2bfa45e9b73ac08a",
+              "inner": "850100001b000001a3185c5000584a8650b847335164fdcc2248ab5cd5159f166b58201f573a515ee0a020b7e53e71bbd9e00925475c858349856fdc8ffc9e8726db85010a008201503f2504e04f8941d39a0c0305e82c3301"
+            },
+            {
+              "outer": "8601015820bd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a5820f190ac949125a60bc84b4accbe0ae68a1168c38453fb75cb2205ffe3bad831431903e800",
+              "signature": "b847335164fdcc2248ab5cd5159f166b4637a0e84d02cfa3fa434fdd6e5fb766bedcb593d9138bca82a5a960d04a6670",
+              "inner": "8501011903e81b000001a3185c50004161"
+            }
+          ],
+          "proof": {
+            "epoch": "860150010101010101010101010101010101010058200000000000000000000000000000000000000000000000000000000000000000582004672c08b2e59930518663b185573a79a8c658057d668ea0b1b99f9d636ccc071b000001a318933e80",
+            "signatures": [
+              "c068b4d9a01262c1ad5e5df56736c97451092c57957fe2b3d7bc387a575ec98cc7df8e656080e57b78b0be7d09b0f31c",
+              "fa5650440bd523b24ec7e2c639d36e4f8487df59531162bee4f0e0a8eebfaf6d39d7617ca16d5a3571ba9b30a93657e6"
+            ],
+            "tree": "020002010108ff0a5d1665b4a4d97d27ff92952543f31359dd52cca71bcd7178bcbee4986f84a002f47587a4f72b587b2c1ca48e61fa7d798e4189214d286ff26b5ef3c62702020038c938194271aa26412a643f8cf02cb2ef05fc56b27d10f0ac79ea8169904f3601705c5223821caf0e0ed07acdbc1f164f5816df2aafa03251c7601dbacf9b4ea617b8d915700ba07b5b54bd37ccfc23d756e2ff9396a7fe75944c9bec31fe9bbb02010181b9314a94e5844e1cdb19d97359cc2d335493b20cc88b45cbae73a9b909982cbd4a99f44478c8ae3470a717a81b5818faa19202655fa13ab66b8df4e99cc63a00f6f14978c3dd42031841c04ecf033be326dab9b7eb3774f84a955c4c2f8e47eb"
+          }
+        },
+        "expected": {
+          "result": {
+            "refused": {
+              "forkedEpoch": 0
+            }
+          },
+          "state": {
+            "logId": "01010101010101010101010101010101",
+            "epoch": {
+              "number": 0,
+              "hash": "0101010101010101010101010101010101010101010101010101010101010101"
+            },
+            "proven": 1,
+            "waiting": [
+              1800000000000
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

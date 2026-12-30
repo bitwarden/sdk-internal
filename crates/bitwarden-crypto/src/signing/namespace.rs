@@ -14,6 +14,10 @@ pub enum SigningNamespace {
     SignedPublicKey = 1,
     /// The namespace for SignedSecurityState
     SecurityState = 2,
+    /// The namespace for the outer link hashes of a trust log
+    TrustLog = 3,
+    /// The namespace for the epoch hashes of the central log
+    CentralLogEpoch = 4,
     /// This namespace is only used in tests
     #[cfg(test)]
     ExampleNamespace = -1,
@@ -36,6 +40,8 @@ impl TryFrom<i64> for SigningNamespace {
         match value {
             1 => Ok(SigningNamespace::SignedPublicKey),
             2 => Ok(SigningNamespace::SecurityState),
+            3 => Ok(SigningNamespace::TrustLog),
+            4 => Ok(SigningNamespace::CentralLogEpoch),
             #[cfg(test)]
             -1 => Ok(SigningNamespace::ExampleNamespace),
             #[cfg(test)]
