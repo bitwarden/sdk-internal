@@ -289,6 +289,8 @@ src/models/get_secrets_request_model.rs
 src/models/global_domains.rs
 src/models/global_equivalent_domains_type.rs
 src/models/governance_collection_counts_model.rs
+src/models/governance_gating_gap_response_model.rs
+src/models/governance_gating_gap_response_model_list_response_model.rs
 src/models/governance_item_counts_model.rs
 src/models/governance_rule_counts_model.rs
 src/models/governance_summary_response_model.rs

@@ -22,7 +22,7 @@ client.
 - API version: latest
 - Package version: 4.0.0
 - Server Git commit:
-  [`d493a06cc33eb44fa4dc485e02b83a35643ec7f0`](https://github.com/bitwarden/server/commit/d493a06cc33eb44fa4dc485e02b83a35643ec7f0)
+  [`3d2177dd27cccd3c897831ea23b7388a54ec0600`](https://github.com/bitwarden/server/commit/3d2177dd27cccd3c897831ea23b7388a54ec0600)
 - Generator version: 7.15.0
 - Build package: `org.openapitools.codegen.languages.RustClientCodegen`
 
@@ -239,7 +239,8 @@ All URIs are relative to *https://api.bitwarden.com*
 | _FoldersApi_                                 | [**get_all**](docs/FoldersApi.md#folders_get_all)                                                                                                                | **GET** /folders                                                                                         |
 | _FoldersApi_                                 | [**post**](docs/FoldersApi.md#folders_post)                                                                                                                      | **POST** /folders                                                                                        |
 | _FoldersApi_                                 | [**put**](docs/FoldersApi.md#folders_put)                                                                                                                        | **PUT** /folders/{id}                                                                                    |
-| _GovernanceApi_                              | [**get_summary**](docs/GovernanceApi.md#pam_governance_get_summary)                                                                                              | **GET** /organizations/{orgId}/pam/governance/summary                                                    |
+| _GovernanceApi_                              | [**get_gating_gaps**](docs/GovernanceApi.md#pam_governance_get_gating_gaps)                                                                                      | **GET** /organizations/{orgId}/governance-coverage/gating-gaps                                           |
+| _GovernanceApi_                              | [**get_summary**](docs/GovernanceApi.md#pam_governance_get_summary)                                                                                              | **GET** /organizations/{orgId}/governance-coverage/summary                                               |
 | _GroupsApi_                                  | [**bulk_delete**](docs/GroupsApi.md#groups_bulk_delete)                                                                                                          | **DELETE** /organizations/{orgId}/groups                                                                 |
 | _GroupsApi_                                  | [**delete**](docs/GroupsApi.md#groups_delete)                                                                                                                    | **DELETE** /organizations/{orgId}/groups/{id}                                                            |
 | _GroupsApi_                                  | [**delete_user**](docs/GroupsApi.md#groups_delete_user)                                                                                                          | **DELETE** /organizations/{orgId}/groups/{id}/user/{orgUserId}                                           |
@@ -819,6 +820,8 @@ All URIs are relative to *https://api.bitwarden.com*
 - [GlobalDomains](docs/GlobalDomains.md)
 - [GlobalEquivalentDomainsType](docs/GlobalEquivalentDomainsType.md)
 - [GovernanceCollectionCountsModel](docs/GovernanceCollectionCountsModel.md)
+- [GovernanceGatingGapResponseModel](docs/GovernanceGatingGapResponseModel.md)
+- [GovernanceGatingGapResponseModelListResponseModel](docs/GovernanceGatingGapResponseModelListResponseModel.md)
 - [GovernanceItemCountsModel](docs/GovernanceItemCountsModel.md)
 - [GovernanceRuleCountsModel](docs/GovernanceRuleCountsModel.md)
 - [GovernanceSummaryResponseModel](docs/GovernanceSummaryResponseModel.md)
