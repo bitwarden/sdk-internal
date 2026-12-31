@@ -6,13 +6,32 @@ Status: draft
 
 When a user joins an organization, the two share keys with each other. Throughout the lifecycle of
 the membership, the organization may share new keys with the user, and vice versa. Today, the server
-says who is a member of which organization, and which public keys they have. A malicious server
-could make up a membership, or replace a public key with its own, and then read the shared keys.
+says who is a member of which organization, and which public keys they have. This allows a malicious
+server to do three attacks.
 
-The shared keys are also not signed. When an admin creates an organization, they share the
-organization key with themselves. A malicious server could instantly replace it with a key that it
-knows. The admin would then use this key for the organization, and share it with every new member.
-This permanently compromises the organization.
+### Made-up memberships
+
+The server can make a client believe that its user is part of an organization that they never agreed
+to be part of. The same works in the other direction: an organization can be made to believe that it
+has a member that it never added.
+
+### Replaced shared keys
+
+Shared keys are encrypted to the public key of the recipient, but the sender is not authenticated.
+Anyone who knows the public key can encrypt a key to it. The server can therefore replace a shared
+key with one that it knows, and the recipient does not notice.
+
+For example, when an admin creates an organization, they share the organization key with themselves.
+The server could instantly replace it with its own key. The admin would then use this key for the
+organization, and share it with every new member. This permanently compromises the organization.
+
+### Replaced public keys
+
+During a key rotation, the new key is shared with everyone again, using the public keys that the
+server returns. The server can replace a public key with its own without anyone noticing, and then
+read the new key.
+
+### Solution
 
 To prevent these attacks, clients must be able to verify two things:
 
