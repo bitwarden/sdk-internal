@@ -114,7 +114,7 @@ run_dylint() {
   #
   # Build only the two tools dylint needs rather than `cargo bin --install`,
   # which builds every pinned tool (including some that don't compile on this
-  # toolchain, e.g. cross). `cargo bin` builds a tool on first use; the throwaway
+  # toolchain). `cargo bin` builds a tool on first use; the throwaway
   # invocations below just trigger those builds (dylint-link has no safe no-op
   # invocation, so its run is allowed to fail; the builds are verified by the
   # `find`s that follow).

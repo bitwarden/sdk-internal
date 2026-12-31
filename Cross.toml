@@ -1,6 +1,0 @@
-[build.env]
-# Cargo in the cross container reads the repository's .cargo/config.toml, including the optional
-# per-developer config.local.toml. A rustc-wrapper set there (such as kache) is a host binary that
-# doesn't exist in the container, so the build would fail on the first rustc call. An empty
-# RUSTC_WRAPPER overrides the configured wrapper and runs rustc directly.
-passthrough = ["RUSTC_WRAPPER="]
