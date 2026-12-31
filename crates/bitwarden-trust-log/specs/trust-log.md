@@ -455,6 +455,10 @@ log must always have at least one active signature key with the scope `default`.
 
 The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id is known.
 
+An existing user or organization, which already has an id, may not have a log yet. Before the client
+creates one, it must check that the [Merkle tree](#finding-an-actors-log) has no entry for the id.
+If there is one, someone else made a log for this actor, and the client must warn the user.
+
 ### Appending
 
 To append link `n + 1`, the actor:

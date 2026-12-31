@@ -21,7 +21,7 @@ extensions, but not part of the initial rollout.
 `Thumbprint` pins a legacy counterparty that does not.
 
 ```
-Thumbprint = bytes[32]         // over the counterparty's public keys
+Thumbprint = bytes[32]         // COSE key thumbprint of the counterparty's public encryption key
 
 Pin = enum {
   legacy      { thumbprint: Thumbprint },
@@ -144,7 +144,7 @@ sequenceDiagram
 ```
 
 1. **Accept** — the user appends
-   `join_team { team_id, log: legacy(thumbprint over the organization's public keys) }`.
+   `join_team { team_id, log: legacy(thumbprint of the organization's public encryption key) }`.
 2. **Confirm** — the admin wraps the organization key to the user's public RSA key, and writes no
    trust log message.
 
@@ -170,8 +170,8 @@ sequenceDiagram
 2. For every existing member, the organization appends `add_member` — `trust_log(...)` for members
    that have a log, `legacy(thumbprint)` for the rest. There is no earlier organization-side pin to
    update, so this is `add_member`, not `upgrade_member`.
-3. Each member verifies the new organization log, checks that the thumbprint it pinned at
-   `join_team` matches the keys the log now claims, and appends
+3. Each member verifies the new organization log, checks it against the thumbprint that it pinned at
+   `join_team` ([Upgrading a legacy pin](#upgrading-a-legacy-pin)), and appends
    `upgrade_team { team_id, current: link to the org head }`.
 
 ### V1 user joins V2 org
@@ -194,7 +194,7 @@ The user has no log, so the user cannot accept in a verifiable way.
    It has no log, so there is no `join_team` and nothing about the acceptance is attested.
 2. **Confirm** — the admin fetches the user's public keys from the server and appends to the
    organization's log:
-   `add_member { user_id, member: legacy(thumbprint over the user's public keys) }`.
+   `add_member { user_id, member: legacy(thumbprint of the user's public encryption key) }`.
 3. **Share** — the admin wraps the organization key to the user's public RSA key, the v1 way. The
    key comes from the server and is pinned only by the thumbprint in `add_member`, so the share is
    bound to a key the user never attested to.
@@ -226,9 +226,22 @@ sequenceDiagram
 2. The user verifies the organization's log and appends
    `join_team { team_id, log: trust_log(link to the org head) }`. There is no earlier user-side pin
    to update, so this is `join_team`, not `upgrade_team`.
-3. A privileged member verifies the new user log, checks that the thumbprint pinned at `add_member`
-   matches the keys the user log claims, and appends
+3. A privileged member verifies the new user log, checks it against the thumbprint pinned at
+   `add_member` ([Upgrading a legacy pin](#upgrading-a-legacy-pin)), and appends
    `upgrade_member { user_id, current: link to the user head }`.
+
+### Upgrading a legacy pin
+
+A legacy pin can only be upgraded if the pinned key is `active` in the new log, and is the only
+active key of `type = public_key_encryption` in it. Otherwise, the member or organization must be
+confirmed again, by comparing the [fingerprint](./trust-log.md#fingerprints) of the log.
+
+> [!NOTE]
+>
+> This does not prove that the owner of the pinned key made the log. The key is public, so the
+> server could make up a log that contains it. The owner notices this as soon as their client
+> supports trust logs, since the client [checks for an existing log](./trust-log.md#initialization)
+> before it creates one. Until then, only comparing the fingerprint detects it.
 
 ### Organization removes member
 
