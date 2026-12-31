@@ -127,15 +127,9 @@ To prevent this, the initial connection to a log is made by user id / organizati
 to the length and the head hash of that actor's log. Since the tree is signed, the server cannot
 swap out the log, or truncate it below what the tree contains, without the client noticing.
 
-A client must do this lookup the first time it sees another actor's log, even if it already has a
-pin for it. On later syncs, the log must extend what the client has already verified, and still
-match the tree. The exact checks are defined in
+The tree can also prove that an actor has no log, so the server cannot just claim this. When a
+client does the lookup, and what it checks, is defined in
 [Trust log sync over HTTP](./trust-log-sync-http.md#check-the-tree).
-
-The server could also claim that an actor has no log at all. The tree covers this too, since it can
-prove that there is no entry for an id. With this proof, the client gets a separate error,
-`KeysNotAvailable`: the actor has no log, or it is not bound or not in the tree yet, so its keys
-cannot be verified yet. Without the proof, a missing log is a failed check.
 
 After binding its log, an actor must check that it shows up in the tree. Until then, the server can
 still hide it from others.
@@ -353,8 +347,8 @@ created:
 
 `bind_actor` must occur exactly once, and only `add_key` links may come before it. Until then, the
 log must not be used by others or added to the [merkle tree](./trust-log-sync-http.md#merkle-tree),
-so others get `KeysNotAvailable`. A verifier must check that `actor_type` and `actor_id` are those
-of the actor it looked up.
+so others get [`KeysNotAvailable`](./trust-log-sync-http.md#keys-not-available). A verifier must
+check that `actor_type` and `actor_id` are those of the actor it looked up.
 
 ### Key status
 
