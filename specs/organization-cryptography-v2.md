@@ -98,7 +98,7 @@ UpgradeMemberBody = {            // legacy -> non-legacy only
 ShareKeyBody = {
   recipient:        { kind: enum { user, organization }, id: uuid },
   purpose:          enum { organization_key, provider_key, account_recovery, emergency_access },
-  wrapped_key:      bytes,          // SignedSharedKeyEnvelope
+  envelope_hash:    bytes[32],      // HASH of the SignedSharedKeyEnvelope
 }
 
 SetSecurityFlagBody = {
@@ -329,9 +329,19 @@ recipient's active KEM key, [signcrypts](./signed-shared-key-envelope.md) the sh
 appends `share_key`. The content namespace of the envelope must be the one for the `purpose`, and
 the envelope must be signed by the same key as the link.
 
+The envelope itself is not part of the log. The sender uploads it separately, and the link only
+contains its hash:
+
+```
+HASH(envelope) = SHA3-256("bitwarden-trust-log-v1-shared-key" ‖ 0x00 ‖ envelope)
+```
+
+The recipient gets the envelope from the server, and must check that it has the hash in the latest
+`share_key` for this recipient and `purpose`. The server can then not return an older envelope.
+
 RSA keys cannot be used for this. A recipient that only has an RSA key must first add a KEM key to
 its log. The message is `privileged`: the chain counts it, so the server cannot hide that a share
-happened, but only the recipient can unwrap it.
+happened, but only the recipient can unwrap the envelope.
 
 ```mermaid
 sequenceDiagram
@@ -342,8 +352,9 @@ sequenceDiagram
     A->>UL: verify join pins this org by log
     A->>OL: verify add_member pins this user by log
     A->>UL: replay from pinned position to head, take active KEM key
-    A->>OL: share_key { recipient: user, purpose: organization_key, wrapped_key }
-    U->>OL: read share_key, unseal with the sender key from the org log
+    A->>OL: share_key { recipient: user, purpose: organization_key, envelope_hash }
+    U->>OL: read share_key
+    U->>U: check the hash of the envelope, unseal with the sender key from the org log
 ```
 
 Replacing a shared key (organization key rotation, recovery key rotation) is a new `share_key` for
