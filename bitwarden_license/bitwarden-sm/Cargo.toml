@@ -13,6 +13,9 @@ repository.workspace = true
 license-file = "../../LICENSE_SDK.txt"
 keywords.workspace = true
 
+[features]
+member = ["dep:bitwarden-unlock"]
+
 [dependencies]
 bitwarden-api-api = { workspace = true }
 bitwarden-auth = { workspace = true, features = ["secrets"] }
@@ -20,6 +23,7 @@ bitwarden-commercial-marker = { workspace = true }
 bitwarden-core = { workspace = true, features = ["secrets"] }
 bitwarden-crypto = { workspace = true }
 bitwarden-generators = { workspace = true }
+bitwarden-unlock = { workspace = true, optional = true }
 chrono = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
@@ -30,6 +34,7 @@ uuid = { workspace = true }
 validator = { workspace = true }
 
 [dev-dependencies]
+serde_urlencoded = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 wiremock = { workspace = true }
 
