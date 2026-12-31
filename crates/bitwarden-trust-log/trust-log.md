@@ -99,7 +99,7 @@ visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the c
  +-------------------------------------------------+
 ```
 
-And the chain, with one inner message withheld from an unauthorized reader:
+An example chain, with one inner message withheld from an unauthorized reader:
 
 <!-- ASCII diagram for readability and layout. -->
 
@@ -251,8 +251,8 @@ must be encrypted, so that the server cannot read it, but the intended readers c
 The outer chain is served **in full, to every authorized reader, regardless of visibility**.
 Visibility gates inner messages only. Since sequence numbers are contiguous and each link commits to
 the previous link's hash, a missing link in the interior of the chain is immediately visible (the
-_Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). A missing link at the
-_tail_ is **not** detected by the log itself, since a truncated log is still a valid log.
+_Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). Missing links at the
+_tail_ are **not** detected by the log itself, since a truncated log is still a valid log.
 
 To prevent this, clients check every log, including the one of their own user, against the
 [Merkle tree](#finding-an-actors-log), which commits to the head of each log. However, links that
@@ -430,7 +430,8 @@ The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id 
 To append link `n + 1`, the actor:
 
 1. builds the `InnerMessage` with `sequence_number = n + 1`;
-2. builds the `OuterLink` with `previous_outer_link_hash = HASH(OuterLink[n])`,
+2. builds the `OuterLink` with the same `sequence_number` and `type` as the inner message, the
+   `visibility` of this type, `previous_outer_link_hash = HASH(OuterLink[n])`,
    `inner_message_hash = HASH(InnerMessage[n + 1])`, and the latest epoch it verified as
    `witnessed_epoch`;
 3. signs the outer link with a key of `type = signature` that is active after link `n`;
@@ -506,7 +507,8 @@ organizations. For this, we introduce sparse replay and checkpoints.
 
 ###### Example
 
-A concrete log: an organization with **25,000 current members**.
+A concrete log: an organization with **25,000 current members**. `add_member` is defined in
+[Organization Cryptography V2](./organization-cryptography-v2.md).
 
 Per-link sizes, ML-DSA-44:
 
@@ -541,7 +543,8 @@ change to the log's key set**, **the actor**, and **the head**. Everything in be
 implicitly by the signature on the head
 ([Why skipping signatures is sound](#why-skipping-signatures-is-sound)).
 
-A reader therefore requests the message types it actually cares about, and the server serves:
+A new reader, without a checkpoint, therefore requests the message types it actually cares about,
+and the server serves:
 
 - the **complete outer chain**, every link, always —
   [Preventing omission by the server](#preventing-omission-by-the-server) is unchanged and
@@ -549,7 +552,13 @@ A reader therefore requests the message types it actually cares about, and the s
 - signatures and inner messages for the requested types, **plus every `add_key`, `bind_actor` and
   `set_key_status` link, whether or not they were requested**.
 
+A reader with a [checkpoint](#checkpoints-and-incremental-replay) gets the same, but only for the
+links after it.
+
 A request for the outer chain accordingly names the types wanted and whether signatures are wanted.
+
+In a full replay, every link is _replayed_, so the reader does all checks. In a sparse replay, a
+link is either replayed, or _skipped_ if the reader did not ask for its type:
 
 | Check                 | On a replayed link | On a skipped link            |
 | --------------------- | ------------------ | ---------------------------- |
