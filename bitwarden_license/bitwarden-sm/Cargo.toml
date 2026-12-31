@@ -14,9 +14,10 @@ license-file = "../../LICENSE_SDK.txt"
 keywords.workspace = true
 
 [features]
-member = []
+member = ["dep:bitwarden-access-token"]
 
 [dependencies]
+bitwarden-access-token = { workspace = true, optional = true }
 bitwarden-api-api = { workspace = true }
 bitwarden-auth = { workspace = true, features = ["secrets"] }
 bitwarden-commercial-marker = { workspace = true }
