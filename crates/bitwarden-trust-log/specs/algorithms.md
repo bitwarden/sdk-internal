@@ -51,16 +51,6 @@ extension attacks.
 SHA-256 is only used for COSE key thumbprints, as defined in [RFC 9679]. Length extension is not a
 problem there, since the encoding of the hashed key is fixed.
 
-## Disallowed
-
-| Algorithm                                     | Reason                                                                      |
-| --------------------------------------------- | --------------------------------------------------------------------------- |
-| Ed25519, ECDSA and RSA signatures             | Not secure against quantum computers                                        |
-| X25519 or ECDH without ML-KEM                 | Not secure against quantum computers                                        |
-| ML-KEM without ECDH                           | Not secure anymore if a weakness in ML-KEM is found                         |
-| Other RSA key sizes, and PKCS #1 v1.5 padding | The SDK only generates RSA-2048. PKCS #1 v1.5 allows padding oracle attacks |
-| MD5, and SHA-1 outside of OAEP                | Collisions can be found                                                     |
-
 ## Checks
 
 A reader must check that
