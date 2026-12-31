@@ -69,11 +69,6 @@ To move to a new algorithm, the actor adds a new key, and then
 the old algorithm is broken. Older links stay protected, since the signature of the new key also
 covers [all links before it](./trust-log.md#why-skipping-signatures-is-sound).
 
-## Open questions
-
-1. Which algorithm signcrypts a [shared key](./organization-cryptography-v2.md#messages)? The SDK
-   can only encrypt to a recipient so far, without authenticating the sender.
-
 [FIPS 202]: https://csrc.nist.gov/pubs/fips/202/final
 [FIPS 204]: https://csrc.nist.gov/pubs/fips/204/final
 [NIST transition timelines]: https://csrc.nist.gov/projects/crypto-transitions/timelines
