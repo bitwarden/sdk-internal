@@ -528,18 +528,18 @@ Failure of any check invalidates the log **from that link onward**.
 
 ##### Post-quantum signature size issues
 
-Post-quantum signatures ([FIPS204], ML-DSA) signatures are large, roughly 2-4KiB per signature. This
-means that for large sets of operations on a chain, we do not want to bear the cost of downloading
-all of the signatures. For example:
+Post-quantum signatures are large, between 2420 and 4627 bytes for
+[ML-DSA](./algorithms.md#signature-keys). In a long log, they are most of the download. With
+ML-DSA-44, which has the smallest ones:
 
 | Links     | Outer chain links | Signatures |
 | --------- | ----------------- | ---------- |
-| 10,000    | ~1.15 MB          | ~20 MB     |
-| 100,000   | ~11.5 MB          | ~200 MB    |
-| 1,000,000 | ~115 MB           | ~2 GB      |
+| 10,000    | ~1.15 MB          | ~24 MB     |
+| 100,000   | ~11.5 MB          | ~242 MB    |
+| 1,000,000 | ~115 MB           | ~2.4 GB    |
 
-We want to optimize this to eliminate login latency and network transfer, especially for large
-organizations. For this, we introduce sparse replay and checkpoints.
+This would make the login slow, especially for large organizations. To prevent this, a reader can
+skip most of the signatures with a sparse replay, and start from a checkpoint.
 
 ###### Example
 
@@ -634,23 +634,12 @@ flowchart RL
   L4["L4<br/>signature verified here"] --> L3["L3"] --> L2["L2"] --> L1["L1"] --> L0["L0"]
 ```
 
-`HASH(L3)` is committed by `L4`, `HASH(L2)` by `L3`, and so on, so one valid signature at `L4` fixes
-the content of `L0..L3` as well. The verified link is normally the head.
+Each link contains the hash of the previous one. The signature on `L4` therefore also covers `L3`,
+and through it `L2`, `L1` and `L0`. If the server changes one of them, the hashes do not match
+anymore.
 
-Each outer link commits to the hash of its predecessor, so a single verified signature by a key with
-the scope `default` authenticates the **entire prefix** below it, not merely the link it sits on.
-This follows by induction over the chain.
-
-In practice this means a reader that
-
-1. checks the unbroken hash chain and contiguous sequence numbers over **every** outer link, and
-2. verifies the signature of the last link signed by a `default` key, which is normally the head,
-   and of every link after it,
-
-has authenticated the content of every earlier link, including the ones whose signatures it never
-fetched. Note that step 2 is why key events are never skippable: the head's signature counts only if
-the key that made it was active at the head, and that is knowable only from the complete set of key
-events ([Replay rules](#replay-rules) rule 1).
+However, this only works if the key that signed `L4` was active and has the scope `default`. The
+reader only knows this if it has seen all key events, so these can never be skipped.
 
 ##### Checkpoints and incremental replay
 
