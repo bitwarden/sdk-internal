@@ -41,7 +41,7 @@ Only the recipient can decrypt the envelope. The thumbprint of the recipient's k
 on both layers, so the inner signed object cannot be encrypted again to someone else.
 
 In summary, the sender knows that only the recipient can read the key, and the recipient knows that
-the sender sent the key.
+the sender sent the key, intended for the recipient.
 
 ## Format
 
