@@ -188,6 +188,11 @@ included so the server cannot misrepresent what an action was, nor how confident
 ([Visibility](#visibility)). Similarly, the signature precludes the server from being able to tamper
 with the link's position or content through the included hashes.
 
+The actor encodes the `OuterLink` as CBOR, and uploads these bytes, base64 encoded. The signature
+and `previous_outer_link_hash` are both over the CBOR bytes. The server stores and serves them
+unchanged, so a verifier checks both on the bytes it received. The same applies to the
+`InnerMessage` and `inner_message_hash`.
+
 `witnessed_epoch` records which [Merkle tree](#finding-an-actors-log) the actor saw, so that others
 can compare it with theirs ([Split view attack](#split-view-attack)). It is `null` until the actor
 has verified an epoch.
