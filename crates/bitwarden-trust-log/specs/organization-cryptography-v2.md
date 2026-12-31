@@ -1,22 +1,33 @@
 # Organization Cryptography V2 - Trust Log - Phase One
 
-## Overview
+## Introduction
 
-This draft assumes that users and organizations have a [trust log](./trust-log.md), to which they
-can add messages. This document defines the messages for v2 organization cryptography, and when they
-are added.
+When a user joins an organization, the two share keys with each other. Today, the server says who is
+a member of which organization, and which public keys they have. A malicious server could make up a
+membership, or replace a public key with its own, and then read the shared keys.
+
+To prevent this, clients must be able to verify two things:
+
+1. **The relationship.** Given an actor, is it in this relationship? For an organization, this means
+   that it has a certain member. For a user, it means that they are part of a certain organization.
+2. **The keys.** Given a relationship, which keys are the correct ones for the other side?
+
+Both are achieved with one record. Each side adds the membership to its own
+[trust log](./trust-log.md), and pins the other side in it. Since only the actor can sign links in
+its log, the record proves that the actor agreed to the relationship. The pin points to the log of
+the other side, and this log defines the keys.
+
+Each side has to do this in its own log, since neither can speak for the other.
 
 A **V2** user or organization has a trust log. A **V1** user or organization does not have one yet,
-so its public keys come from the server and cannot be verified.
+so its public keys come from the server and cannot be verified. The other side can then only pin the
+public key that it got.
+
+The log of an organization is signed by the signature key of the organization, and its admins can
+add links. The log of a user is signed by the user's own signature key.
 
 **Scope:** v1 of the protocol. Key revocation and automatic policy enablement are possible
 extensions, but not part of the initial rollout.
-
-## Assumptions
-
-- The log of a V2 organization is signed by the signature key of the organization, and its admins
-  can add links.
-- The log of a V2 user is signed by the user's own signature key.
 
 ## Messages
 
