@@ -160,6 +160,22 @@ still hide it from others.
 
 ## Data structures
 
+### Hashing
+
+The trust log uses SHA3-256, like the [Merkle tree](./versioned-merkle-tree.md). Each type has its
+own label, so that the hash of an outer link can never be the hash of an inner message:
+
+```
+HASH(OuterLink)    = SHA3-256("bitwarden-trust-log-v1-outer" ‖ 0x00 ‖ cbor(OuterLink))
+HASH(InnerMessage) = SHA3-256("bitwarden-trust-log-v1-inner" ‖ 0x00 ‖ cbor(InnerMessage))
+```
+
+The `version` of a link fixes the hash function. Another one needs a new version.
+
+The thumbprint of a key is its SHA-256 COSE key thumbprint
+([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679)), as implemented by `CoseKeyThumbprint` in
+`bitwarden-crypto`.
+
 ### Outer link
 
 An outer link should at minimum provide the construction for the outer chain - that is, commit to
