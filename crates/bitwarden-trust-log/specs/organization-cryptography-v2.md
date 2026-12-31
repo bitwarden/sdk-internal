@@ -1,4 +1,4 @@
-# Organization Cryptography V2 - Trust Log - Phase One
+# Organizations on Trust Logs
 
 ## Introduction
 
