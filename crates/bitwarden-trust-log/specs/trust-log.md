@@ -195,7 +195,7 @@ OuterLink = {
 
 WitnessedEpoch = {
   epoch:       uint,       // number of the epoch
-  epoch_hash:  bytes[32],  // commits to the root of the tree in that epoch
+  epoch_hash:  bytes[32],  // commits to the tree in that epoch, and to all earlier epochs
 }
 ```
 
@@ -499,8 +499,8 @@ A verifier processing a trust log must, in sequence order:
 9. **Actor.** Exactly one link has `outer.type == bind_actor`, and every link before it is
    `add_key`. Its body names the actor that the verifier looked up.
 10. **Witnessed epoch.** `outer.witnessed_epoch` never goes back to an older epoch or to `null`, and
-    the same epoch always has the same hash. If the verifier knows the hash of that epoch, it must
-    be the same one.
+    the same epoch always has the same hash. The latest one must have the same history as the epoch
+    that the verifier uses ([Split view attack](#split-view-attack)).
 
 Failure of any check invalidates the log **from that link onward**.
 
@@ -662,12 +662,15 @@ log. Clients that check the same epoch see the same logs. However, the signer of
 two versions of an epoch, and the server could show one to Alice and the other to Bob.
 
 To detect this, each outer link contains the latest epoch that its actor verified. When Bob reads
-Alice's log, he compares this epoch with his own, and notices that the hash is different. The server
-cannot hide only this link from Bob, since each link commits to the previous one. It would have to
-hide everything that Alice appends from then on.
+Alice's log, he checks that this epoch and his own
+[have the same history](./versioned-merkle-tree.md#check-the-history). If Alice saw another version,
+the check fails, even if Bob never saw the same epoch. The server cannot hide only this link from
+Bob, since each link commits to the previous one. It would have to hide everything that Alice
+appends from then on.
 
-This only works if Bob verified the same epoch. If he skipped it, he does not have a hash to compare
-with, because an epoch does not [commit to all earlier ones](./versioned-merkle-tree.md#epoch) yet.
+Bob only has to check the latest epoch in Alice's log. Before an actor adds a newer epoch to its
+log, it must check that it has the same history as the last one. This also works after a new login,
+since the last one is in its own log.
 
 A different hash does not prove who is at fault, since Alice could also have written a wrong hash.
 Two signatures for the same epoch do prove it.

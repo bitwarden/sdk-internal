@@ -43,7 +43,7 @@ For each log, the client stores what it verified:
 | `entry`     | [Tree entry](#tree-entry) of the log in that epoch, or none                                |
 | `hashes`    | Hash of every outer link after `entry`. Of all links if the client has to check older pins |
 
-The client also stores the hash of every epoch it verified, once for all logs.
+The client also stores the number and the hash of the newest epoch it verified, once for all logs.
 
 Before the first sync, `length` is 0 and `headHash` is 32 zero bytes, as in the
 `previous_outer_link_hash` of the genesis link.
@@ -231,8 +231,9 @@ the check fails.
    | No entry, and the checkpoint has none                               | Own log: not confirmed. Another log: [`KeysNotAvailable`](#keys-not-available) |
 
 5. Store the epoch and the entry in the checkpoint.
-6. Compare the epochs that the log [witnessed](./trust-log.md#split-view-attack) with the stored
-   epoch hashes. If one has another hash, the check fails.
+6. Check that the latest epoch that the log [witnessed](./trust-log.md#split-view-attack) has the
+   [same history](./versioned-merkle-tree.md#check-the-history) as this epoch. Otherwise, the check
+   fails.
 
 A client that syncs several logs uses the same epoch for all of them, so that it verifies the epoch
 once and reads shared tiles once.

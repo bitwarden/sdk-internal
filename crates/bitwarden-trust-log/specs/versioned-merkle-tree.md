@@ -72,17 +72,16 @@ The root hash depends only on the current keys and values, not on the order of c
 ## Epoch
 
 Epochs are numbered from 0, without gaps. The header of an epoch is its number, its root hash and
-the root hash of the epoch before.
+the hash of the epoch before.
 
 ```text
-epoch_hash = SHA3-256(epoch ‖ root_hash ‖ previous_root_hash)
+epoch_hash = SHA3-256(epoch ‖ root_hash ‖ previous_epoch_hash)
 ```
 
-`epoch` is a big-endian `uint64`. `previous_root_hash` is 32 zero bytes for the first epoch.
+`epoch` is a big-endian `uint64`. `previous_epoch_hash` is 32 zero bytes for the first epoch.
 
-The epoch hash differs in every epoch, also if the root hash stays the same. It commits to the
-previous root hash, but not to the previous epoch hash. To check a longer history, compare the
-header of each epoch in it.
+The epoch hash differs in every epoch, also if the root hash stays the same. It commits to all
+earlier epochs, so two verifiers with the same epoch hash also have the same history.
 
 ### Signature
 
@@ -100,18 +99,19 @@ The message does not name the tree. Each tree MUST have its own signing key.
 A record is identified by an epoch and a name.
 
 ```abnf
-name = "root" / "signature" / tile
+name = "header" / "root" / "signature" / tile
 tile = 1*63(DIGIT / %x61-66)        ; lowercase hex
 ```
 
 | Name        | Record                                                     |
 | ----------- | ---------------------------------------------------------- |
+| `header`    | `root_hash ‖ previous_epoch_hash`, 64 bytes                |
 | `root`      | The root tile                                              |
 | `signature` | The signature, as the signer returned it                   |
 | `tile`      | The tile at this path, one digit per level, such as `a107` |
 
-An epoch has its root tile, its signature and the tiles that changed, and no other records. Setting
-a key to the value it already has changes nothing.
+An epoch has its header, its root tile, its signature and the tiles that changed, and no other
+records. Setting a key to the value it already has changes nothing.
 
 A storage
 
@@ -176,28 +176,42 @@ A proof of absence can have several valid encodings. Its bytes MUST NOT be used 
 The writer has the header of the newest epoch, or none for the first epoch. It MUST save this header
 outside of the storage.
 
-1. Check that the newest epoch in the storage has the number and the root hash of the saved header.
-   Without a saved header, the storage must be empty.
+1. Check that the newest epoch in the storage has the saved header. Without a saved header, the
+   storage must be empty.
 2. Read the tiles on the paths of the changed keys. Check each tile against the hash in its parent.
 3. Apply the changes, and compute the new header.
 4. Let the signer sign the message.
 5. Check again that the storage has the root tile of the previous epoch.
-6. Store the changed tiles, the root tile and the signature.
+6. Store the changed tiles, the root tile, the header and the signature.
 7. Save the new header.
 
 If the result of step 6 is unknown, the writer MUST read the epoch from the storage. If it exists,
-the writer verifies its signature, and that its previous root hash is the saved one. If it does not
-exist, the writer MUST write the same changes again. This gives the same header.
+the writer verifies its signature, and that its `previous_epoch_hash` is the hash of the saved
+header. If it does not exist, the writer MUST write the same changes again. This gives the same
+header.
 
 ## Verify an epoch
 
 The verifier gets the number of the epoch from a source other than the storage.
 
-1. Get the header of the epoch, or compute it from the root tiles of the epoch and the one before.
-2. Check that the header has the wanted number.
-3. Verify the signature of its message.
+1. Read the header, and compute the epoch hash with the wanted number.
+2. Verify the signature of its message.
 
 The verifier MUST stop if a check fails. The root hash can be used after it.
+
+### Check the history
+
+Two verifiers with the same epoch only have to compare its hash. If they have seen different epochs,
+`M` and a newer `N`, one of them needs both epoch hashes to check that they have seen the same tree:
+
+1. Read the headers of the epochs `M + 1` to `N`.
+2. Start with the hash of epoch `M`. For each header, in order, check that its `previous_epoch_hash`
+   is the last hash, and compute the next one.
+3. The result MUST be the hash of epoch `N`.
+
+If a check fails, the two epochs are from different trees, or the storage returned wrong headers.
+The headers do not need signatures, since the hash of epoch `N` commits to them. A verifier that
+verified an epoch before MUST do this check when it moves to a newer one.
 
 ## Look up a key
 
@@ -233,8 +247,8 @@ another hash, or if its name would have more than 63 digits.
 - **Two headers for one epoch.** The storage receives the signature before it confirms the write. It
   can keep the epoch, report an error, and get another signed epoch with the same number if the
   writer then writes other changes. Two writers at the same time also sign two headers, of which one
-  is stored. The storage can show each to different verifiers. They detect this only if they compare
-  epoch hashes.
+  is stored. The storage can show each to different verifiers. They detect this only if they
+  [compare them](#check-the-history), which also works with later epochs.
 - **Lost epochs.** An epoch that is lost between steps 5 and 6 of a write is not detected.
 - **Shared keys.** If two trees share a signing key, an epoch of one is valid for the other.
 - **Unhashed fields.** No hash covers the epoch of an inner slot, or whether a slot is inner. A
@@ -249,6 +263,4 @@ another hash, or if its name would have more than 63 digits.
 ## Open questions
 
 1. Should the signed message contain a tree ID, so that trees can share a signing key?
-2. Should the epoch hash commit to the previous epoch hash instead of the previous root hash? It
-   would then commit to the whole history.
-3. How are signing keys replaced, and how does a verifier find the key of an epoch?
+2. How are signing keys replaced, and how does a verifier find the key of an epoch?

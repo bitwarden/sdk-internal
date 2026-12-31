@@ -11,9 +11,11 @@ defines all records and hashes.
 
 ```text
   Writer ---> records ---> HTTP server ---> Client
-              0/root       GET /0/root      has the public key,
-              0/signature                   and the epoch that it wants
+              0/header     GET /1/header    has the public key,
+              0/root                        and the epoch that it wants
+              0/signature
               0/4
+              1/header
               1/root
               1/signature
 ```
@@ -59,21 +61,22 @@ later.
 The client has `{base}`, the public key of the tree, and the number `N` of the epoch that it wants,
 from a source other than the server.
 
-1. Read `/{N}/root`, `/{N}/signature`, and `/{N-1}/root` if `N > 0`. The requests can be sent at the
-   same time.
-2. Verify the epoch, as in "Verify an epoch" of the tree spec.
+1. Read `/{N}/header`, `/{N}/root` and `/{N}/signature`. The requests can be sent at the same time.
+2. Verify the epoch, as in "Verify an epoch" of the tree spec. If the client verified an older epoch
+   before, also do "Check the history".
 3. Look up the key, as in "With tiles" of the tree spec. Each tile is one request, after the one for
    its parent.
 
 If the client reads the root tile again, it MUST check its hash again.
 
-A 404 for `/{N}/root` means that the server does not have the epoch. A 404 for any other record is a
-failure. The client MUST NOT report the key as absent.
+A 404 for `/{N}/header` means that the server does not have the epoch. A 404 for any other record is
+a failure. The client MUST NOT report the key as absent.
 
 The client
 
-- MUST stop reading a body that is longer than the record can be: 1037 bytes for a tile, and the
-  length of the signature algorithm for a signature, such as 3309 bytes for ML-DSA-65,
+- MUST stop reading a body that is longer than the record can be: 1037 bytes for a tile, 64 bytes
+  for a header, and the length of the signature algorithm for a signature, such as 3309 bytes for
+  ML-DSA-65,
 - MUST NOT follow redirects to another host,
 - SHOULD set a timeout,
 - MAY cache verified records without a time limit.
@@ -85,8 +88,8 @@ at epoch 1, whose `key_hash` starts with `4d`.
 
 | Request            | Size       | Use                                                  |
 | ------------------ | ---------- | ---------------------------------------------------- |
-| `GET /1/root`      | 653 bytes  | Root hash. Slot `4` is an inner slot of epoch 0      |
-| `GET /0/root`      | 653 bytes  | Previous root hash                                   |
+| `GET /1/header`    | 64 bytes   | Root hash, and the hash of epoch 0                   |
+| `GET /1/root`      | 653 bytes  | Slot `4` is an inner slot of epoch 0                 |
 | `GET /1/signature` | 3309 bytes | Signature of the epoch                               |
 | `GET /0/4`         | 645 bytes  | Slot `d` is an inner slot of epoch 0                 |
 | `GET /0/4d`        | 461 bytes  | The slot does not have the key, so the key is absent |
