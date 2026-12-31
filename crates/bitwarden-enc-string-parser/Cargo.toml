@@ -14,6 +14,13 @@ repository.workspace = true
 license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
 keywords.workspace = true
 
+[package.metadata.uniffi-bindgen-cs]
+# Compatible uniffi-bindgen-cs release for the `uniffi` pin below. Format is `v<bindgen>+v<uniffi>`
+# per https://github.com/NordSecurity/uniffi-bindgen-cs tags. Consumers (bitwarden/server's
+# `src/EncStringParser` shim) read this field via `cargo metadata` at build time to resolve which
+# bindgen tag to install, so bump this in the same commit that bumps the `uniffi` dep.
+tag = "v0.12.0+v0.32.0"
+
 [lib]
 # The server loads this crate as a shared library through uniffi-bindgen-cs, so the C# side can
 # `DllImport` the cdylib. `staticlib` kept for parity with `bitwarden-uniffi`.
@@ -24,8 +31,9 @@ bench = false
 bitwarden-crypto = { workspace = true }
 # NOT the workspace uniffi pin (=0.33). uniffi-bindgen-cs
 # (https://github.com/NordSecurity/uniffi-bindgen-cs) tracks uniffi behind head; this crate's
-# scaffolding must match the uniffi version the C# bindgen understands. Bump in lockstep with
-# uniffi-bindgen-cs on the server side; do not bump to match the workspace.
+# scaffolding must match the uniffi version the C# bindgen understands. When bumping this,
+# also bump `[package.metadata.uniffi-bindgen-cs].tag` above to the matching NordSecurity
+# release. Do not bump to match the workspace.
 uniffi = "=0.32.0"
 
 [dev-dependencies]
