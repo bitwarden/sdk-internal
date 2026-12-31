@@ -5,6 +5,11 @@ include = [{ path = "config.local.toml", optional = true }]
 [resolver]
 incompatible-rust-versions = "fallback"
 
+[env]
+# Always build aws-lc from the vendored, checksummed crate source instead of linking an AWS-LC
+# found on the build host.
+AWS_LC_SYS_USE_SYSTEM = "0"
+
 [target.'cfg(target_arch="aarch64")']
 rustflags = ["--cfg", "aes_armv8"]
 

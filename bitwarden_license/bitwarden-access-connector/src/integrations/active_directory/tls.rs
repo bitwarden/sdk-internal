@@ -21,7 +21,7 @@ pub(super) fn tls_config(
     ca_certificate: Option<&str>,
     phase: Phase,
 ) -> Result<Arc<ClientConfig>, IntegrationError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = match ca_certificate {
         Some(path) => Verifier::new_with_extra_roots(read_anchors(path, phase)?, provider.clone()),
         None => Verifier::new(provider.clone()),

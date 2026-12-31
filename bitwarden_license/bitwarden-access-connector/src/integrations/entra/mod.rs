@@ -117,7 +117,7 @@ impl EntraIntegration {
         graph_base: String,
         timings: VerifyTimings,
     ) -> Self {
-        // The throwaway client installs the ring provider (idempotent); the real one allows http:// for wiremock.
+        // The throwaway client installs the crypto provider (idempotent); the real one allows http:// for wiremock.
         let _ = bitwarden_api_base::new_http_client_builder()
             .build()
             .expect("provider install client");

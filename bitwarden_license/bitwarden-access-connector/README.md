@@ -73,8 +73,7 @@ only needs credentials for its own targets.
 - Linux (x86-64 or ARM64), macOS (ARM64) or Windows (x86-64).
 - On Linux, glibc 2.34 or later on x86-64, such as RHEL 9, Debian 12, Ubuntu 22.04 or Amazon Linux
   2023, and glibc 2.39 or later on ARM64, such as RHEL 10, Debian 13 or Ubuntu 24.04.
-  `ldd --version` shows the version. On x86-64 with a glibc older than 2.39, each start prints
-  ``weak version `GLIBC_2.39' not found``, which is harmless.
+  `ldd --version` shows the version.
 - No root access for the connector itself. Your scripts may need their own privileges.
 - No inbound network access.
 - A registered access connector that hasn't been revoked, in an organization with an active license
