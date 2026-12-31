@@ -97,7 +97,7 @@ UpgradeMemberBody = {            // legacy -> non-legacy only
 ShareKeyBody = {
   recipient:        { kind: enum { user, organization }, id: uuid },
   purpose:          enum { organization_key, provider_key, account_recovery, emergency_access },
-  wrapped_key:      bytes,          // IdentitySealedKeyEnvelope, see Signcryption
+  wrapped_key:      bytes,          // SignedSharedKeyEnvelope
 }
 
 SetSecurityFlagBody = {
@@ -324,9 +324,9 @@ Both upgrades are the same message in opposite directions:
   `share_key { recipient: organization, purpose: account_recovery }` in the **user's** log.
 
 The sender re-verifies the recipient's log from the pinned position to its head, picks the
-recipient's active KEM key, [signcrypts](./signcryption.md) the shared key to it, and appends
-`share_key`. The content namespace of the envelope must be the one for the `purpose`, and the
-envelope must be signed by the same key as the link.
+recipient's active KEM key, [signcrypts](./signed-shared-key-envelope.md) the shared key to it, and
+appends `share_key`. The content namespace of the envelope must be the one for the `purpose`, and
+the envelope must be signed by the same key as the link.
 
 RSA keys cannot be used for this. A recipient that only has an RSA key must first add a KEM key to
 its log. The message is `privileged`: the chain counts it, so the server cannot hide that a share

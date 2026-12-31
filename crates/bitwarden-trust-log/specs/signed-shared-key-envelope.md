@@ -1,4 +1,4 @@
-# Signcryption
+# Safe Primitive - Signed Shared Key Envelope
 
 Status: draft
 
@@ -9,8 +9,8 @@ would then use it to encrypt his data.
 To prevent this, Alice signs the key, and then encrypts the signed key to Bob. This is known as
 signcryption. Bob gets the key only if it really comes from Alice, and was meant for him.
 
-This document defines one object for this, the `IdentitySealedKeyEnvelope`. It contains one
-symmetric key.
+This document defines one object for this, the `SignedSharedKeyEnvelope`. It contains one symmetric
+key.
 
 ## Binding both keys
 
@@ -43,8 +43,8 @@ COSE_Encrypt (tag 96) [
     CONTAINED_KEY_ID:       key ID of the shared key,
     SIGNED_BY:              thumbprint of the sender's key,
     ENCRYPTED_BY:           thumbprint of the recipient's key,
-    SAFE_OBJECT_NAMESPACE:  IdentitySealedKeyEnvelope,
-    SAFE_CONTENT_NAMESPACE: IdentitySealedKeyEnvelopeNamespace,
+    SAFE_OBJECT_NAMESPACE:  SignedSharedKeyEnvelope,
+    SAFE_CONTENT_NAMESPACE: SignedSharedKeyEnvelopeNamespace,
   },
   unprotected: { 5 (iv): 12-byte nonce },
   ciphertext:  AES-256-GCM(CEK, COSE_Sign1),
@@ -62,7 +62,7 @@ COSE_Sign1 (tag 18) [
     4 (kid):            key ID of the sender's key,
     SIGNED_BY:          thumbprint of the sender's key,
     ENCRYPTED_BY:       thumbprint of the recipient's key,
-    SIGNING_NAMESPACE:  IdentitySealedKeyEnvelope,
+    SIGNING_NAMESPACE:  SignedSharedKeyEnvelope,
   },
   unprotected: {},
   payload:     COSE_Key of the shared key,
@@ -104,14 +104,14 @@ The outer layer has an object namespace and a content namespace, like all safe o
 says what the shared key is used for. Otherwise, the server could return an envelope that was made
 for another purpose.
 
-| Namespace                          | Value | Name                        |
-| ---------------------------------- | ----- | --------------------------- |
-| Object (`SAFE_OBJECT_NAMESPACE`)   | 8     | `IdentitySealedKeyEnvelope` |
-| Content (`SAFE_CONTENT_NAMESPACE`) | 1     | `OrganizationKey`           |
-|                                    | 2     | `EmergencyAccess`           |
-|                                    | 3     | `AccountRecovery`           |
-|                                    | 4     | `ProviderKey`               |
-| Signature (`SIGNING_NAMESPACE`)    | 3     | `IdentitySealedKeyEnvelope` |
+| Namespace                          | Value | Name                      |
+| ---------------------------------- | ----- | ------------------------- |
+| Object (`SAFE_OBJECT_NAMESPACE`)   | 8     | `SignedSharedKeyEnvelope` |
+| Content (`SAFE_CONTENT_NAMESPACE`) | 1     | `OrganizationKey`         |
+|                                    | 2     | `EmergencyAccess`         |
+|                                    | 3     | `AccountRecovery`         |
+|                                    | 4     | `ProviderKey`             |
+| Signature (`SIGNING_NAMESPACE`)    | 3     | `SignedSharedKeyEnvelope` |
 
 The inner layer has a signing namespace, because the sender signs other messages with the same key.
 The signature of an envelope can then never be used as the signature of another message.
@@ -136,15 +136,14 @@ the sender from the envelope, since anyone can create an envelope that names the
 The recipient must check, in this order, that
 
 1. the envelope has exactly the headers above and one recipient, and is encoded as canonical CBOR,
-2. the object namespace is `IdentitySealedKeyEnvelope`, and the content namespace is the expected
-   one,
+2. the object namespace is `SignedSharedKeyEnvelope`, and the content namespace is the expected one,
 3. `ENCRYPTED_BY` of the outer layer is the thumbprint of its own key,
 4. `SIGNED_BY` of the outer layer is the thumbprint of the expected sender's key,
 5. the outer layer can be decrypted,
 6. the inner layer has exactly the headers above, and the same `SIGNED_BY` and `ENCRYPTED_BY` as the
    outer one,
-7. the algorithm is the one of the sender's key, the signing namespace is
-   `IdentitySealedKeyEnvelope`, and the signature is valid,
+7. the algorithm is the one of the sender's key, the signing namespace is `SignedSharedKeyEnvelope`,
+   and the signature is valid,
 8. the key ID of the shared key is `CONTAINED_KEY_ID`.
 
 If any check fails, the recipient must not use the key.

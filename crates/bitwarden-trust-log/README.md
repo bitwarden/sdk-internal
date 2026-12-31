@@ -19,7 +19,8 @@ The crate implements the protocol only. It does not implement the sync layer.
   and proofs.
 - [Versioned Merkle tree over HTTP](./specs/versioned-merkle-tree-http.md): how a client reads the
   tree from a server.
-- [Signcryption](./specs/signcryption.md): how a key is shared, so that the sender is authenticated.
+- [Signed Shared Key Envelope](./specs/signed-shared-key-envelope.md): how a key is shared, so that
+  the sender is authenticated.
 - [Algorithms](./specs/algorithms.md): which algorithms are allowed, and why.
 
 ## Status
