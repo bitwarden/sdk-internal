@@ -35,6 +35,16 @@ spec.
 epoch = "0" / (%x31-39 *DIGIT)      ; at most 18446744073709551615
 ```
 
+### Newest epoch
+
+```text
+GET {base}/latest
+```
+
+Returns the number of the newest epoch, as `epoch` above, in ASCII. The response has
+`Content-Type: text/plain` and `Cache-Control: no-cache`. It is not signed, so the client MUST check
+the time of the epoch.
+
 ## Response
 
 | Status | Meaning                                           | Body             | `Cache-Control`                       |
@@ -58,8 +68,8 @@ later.
 
 ## Client
 
-The client has `{base}`, the public key of the tree, and the number `N` of the epoch that it wants,
-from a source other than the server.
+The client has `{base}`, the public key of the tree, and the number `N` of the epoch that it wants.
+It can get the newest one from `/latest`.
 
 1. Read `/{N}/header`, `/{N}/root` and `/{N}/signature`. The requests can be sent at the same time.
 2. Verify the epoch, as in "Verify an epoch" of the tree spec. If the client verified an older epoch
@@ -74,7 +84,7 @@ a failure. The client MUST NOT report the key as absent.
 
 The client
 
-- MUST stop reading a body that is longer than the record can be: 1037 bytes for a tile, 64 bytes
+- MUST stop reading a body that is longer than the record can be: 1037 bytes for a tile, 72 bytes
   for a header, and the length of the signature algorithm for a signature, such as 3309 bytes for
   ML-DSA-65,
 - MUST NOT follow redirects to another host,
@@ -88,7 +98,7 @@ at epoch 1, whose `key_hash` starts with `4d`.
 
 | Request            | Size       | Use                                                  |
 | ------------------ | ---------- | ---------------------------------------------------- |
-| `GET /1/header`    | 64 bytes   | Root hash, and the hash of epoch 0                   |
+| `GET /1/header`    | 72 bytes   | Time, root hash, and the hash of epoch 0             |
 | `GET /1/root`      | 653 bytes  | Slot `4` is an inner slot of epoch 0                 |
 | `GET /1/signature` | 3309 bytes | Signature of the epoch                               |
 | `GET /0/4`         | 645 bytes  | Slot `d` is an inner slot of epoch 0                 |
@@ -106,9 +116,7 @@ The security considerations of the tree spec apply, with the server as the stora
 
 ## Open questions
 
-1. How does a client learn the newest epoch? For example a signed `/latest` with a time, or another
-   service.
-2. Is the API public, or does it need authentication? Public caches only work without it.
-3. Should the server also return a signed header and a proof in one response? It needs one round
+1. Is the API public, or does it need authentication? Public caches only work without it.
+2. Should the server also return a signed header and a proof in one response? It needs one round
    trip and does not reveal whole tiles, but the server has to run tree code and learns the full
    `key_hash`.

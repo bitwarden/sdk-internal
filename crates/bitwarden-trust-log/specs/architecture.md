@@ -50,8 +50,10 @@ log for a user, or hide the newest entries. Different clients would then see dif
 same user. This is known as a [split view attack](./trust-log.md#split-view-attack).
 
 To prevent this, the [Merkle tree](./versioned-merkle-tree.md) commits to the current state of all
-logs. It is signed, and a new version is published as an epoch. A client looks up a user id /
-organization id in the tree, and checks that the log it got from the server is the one in the tree.
+logs. It is signed, and a new version is published as an epoch, at least once a day. A client looks
+up a user id / organization id in the tree, and checks that the log it got from the server is the
+one in the tree. It does not accept an epoch that is older than 24 hours, so the server cannot hide
+a change for longer.
 
 ## How they work together
 
@@ -79,6 +81,9 @@ Each step is checked against the one before, so the client does not have to trus
 of them. It only has to trust the signer of the tree. If the signer and the server work together,
 they could show Alice another tree than Bob. This is a split view of the tree itself. It can be
 detected, since each log also records which epoch its owner saw.
+
+For now, the server can also be the signer of the tree. Publishing the epochs independently, for
+instance through external witnesses, comes later.
 
 ## Spec index
 

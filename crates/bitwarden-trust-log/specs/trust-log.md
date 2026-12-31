@@ -281,7 +281,8 @@ _tail_ are **not** detected by the log itself, since a truncated log is still a 
 
 To prevent this, clients check every log, including the one of their own user, against the
 [Merkle tree](#finding-an-actors-log), which commits to the head of each log. However, links that
-are newer than the checked epoch are not covered yet.
+are newer than the checked epoch are not covered yet. An epoch must not be older than 24 hours, so
+the server can only hide a link for about a day.
 
 For the log of its own user, a device must also keep the full chain for as long as the user is
 logged in. If the server replays an older version of the log, the device notices, because links that

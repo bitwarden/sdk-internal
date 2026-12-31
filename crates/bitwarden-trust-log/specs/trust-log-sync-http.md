@@ -184,8 +184,9 @@ added later to prevent this.
 
 ## Sync
 
-1. Get the number of the newest epoch of the tree, from a source other than the server. This MUST be
-   done before the head is read. Otherwise a link that is added in between looks like a hidden one.
+1. Get the [newest epoch](./versioned-merkle-tree-http.md#newest-epoch) of the tree, and
+   [check it](#check-the-newest-epoch). This MUST be done before the head is read. Otherwise a link
+   that is added in between looks like a hidden one.
 2. Load the checkpoint, and read the head. If there is a checkpoint, send its `headHash` as
    `If-None-Match`. On a 304, continue with step 7.
 3. Compare it with the checkpoint:
@@ -212,16 +213,28 @@ added later to prevent this.
 
 Links that are added during a sync are read by the next one.
 
+### Check the newest epoch
+
+The server could return an old epoch, to hide links that are in newer ones. The client therefore
+
+1. [verifies the epoch](./versioned-merkle-tree.md#verify-an-epoch),
+2. checks that its `time` is not more than 24 hours ago, and not more than 5 minutes in the future,
+   by its own clock,
+3. checks that it is not older than the newest epoch that it verified before, and has the
+   [same history](./versioned-merkle-tree.md#check-the-history).
+
+An epoch that is too old is not a sign of an attack by itself, since the writer of the tree can also
+have failed. The client treats the tree as unavailable, and MUST NOT report a log as confirmed.
+
 ### Check the tree
 
 The client can skip this if the checkpoint already has the epoch. If the checkpoint has a newer one,
 the check fails.
 
-1. [Verify the epoch](./versioned-merkle-tree.md#verify-an-epoch).
-2. [Look up](./versioned-merkle-tree.md#look-up-a-key) the key of the log, for example
+1. [Look up](./versioned-merkle-tree.md#look-up-a-key) the key of the log, for example
    [over HTTP](./versioned-merkle-tree-http.md).
-3. If the key is present, read the tree entry, and check that its hash is the `value_hash`.
-4. Compare the result with the log and the checkpoint:
+2. If the key is present, read the tree entry, and check that its hash is the `value_hash`.
+3. Compare the result with the log and the checkpoint:
 
    | Tree                                                                | Result                                                                         |
    | ------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -232,10 +245,12 @@ the check fails.
    | No entry, but the checkpoint has one                                | Fail. The tree went back                                                       |
    | No entry, and the checkpoint has none                               | Own log: not confirmed. Another log: [`KeysNotAvailable`](#keys-not-available) |
 
-5. Store the epoch and the entry in the checkpoint.
-6. Check that the latest epoch that the log [witnessed](./trust-log.md#split-view-attack) has the
+4. Store the epoch and the entry in the checkpoint.
+5. Check that the latest epoch that the log [witnessed](./trust-log.md#split-view-attack) has the
    [same history](./versioned-merkle-tree.md#check-the-history) as this epoch. Otherwise, the check
-   fails.
+   fails. If the log witnessed a newer epoch, the client starts again from step 1 of the
+   [sync](#sync). If the server still returns an older epoch than that, the check fails, because it
+   hides epochs.
 
 A client that syncs several logs uses the same epoch for all of them, so that it verifies the epoch
 once and reads shared tiles once.
@@ -244,7 +259,7 @@ Links after the entry are not in the tree yet. The client can use them, because 
 a key of the log. It MUST NOT use a log of another actor that was never confirmed, because the
 server can have made it up. This also applies if it has a pin for the log.
 
-An actor that finds its own link missing from the tree for too long SHOULD report it.
+An actor that finds its own link missing from the tree after more than 24 hours SHOULD report it.
 
 ### Keys
 
@@ -344,8 +359,9 @@ signature of the last one.
   log is the one that everyone else sees.
 - **Hidden links.** The tree shows links that the server hides, such as a revocation, once an epoch
   has them. Until then, the server can hide them from a client that never saw them.
-- **Old epochs.** The check is only as good as the source of the newest epoch. A server that can
-  choose the epoch can also hide links that are in newer ones.
+- **Old epochs.** A server can hide links by returning an old epoch, but only for 24 hours, and not
+  from a client that has seen a newer epoch, also in another log. If the server signs the tree
+  itself, it can also sign a wrong time.
 - **Split view.** Two clients that check the same epoch hash see the same logs. If the signer signs
   two versions of an epoch, each client can see another one. The witnessed epochs in the logs show
   this. See [Split view attack](./trust-log.md#split-view-attack).
@@ -359,10 +375,7 @@ signature of the last one.
 
 ## Open questions
 
-1. How does a client learn the newest epoch?
-2. Who signs the tree, and do independent parties check it?
-3. How long can a link be missing from the tree? An epoch has no time yet, so a client cannot tell
-   how old it is.
-4. How does a client sync many logs, such as those of all members of an organization? One request
+1. Who signs the tree, and do independent parties check it?
+2. How does a client sync many logs, such as those of all members of an organization? One request
    for each head is slow. A request with several heads could return only those that changed.
-5. Should links be sent as CBOR? Base64 adds a third to the size of signatures.
+3. Should links be sent as CBOR? Base64 adds a third to the size of signatures.

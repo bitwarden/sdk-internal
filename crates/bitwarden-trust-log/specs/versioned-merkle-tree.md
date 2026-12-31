@@ -71,14 +71,16 @@ The root hash depends only on the current keys and values, not on the order of c
 
 ## Epoch
 
-Epochs are numbered from 0, without gaps. The header of an epoch is its number, its root hash and
-the hash of the epoch before.
+Epochs are numbered from 0, without gaps. The header of an epoch is its number, its time, its root
+hash and the hash of the epoch before.
 
 ```text
-epoch_hash = SHA3-256(epoch ‖ root_hash ‖ previous_epoch_hash)
+epoch_hash = SHA3-256(epoch ‖ time ‖ root_hash ‖ previous_epoch_hash)
 ```
 
-`epoch` is a big-endian `uint64`. `previous_epoch_hash` is 32 zero bytes for the first epoch.
+`epoch` and `time` are big-endian `uint64`. `time` is when the writer made the epoch, in seconds
+since the UNIX epoch. It MUST NOT be before the time of the previous epoch. `previous_epoch_hash` is
+32 zero bytes for the first epoch.
 
 The epoch hash differs in every epoch, also if the root hash stays the same. It commits to all
 earlier epochs, so two verifiers with the same epoch hash also have the same history.
@@ -105,7 +107,7 @@ tile = 1*63(DIGIT / %x61-66)        ; lowercase hex
 
 | Name        | Record                                                     |
 | ----------- | ---------------------------------------------------------- |
-| `header`    | `root_hash ‖ previous_epoch_hash`, 64 bytes                |
+| `header`    | `time ‖ root_hash ‖ previous_epoch_hash`, 72 bytes         |
 | `root`      | The root tile                                              |
 | `signature` | The signature, as the signer returned it                   |
 | `tile`      | The tile at this path, one digit per level, such as `a107` |
@@ -187,15 +189,20 @@ outside of the storage.
 
 If the result of step 6 is unknown, the writer MUST read the epoch from the storage. If it exists,
 the writer verifies its signature, and that its `previous_epoch_hash` is the hash of the saved
-header. If it does not exist, the writer MUST write the same changes again. This gives the same
-header.
+header. If it does not exist, the writer MUST write the same changes again, with the same time. This
+gives the same header.
+
+If verifiers limit the age of an epoch, the writer MUST write a new one in time, also if no key
+changed.
 
 ## Verify an epoch
 
-The verifier gets the number of the epoch from a source other than the storage.
+The verifier has the number of the epoch that it wants. If this number comes from the storage, the
+storage can choose an old epoch. The verifier MUST then also do step 3.
 
 1. Read the header, and compute the epoch hash with the wanted number.
 2. Verify the signature of its message.
+3. Check that `time` is not too long ago, and not in the future. The application defines the limits.
 
 The verifier MUST stop if a check fails. The root hash can be used after it.
 
@@ -243,7 +250,7 @@ another hash, or if its name would have more than 63 digits.
 
 - **Old epochs.** The signature of an old epoch stays valid. A storage that hides newer epochs is
   only detected by a writer that saved the newest header, and by a verifier that knows which epoch
-  to expect.
+  to expect, or limits its age.
 - **Two headers for one epoch.** The storage receives the signature before it confirms the write. It
   can keep the epoch, report an error, and get another signed epoch with the same number if the
   writer then writes other changes. Two writers at the same time also sign two headers, of which one
