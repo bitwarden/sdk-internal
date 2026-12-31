@@ -41,6 +41,7 @@ fn parse_hibp_response(response: &str, target_suffix: &str) -> u32 {
 /// 2. Send only first 5 characters of hash to HIBP API
 /// 3. API returns all hash suffixes matching that prefix
 /// 4. Check locally if full hash exists in results
+/// 5. Native clients request padding, so the response size does not hint at the prefix
 ///
 /// This ensures the actual password never leaves the client.
 /// Returns the number of times the password appears in HIBP database (0 if not found).
@@ -53,8 +54,11 @@ pub(super) async fn check_password_exposed(
 
     // Query HIBP API with prefix only (k-anonymity)
     let url = format!("{}/range/{}", hibp_base_url, prefix);
-    let response = http_client
-        .get(&url)
+    let request = http_client.get(&url);
+    // Browsers send a CORS preflight for custom headers, so only native clients ask for padding.
+    #[cfg(not(target_arch = "wasm32"))]
+    let request = request.header("Add-Padding", "true");
+    let response = request
         .send()
         .await
         .map_err(|e| e.without_url())?
