@@ -2,18 +2,21 @@
 
 ## Overview
 
-This draft assumes that each entity (users, organizations) have a trust log where the owner can
-publish messages. The trust logs properties are not further described here. This document
-investigates the different operations a user will publish for v2 organization cryptography.
+This draft assumes that users and organizations have a [trust log](./trust-log.md), to which they
+can add messages. This document defines the messages for v2 organization cryptography, and when they
+are added.
+
+A **V2** user or organization has a trust log. A **V1** user or organization does not have one yet,
+so its public keys come from the server and cannot be verified.
 
 **Scope:** v1 of the protocol. Key revocation and automatic policy enablement are possible
 extensions, but not part of the initial rollout.
 
 ## Assumptions
 
-- The organization has a trust log, signed by the organization signature key and writable by
-  privileged members.
-- The user has a trust log, signed by the user's own signature key.
+- The log of a V2 organization is signed by the signature key of the organization, and its admins
+  can add links.
+- The log of a V2 user is signed by the user's own signature key.
 
 ## Messages
 
@@ -335,10 +338,11 @@ follows key revocation.
 
 Not part of the initial rollout.
 
-Confirm with trustlogs from the organization's side requires sharing a key to the user, and
-recording the joining message. To do this, a special key signing key is created and published on the
-trust log, scoped to joining a member. The member, on joining uses the signing key and appends a
-join message to the trust log, and a key share message.
+To confirm a member with trust logs, the organization has to record the member and share a key with
+them. With an invite link, no admin is there to do this. Instead, the organization adds a special
+signature key to its log, with the scope `invite_link`. The member gets the private key through the
+link, and uses it to append `add_member` and `share_key` to the log of the organization. Both
+message types must then also allow this scope.
 
 Until then, joining via an invite link is a V1 membership.
 
@@ -352,25 +356,24 @@ Until then, joining via an invite link is a V1 membership.
 | 4   | Disable legacy compatibility | `set_security_flag { disable_no_trustlog_organization_keys }` | separate release, opt-in |
 | 5   | Share signcrypted key        | `share_key`                                                   | own release              |
 | 6   | UI warning                   | —                                                             | client-only              |
-| 7   | Signcrypted keys enforced    | `share_key`                                                   | own release              |
+| 7   | Signcrypted keys enforced    | —                                                             | own release              |
 
-1. **Organizations and users gain a trust log** with their own signature key. Nothing depends on it
-   yet; logs are created and `add_key` recorded so that later phases have something to pin.
-2. **Record join and leave on the trust log.** New memberships write both sides. Counterparties that
-   have not reached phase 1 are recorded as legacy, so this phase works against any client.
-3. **Upgrade the trust log pins.** Memberships recorded as legacy in phase 2 are re-pinned by log
-   position as each counterparty gains a log (`upgrade_team` / `upgrade_member`). This runs as a
-   background reconciliation, not a user-facing action.
-4. **Disable legacy compatibility** — a separate update, because it is the only breaking phase. With
-   `disable_no_trustlog_organization_keys` set, an organization refuses legacy pins and legacy
-   members outright, so every key an actor relies on must come from a signed log. This is what
-   closes the server-side key injection vulnerability (the ETH finding): a server can no longer hand
-   a client an unattested public key for a counterparty.
-5. **Add the signcrypted key and share it with owner on org creation** -> Key replacement fixed for
-   admins
-6. Add signcrypted key on manual confirm. -> Key replacement fixed for newly joining users
-7. **UI warning.** Before the old key path is removed, users on clients that cannot read the
-   signcrypted key must be told, or phase 7 locks them out silently.
-8. Re-share org keys to users -> Key replacement fixed for existing users
-9. Re-share account recovery keys to orgs -> Key replacement fixed for existing users account
-   recoveries
+1. **Trust logs exist.** Users and organizations get a trust log with their own signature key.
+   Nothing depends on it yet, but later phases need the keys in it.
+2. **Record membership.** New memberships are recorded on both sides. Counterparties that have not
+   reached phase 1 are recorded as legacy, so this phase works with any client.
+3. **Upgrade pins.** Memberships that were recorded as legacy in phase 2 are upgraded once the
+   counterparty has a log. The client does this in the background, without the user.
+4. **Disable legacy compatibility.** This is a separate update, because it breaks compatibility.
+   With `disable_no_trustlog_organization_keys` set, an organization refuses legacy pins and
+   members, so all keys must come from a signed log. The server can then no longer inject a public
+   key for a counterparty (the ETH finding).
+5. **Share signcrypted key.** This prevents key replacement, one group after the other:
+   1. for owners, by sharing the organization key when the organization is created;
+   2. for new members, by sharing it on manual confirm;
+   3. for existing members, by sharing it again;
+   4. for account recovery, by sharing the recovery keys with the organization again.
+6. **UI warning.** Clients that cannot read the signcrypted key warn the user. Otherwise, phase 7
+   locks these users out without an explanation.
+7. **Signcrypted keys enforced.** Clients only accept signcrypted keys, and the old way to share
+   keys is removed.
