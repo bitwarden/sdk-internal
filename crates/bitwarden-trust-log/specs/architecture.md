@@ -15,8 +15,10 @@ Merkle tree.
 The key storage stores the public keys that are available, and keeps them so that clients can fetch
 them. A key is looked up by its thumbprint, which is a hash of the key.
 
-The key storage does not say whom a key belongs to, or whether it should be trusted. It is not
-trusted itself. A client that knows the thumbprint can check that it got the right key.
+The key storage knows whom a key belongs to, but it cannot prove this. A malicious server could
+return the key of someone else, so clients must not rely on it. A client that knows the thumbprint
+can check that it got the right key. The proof that this thumbprint belongs to a user or
+organization comes from the trust log.
 
 Keys are never removed from the key storage, even if they are not used anymore. Signature keys are
 still needed to verify older signatures. Encryption keys are still needed to decrypt older data,
