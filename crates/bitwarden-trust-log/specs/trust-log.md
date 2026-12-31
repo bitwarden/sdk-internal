@@ -694,6 +694,19 @@ The following table lists attacks, and how they are defended against.
 | Misrepresent which key signed a link          | The signature names its own key, checked against the active keys ([Chain validation](#chain-validation)) |
 | Backdate an action to before a key revocation | Position-based key status — timestamps are not consulted ([Chain validation](#chain-validation))         |
 
+### Stolen signature key
+
+The trust log does not protect against someone who has an active signature key of the actor, and can
+upload links. They can add their own key, and set the status of all other keys to `disallowed`. The
+owner can then not append to the log anymore. A new log is not possible either, since logs are never
+deleted, and are bound to one id. The owner needs a new account.
+
+However, the owner can notice this. When a device finds a new `add_key` or `set_key_status` link in
+the log of its own user, it should tell the user, unless the device made the change itself.
+
+A recovery key, which other keys cannot disallow, would let the owner take back the log. This is not
+part of this version.
+
 ---
 
 ## Related Reading
