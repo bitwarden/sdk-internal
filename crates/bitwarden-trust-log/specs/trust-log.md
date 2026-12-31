@@ -694,6 +694,59 @@ since the last one is in its own log.
 A different hash does not prove who is at fault, since Alice could also have written a wrong hash.
 Two signatures for the same epoch do prove it.
 
+Users can also check this directly, by comparing a [dynamic fingerprint](#dynamic-fingerprint).
+
+---
+
+## Fingerprints
+
+Alice and Bob can check that they see the same logs without trusting the server, or the signer of
+the tree. For this, they compare a fingerprint over another channel, for instance in person.
+
+### Manual fingerprint
+
+The manual fingerprint of a log is `HASH(OuterLink[0])`, the hash of its first link. It never
+changes, also if the actor replaces its keys. Bob's client shows the fingerprint of his own log, and
+Alice's client the one of the log that it got for Bob. If the server made up a log for Bob, the two
+are different.
+
+The fingerprint must show at least 128 bits. Otherwise, the server could try out first links until
+one has the same fingerprint.
+
+However, the first link does not say anything about later ones. The manual fingerprint does not show
+that the server hides newer links, or that someone added links with a stolen key.
+
+### Dynamic fingerprint
+
+The dynamic fingerprint also covers the current state of the log and of the tree. It is meant to be
+read by another device, for instance as a QR code:
+
+```
+DynamicFingerprint = {
+  version:          uint,
+  time:             uint64,             // when it was made, UNIX ms
+  epoch:            uint,               // newest epoch of the Merkle tree that the device verified
+  epoch_hash:       bytes[32],
+  actor:            { type, id },       // whose log this is
+  sequence_number:  uint,               // of the last link in the log
+  head_hash:        bytes[32],          // HASH of the last link in the log
+}
+```
+
+Bob's device shows the fingerprint of his own log. Alice's device reads it, syncs Bob's log, and
+checks that
+
+1. `time` is not more than 5 minutes ago, so that nobody can use an old picture of it,
+2. `epoch_hash` has the [same history](./versioned-merkle-tree.md#check-the-history) as her own
+   epoch,
+3. `actor` is the one that she wants to check,
+4. the log that she sees for this actor has a link with this `sequence_number` and `head_hash`.
+
+If all of these pass, Alice and Bob see the same tree, and the same log for Bob up to this link. If
+check 2 fails, there is a [split view](#split-view-attack) of the tree, which affects all logs. Only
+Alice's device learns the result. For Bob to check Alice's log, they do the same the other way
+around.
+
 ---
 
 ## Security considerations
