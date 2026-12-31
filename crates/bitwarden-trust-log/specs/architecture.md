@@ -94,3 +94,4 @@ instance through external witnesses, comes later.
 | [Organization Cryptography V2](./organization-cryptography-v2.md)  | Entries for organization membership                        |
 | [Versioned Merkle tree](./versioned-merkle-tree.md)                | Epochs, proofs and storage of the tree                     |
 | [Versioned Merkle tree over HTTP](./versioned-merkle-tree-http.md) | How a client reads the tree                                |
+| [Algorithms](./algorithms.md)                                      | Which algorithms are allowed, and why                      |

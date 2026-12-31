@@ -1,0 +1,94 @@
+# Algorithms
+
+Status: draft
+
+The trust log and the Merkle tree only use the algorithms on this page. Everything that is not
+listed as allowed must be rejected.
+
+## Allowed
+
+| Use                            | Algorithm                             | Name in `add_key`    | New keys |
+| ------------------------------ | ------------------------------------- | -------------------- | -------- |
+| Signature keys                 | ML-DSA-44 ([FIPS 204])                | `ml-dsa-44`          | Yes      |
+| Encryption keys                | ML-KEM-1024 with ECDH P-384 ([draft]) | `ml-kem-1024-p384`   | Yes      |
+| Encryption keys                | RSA-2048 with OAEP and SHA-1          | `rsa-2048-oaep-sha1` | No       |
+| Hashes of the log and the tree | SHA3-256 ([FIPS 202])                 |                      |          |
+| Thumbprints of keys            | SHA-256 ([RFC 9679])                  |                      |          |
+| Signature of the tree          | ML-DSA-44                             |                      |          |
+
+### Signature keys
+
+Logs are never deleted, and must stay secure for as long as the account exists. Signature public
+keys are readable by others, and with a quantum computer, someone could compute the private key from
+a classical one, and add links to the log. Therefore, only a post-quantum algorithm is allowed.
+
+ML-DSA-44 has the smallest signatures of the three parameter sets of ML-DSA. This matters, since a
+log can have [many of them](./trust-log.md#sparse-replay). It has security category 2, which means
+that breaking it is at least as hard as finding a collision in a 256-bit hash. The larger parameter
+sets do not make the log stronger, because its links are connected by such hashes.
+
+### Encryption keys
+
+Someone can record encrypted keys today, and decrypt them once they have a quantum computer. New
+keys therefore use ML-KEM-1024. Since ML-KEM is still new, it is combined with ECDH on P-384. The
+encryption is secure as long as one of the two is.
+
+RSA does not protect against this. It is only allowed because existing accounts and organizations
+have RSA keys, and need to add them to their log to
+[upgrade legacy pins](./organization-cryptography-v2.md#upgrading-a-legacy-pin). A verifier cannot
+tell whether a key is new, so it accepts RSA keys, but clients must not generate new ones for a log.
+SHA-1 is only used within OAEP, where the known collision attacks do not apply.
+
+### Hashes
+
+SHA3-256 is used for the hashes that this protocol defines. The hash of a message cannot be extended
+to the hash of a longer one, which is possible with SHA-256.
+
+Thumbprints use SHA-256, because this is the default of [RFC 9679], and already implemented in
+`bitwarden-crypto`. Length extension is not a problem there, since the hashed key is public and has
+a fixed encoding.
+
+## Disallowed
+
+| Algorithm                                     | Reason                                                                      |
+| --------------------------------------------- | --------------------------------------------------------------------------- |
+| Ed25519, ECDSA and RSA signatures             | Not secure against quantum computers                                        |
+| ML-DSA-65 and ML-DSA-87                       | Larger signatures, without making the log stronger                          |
+| X25519 or ECDH without ML-KEM                 | Not secure against quantum computers                                        |
+| ML-KEM without ECDH                           | Not secure anymore if a weakness in ML-KEM is found                         |
+| Other RSA key sizes, and PKCS #1 v1.5 padding | The SDK only generates RSA-2048. PKCS #1 v1.5 allows padding oracle attacks |
+| MD5, and SHA-1 outside of OAEP                | Collisions can be found                                                     |
+
+## Checks
+
+A verifier must check that
+
+1. the `algorithm` in `add_key` is allowed for the `type` of the key,
+2. the public key has the same algorithm as in `add_key`,
+3. a signature has the same algorithm as the key that signed it. The verifier must take the
+   algorithm from the log, and not from the signature. Otherwise, whoever makes the signature could
+   choose a weaker one.
+
+If one of these checks fails, the link is invalid
+([Chain validation](./trust-log.md#chain-validation)).
+
+## Changing the algorithms
+
+A client that does not know an algorithm rejects the link, and cannot use the rest of the log. A new
+algorithm therefore needs a new `version` of the link, and must only be used once all supported
+clients know it.
+
+To move to the new algorithm, the actor adds a new key, and then
+[sets the status](./trust-log.md#key-status) of the old one to `deprecated`, or to `disallowed` if
+the old algorithm is broken. Older links stay protected, since the signature of the new key also
+covers [all links before it](./trust-log.md#why-skipping-signatures-is-sound).
+
+## Open questions
+
+1. Which algorithm signcrypts a [shared key](./organization-cryptography-v2.md#messages)? The SDK
+   can only encrypt to a recipient so far, without authenticating the sender.
+
+[FIPS 202]: https://csrc.nist.gov/pubs/fips/202/final
+[FIPS 204]: https://csrc.nist.gov/pubs/fips/204/final
+[RFC 9679]: https://www.rfc-editor.org/rfc/rfc9679
+[draft]: https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/

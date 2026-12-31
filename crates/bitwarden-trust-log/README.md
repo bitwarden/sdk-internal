@@ -19,6 +19,7 @@ The crate implements the protocol only. It does not implement the sync layer.
   and proofs.
 - [Versioned Merkle tree over HTTP](./specs/versioned-merkle-tree-http.md): how a client reads the
   tree from a server.
+- [Algorithms](./specs/algorithms.md): which algorithms are allowed, and why.
 
 ## Status
 

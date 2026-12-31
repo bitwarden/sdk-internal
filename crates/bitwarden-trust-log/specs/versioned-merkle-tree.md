@@ -91,8 +91,9 @@ earlier epochs, so two verifiers with the same epoch hash also have the same his
 message = "bitwarden-vmt-v1-epoch" ‖ 0x00 ‖ epoch_hash
 ```
 
-The signature is over `message`. The signer decides on the algorithm and the encoding. If a key can
-be replaced, the signature SHOULD contain a key ID.
+The signature is over `message`. The signer decides on the algorithm and the encoding. For the tree
+of the trust logs, the algorithm is defined in [Algorithms](./algorithms.md). If a key can be
+replaced, the signature SHOULD contain a key ID.
 
 The message does not name the tree. Each tree MUST have its own signing key.
 

@@ -148,7 +148,8 @@ HASH(OuterLink)    = SHA3-256("bitwarden-trust-log-v1-outer" ‖ 0x00 ‖ cbor(O
 HASH(InnerMessage) = SHA3-256("bitwarden-trust-log-v1-inner" ‖ 0x00 ‖ cbor(InnerMessage))
 ```
 
-The `version` of a link fixes the hash function. Another one needs a new version.
+The `version` of a link fixes the hash function. Another one needs a new version. All allowed
+algorithms are listed in [Algorithms](./algorithms.md).
 
 The thumbprint of a key is its SHA-256 COSE key thumbprint
 ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679)), as implemented by `CoseKeyThumbprint` in
@@ -296,7 +297,7 @@ AddKeyBody = {
   key_id:      bytes[16],
   thumbprint:  bytes[32],
   type:        enum { public_key_encryption, signature },
-  algorithm:   enum { ml-dsa, ml-kem, rsa },
+  algorithm:   enum { ml-dsa-44, ml-kem-1024-p384, rsa-2048-oaep-sha1 },   // see Algorithms
   // What the key may sign. See the scopes of each message type
   scope:       enum { default, invite_link },   // absent => default
   // Signature by the added key. null for encryption keys and for the genesis link
@@ -319,6 +320,8 @@ The hash of the previous link differs between logs and positions, so a proof can
 another one. The genesis link does not need a proof, because it is signed by the key that it adds.
 
 An encryption key cannot sign, so the log does not prove that the actor has the private key.
+
+The `algorithm` must be [allowed](./algorithms.md#allowed) for the `type` of the key.
 
 A key can only sign the message types that allow its `scope`. For instance, an organization can add
 a key with the scope `invite_link`, and give the private key to everyone who has the link. Without
@@ -500,8 +503,9 @@ A verifier processing a trust log must, in sequence order:
 3. **Outer chain.** `outer.previous_outer_link_hash == HASH(prev.outer)`; all-zero at genesis.
 4. **Registry.** `outer.visibility == REGISTRY[outer.type].visibility`.
 5. **Signature.** `signature` verifies over `outer` under the key its own envelope identifies, that
-   key is of `type = signature` in this log, it was **active before this link**, and its `scope` is
-   allowed for `outer.type`. The genesis link is signed by the key that it adds.
+   key is of `type = signature` in this log, it was **active before this link**, its `scope` is
+   allowed for `outer.type`, and its algorithm is the one in the log
+   ([Algorithms](./algorithms.md#checks)). The genesis link is signed by the key that it adds.
 6. **Inner binding.** If the inner message was received: `HASH(inner) == outer.inner_message_hash`
    and `inner.sequence_number == outer.sequence_number` and `inner.type == outer.type`.
 7. **Visibility.** If the verifier is entitled to the inner message under `outer.visibility`,

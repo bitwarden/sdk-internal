@@ -85,8 +85,8 @@ a failure. The client MUST NOT report the key as absent.
 The client
 
 - MUST stop reading a body that is longer than the record can be: 1037 bytes for a tile, 72 bytes
-  for a header, and the length of the signature algorithm for a signature, such as 3309 bytes for
-  ML-DSA-65,
+  for a header, and the length of the signature algorithm for a signature, such as 2420 bytes for
+  ML-DSA-44,
 - MUST NOT follow redirects to another host,
 - SHOULD set a timeout,
 - MAY cache verified records without a time limit.
@@ -100,7 +100,7 @@ at epoch 1, whose `key_hash` starts with `4d`.
 | ------------------ | ---------- | ---------------------------------------------------- |
 | `GET /1/header`    | 72 bytes   | Time, root hash, and the hash of epoch 0             |
 | `GET /1/root`      | 653 bytes  | Slot `4` is an inner slot of epoch 0                 |
-| `GET /1/signature` | 3309 bytes | Signature of the epoch                               |
+| `GET /1/signature` | 2420 bytes | Signature of the epoch                               |
 | `GET /0/4`         | 645 bytes  | Slot `d` is an inner slot of epoch 0                 |
 | `GET /0/4d`        | 461 bytes  | The slot does not have the key, so the key is absent |
 
