@@ -45,12 +45,11 @@ ones for a log. SHA-1 is only used within OAEP, where the known collision attack
 
 ### Hashes
 
-SHA3-256 is used for the hashes that this protocol defines. The hash of a message cannot be extended
-to the hash of a longer one, which is possible with SHA-256.
+SHA3-256 is used for the hashes in this protocol. With SHA-3, we do not have to worry about length
+extension attacks.
 
-Thumbprints use SHA-256, because this is the default of [RFC 9679], and already implemented in
-`bitwarden-crypto`. Length extension is not a problem there, since the hashed key is public and has
-a fixed encoding.
+SHA-256 is only used for COSE key thumbprints, as defined in [RFC 9679]. Length extension is not a
+problem there, since the encoding of the hashed key is fixed.
 
 ## Disallowed
 
