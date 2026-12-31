@@ -298,7 +298,8 @@ AddKeyBody = {
   thumbprint:  bytes[32],
   type:        enum { public_key_encryption, signature },
   // See Algorithms
-  algorithm:   enum { ml-dsa-44, mlkem1024-ecdh-p384-sha3-256, rsa-2048-oaep-sha1 },
+  algorithm:   enum { ml-dsa-44, ml-dsa-65, ml-dsa-87, mlkem1024-ecdh-p384-sha3-256,
+                      rsa-2048-oaep-sha1 },
   // What the key may sign. See the scopes of each message type
   scope:       enum { default, invite_link },   // absent => default
   // Signature by the added key. null for encryption keys and for the genesis link

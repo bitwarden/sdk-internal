@@ -7,14 +7,14 @@ listed as allowed must be rejected.
 
 ## Allowed
 
-| Use                            | Algorithm                              | Name in `add_key`              | New keys |
-| ------------------------------ | -------------------------------------- | ------------------------------ | -------- |
-| Signature keys                 | ML-DSA-44 ([FIPS 204])                 | `ml-dsa-44`                    | Yes      |
-| Encryption keys                | MLKEM1024-ECDH-P384-SHA3-256 ([draft]) | `mlkem1024-ecdh-p384-sha3-256` | Yes      |
-| Encryption keys                | RSA-2048 with OAEP and SHA-1           | `rsa-2048-oaep-sha1`           | No       |
-| Hashes of the log and the tree | SHA3-256 ([FIPS 202])                  |                                |          |
-| Thumbprints of keys            | SHA-256 ([RFC 9679])                   |                                |          |
-| Signature of the tree          | ML-DSA-44                              |                                |          |
+| Use                            | Algorithm                                    | Name in `add_key`                     | New keys |
+| ------------------------------ | -------------------------------------------- | ------------------------------------- | -------- |
+| Signature keys                 | ML-DSA-44, ML-DSA-65, ML-DSA-87 ([FIPS 204]) | `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` | Yes      |
+| Encryption keys                | MLKEM1024-ECDH-P384-SHA3-256 ([draft])       | `mlkem1024-ecdh-p384-sha3-256`        | Yes      |
+| Encryption keys                | RSA-2048 with OAEP and SHA-1                 | `rsa-2048-oaep-sha1`                  | No       |
+| Hashes of the log and the tree | SHA3-256 ([FIPS 202])                        |                                       |          |
+| Thumbprints of keys            | SHA-256 ([RFC 9679])                         |                                       |          |
+| Signature of the tree          | ML-DSA-44, ML-DSA-65, ML-DSA-87              |                                       |          |
 
 ### Signature keys
 
@@ -22,10 +22,15 @@ Logs are never deleted, and must stay secure for as long as the account exists. 
 keys are readable by others, and with a quantum computer, someone could compute the private key from
 a classical one, and add links to the log. Therefore, only a post-quantum algorithm is allowed.
 
-ML-DSA-44 has the smallest signatures of the three parameter sets of ML-DSA. This matters, since a
-log can have [many of them](./trust-log.md#sparse-replay). It has security category 2, which means
-that breaking it is at least as hard as finding a collision in a 256-bit hash. The larger parameter
-sets do not make the log stronger, because its links are connected by such hashes.
+All three parameter sets of ML-DSA are allowed, and a verifier must support all of them. They differ
+in their security category, and in the size of the signatures. The size matters, since a log can
+have [many of them](./trust-log.md#sparse-replay):
+
+| Parameter set | Security category | Public key | Signature  |
+| ------------- | ----------------- | ---------- | ---------- |
+| ML-DSA-44     | 2                 | 1312 bytes | 2420 bytes |
+| ML-DSA-65     | 3                 | 1952 bytes | 3309 bytes |
+| ML-DSA-87     | 5                 | 2592 bytes | 4627 bytes |
 
 ### Encryption keys
 
@@ -53,7 +58,6 @@ a fixed encoding.
 | Algorithm                                     | Reason                                                                      |
 | --------------------------------------------- | --------------------------------------------------------------------------- |
 | Ed25519, ECDSA and RSA signatures             | Not secure against quantum computers                                        |
-| ML-DSA-65 and ML-DSA-87                       | Larger signatures, without making the log stronger                          |
 | X25519 or ECDH without ML-KEM                 | Not secure against quantum computers                                        |
 | ML-KEM without ECDH                           | Not secure anymore if a weakness in ML-KEM is found                         |
 | Other RSA key sizes, and PKCS #1 v1.5 padding | The SDK only generates RSA-2048. PKCS #1 v1.5 allows padding oracle attacks |
