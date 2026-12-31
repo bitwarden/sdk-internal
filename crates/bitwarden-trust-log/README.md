@@ -8,6 +8,8 @@ The crate implements the protocol only. It does not implement the sync layer.
 
 ## Specs
 
+- [Architecture](./specs/architecture.md): what each part does, and how they work together. Start
+  here.
 - [Trust log](./specs/trust-log.md): the signed log of one actor.
 - [Trust log sync over HTTP](./specs/trust-log-sync-http.md): how a client downloads a log and its
   keys.
