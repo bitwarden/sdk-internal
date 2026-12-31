@@ -36,7 +36,7 @@ For each log, the client stores what it verified:
 | ----------- | ------------------------------------------------------------------------------------------ |
 | `length`    | Number of verified links. The next link has this sequence number                           |
 | `headHash`  | Hash of the last verified outer link                                                       |
-| `state`     | [Log state](./trust-log.md#log-state) after that link, with revoked keys                   |
+| `state`     | [Log state](./trust-log.md#log-state) after that link, with keys of every status           |
 | `types`     | Message types that were replayed                                                           |
 | `witnessed` | `witnessed_epoch` of the last verified outer link                                          |
 | `epoch`     | Newest epoch of the tree that was checked, or none                                         |
@@ -98,11 +98,11 @@ Returns the links with the sequence numbers from `from` up to, but not including
   links are selected. If it is empty, only the links that are never skippable are.
 - Parameters MUST be in the order above, so that the same request has the same URL.
 
-| Field       | Present for                                                                               |
-| ----------- | ----------------------------------------------------------------------------------------- |
-| `outer`     | Every link                                                                                |
-| `signature` | Selected links, `add_key`, `bind_actor`, `revoke_key`, and the last link of the range     |
-| `inner`     | Selected links, `add_key`, `bind_actor` and `revoke_key`, if the reader is entitled to it |
+| Field       | Present for                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| `outer`     | Every link                                                                                    |
+| `signature` | Selected links, `add_key`, `bind_actor`, `set_key_status`, and the last link of the range     |
+| `inner`     | Selected links, `add_key`, `bind_actor` and `set_key_status`, if the reader is entitled to it |
 
 The last link of every range is signed, so that each range can be verified before the next one is
 read.
@@ -114,8 +114,8 @@ GET /keys/{thumbprint}
 ```
 
 Returns the public key that an `add_key` link of this log names, as an encoded COSE key.
-`{thumbprint}` is 64 lowercase hex digits. The server MUST also return revoked keys, which are
-needed to verify older links.
+`{thumbprint}` is 64 lowercase hex digits. The server MUST also return deprecated and disallowed
+keys, which are needed to verify older links.
 
 ### Tree entry
 
@@ -248,13 +248,13 @@ An actor that finds its own link missing from the tree for too long SHOULD repor
 The client needs
 
 - every signature key that signed a link whose signature it verifies,
-- every other key that it is going to use, such as a valid encryption key.
+- every other key that it is going to use, such as an active encryption key.
 
 It MUST check that the thumbprint of the key is the one in the `add_key` body, and that the type and
 the algorithm are the same. It stores the key, and does not read it again.
 
-A key MUST NOT be used if the state has it as revoked, except to verify links from before the
-revocation.
+A key MUST only be used as its [status](./trust-log.md#key-status) allows. Links that it signed
+while it was active stay valid.
 
 ### Pins
 

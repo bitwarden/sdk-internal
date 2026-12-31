@@ -77,7 +77,7 @@ visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the c
 <!-- ASCII diagram for readability and layout. -->
 
 ```
- Signing key valid at this sequence number
+ Signing key active at this sequence number
               :
               : signs
               v
@@ -127,7 +127,7 @@ And the chain, with one inner message withheld from an unauthorized reader:
               |
               v
  +--------------------------+
- | seq 3  revoke_key        |  ----->  RevokeKeyBody
+ | seq 3  set_key_status    |  ----->  SetKeyStatusBody
  |        public            |
  +--------------------------+
 ```
@@ -265,13 +265,13 @@ skippable entry.
 ## Message types
 
 Each link carries a message type. For this document, only three message types are relevant:
-`add_key`, `bind_actor` and `revoke_key`.
+`add_key`, `bind_actor` and `set_key_status`.
 
-| Type         | Description                            | Principals                   | Visibility |
-| ------------ | -------------------------------------- | ---------------------------- | ---------- |
-| `add_key`    | The actor added a key it controls.     | user, organization, provider | `public`   |
-| `bind_actor` | The actor stated whose log this is.    | user, organization, provider | `public`   |
-| `revoke_key` | The actor revoked one of its own keys. | user, organization, provider | `public`   |
+| Type             | Description                                          | Principals                   | Visibility |
+| ---------------- | ---------------------------------------------------- | ---------------------------- | ---------- |
+| `add_key`        | The actor added a key it controls.                   | user, organization, provider | `public`   |
+| `bind_actor`     | The actor stated whose log this is.                  | user, organization, provider | `public`   |
+| `set_key_status` | The actor changed the status of one of its own keys. | user, organization, provider | `public`   |
 
 Applications specify their own message types on top of these, for instance those in
 [Organization Cryptography V2](./organization-cryptography-v2.md).
@@ -303,6 +303,38 @@ log must not be used by others or added to the [merkle tree](./trust-log-sync-ht
 so others get `KeysNotAvailable`. A verifier must check that `actor_type` and `actor_id` are those
 of the actor it looked up.
 
+### Key status
+
+Each key has one of three statuses:
+
+| Status       | Signature key              | Public key encryption key   |
+| ------------ | -------------------------- | --------------------------- |
+| `active`     | Can sign and verify        | Can encrypt and decrypt     |
+| `deprecated` | Can only be used to verify | Can only be used to decrypt |
+| `disallowed` | Must not be used           | Must not be used            |
+
+A key is `active` when it is added. The actor changes this with `set_key_status`:
+
+```
+SetKeyStatusBody = {
+  key_id:  bytes[16],
+  status:  enum { deprecated, disallowed },
+}
+```
+
+A key can go from `active` to `deprecated` or `disallowed`, and from `deprecated` to `disallowed`,
+but never back. The new status applies to all links after this one. The link can be signed by any
+active signature key, including the one that it changes, but at least one active signature key must
+be left.
+
+To replace a key, the actor adds the new key, and then sets the status of the old one. These two
+links do not have to be next to each other, and both keys can be used in between. The trust log does
+not limit how many keys are active at the same time. An application can define a limit.
+
+A log still contains links that were signed by keys that are now `disallowed`. These links stay
+valid, since the key was active at that position. Everything else that is signed by a `disallowed`
+key must be rejected.
+
 ---
 
 ## Log state
@@ -321,7 +353,7 @@ flowchart LR
 Each `apply` is a pure function of `(state, outer, inner)`.
 
 Every key an actor learns of, its own or a counterparty's, is recorded as a `KeyState`, derived from
-the `add_key` / `revoke_key` links of whichever log the key was read from:
+the `add_key` / `set_key_status` links of whichever log the key was read from:
 
 ```
 KeyState = {
@@ -332,24 +364,24 @@ KeyState = {
                                            // itself is fetched out of band and checked against it
   scope:                enum { default, invite_link },
   added_at_sequence:    uint,              // position in the log this key was read from
-  revoked_at_sequence:  uint | null,       // null while valid
-  revocation_reason:    enum { rotation, compromise } | null,
+  status:               enum { active, deprecated, disallowed },   // active when added
+  status_since:         uint,              // position in the log at which the status was set
 }
 ```
 
 The sequence numbers belong to the log the key came from. The key is only valid for the log it came
 from for the Chain validation check.
 
-Revoked keys are **retained, not deleted**. Removing them would destroy the ability to check a
-signature made before the revocation, which must stay checkable forever.
+Deprecated and disallowed keys are **retained, not deleted**. Otherwise, the links that they signed
+while they were active could not be checked anymore.
 
 ### Log application rules
 
-| Message type | Effect on state                                                                                            |
-| ------------ | ---------------------------------------------------------------------------------------------------------- |
-| `add_key`    | Insert into this trust log's key set (`trust_log_keys`). Genesis establishes the first signature key.      |
-| `bind_actor` | Set the actor of this log. Rejected if it is already set. Any type except `add_key` is rejected before it. |
-| `revoke_key` | Set `revoked_at_sequence` + `revocation_reason` on that key of `trust_log_keys`.                           |
+| Message type     | Effect on state                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `add_key`        | Insert into this trust log's key set (`trust_log_keys`). Genesis establishes the first signature key.      |
+| `bind_actor`     | Set the actor of this log. Rejected if it is already set. Any type except `add_key` is rejected before it. |
+| `set_key_status` | Set `status` and `status_since` on that key of `trust_log_keys`.                                           |
 
 ---
 
@@ -360,8 +392,8 @@ signature made before the revocation, which must stay checkable forever.
 The link at `sequence_number = 0` must be `add_key` carrying a key of `type = signature`, must be
 self-signed by that key, and must carry `previous_outer_link_hash` of all zeroes. The body carries
 only the key's thumbprint, so checking the genesis self-signature requires the verifying key itself,
-which is fetched separately and checked against that thumbprint. A trust log must always at least
-have one valid signing key.
+which is fetched separately and checked against that thumbprint. A trust log must always have at
+least one active signature key.
 
 The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id is known.
 
@@ -373,7 +405,7 @@ To append link `n + 1`, the actor:
 2. builds the `OuterLink` with `previous_outer_link_hash = HASH(OuterLink[n])`,
    `inner_message_hash = HASH(InnerMessage[n + 1])`, and the latest epoch it verified as
    `witnessed_epoch`;
-3. signs the outer link with a key of `type = signature` that is valid at `n + 1`;
+3. signs the outer link with a key of `type = signature` that is active after link `n`;
 4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
 
 Links are write once, read many. Once the server accepts a link at a sequence number, it serves
@@ -411,7 +443,8 @@ A verifier processing a trust log must, in sequence order:
 3. **Outer chain.** `outer.previous_outer_link_hash == HASH(prev.outer)`; all-zero at genesis.
 4. **Registry.** `outer.visibility == REGISTRY[outer.type].visibility`.
 5. **Signature.** `signature` verifies over `outer` under the key its own envelope identifies, that
-   key is of `type = signature` in this log, and it was **valid at this sequence number**.
+   key is of `type = signature` in this log, and it was **active before this link**. The genesis
+   link is signed by the key that it adds.
 6. **Inner binding.** If the inner message was received: `HASH(inner) == outer.inner_message_hash`
    and `inner.sequence_number == outer.sequence_number` and `inner.type == outer.type`.
 7. **Visibility.** If the verifier is entitled to the inner message under `outer.visibility`,
@@ -486,7 +519,7 @@ A reader therefore requests the message types it actually cares about, and the s
   [Preventing omission by the server](#preventing-omission-by-the-server) is unchanged and
   non-negotiable;
 - signatures and inner messages for the requested types, **plus every `add_key`, `bind_actor` and
-  `revoke_key` link, whether or not they were requested**.
+  `set_key_status` link, whether or not they were requested**.
 
 A request for the outer chain accordingly names the types wanted and whether signatures are wanted.
 
@@ -504,11 +537,11 @@ A request for the outer chain accordingly names the types wanted and whether sig
 | Actor                 | must               | must                         |
 | Witnessed epoch       | must               | must                         |
 
-1. **`add_key`, `bind_actor` and `revoke_key` are never skippable.** A verifier must fully validate
-   every key event of the log it is replaying — signature, inner message, and body — whatever else
-   it asked for. Skipping a `revoke_key` would leave a revoked key in the derived validity set, and
-   every signature check is evaluated against that set. Skipping `bind_actor` would leave open whose
-   log it is.
+1. **`add_key`, `bind_actor` and `set_key_status` are never skippable.** A verifier must fully
+   validate every key event of the log it is replaying — signature, inner message, and body —
+   whatever else it asked for. Skipping a `set_key_status` would leave a deprecated or disallowed
+   key active in the derived state, and every signature check is evaluated against that state.
+   Skipping `bind_actor` would leave open whose log it is.
 2. **Hash and sequence integrity are never skippable.** Contiguous sequence numbers and an unbroken
    outer hash chain must be checked over every link, including skipped ones. This is what makes
    skipping signatures sound at all
@@ -536,7 +569,7 @@ In practice this means a reader that
 
 has authenticated the content of every earlier link, including the ones whose signatures it never
 fetched. Note that step 2 is why key events are never skippable: the head's signature counts only if
-the key that made it was valid at the head, and that is knowable only from the complete set of key
+the key that made it was active at the head, and that is knowable only from the complete set of key
 events ([Replay rules](#replay-rules) rule 1).
 
 ##### Checkpoints and incremental replay
@@ -557,7 +590,7 @@ under [Chain validation](#chain-validation).
 flowchart LR
   L0["seq 0"] --> L1["seq 1"] --> L2["seq 2"]
   L2 --> A3["seq 3: add_key K_attacker"]
-  L2 --> B3["seq 3: revoke_key K_old"]
+  L2 --> B3["seq 3: set_key_status K_old disallowed"]
   A3 --> AV["View served to Bob"]
   B3 --> BV["View served to Alice"]
 ```
@@ -592,18 +625,18 @@ Two signatures for the same epoch do prove it.
 
 The following table lists attacks, and how they are defended against.
 
-| Attack                                        | Defeated by                                                                                               |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                     |
-| Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
-| Truncate the log                              | Merkle tree over all heads ([Finding an actor's log](#finding-an-actors-log))                             |
-| Show another log for an actor                 | Merkle tree with one entry per actor ([Finding an actor's log](#finding-an-actors-log))                   |
-| Show another version of the tree              | Witnessed epoch in each outer link ([Split view attack](#split-view-attack))                              |
-| Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
-| Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                 |
-| Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |
-| Misrepresent which key signed a link          | The signature names its own key, checked against the validity set ([Chain validation](#chain-validation)) |
-| Backdate an action to before a key revocation | Position-based key validity — timestamps are not consulted ([Chain validation](#chain-validation))        |
+| Attack                                        | Defeated by                                                                                              |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                    |
+| Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                 |
+| Truncate the log                              | Merkle tree over all heads ([Finding an actor's log](#finding-an-actors-log))                            |
+| Show another log for an actor                 | Merkle tree with one entry per actor ([Finding an actor's log](#finding-an-actors-log))                  |
+| Show another version of the tree              | Witnessed epoch in each outer link ([Split view attack](#split-view-attack))                             |
+| Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                       |
+| Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                |
+| Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))               |
+| Misrepresent which key signed a link          | The signature names its own key, checked against the active keys ([Chain validation](#chain-validation)) |
+| Backdate an action to before a key revocation | Position-based key status — timestamps are not consulted ([Chain validation](#chain-validation))         |
 
 ---
 

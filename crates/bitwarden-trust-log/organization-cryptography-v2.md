@@ -301,7 +301,7 @@ Both upgrades are the same message in opposite directions:
   `share_key { recipient: organization, purpose: account_recovery }` in the **user's** log.
 
 The sender re-verifies the recipient's log from the pinned position to its head, picks the
-recipient's current RSA/KEM key, signcrypts the shared key to it, and appends `share_key`. The
+recipient's active RSA/KEM key, signcrypts the shared key to it, and appends `share_key`. The
 message is `privileged`: the chain counts it, so the server cannot hide that a share happened, but
 only the recipient can unwrap it.
 
@@ -313,7 +313,7 @@ sequenceDiagram
     participant U as User (v2 member)
     A->>UL: verify join_team pins this org by log
     A->>OL: verify add_member pins this user by log
-    A->>UL: replay from pinned position to head, take current RSA/KEM key
+    A->>UL: replay from pinned position to head, take active RSA/KEM key
     A->>OL: share_key { recipient: user, purpose: organization_key, wrapped_key }
     U->>OL: read share_key, unwrap, verify sender signature
 ```
