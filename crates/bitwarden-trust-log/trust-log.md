@@ -377,8 +377,9 @@ KeyState = {
 The sequence numbers belong to the log the key came from. The key is only valid for the log it came
 from for the Chain validation check.
 
-Deprecated and disallowed keys are **retained, not deleted**. Otherwise, the links that they signed
-while they were active could not be checked anymore.
+`set_key_status` only changes the status, the key stays in the state. The public keys are stored
+separately from the log, and are looked up by thumbprint. The server must keep them, even if they
+are deprecated or disallowed, since they are needed to verify older links.
 
 ### Log application rules
 
