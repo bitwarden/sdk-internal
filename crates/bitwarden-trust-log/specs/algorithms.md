@@ -64,11 +64,7 @@ If one of these checks fails, the link is invalid
 
 ## Changing the algorithms
 
-A client that does not know an algorithm rejects the link, and cannot use the rest of the log. A new
-algorithm therefore needs a new `version` of the link, and must only be used once all supported
-clients know it.
-
-To move to the new algorithm, the actor adds a new key, and then
+To move to a new algorithm, the actor adds a new key, and then
 [sets the status](./trust-log.md#key-status) of the old one to `deprecated`, or to `disallowed` if
 the old algorithm is broken. Older links stay protected, since the signature of the new key also
 covers [all links before it](./trust-log.md#why-skipping-signatures-is-sound).
