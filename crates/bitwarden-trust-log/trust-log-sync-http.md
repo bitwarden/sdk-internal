@@ -32,15 +32,18 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in
 
 For each log, the client stores what it verified:
 
-| Field      | Content                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------ |
-| `length`   | Number of verified links. The next link has this sequence number                           |
-| `headHash` | Hash of the last verified outer link                                                       |
-| `state`    | [Log state](./trust-log.md#log-state) after that link, with revoked keys                   |
-| `types`    | Message types that were replayed                                                           |
-| `epoch`    | Newest epoch of the tree that was checked, or none                                         |
-| `entry`    | [Tree entry](#tree-entry) of the log in that epoch, or none                                |
-| `hashes`   | Hash of every outer link after `entry`. Of all links if the client has to check older pins |
+| Field       | Content                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| `length`    | Number of verified links. The next link has this sequence number                           |
+| `headHash`  | Hash of the last verified outer link                                                       |
+| `state`     | [Log state](./trust-log.md#log-state) after that link, with revoked keys                   |
+| `types`     | Message types that were replayed                                                           |
+| `witnessed` | `witnessed_epoch` of the last verified outer link                                          |
+| `epoch`     | Newest epoch of the tree that was checked, or none                                         |
+| `entry`     | [Tree entry](#tree-entry) of the log in that epoch, or none                                |
+| `hashes`    | Hash of every outer link after `entry`. Of all links if the client has to check older pins |
+
+The client also stores the hash of every epoch it verified, once for all logs.
 
 Before the first sync, `length` is 0 and `headHash` is 32 zero bytes, as in the
 `previous_outer_link_hash` of the genesis link.
@@ -228,6 +231,8 @@ the check fails.
    | No entry, and the checkpoint has none                               | Own log: not confirmed. Another log: [`KeysNotAvailable`](#keys-not-available) |
 
 5. Store the epoch and the entry in the checkpoint.
+6. Compare the epochs that the log [witnessed](./trust-log.md#split-view-attack) with the stored
+   epoch hashes. If one has another hash, the check fails.
 
 A client that syncs several logs uses the same epoch for all of them, so that it verifies the epoch
 once and reads shared tiles once.
@@ -339,8 +344,8 @@ signature of the last one.
 - **Old epochs.** The check is only as good as the source of the newest epoch. A server that can
   choose the epoch can also hide links that are in newer ones.
 - **Split view.** Two clients that check the same epoch hash see the same logs. If the signer signs
-  two versions of an epoch, each client can see another one. See
-  [Split view attack](./trust-log.md#split-view-attack).
+  two versions of an epoch, each client can see another one. The witnessed epochs in the logs show
+  this. See [Split view attack](./trust-log.md#split-view-attack).
 - **Tree unavailable.** A server can withhold the tree. The client MUST NOT report the log as
   confirmed then.
 - **The head is not signed.** It only says what to download. The links prove it.

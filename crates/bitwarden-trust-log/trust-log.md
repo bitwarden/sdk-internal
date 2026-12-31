@@ -82,10 +82,11 @@ visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the c
               : signs
               v
  +-------------------------------------------------+
- | OuterLink (~75 bytes)                           |
+ | OuterLink (~115 bytes)                          |
  |   version, sequence_number, type, visibility    |
  |   previous_outer_link_hash                      |  ----->  HASH(OuterLink[n-1])
  |   inner_message_hash                            |
+ |   witnessed_epoch                               |  ----->  epoch of the Merkle tree
  +-------------------------------------------------+
               |
               |  inner_message_hash = HASH(InnerMessage[n])
@@ -173,6 +174,12 @@ OuterLink = {
   inner_message_hash:       bytes[32],   // HASH of this link's InnerMessage
   type:                     MessageType, // see message types
   visibility:               Visibility,  // public, privileged or private; see visibility
+  witnessed_epoch:          WitnessedEpoch | null, // latest epoch of the Merkle tree that the actor verified
+}
+
+WitnessedEpoch = {
+  epoch:       uint,       // number of the epoch
+  epoch_hash:  bytes[32],  // commits to the root of the tree in that epoch
 }
 ```
 
@@ -180,6 +187,10 @@ The entirety of `OuterLink` comprises the signed data. Note that `type` and `vis
 included so the server cannot misrepresent what an action was, nor how confidential it is
 ([Visibility](#visibility)). Similarly, the signature precludes the server from being able to tamper
 with the link's position or content through the included hashes.
+
+`witnessed_epoch` records which [Merkle tree](#finding-an-actors-log) the actor saw, so that others
+can compare it with theirs ([Split view attack](#split-view-attack)). It is `null` until the actor
+has verified an epoch.
 
 ### Inner message
 
@@ -359,8 +370,9 @@ The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id 
 To append link `n + 1`, the actor:
 
 1. builds the `InnerMessage` with `sequence_number = n + 1`;
-2. builds the `OuterLink` with `previous_outer_link_hash = HASH(OuterLink[n])` and
-   `inner_message_hash = HASH(InnerMessage[n + 1])`;
+2. builds the `OuterLink` with `previous_outer_link_hash = HASH(OuterLink[n])`,
+   `inner_message_hash = HASH(InnerMessage[n + 1])`, and the latest epoch it verified as
+   `witnessed_epoch`;
 3. signs the outer link with a key of `type = signature` that is valid at `n + 1`;
 4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
 
@@ -408,6 +420,9 @@ A verifier processing a trust log must, in sequence order:
    against derived state ([Log application rules](#log-application-rules)).
 9. **Actor.** Exactly one link has `outer.type == bind_actor`, and every link before it is
    `add_key`. Its body names the actor that the verifier looked up.
+10. **Witnessed epoch.** `outer.witnessed_epoch` never goes back to an older epoch or to `null`, and
+    the same epoch always has the same hash. If the verifier knows the hash of that epoch, it must
+    be the same one.
 
 Failure of any check invalidates the log **from that link onward**.
 
@@ -421,9 +436,9 @@ all of the signatures. For example:
 
 | Links     | Outer chain links | Signatures |
 | --------- | ----------------- | ---------- |
-| 10,000    | ~0.75 MB          | ~20 MB     |
-| 100,000   | ~7.5 MB           | ~200 MB    |
-| 1,000,000 | ~75 MB            | ~2 GB      |
+| 10,000    | ~1.15 MB          | ~20 MB     |
+| 100,000   | ~11.5 MB          | ~200 MB    |
+| 1,000,000 | ~115 MB           | ~2 GB      |
 
 We want to optimize this to eliminate login latency and network transfer, especially for large
 organizations. For this, we introduce sparse replay and checkpoints.
@@ -435,7 +450,7 @@ A concrete log: an organization with **25,000 current members**.
 Per-link sizes, ML-DSA-44:
 
 ```
-outer link          ~75 bytes     (two 32-byte hashes and small integers)
+outer link          ~115 bytes    (three 32-byte hashes and small integers)
 signature         ~2,420 bytes    (FIPS 204, ML-DSA-44)
 inner message       ~200 bytes    (chain hash, creation_time, and a ~70-byte
                                     body; an add_key body carries a
@@ -454,9 +469,9 @@ total                      25,003
 
 | Reader profile                                                    | Outer links | Signatures      | Inner messages | Total       |
 | ----------------------------------------------------------------- | ----------- | --------------- | -------------- | ----------- |
-| **Full replay** — every link, signature, inner message            | ~1.9 MB     | ~61 MB (25,003) | ~5.0 MB        | **~67 MB**  |
-| **Sparse, no types requested** — key events and `bind_actor` only | ~1.9 MB     | ~7.3 KB (3)     | ~0.6 KB (3)    | **~1.9 MB** |
-| **Sparse + checkpoint** — one day's activity, ~50 new links       | ~3.8 KB     | ~121 KB (50)    | ~10 KB         | **~135 KB** |
+| **Full replay** — every link, signature, inner message            | ~2.9 MB     | ~61 MB (25,003) | ~5.0 MB        | **~68 MB**  |
+| **Sparse, no types requested** — key events and `bind_actor` only | ~2.9 MB     | ~7.3 KB (3)     | ~0.6 KB (3)    | **~2.9 MB** |
+| **Sparse + checkpoint** — one day's activity, ~50 new links       | ~5.8 KB     | ~121 KB (50)    | ~10 KB         | **~137 KB** |
 
 ##### Replay rules
 
@@ -487,6 +502,7 @@ A request for the outer chain accordingly names the types wanted and whether sig
 | Body validity + state | must               | may skip                     |
 | Principal kind        | must               | must                         |
 | Actor                 | must               | must                         |
+| Witnessed epoch       | must               | must                         |
 
 1. **`add_key`, `bind_actor` and `revoke_key` are never skippable.** A verifier must fully validate
    every key event of the log it is replaying — signature, inner message, and body — whatever else
@@ -556,8 +572,19 @@ transparency log with an independent witness set, or a signed-tree-head auditing
 [RFC9162] and [CONIKS]. A trust log alone does not detect it.
 
 Each epoch of the [Merkle tree](#finding-an-actors-log) commits to the latest head hash of every
-log. Clients that check the same epoch see the same logs. If the signer of the tree signs two
-versions of an epoch, clients detect this only by comparing them.
+log. Clients that check the same epoch see the same logs. However, the signer of the tree could sign
+two versions of an epoch, and the server could show one to Alice and the other to Bob.
+
+To detect this, each outer link contains the latest epoch that its actor verified. When Bob reads
+Alice's log, he compares this epoch with his own, and notices that the hash is different. The server
+cannot hide only this link from Bob, since each link commits to the previous one. It would have to
+hide everything that Alice appends from then on.
+
+This only works if Bob verified the same epoch. If he skipped it, he does not have a hash to compare
+with, because an epoch does not [commit to all earlier ones](./versioned-merkle-tree.md#epoch) yet.
+
+A different hash does not prove who is at fault, since Alice could also have written a wrong hash.
+Two signatures for the same epoch do prove it.
 
 ---
 
@@ -571,6 +598,7 @@ The following table lists attacks, and how they are defended against.
 | Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                  |
 | Truncate the log                              | Merkle tree over all heads ([Finding an actor's log](#finding-an-actors-log))                             |
 | Show another log for an actor                 | Merkle tree with one entry per actor ([Finding an actor's log](#finding-an-actors-log))                   |
+| Show another version of the tree              | Witnessed epoch in each outer link ([Split view attack](#split-view-attack))                              |
 | Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                        |
 | Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                 |
 | Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))                |
