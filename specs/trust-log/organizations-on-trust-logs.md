@@ -9,7 +9,12 @@ the membership, the organization may share new keys with the user, and vice vers
 says who is a member of which organization, and which public keys they have. A malicious server
 could make up a membership, or replace a public key with its own, and then read the shared keys.
 
-To prevent this, clients must be able to verify two things:
+The shared keys are also not signed. When an admin creates an organization, they share the
+organization key with themselves. A malicious server could instantly replace it with a key that it
+knows. The admin would then use this key for the organization, and share it with every new member.
+This permanently compromises the organization.
+
+To prevent these attacks, clients must be able to verify two things:
 
 1. **The relationship.** Given an actor, is it in this relationship? For an organization, this means
    that it has a certain member. For a user, it means that they are part of a certain organization.
@@ -21,6 +26,10 @@ its log, the record proves that the actor agreed to the relationship. The pin po
 the other side, and this log defines the keys.
 
 Each side has to do this in its own log, since neither can speak for the other.
+
+Once the correct keys are known, the sender also
+[signs each key that it shares](#upgrade-to-signcrypted-organization-key--signcrypted-account-recovery).
+The recipient only accepts keys with a valid signature, so the server cannot replace them.
 
 A **V2** user or organization has a trust log. A **V1** user or organization does not have one yet,
 so its public keys come from the server and cannot be verified. The other side can then only pin the
