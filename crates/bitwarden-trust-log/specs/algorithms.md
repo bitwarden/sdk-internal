@@ -18,9 +18,8 @@ listed as allowed must be rejected.
 
 ### Signature keys
 
-Logs are never deleted, and must stay secure for as long as the account exists. Signature public
-keys are readable by others, and with a quantum computer, someone could compute the private key from
-a classical one, and add links to the log. Therefore, only a post-quantum algorithm is allowed.
+RSA and elliptic curve based signature schemes are being deprecated soon, and should not be allowed.
+The trust log is post-quantum from the start.
 
 All three parameter sets of ML-DSA are allowed, and a reader must support all of them. They differ
 in their security category, and in the size of the signatures. The size matters, since a log can
