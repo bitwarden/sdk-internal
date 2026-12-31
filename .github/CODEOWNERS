@@ -69,11 +69,13 @@ crates/bitwarden-send/** @bitwarden/team-tools-dev
 crates/bitwarden-shared-unlock/** @bitwarden/team-key-management-dev
 crates/bitwarden-ssh/** @bitwarden/team-tools-dev
 crates/bitwarden-state-bridge-macro/** @bitwarden/team-key-management-dev
+crates/bitwarden-trust-log/** @bitwarden/team-key-management-dev
 crates/bitwarden-unlock/** @bitwarden/team-key-management-dev
 crates/bitwarden-user-crypto-management/** @bitwarden/team-key-management-dev
 crates/bitwarden-vault/** @bitwarden/team-vault-dev
 crates/bitwarden-web-connector/** @bitwarden/team-skunkworks @bitwarden/team-platform-dev
 protocols/** @bitwarden/team-key-management-dev
+specs/** @bitwarden/team-key-management-dev
 
 # Team-owned folders in other crates (to be avoided if possible)
 # E2E tests and test vectors are shared between teams; only team folders have an owner. That
