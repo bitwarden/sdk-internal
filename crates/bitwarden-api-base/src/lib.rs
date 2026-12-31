@@ -11,6 +11,8 @@ mod client;
 mod client_certificate;
 mod configuration;
 mod error;
+#[cfg(not(target_arch = "wasm32"))]
+mod local_network;
 mod params;
 mod request;
 mod status_code_serializer;
@@ -26,6 +28,11 @@ pub use client_certificate::{
 };
 pub use configuration::Configuration;
 pub use error::{ApiError, Error, ResponseContent};
+#[cfg(not(target_arch = "wasm32"))]
+pub use local_network::{
+    CachingLocalNetworkCallback, LocalNetworkAccessDeniedError, LocalNetworkCallback,
+    LocalNetworkCallbackError, LocalNetworkMiddleware, LocalNetworkResolver,
+};
 pub use params::{FormExt, ParamValue, RequestBuilderExt};
 pub use request::{process_with_empty_response, process_with_json_response};
 pub use util::{AuthRequired, ContentType, urlencode};

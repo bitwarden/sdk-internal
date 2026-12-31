@@ -61,6 +61,7 @@ fn main() {
         None,
         Arc::new(ManagedSettingsBindingClient::new()),
         None,
+        None,
     );
 
     println!("✅ Client created - callback is receiving logs\n");

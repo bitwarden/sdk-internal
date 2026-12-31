@@ -18,6 +18,7 @@ keywords.workspace = true
 uniffi = ["dep:bitwarden-uniffi-error", "dep:uniffi"]
 
 [dependencies]
+async-trait = { workspace = true }
 bitwarden-uniffi-error = { workspace = true, optional = true }
 http = ">=1.4.0, <2"
 reqwest = { workspace = true }
@@ -37,6 +38,11 @@ reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls = { workspace = true }
 rustls-platform-verifier = { workspace = true }
 rustls-webpki = { workspace = true, features = ["alloc"] }
+tokio = { workspace = true, features = ["net"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
+wiremock = { workspace = true }
 
 [lints]
 workspace = true

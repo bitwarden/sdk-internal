@@ -53,6 +53,7 @@ fn test_callback_thread_safety() {
         None,
         Arc::new(ManagedSettingsBindingClient::new()),
         None,
+        None,
     );
 
     // Spawn multiple threads logging simultaneously

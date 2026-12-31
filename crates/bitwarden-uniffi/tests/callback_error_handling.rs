@@ -45,6 +45,7 @@ fn test_callback_error_does_not_crash_sdk() {
         None,
         Arc::new(ManagedSettingsBindingClient::new()),
         None,
+        None,
     );
 
     // SDK should work before triggering callback
