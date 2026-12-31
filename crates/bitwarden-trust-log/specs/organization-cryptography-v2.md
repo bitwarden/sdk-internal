@@ -2,9 +2,10 @@
 
 ## Introduction
 
-When a user joins an organization, the two share keys with each other. Today, the server says who is
-a member of which organization, and which public keys they have. A malicious server could make up a
-membership, or replace a public key with its own, and then read the shared keys.
+When a user joins an organization, the two share keys with each other. Throughout the lifecycle of
+the membership, the organization may share new keys with the user, and vice versa. Today, the server
+says who is a member of which organization, and which public keys they have. A malicious server
+could make up a membership, or replace a public key with its own, and then read the shared keys.
 
 To prevent this, clients must be able to verify two things:
 
