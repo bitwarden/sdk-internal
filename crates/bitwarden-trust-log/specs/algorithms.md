@@ -7,14 +7,14 @@ listed as allowed must be rejected.
 
 ## Allowed
 
-| Use                            | Algorithm                             | Name in `add_key`    | New keys |
-| ------------------------------ | ------------------------------------- | -------------------- | -------- |
-| Signature keys                 | ML-DSA-44 ([FIPS 204])                | `ml-dsa-44`          | Yes      |
-| Encryption keys                | ML-KEM-1024 with ECDH P-384 ([draft]) | `ml-kem-1024-p384`   | Yes      |
-| Encryption keys                | RSA-2048 with OAEP and SHA-1          | `rsa-2048-oaep-sha1` | No       |
-| Hashes of the log and the tree | SHA3-256 ([FIPS 202])                 |                      |          |
-| Thumbprints of keys            | SHA-256 ([RFC 9679])                  |                      |          |
-| Signature of the tree          | ML-DSA-44                             |                      |          |
+| Use                            | Algorithm                              | Name in `add_key`              | New keys |
+| ------------------------------ | -------------------------------------- | ------------------------------ | -------- |
+| Signature keys                 | ML-DSA-44 ([FIPS 204])                 | `ml-dsa-44`                    | Yes      |
+| Encryption keys                | MLKEM1024-ECDH-P384-SHA3-256 ([draft]) | `mlkem1024-ecdh-p384-sha3-256` | Yes      |
+| Encryption keys                | RSA-2048 with OAEP and SHA-1           | `rsa-2048-oaep-sha1`           | No       |
+| Hashes of the log and the tree | SHA3-256 ([FIPS 202])                  |                                |          |
+| Thumbprints of keys            | SHA-256 ([RFC 9679])                   |                                |          |
+| Signature of the tree          | ML-DSA-44                              |                                |          |
 
 ### Signature keys
 
@@ -30,8 +30,8 @@ sets do not make the log stronger, because its links are connected by such hashe
 ### Encryption keys
 
 Someone can record encrypted keys today, and decrypt them once they have a quantum computer. New
-keys therefore use ML-KEM-1024. Since ML-KEM is still new, it is combined with ECDH on P-384. The
-encryption is secure as long as one of the two is.
+keys therefore use the hybrid KEM MLKEM1024-ECDH-P384-SHA3-256. It combines ML-KEM-1024, which is
+still new, and ECDH on P-384, and is secure as long as one of the two is.
 
 RSA does not protect against this. It is only allowed because existing accounts and organizations
 have RSA keys, and need to add them to their log to
