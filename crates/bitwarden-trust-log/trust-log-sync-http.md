@@ -36,7 +36,7 @@ For each log, the client stores what it verified:
 | ----------- | ------------------------------------------------------------------------------------------ |
 | `length`    | Number of verified links. The next link has this sequence number                           |
 | `headHash`  | Hash of the last verified outer link                                                       |
-| `state`     | [Log state](./trust-log.md#log-state) after that link, with keys of every status           |
+| `state`     | `actor`, `keys` and `application` of the [log state](./trust-log.md#log-state)             |
 | `types`     | Message types that were replayed                                                           |
 | `witnessed` | `witnessed_epoch` of the last verified outer link                                          |
 | `epoch`     | Newest epoch of the tree that was checked, or none                                         |

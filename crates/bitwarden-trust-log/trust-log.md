@@ -283,6 +283,23 @@ Applications specify their own message types on top of these, for instance those
 
 The `private` visibility value is currently unused.
 
+### Adding a key
+
+```
+AddKeyBody = {
+  key_id:      bytes[16],
+  thumbprint:  bytes[32],
+  type:        enum { public_key_encryption, signature },
+  algorithm:   enum { ml-dsa, rsa },
+  // What the key may be used for. A verifier must reject a signature made by a key
+  // outside the scope the signed message requires.
+  scope:       enum { default, invite_link },   // absent => default
+  // For signature keys, you prove that you control the key by signing over the thumbprint
+  // seqno and chain
+  proof_of_possession: Signature({ thumbprint, id, timestamp, previous_outer_hash, seqno }) | null
+}
+```
+
 ### Binding a log to its actor
 
 Without further information, a log does not say which user or organization it belongs to. The server
@@ -344,38 +361,41 @@ key must be rejected.
 
 ## Log state
 
-The log state is the local accumulated state obtained by applying all actions in the log.
-
-```
-state(n) = apply links[0], links[1], ..., links[n] in order, starting from InitialState
-```
+The log state is the local in-memory structure of a reader that has read the log up to a link. The
+reader starts with the `InitialState`, and applies the links in order:
 
 ```mermaid
 flowchart LR
-  INIT["InitialState"] -- "apply(L0)" --> S0["state(0)"] -- "apply(L1)" --> S1["state(1)"] -- "..." --> SN["state(n)<br/>as_of_sequence = n<br/>head_hash = HASH(L_n.outer)"]
+  INIT["InitialState"] -- "apply(L<sub>0</sub>)" --> S0["state(0)"] -- "apply(L<sub>1</sub>)" --> S1["state(1)"] -- "..." --> SP["state(n-1)"] -- "apply(L<sub>n</sub>)" --> SN["state(n)"]
 ```
 
-Each `apply` is a pure function of `(state, outer, inner)`.
-
-Every key an actor learns of, its own or a counterparty's, is recorded as a `KeyState`, derived from
-the `add_key` / `set_key_status` links of whichever log the key was read from:
+There is one state for each log:
 
 ```
-KeyState = {
-  key_id:               bytes[16],
-  type:                 enum { public_key_encryption, signature },
-  algorithm:            enum { ml-dsa, rsa },
-  thumbprint:           bytes[32],         // COSE key thumbprint, as carried by the add_key body; the public key
-                                           // itself is fetched out of band and checked against it
-  scope:                enum { default, invite_link },
-  added_at_sequence:    uint,              // position in the log this key was read from
+LogState = {
+  sequence_number:  uint,                      // of the last applied link
+  head_hash:        bytes[32],                 // HASH of the last applied outer link
+  witnessed_epoch:  WitnessedEpoch | null,     // of the last applied outer link
+  actor:            { type, id } | null,       // null until bind_actor
+  keys:             map<key_id, KeyRecord>,    // keys that this actor added to this log
+  application:      ...                        // defined by the application, for instance memberships
+}
+
+KeyRecord = {
+  body:                 AddKeyBody,        // from the add_key link
+  added_at_sequence:    uint,              // sequence number of the add_key link
   status:               enum { active, deprecated, disallowed },   // active when added
-  status_since:         uint,              // position in the log at which the status was set
+  status_since:         uint,              // sequence number of the link that set the status
 }
 ```
 
-The sequence numbers belong to the log the key came from. The key is only valid for the log it came
-from for the Chain validation check.
+The `InitialState` has no links, no actor and no keys.
+
+Not every reader gets every inner message, because of its [visibility](#visibility), or because the
+reader did not ask for it ([Sparse replay](#sparse-replay)). Without the inner message, a link only
+changes `sequence_number`, `head_hash` and `witnessed_epoch`. Two readers can therefore have a
+different `application` state for the same log. However, `actor` and `keys` are the same for all of
+them, since the messages that change these are public and never skipped.
 
 `set_key_status` only changes the status, the key stays in the state. The public keys are stored
 separately from the log, and are looked up by thumbprint. The server must keep them, even if they
@@ -383,11 +403,11 @@ are deprecated or disallowed, since they are needed to verify older links.
 
 ### Log application rules
 
-| Message type     | Effect on state                                                                                            |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| `add_key`        | Insert into this trust log's key set (`trust_log_keys`). Genesis establishes the first signature key.      |
-| `bind_actor`     | Set the actor of this log. Rejected if it is already set. Any type except `add_key` is rejected before it. |
-| `set_key_status` | Set `status` and `status_since` on that key of `trust_log_keys`.                                           |
+| Message type     | Effect on state                                                                              |
+| ---------------- | -------------------------------------------------------------------------------------------- |
+| `add_key`        | Add a `KeyRecord` to `keys`. Genesis establishes the first signature key.                    |
+| `bind_actor`     | Set `actor`. Rejected if it is already set. Any type except `add_key` is rejected before it. |
+| `set_key_status` | Set `status` and `status_since` of that key in `keys`.                                       |
 
 ---
 

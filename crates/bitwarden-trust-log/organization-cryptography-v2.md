@@ -41,20 +41,9 @@ Pin = enum {
 | `upgrade_member`    | org        | The organization re-pins a member it had admitted as legacy, now by log. |
 | `set_security_flag` | user, org  | The user/organization changed a security flag.                           |
 
-```
-AddKeyBody = {
-  key_id:      bytes[16],
-  thumbprint:  bytes[32],
-  type:        enum { public_key_encryption, signature },
-  algorithm:   enum { ml-dsa, rsa },
-  // What the key may be used for. A verifier must reject a signature made by a key
-  // outside the scope the signed message requires.
-  scope:       enum { default, invite_link },   // absent => default
-  // For signature keys, you prove that you control the key by signing over the thumbprint
-  // seqno and chain
-  proof_of_possession: Signature({ thumbprint, id, timestamp, previous_outer_hash, seqno }) | null
-}
+`add_key` and `bind_actor` are defined in the [trust log spec](./trust-log.md#message-types).
 
+```
 JoinTeamBody = {
   team_id:  uuid,
   type:     enum { organization, provider },
