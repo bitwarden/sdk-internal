@@ -13,7 +13,8 @@ fields become sub-fields of a Login cipher. The per-type result counts reflect t
 
 **Submission encrypts for the destination**: setting `organization_id` on the `CipherView` makes
 `key_identifier()` select the org key; org imports also map the target collection. Inputs over 10
-MiB are rejected (`KdbxFileTooLarge`).
+MiB (`parsing::MAX_IMPORT_FILE_SIZE`, also enforced by the CSV and XML parsers) are rejected
+(`KdbxFileTooLarge`).
 
 **Keeper crypto is competitor hazmat, kept out of `bitwarden-crypto`**: `keeper::crypto` ports
 Keeper's wire formats (unauthenticated AES-CBC, AES-GCM with prepended nonce, ECDH-P256 → SHA-256 →

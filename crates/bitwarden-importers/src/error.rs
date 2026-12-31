@@ -14,6 +14,17 @@ pub enum ImportError {
     #[error("The KeePass database could not be read; it may be corrupted or unsupported")]
     KdbxCorruptOrUnsupported,
 
+    #[error("The import file is not a valid CSV file")]
+    InvalidCsv,
+    #[error("The import file is not a valid XML file")]
+    InvalidXml,
+    #[error(
+        "The XML file contains an entity declaration or external DTD reference, which is not allowed"
+    )]
+    UnsafeXml,
+    #[error("The import file exceeds the maximum supported size")]
+    ImportFileTooLarge,
+
     #[error("The 1Password email address is not valid")]
     OnePasswordInvalidEmail,
     #[error("The 1Password sign-in address is not valid")]
