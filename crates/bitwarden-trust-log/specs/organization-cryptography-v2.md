@@ -29,17 +29,24 @@ Pin = enum {
 }
 ```
 
-| Message             | Written in | Meaning                                                                  |
-| ------------------- | ---------- | ------------------------------------------------------------------------ |
-| `add_key`           | user, org  | The actor added a key it controls, in a given scope.                     |
-| `bind_actor`        | user, org  | The actor stated whose log this is.                                      |
-| `join_team`         | user       | The user joined an organization, pinned as legacy or by log.             |
-| `leave_team`        | user       | The user ended that membership.                                          |
-| `add_member`        | org        | The organization admitted a member, pinned as legacy or by log.          |
-| `remove_member`     | org        | The organization removed a member.                                       |
-| `upgrade_team`      | user       | The user re-pins a team it had joined as legacy, now by log.             |
-| `upgrade_member`    | org        | The organization re-pins a member it had admitted as legacy, now by log. |
-| `set_security_flag` | user, org  | The user/organization changed a security flag.                           |
+| Message             | Written in | Meaning                                                                  | Visibility   | Readers besides the actor  |
+| ------------------- | ---------- | ------------------------------------------------------------------------ | ------------ | -------------------------- |
+| `add_key`           | user, org  | The actor added a key it controls, in a given scope.                     | `public`     |                            |
+| `bind_actor`        | user, org  | The actor stated whose log this is.                                      | `public`     |                            |
+| `join_team`         | user       | The user joined an organization, pinned as legacy or by log.             | `privileged` | Admins of the organization |
+| `leave_team`        | user       | The user ended that membership.                                          | `privileged` | Admins of the organization |
+| `add_member`        | org        | The organization admitted a member, pinned as legacy or by log.          | `privileged` | The member                 |
+| `remove_member`     | org        | The organization removed a member.                                       | `privileged` | The member                 |
+| `upgrade_team`      | user       | The user re-pins a team it had joined as legacy, now by log.             | `privileged` | Admins of the organization |
+| `upgrade_member`    | org        | The organization re-pins a member it had admitted as legacy, now by log. | `privileged` | The member                 |
+| `share_key`         | user, org  | The actor shared a key with a user or an organization.                   | `privileged` | The recipient              |
+| `set_security_flag` | user, org  | The user/organization changed a security flag.                           | `public`     |                            |
+
+For the log of an organization, the actor means its admins. All messages can only be signed by keys
+with the scope `default`.
+
+Memberships are `privileged`, because a log has many readers. Otherwise, an admin of one
+organization could see all other organizations of a member.
 
 `add_key` and `bind_actor` are defined in the [trust log spec](./trust-log.md#message-types).
 
@@ -73,7 +80,7 @@ UpgradeMemberBody = {            // legacy -> non-legacy only
   current:          TrustLogLink,
 }
 
-ShareKeyBody = {                // privileged: the wrapped key is readable only by the recipient
+ShareKeyBody = {
   recipient:        { kind: enum { user, organization }, id: uuid },
   purpose:          enum { organization_key, provider_key, account_recovery, emergency_access },
   wrapped_key:      bytes,          // signcrypted: sealed to the recipient KEM / RSA key

@@ -95,7 +95,7 @@ visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the c
  +-------------------------------------------------+
  | InnerMessage (payload)                          |
  |   version, sequence_number, type, creation_time |
- |   body (discriminated by outer.type)            |
+ |   salt, body (discriminated by outer.type)      |
  +-------------------------------------------------+
 ```
 
@@ -221,6 +221,7 @@ InnerMessage = {
   sequence_number:             uint,       // must equal the outer link's sequence_number
   type:                        MessageType, // must equal the outer link's type
   creation_time:               uint64,     // client-asserted, UNIX ms — untrusted
+  salt:                        bytes[32],  // random, new for each message
   body:                        Body,       // discriminated by the outer link's `type`
 }
 ```
@@ -259,8 +260,16 @@ but does not, the server withheld it, and the _Visibility_ check fails
 ([Chain validation](#chain-validation)). For `privileged` messages, this only works if the reader
 can tell that it is one of the defined readers without the inner message.
 
-The message types in this document are all `public`. The body of a `privileged` or `private` message
-must be encrypted, so that the server cannot read it, but the intended readers can.
+The message types in this document are all `public`.
+
+The server can read `privileged` messages, and must only return them to the defined readers. If a
+message contains a secret, such as a shared key, the secret itself must be encrypted. The body of a
+`private` message must be encrypted, so that only the actor can read it.
+
+Everyone who can read the outer chain also sees `inner_message_hash`, even if the message is
+withheld. Many messages are easy to guess, for instance that a user joined a certain organization.
+To prevent others from checking their guesses against the hash, each inner message has a random
+`salt`.
 
 ### Preventing omission by the server
 
@@ -449,7 +458,7 @@ The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id 
 
 To append link `n + 1`, the actor:
 
-1. builds the `InnerMessage` with `sequence_number = n + 1`;
+1. builds the `InnerMessage` with `sequence_number = n + 1` and a new random `salt`;
 2. builds the `OuterLink` with the same `sequence_number` and `type` as the inner message, the
    `visibility` of this type, `previous_outer_link_hash = HASH(OuterLink[n])`,
    `inner_message_hash = HASH(InnerMessage[n + 1])`, and the latest epoch it verified as
@@ -536,7 +545,7 @@ Per-link sizes, ML-DSA-44:
 ```
 outer link          ~115 bytes    (three 32-byte hashes and small integers)
 signature         ~2,420 bytes    (FIPS 204, ML-DSA-44)
-inner message       ~200 bytes    (chain hash, creation_time, and a ~70-byte
+inner message       ~200 bytes    (salt, creation_time, and a ~70-byte
                                     body; an add_key body carries a
                                     thumbprint, not a public key)
 ```
