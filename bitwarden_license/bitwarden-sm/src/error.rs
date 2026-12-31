@@ -20,6 +20,17 @@ pub enum SecretsManagerError {
     MissingOrganizationKey(bitwarden_core::OrganizationId),
     #[error("Invalid request: {0}")]
     InvalidRequest(String),
+    #[error("Invalid response: {0}")]
+    InvalidResponse(String),
+    #[cfg(feature = "member")]
+    #[error("{0:?} {1} already has access to this target")]
+    GrantExists(crate::access_policies::AccessPolicyGranteeType, uuid::Uuid),
+    #[cfg(feature = "member")]
+    #[error("{0:?} {1} has no access to this target")]
+    GrantMissing(crate::access_policies::AccessPolicyGranteeType, uuid::Uuid),
+    #[cfg(feature = "member")]
+    #[error("The server did not apply the access policy change")]
+    GrantNotApplied,
     #[cfg(feature = "member")]
     #[error(transparent)]
     AccessToken(#[from] bitwarden_access_token::AccessTokenError),
