@@ -45,6 +45,10 @@ For each log, the client stores what it verified:
 Before the first sync, `length` is 0 and `headHash` is 32 zero bytes, as in the
 `previous_outer_link_hash` of the genesis link.
 
+For the log of its own user, the client MUST also store every link until logout. If the server
+replays an older version of the log, the next sync fails. After logout, the next login starts with a
+first sync.
+
 The storage of the client is trusted.
 
 ## Requests

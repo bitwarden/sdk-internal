@@ -232,10 +232,16 @@ The outer chain is served **in full, to every authorized reader, regardless of v
 Visibility gates inner messages only. Since sequence numbers are contiguous and each link commits to
 the previous link's hash, a missing link in the interior of the chain is immediately visible (the
 _Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). A missing link at the
-_tail_ is **not** detected by the log itself: an actor notices truncation of its own log because it
-knows its own head, and a relying party notices it only as far as its last pin
-([Log application rules](#log-application-rules)). The [Merkle tree](#finding-an-actors-log) detects
-it for all others.
+_tail_ is **not** detected by the log itself, since a truncated log is still a valid log.
+
+To prevent this, clients check every log, including the one of their own user, against the
+[Merkle tree](#finding-an-actors-log), which commits to the head of each log. However, links that
+are newer than the checked epoch are not covered yet.
+
+For the log of its own user, a device must also keep the full chain for as long as the user is
+logged in. If the server replays an older version of the log, the device notices, because links that
+it already has are missing. This also covers links that are not in the tree yet. The chain is
+removed on logout, so after a new login, the device only has the tree.
 
 If the server serves the outer link but refuses an inner message the reader is entitled to — this is
 detectable but not preventable by this design. This counts as an attack by the server. It is a
