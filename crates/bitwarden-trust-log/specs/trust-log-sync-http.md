@@ -147,8 +147,10 @@ the `length` is larger, and the outer links from the old `head_hash` to the new 
 chain. Before it adds an entry, it MUST check that the log is complete from link 0, and that its
 [`bind_actor`](./trust-log.md#binding-a-log-to-its-actor) link has the kind and ID of the key.
 
-The server that serves the logs MUST NOT have the signing key of the tree. Otherwise it can sign an
-epoch that fits what it shows.
+If the server that serves the logs also signs the tree, it can sign an epoch that fits what it
+shows. Clients then only notice this by
+[comparing the epochs in the logs](./trust-log.md#split-view-attack). External witnesses can be
+added later to prevent this.
 
 ## Caching
 
