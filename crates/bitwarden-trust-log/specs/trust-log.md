@@ -104,7 +104,10 @@ visibility of its `InnerMessage`. Additionally, a new `OuterLink` binds to the c
  +-------------------------------------------------+
 ```
 
-An example chain, with one inner message withheld from an unauthorized reader:
+For example, Alice creates an account. Her log starts with her signature key `K_old` and her
+encryption key `K_enc`. Once she knows her user id, she binds the log to it, and later joins an
+organization. Bob is not an admin of this organization, so he does not get the message of the last
+link:
 
 <!-- ASCII diagram for readability and layout. -->
 
@@ -114,26 +117,26 @@ An example chain, with one inner message withheld from an unauthorized reader:
   authorized reader)
 
  +--------------------------+
- | seq 0  add_key (genesis) |  ----->  AddKeyBody
+ | seq 0  add_key K_old     |  ----->  AddKeyBody
  |        public            |
  +--------------------------+
               |
               v  next link carries previous_outer_link_hash = HASH(this link)
  +--------------------------+
- | seq 1  bind_actor        |  ----->  BindActorBody
+ | seq 1  add_key K_enc     |  ----->  AddKeyBody
  |        public            |
  +--------------------------+
               |
               v
  +--------------------------+
- | seq 2  join              |  ----->  WITHHELD
+ | seq 2  bind_actor        |  ----->  BindActorBody
+ |        public            |
+ +--------------------------+
+              |
+              v
+ +--------------------------+
+ | seq 3  join              |  ----->  WITHHELD
  |        privileged        |
- +--------------------------+
-              |
-              v
- +--------------------------+
- | seq 3  set_key_status    |  ----->  SetKeyStatusBody
- |        public            |
  +--------------------------+
 ```
 
@@ -373,6 +376,15 @@ To replace a key, the actor adds the new key, and then sets the status of the ol
 links do not have to be next to each other, and both keys can be used in between. The trust log does
 not limit how many keys are active at the same time. An application can define a limit.
 
+For example, Alice replaces her signature key `K_old` with `K_new`, because she lost a device:
+
+```
+ seq 4  add_key K_new                       signed by K_old
+ seq 5  set_key_status K_old disallowed     signed by K_new
+```
+
+`K_old` can still sign link 4, since it is active until link 5.
+
 A log still contains links that were signed by keys that are now `disallowed`. These links stay
 valid, since the key was active at that position. Everything else that is signed by a `disallowed`
 key must be rejected.
@@ -539,6 +551,21 @@ A reader processing a trust log must, in sequence order:
 
 Failure of any check invalidates the log **from that link onward**.
 
+For example, Bob wants to share something with Alice. He looks up her user id in the Merkle tree,
+which has the length 6 and the hash of link 5, and gets a log that matches. He then checks the links
+in order:
+
+| Link | Bob checks, among others                                   | What he knows after it                 |
+| ---- | ---------------------------------------------------------- | -------------------------------------- |
+| 0    | It is signed by `K_old`, which it adds                     | `K_old` is active                      |
+| 1    | It is signed by `K_old`                                    | `K_enc` is active                      |
+| 2    | It names Alice's user id                                   | This is Alice's log                    |
+| 3    | It is signed by `K_old`. He may not read the message       | Alice did something that he cannot see |
+| 4    | It is signed by `K_old`, and has a proof signed by `K_new` | `K_new` is active                      |
+| 5    | It is signed by `K_new`                                    | `K_old` is disallowed                  |
+
+Bob can now encrypt to `K_enc`, and rejects everything new that is signed by `K_old`.
+
 ## How can this be fast?
 
 A new reader has to check the whole log, which can be large. It does not have to download all of it
@@ -680,17 +707,18 @@ under [Chain validation](#chain-validation).
 
 ```mermaid
 flowchart LR
-  L0["seq 0"] --> L1["seq 1"] --> L2["seq 2"]
-  L2 --> A3["seq 3: add_key K_attacker"]
-  L2 --> B3["seq 3: set_key_status K_old disallowed"]
-  A3 --> AV["View served to Bob"]
-  B3 --> BV["View served to Alice"]
+  L0["seq 0 to 2"] --> L3["seq 3: join"]
+  L3 --> A4["seq 4: add_key K_new"] --> A5["seq 5: set_key_status K_old disallowed"]
+  L3 --> B4["seq 4: add_key K_attacker"]
+  A5 --> AV["View served to Alice"]
+  B4 --> BV["View served to Bob"]
 ```
 
-In this example, an attacker stole `K_old` and works together with the server. Alice disallows
-`K_old`, but the server hides this from Bob. Instead, Bob gets a link that adds `K_attacker`, signed
-with `K_old`. The server cannot do this without a stolen key, since it cannot sign links. Each view
-is valid by itself, so neither Alice nor Bob notices.
+For example, the device that Alice lost was stolen, and the attacker has `K_old` and works together
+with the server. Alice replaces the key, but the server hides links 4 and 5 from Bob. Instead, Bob
+gets another link 4 that adds `K_attacker`, signed with `K_old`. The server cannot do this without a
+stolen key, since it cannot sign links. Each view is valid by itself, so neither Alice nor Bob
+notices.
 
 Without a stolen key, the server can still show Bob a shorter log than Alice.
 
@@ -708,6 +736,11 @@ Alice's log, he checks that this epoch and his own
 the check fails, even if Bob never saw the same epoch. The server cannot hide only this link from
 Bob, since each link commits to the previous one. It would have to hide everything that Alice
 appends from then on.
+
+In the example, the server does this, since Bob does not get links 4 and 5 of Alice. His check
+therefore passes. However, Bob's own links contain the epoch that he saw. When Alice reads one of
+them, her check fails. To prevent this, the server would also have to hide everything that Bob
+appends from Alice.
 
 Bob only has to check the latest epoch in Alice's log. Before an actor adds a newer epoch to its
 log, it must check that it has the same history as the last one. This also works after a new login,
