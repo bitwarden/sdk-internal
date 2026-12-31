@@ -292,11 +292,11 @@ skippable entry.
 Each link carries a message type. For this document, only three message types are relevant:
 `add_key`, `bind_actor` and `set_key_status`.
 
-| Type             | Description                                          | Principals                   | Visibility |
-| ---------------- | ---------------------------------------------------- | ---------------------------- | ---------- |
-| `add_key`        | The actor added a key it controls.                   | user, organization, provider | `public`   |
-| `bind_actor`     | The actor stated whose log this is.                  | user, organization, provider | `public`   |
-| `set_key_status` | The actor changed the status of one of its own keys. | user, organization, provider | `public`   |
+| Type             | Description                                          | Principals                   | Visibility | Scopes    |
+| ---------------- | ---------------------------------------------------- | ---------------------------- | ---------- | --------- |
+| `add_key`        | The actor added a key it controls.                   | user, organization, provider | `public`   | `default` |
+| `bind_actor`     | The actor stated whose log this is.                  | user, organization, provider | `public`   | `default` |
+| `set_key_status` | The actor changed the status of one of its own keys. | user, organization, provider | `public`   | `default` |
 
 Applications specify their own message types on top of these, for instance those in
 [Organization Cryptography V2](./organization-cryptography-v2.md).
@@ -309,14 +309,18 @@ AddKeyBody = {
   thumbprint:  bytes[32],
   type:        enum { public_key_encryption, signature },
   algorithm:   enum { ml-dsa, rsa },
-  // What the key may be used for. A verifier must reject a signature made by a key
-  // outside the scope the signed message requires.
+  // What the key may sign. See the scopes of each message type
   scope:       enum { default, invite_link },   // absent => default
   // For signature keys, you prove that you control the key by signing over the thumbprint
   // seqno and chain
   proof_of_possession: Signature({ thumbprint, id, timestamp, previous_outer_hash, seqno }) | null
 }
 ```
+
+A key can only sign the message types that allow its `scope`. For instance, an organization can add
+a key with the scope `invite_link`, and give the private key to everyone who has the link. Without
+this rule, they could use it to add their own key to the log, and disallow the key of the
+organization.
 
 ### Binding a log to its actor
 
@@ -364,8 +368,8 @@ SetKeyStatusBody = {
 
 A key can go from `active` to `deprecated` or `disallowed`, and from `deprecated` to `disallowed`,
 but never back. The new status applies to all links after this one. The link can be signed by any
-active signature key, including the one that it changes, but at least one active signature key must
-be left.
+active signature key with the scope `default`, including the one that it changes, but at least one
+of these must be left.
 
 To replace a key, the actor adds the new key, and then sets the status of the old one. These two
 links do not have to be next to each other, and both keys can be used in between. The trust log does
@@ -433,11 +437,11 @@ are deprecated or disallowed, since they are needed to verify older links.
 
 ### Initialization
 
-The link at `sequence_number = 0` must be `add_key` carrying a key of `type = signature`, must be
-self-signed by that key, and must carry `previous_outer_link_hash` of all zeroes. The body carries
-only the key's thumbprint, so checking the genesis self-signature requires the verifying key itself,
-which is fetched separately and checked against that thumbprint. A trust log must always have at
-least one active signature key.
+The link at `sequence_number = 0` must be `add_key` carrying a key of `type = signature` and
+`scope = default`, must be self-signed by that key, and must carry `previous_outer_link_hash` of all
+zeroes. The body carries only the key's thumbprint, so checking the genesis self-signature requires
+the verifying key itself, which is fetched separately and checked against that thumbprint. A trust
+log must always have at least one active signature key with the scope `default`.
 
 The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id is known.
 
@@ -450,7 +454,8 @@ To append link `n + 1`, the actor:
    `visibility` of this type, `previous_outer_link_hash = HASH(OuterLink[n])`,
    `inner_message_hash = HASH(InnerMessage[n + 1])`, and the latest epoch it verified as
    `witnessed_epoch`;
-3. signs the outer link with a key of `type = signature` that is active after link `n`;
+3. signs the outer link with a key of `type = signature` that is active after link `n`, and whose
+   `scope` is allowed for this message type;
 4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
 
 Links are write once, read many. Once the server accepts a link at a sequence number, it serves
@@ -488,8 +493,8 @@ A verifier processing a trust log must, in sequence order:
 3. **Outer chain.** `outer.previous_outer_link_hash == HASH(prev.outer)`; all-zero at genesis.
 4. **Registry.** `outer.visibility == REGISTRY[outer.type].visibility`.
 5. **Signature.** `signature` verifies over `outer` under the key its own envelope identifies, that
-   key is of `type = signature` in this log, and it was **active before this link**. The genesis
-   link is signed by the key that it adds.
+   key is of `type = signature` in this log, it was **active before this link**, and its `scope` is
+   allowed for `outer.type`. The genesis link is signed by the key that it adds.
 6. **Inner binding.** If the inner message was received: `HASH(inner) == outer.inner_message_hash`
    and `inner.sequence_number == outer.sequence_number` and `inner.type == outer.type`.
 7. **Visibility.** If the verifier is entitled to the inner message under `outer.visibility`,
@@ -696,10 +701,10 @@ The following table lists attacks, and how they are defended against.
 
 ### Stolen signature key
 
-The trust log does not protect against someone who has an active signature key of the actor, and can
-upload links. They can add their own key, and set the status of all other keys to `disallowed`. The
-owner can then not append to the log anymore. A new log is not possible either, since logs are never
-deleted, and are bound to one id. The owner needs a new account.
+The trust log does not protect against someone who has an active signature key of the actor with the
+scope `default`, and can upload links. They can add their own key, and set the status of all other
+keys to `disallowed`. The owner can then not append to the log anymore. A new log is not possible
+either, since logs are never deleted, and are bound to one id. The owner needs a new account.
 
 However, the owner can notice this. When a device finds a new `add_key` or `set_key_status` link in
 the log of its own user, it should tell the user, unless the device made the change itself.
