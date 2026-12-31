@@ -22,8 +22,8 @@ her.
 
 We want strong binding between the layers. They MUST NOT be usable out of context.
 
-For this, both layers name both keys, by [thumbprint](./algorithms.md#hashes), in their protected
-headers:
+For this, both layers name both keys, by [thumbprint](../trust-log/algorithms.md#hashes), in their
+protected headers:
 
 | Header                     | Content                                                  |
 | -------------------------- | -------------------------------------------------------- |
@@ -144,7 +144,7 @@ recipient, and the content namespace. Keys without a key ID (`Aes256CbcKey`) can
 `CONTAINED_KEY_ID` is required. The sender
 
 1. checks that the recipient's key belongs to the recipient, for instance with their
-   [trust log](./trust-log.md),
+   [trust log](../trust-log/trust-log.md),
 2. encodes the shared key as a `COSE_Key`, and signs it as the inner layer,
 3. encapsulates to the recipient's key, and derives the `CEK`,
 4. encrypts the inner layer as the outer layer.
@@ -195,5 +195,5 @@ The shared key, the inner layer, the ciphertexts and the nonce are never logged.
 ## Algorithms
 
 The recipient's key must be a MLKEM1024-ECDH-P384-SHA3-256 key, and the sender's key an ML-DSA key,
-as in [Algorithms](./algorithms.md). RSA keys are not supported, since this is a new object, and
-does not have to be compatible with existing ones.
+as in [Algorithms](../trust-log/algorithms.md). RSA keys are not supported, since this is a new
+object, and does not have to be compatible with existing ones.

@@ -325,9 +325,9 @@ Both upgrades are the same message in opposite directions:
   `share_key { recipient: organization, purpose: account_recovery }` in the **user's** log.
 
 The sender re-verifies the recipient's log from the pinned position to its head, picks the
-recipient's active KEM key, [signcrypts](./signed-shared-key-envelope.md) the shared key to it, and
-appends `share_key`. The content namespace of the envelope must be the one for the `purpose`, and
-the envelope must be signed by the same key as the link.
+recipient's active KEM key, [signcrypts](../safe-primitives/signed-shared-key-envelope.md) the
+shared key to it, and appends `share_key`. The content namespace of the envelope must be the one for
+the `purpose`, and the envelope must be signed by the same key as the link.
 
 The envelope itself is not part of the log. The sender uploads it separately, and the link only
 contains its hash:

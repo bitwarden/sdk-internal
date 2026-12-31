@@ -89,12 +89,12 @@ instance through external witnesses, comes later.
 
 ## Spec index
 
-| Part                                                               | What it defines                                            |
-| ------------------------------------------------------------------ | ---------------------------------------------------------- |
-| [Trust log](./trust-log.md)                                        | Entries, signatures, key status, verification              |
-| [Trust log sync over HTTP](./trust-log-sync-http.md)               | How a client downloads logs, and keys from the key storage |
-| [Organizations on Trust Logs](./organization-cryptography-v2.md)   | Entries for organization membership                        |
-| [Versioned Merkle tree](./versioned-merkle-tree.md)                | Epochs, proofs and storage of the tree                     |
-| [Versioned Merkle tree over HTTP](./versioned-merkle-tree-http.md) | How a client reads the tree                                |
-| [Signed Shared Key Envelope](./signed-shared-key-envelope.md)      | How a key is shared, so that the sender is authenticated   |
-| [Algorithms](./algorithms.md)                                      | Which algorithms are allowed, and why                      |
+| Part                                                                           | What it defines                                            |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| [Trust log](./trust-log.md)                                                    | Entries, signatures, key status, verification              |
+| [Trust log sync over HTTP](./trust-log-sync-http.md)                           | How a client downloads logs, and keys from the key storage |
+| [Organizations on Trust Logs](./organization-cryptography-v2.md)               | Entries for organization membership                        |
+| [Versioned Merkle tree](./versioned-merkle-tree.md)                            | Epochs, proofs and storage of the tree                     |
+| [Versioned Merkle tree over HTTP](./versioned-merkle-tree-http.md)             | How a client reads the tree                                |
+| [Signed Shared Key Envelope](../safe-primitives/signed-shared-key-envelope.md) | How a key is shared, so that the sender is authenticated   |
+| [Algorithms](./algorithms.md)                                                  | Which algorithms are allowed, and why                      |
