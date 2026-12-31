@@ -26,7 +26,7 @@ pub(crate) type SharedSecret = Zeroizing<[u8; SHARED_SECRET_LEN]>;
 ///
 /// This is the key combiner of [SP 800-227] (equation 14), instantiated with the one-step key
 /// derivation of [SP 800-56C Rev. 2] and SHA3-256. SP 800-227 requires at least one shared secret
-/// from an approved scheme. ML-KEM ([FIPS 203]) provides it.
+/// from an approved scheme. ML-KEM ([FIPS 203]) is the approved scheme.
 ///
 /// NIST deprecates ECDH on P-384 and P-521 after December 31, 2028 ([transition timelines]). From
 /// then on, we attribute no security to ECDH, and the composite relies on ML-KEM alone.
