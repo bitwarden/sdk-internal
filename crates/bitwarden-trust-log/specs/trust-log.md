@@ -1,31 +1,17 @@
 # Trust Log v1
 
-## Overview
-
-The trust log is a tamper-resistant, append-only, signed log of security-critical actions, kept per
-actor — a user, an organization, or a provider — and served by an untrusted server. Each log entry
-is a small signed **outer link** paired with an **inner message**. The chain of outer links provides
-completeness: no action can be inserted, removed, or reordered without detection.
-
-On top of this data structure, key-transparency for Bitwarden is implemented. Additionally,
-cryptographically attested relationships (policies, organization memberships) are recorded in it.
-The goal of the trust log is NOT to act as a data store, and it should never be the sole copy of
-data. It is a cryptographically attested verifier for data stored separately.
-
 ## Introduction
 
-The trust log is a tamper-resistant, append-only data structure that records actions. Each actor — a
-user, an organization, or a provider — has one trust log. The goal is to record actions concerning
-that actor in a way that provably came from the actor, that can be revoked, and that the server can
-neither inject into, modify, nor omit from.
+Clients get the public keys of other users and organizations from the server. The server can make up
+any number of keys, permissions and relationships, and without further information, the client has
+no other choice but to trust it.
 
-From the client's perspective, the server is an untrusted sync fabric. The server can make up any
-number of keys of other actors, permissions and relationships. Without the trust log, the client has
-no other choice but to trust the server. The trust log adds a cryptographic verification layer, so
-that the clients do not have to trust the server anymore for this. The storage however does not
-change.
+To prevent this, each actor — a user, an organization, or a provider — has a trust log. This is an
+append-only log of signed messages, in which the actor records security-critical actions, such as
+adding a key or joining an organization. The server stores and serves the log, but it cannot add,
+change, reorder or remove messages without the clients noticing.
 
-The trust log is intended to become the central root from which clients can confirm:
+From the trust log, clients can confirm:
 
 - the currently valid keys of other users, organizations, and providers;
 - their own currently valid keys;
@@ -33,10 +19,8 @@ The trust log is intended to become the central root from which clients can conf
 - the security-critical permissions an organization holds over a user;
 - the devices currently active for a user.
 
-This is achieved by recording a message about any of the above on the trust log. Since it is append
-only, and cryptographically verified, the server is unable to inject arbitrary information. The
-trust log protocol will ensure that the server is also unable to omit information without being
-caught.
+The trust log is not a data store, and must never have the only copy of data. The data itself, such
+as the public keys, is still stored and synced as before. The trust log is only used to verify it.
 
 ### Goals
 
