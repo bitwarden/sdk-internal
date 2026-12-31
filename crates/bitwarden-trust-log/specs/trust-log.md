@@ -22,6 +22,24 @@ From the trust log, clients can confirm:
 The trust log is not a data store, and must never have the only copy of data. The data itself, such
 as the public keys, is still stored and synced as before. The trust log is only used to verify it.
 
+## What can go wrong?
+
+The server stores all logs, so it can try to change what clients see. The following table lists
+attacks, and how they are defended against.
+
+| Attack                                        | Defeated by                                                                                              |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                    |
+| Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                 |
+| Truncate the log                              | Merkle tree over all heads ([Finding an actor's log](#finding-an-actors-log))                            |
+| Show another log for an actor                 | Merkle tree with one entry per actor ([Finding an actor's log](#finding-an-actors-log))                  |
+| Show another version of the tree              | Witnessed epoch in each outer link ([Split view attack](#split-view-attack))                             |
+| Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                       |
+| Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                |
+| Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))               |
+| Misrepresent which key signed a link          | The signature names its own key, checked against the active keys ([Chain validation](#chain-validation)) |
+| Backdate an action to before a key revocation | Position-based key status — timestamps are not consulted ([Chain validation](#chain-validation))         |
+
 ### Goals
 
 | #   | Goal                                                                                                                                                   |
@@ -37,12 +55,15 @@ as the public keys, is still stored and synced as before. The trust log is only 
 > detected with a Merkle tree over the heads of all logs, see
 > [Finding an actor's log](#finding-an-actors-log).
 
----
+## What does a log look like?
 
-## Architecture overview
+A log is a chain of signed links. Each link has a message, which says what the actor did.
+
+### Architecture overview
 
 The trust log consists of two layers, the (linear) outer chain, and an inner message associated with
-each outer chain link. The separation helps with the visibility levels introduced later.
+each outer chain link. This way, a reader can check the whole log, also if it may not read every
+message ([Visibility](#visibility)).
 
 Each message on the log places a message on the outer chain, and references an inner message.
 
@@ -115,28 +136,6 @@ An example chain, with one inner message withheld from an unauthorized reader:
  |        public            |
  +--------------------------+
 ```
-
-### Finding an actor's log
-
-Each actor has exactly one trust log. However, a log by itself only proves that it is internally
-consistent, not that it belongs to a given user or organization. The server could make up an
-entirely new log, with its own keys, and serve that instead.
-
-To prevent this, the initial connection to a log is made by user id / organization id, through a
-[Merkle tree](./trust-log-sync-http.md#merkle-tree). The tree has one entry per actor, which commits
-to the length and the head hash of that actor's log. Since the tree is signed, the server cannot
-swap out the log, or truncate it below what the tree contains, without the client noticing.
-
-The tree can also prove that an actor has no log, so the server cannot just claim this. When a
-client does the lookup, and what it checks, is defined in
-[Trust log sync over HTTP](./trust-log-sync-http.md#check-the-tree).
-
-After binding its log, an actor must check that it shows up in the tree. Until then, the server can
-still hide it from others.
-
----
-
-## Data structures
 
 ### Hashing
 
@@ -216,9 +215,21 @@ SignedOuterLink = {
 }
 ```
 
----
+### Message types
 
-## Visibility
+Each link carries a message type. For this document, only three message types are relevant:
+`add_key`, `bind_actor` and `set_key_status`.
+
+| Type             | Description                                          | Actors                       | Visibility | Scopes    |
+| ---------------- | ---------------------------------------------------- | ---------------------------- | ---------- | --------- |
+| `add_key`        | The actor added a key it controls.                   | user, organization, provider | `public`   | `default` |
+| `bind_actor`     | The actor stated whose log this is.                  | user, organization, provider | `public`   | `default` |
+| `set_key_status` | The actor changed the status of one of its own keys. | user, organization, provider | `public`   | `default` |
+
+Applications specify their own message types on top of these, for instance those in
+[Organization Cryptography V2](./organization-cryptography-v2.md).
+
+### Visibility
 
 ```
 Visibility = enum { public, privileged, private }
@@ -250,45 +261,24 @@ withheld. Many messages are easy to guess, for instance that a user joined a cer
 To prevent others from checking their guesses against the hash, each inner message has a random
 `salt`.
 
-### Preventing omission by the server
+## How does an actor add to it?
 
-The outer chain is served **in full, to every authorized reader, regardless of visibility**.
-Visibility gates inner messages only. Since sequence numbers are contiguous and each link commits to
-the previous link's hash, a missing link in the interior of the chain is immediately visible (the
-_Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). Missing links at the
-_tail_ are **not** detected by the log itself, since a truncated log is still a valid log.
+An actor first creates the log with its own signature key, then binds the log to its id. From then
+on, it appends a link for each action.
 
-To prevent this, clients check every log, including the one of their own user, against the
-[Merkle tree](#finding-an-actors-log), which commits to the head of each log. However, links that
-are newer than the checked epoch are not covered yet. An epoch must not be older than 24 hours, so
-the server can only hide a link for about a day.
+### Initialization
 
-For the log of its own user, a device must also keep the full chain for as long as the user is
-logged in. If the server replays an older version of the log, the device notices, because links that
-it already has are missing. This also covers links that are not in the tree yet. The chain is
-removed on logout, so after a new login, the device only has the tree.
+The link at `sequence_number = 0` must be `add_key` carrying a key of `type = signature` and
+`scope = default`, must be self-signed by that key, and must carry `previous_outer_link_hash` of all
+zeroes. The body carries only the key's thumbprint, so checking the genesis self-signature requires
+the verifying key itself, which is fetched separately and checked against that thumbprint. A trust
+log must always have at least one active signature key with the scope `default`.
 
-If the server serves the outer link but refuses an inner message the reader is entitled to — this is
-detectable but not preventable by this design. This counts as an attack by the server. It is a
-denial of service, and clients must treat "outer link present, entitled inner message unavailable"
-as a verification failure (the _Visibility_ check, [Chain validation](#chain-validation)), not as a
-skippable entry.
+The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id is known.
 
----
-
-## Message types
-
-Each link carries a message type. For this document, only three message types are relevant:
-`add_key`, `bind_actor` and `set_key_status`.
-
-| Type             | Description                                          | Actors                       | Visibility | Scopes    |
-| ---------------- | ---------------------------------------------------- | ---------------------------- | ---------- | --------- |
-| `add_key`        | The actor added a key it controls.                   | user, organization, provider | `public`   | `default` |
-| `bind_actor`     | The actor stated whose log this is.                  | user, organization, provider | `public`   | `default` |
-| `set_key_status` | The actor changed the status of one of its own keys. | user, organization, provider | `public`   | `default` |
-
-Applications specify their own message types on top of these, for instance those in
-[Organization Cryptography V2](./organization-cryptography-v2.md).
+An existing user or organization, which already has an id, may not have a log yet. Before the client
+creates one, it must check that the [Merkle tree](#finding-an-actors-log) has no entry for the id.
+If there is one, someone else made a log for this actor, and the client must warn the user.
 
 ### Adding a key
 
@@ -387,9 +377,91 @@ A log still contains links that were signed by keys that are now `disallowed`. T
 valid, since the key was active at that position. Everything else that is signed by a `disallowed`
 key must be rejected.
 
----
+### Appending
 
-## Log state
+To append link `n + 1`, the actor:
+
+1. builds the `InnerMessage` with `sequence_number = n + 1` and a new random `salt`;
+2. builds the `OuterLink` with the same `sequence_number` and `type` as the inner message, the
+   `visibility` of this type, `previous_outer_link_hash = HASH(OuterLink[n])`,
+   `inner_message_hash = HASH(InnerMessage[n + 1])`, and the latest epoch it verified as
+   `witnessed_epoch`;
+3. signs the outer link with a key of `type = signature` that is active after link `n`, and whose
+   `scope` is allowed for this message type;
+4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
+
+Links are write once, read many. Once the server accepts a link at a sequence number, it serves
+exactly that link from then on. It must reject a second link at the same sequence number, also if
+two devices append at the same time. The device whose link was rejected syncs the log, and builds a
+new link on top of the new head. For a signature key, this includes a new `proof_of_possession`.
+
+A client does not rely on this. If the server replaces a link that the client already verified, the
+next sync fails.
+
+Application-specific message types carry their own effects on the rest of the state — memberships,
+policies, and the positions at which this log has witnessed another actor's log. Those are specified
+by the application, for instance in
+[Organization Cryptography V2](./organization-cryptography-v2.md).
+
+### Deletion
+
+Logs are never deleted, even if the user or organization is. Otherwise, a log could be created again
+for the same id, and clients that already know the log could not tell the deletion from an attack.
+
+A log therefore does not say whether its actor still exists.
+
+> [!NOTE]
+>
+> Whether logs can be kept after an account is deleted still has to be checked against privacy laws.
+
+## How does a reader check it?
+
+A reader first has to know that it got the right log, and all of it. It then checks each link, and
+keeps track of what the log says.
+
+### Finding an actor's log
+
+Each actor has exactly one trust log. However, a log by itself only proves that it is internally
+consistent, not that it belongs to a given user or organization. The server could make up an
+entirely new log, with its own keys, and serve that instead.
+
+To prevent this, the initial connection to a log is made by user id / organization id, through a
+[Merkle tree](./trust-log-sync-http.md#merkle-tree). The tree has one entry per actor, which commits
+to the length and the head hash of that actor's log. Since the tree is signed, the server cannot
+swap out the log, or truncate it below what the tree contains, without the client noticing.
+
+The tree can also prove that an actor has no log, so the server cannot just claim this. When a
+client does the lookup, and what it checks, is defined in
+[Trust log sync over HTTP](./trust-log-sync-http.md#check-the-tree).
+
+After binding its log, an actor must check that it shows up in the tree. Until then, the server can
+still hide it from others.
+
+### Preventing omission by the server
+
+The outer chain is served **in full, to every authorized reader, regardless of visibility**.
+Visibility gates inner messages only. Since sequence numbers are contiguous and each link commits to
+the previous link's hash, a missing link in the interior of the chain is immediately visible (the
+_Sequence_ and _Outer chain_ checks, [Chain validation](#chain-validation)). Missing links at the
+_tail_ are **not** detected by the log itself, since a truncated log is still a valid log.
+
+To prevent this, clients check every log, including the one of their own user, against the
+[Merkle tree](#finding-an-actors-log), which commits to the head of each log. However, links that
+are newer than the checked epoch are not covered yet. An epoch must not be older than 24 hours, so
+the server can only hide a link for about a day.
+
+For the log of its own user, a device must also keep the full chain for as long as the user is
+logged in. If the server replays an older version of the log, the device notices, because links that
+it already has are missing. This also covers links that are not in the tree yet. The chain is
+removed on logout, so after a new login, the device only has the tree.
+
+If the server serves the outer link but refuses an inner message the reader is entitled to — this is
+detectable but not preventable by this design. This counts as an attack by the server. It is a
+denial of service, and clients must treat "outer link present, entitled inner message unavailable"
+as a verification failure (the _Visibility_ check, [Chain validation](#chain-validation)), not as a
+skippable entry.
+
+### Log state
 
 The log state is the local in-memory structure of a reader that has read the log up to a link. The
 reader starts with the `InitialState`, and applies the links in order:
@@ -431,7 +503,7 @@ them, since the messages that change these are public and never skipped.
 separately from the log, and are looked up by thumbprint. The server must keep them, even if they
 are deprecated or disallowed, since they are needed to verify older links.
 
-### Log application rules
+#### Log application rules
 
 | Message type     | Effect on state                                                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -439,64 +511,7 @@ are deprecated or disallowed, since they are needed to verify older links.
 | `bind_actor`     | Set `actor`. Rejected if it is already set. Any type except `add_key` is rejected before it.                                                  |
 | `set_key_status` | Set `status` and `status_since` of that key in `keys`.                                                                                        |
 
----
-
-## Trust log operations
-
-### Initialization
-
-The link at `sequence_number = 0` must be `add_key` carrying a key of `type = signature` and
-`scope = default`, must be self-signed by that key, and must carry `previous_outer_link_hash` of all
-zeroes. The body carries only the key's thumbprint, so checking the genesis self-signature requires
-the verifying key itself, which is fetched separately and checked against that thumbprint. A trust
-log must always have at least one active signature key with the scope `default`.
-
-The log is [bound to its actor](#binding-a-log-to-its-actor) later, once the id is known.
-
-An existing user or organization, which already has an id, may not have a log yet. Before the client
-creates one, it must check that the [Merkle tree](#finding-an-actors-log) has no entry for the id.
-If there is one, someone else made a log for this actor, and the client must warn the user.
-
-### Appending
-
-To append link `n + 1`, the actor:
-
-1. builds the `InnerMessage` with `sequence_number = n + 1` and a new random `salt`;
-2. builds the `OuterLink` with the same `sequence_number` and `type` as the inner message, the
-   `visibility` of this type, `previous_outer_link_hash = HASH(OuterLink[n])`,
-   `inner_message_hash = HASH(InnerMessage[n + 1])`, and the latest epoch it verified as
-   `witnessed_epoch`;
-3. signs the outer link with a key of `type = signature` that is active after link `n`, and whose
-   `scope` is allowed for this message type;
-4. uploads the `SignedOuterLink` and the `InnerMessage` to the server.
-
-Links are write once, read many. Once the server accepts a link at a sequence number, it serves
-exactly that link from then on. It must reject a second link at the same sequence number, also if
-two devices append at the same time. The device whose link was rejected syncs the log, and builds a
-new link on top of the new head. For a signature key, this includes a new `proof_of_possession`.
-
-A client does not rely on this. If the server replaces a link that the client already verified, the
-next sync fails.
-
-Application-specific message types carry their own effects on the rest of the state — memberships,
-policies, and the positions at which this log has witnessed another actor's log. Those are specified
-by the application, for instance in
-[Organization Cryptography V2](./organization-cryptography-v2.md).
-
-### Deletion
-
-Logs are never deleted, even if the user or organization is. Otherwise, a log could be created again
-for the same id, and clients that already know the log could not tell the deletion from an attack.
-
-A log therefore does not say whether its actor still exists.
-
-> [!NOTE]
->
-> Whether logs can be kept after an account is deleted still has to be checked against privacy laws.
-
-### Verification
-
-#### Chain validation
+### Chain validation
 
 A reader processing a trust log must, in sequence order:
 
@@ -524,9 +539,14 @@ A reader processing a trust log must, in sequence order:
 
 Failure of any check invalidates the log **from that link onward**.
 
-#### Sparse replay
+## How can this be fast?
 
-##### Post-quantum signature size issues
+A new reader has to check the whole log, which can be large. It does not have to download all of it
+though, and only has to do this once.
+
+### Sparse replay
+
+#### Post-quantum signature size issues
 
 Post-quantum signatures are large, between 2420 and 4627 bytes for
 [ML-DSA](./algorithms.md#signature-keys). In a long log, they are most of the download. With
@@ -541,7 +561,7 @@ ML-DSA-44, which has the smallest ones:
 This would make the login slow, especially for large organizations. To prevent this, a reader can
 skip most of the signatures with a sparse replay, and start from a checkpoint.
 
-###### Example
+##### Example
 
 A concrete log: an organization with **25,000 current members**. `add_member` is defined in
 [Organization Cryptography V2](./organization-cryptography-v2.md).
@@ -572,7 +592,7 @@ total                      25,003
 | **Sparse, no types requested** — key events and `bind_actor` only | ~2.9 MB     | ~9.7 KB (4)     | ~0.6 KB (3)    | **~2.9 MB** |
 | **Sparse + checkpoint** — one day's activity, ~50 new links       | ~5.8 KB     | ~121 KB (50)    | ~10 KB         | **~137 KB** |
 
-##### Replay rules
+#### Replay rules
 
 The key idea of sparse replay is that a reader needs to verify only three things in full: **every
 change to the log's key set**, **the actor**, and **the head**. Everything in between is verified
@@ -627,7 +647,7 @@ link is either replayed, or _skipped_ if the reader did not ask for its type:
    reader must verify the signature of the last link that was signed by a `default` key, and of
    every link after it. If there is no such link, it must verify all signatures.
 
-##### Why skipping signatures is sound
+#### Why skipping signatures is sound
 
 ```mermaid
 flowchart RL
@@ -641,14 +661,17 @@ anymore.
 However, this only works if the key that signed `L4` was active and has the scope `default`. The
 reader only knows this if it has seen all key events, so these can never be skipped.
 
-##### Checkpoints and incremental replay
+### Checkpoints and incremental replay
 
 A client may persist a verified checkpoint and on the next sync replay only the links after it, as
 in [Trust log sync over HTTP](./trust-log-sync-http.md).
 
----
+## How do Alice and Bob notice a lying server?
 
-## Split view attack
+Alice and Bob can each check a log, but the server could still show them different ones. To notice
+this, they have to compare what they see.
+
+### Split view attack
 
 The hash chain makes a log internally consistent, but internal consistency says nothing about
 _which_ chain a reader was shown. The server is the sole distributor of logs, so it can maintain two
@@ -695,14 +718,12 @@ Two signatures for the same epoch do prove it.
 
 Users can also check this directly, by comparing a [dynamic fingerprint](#dynamic-fingerprint).
 
----
-
-## Fingerprints
+### Fingerprints
 
 Alice and Bob can check that they see the same logs without trusting the server, or the signer of
 the tree. For this, they compare a fingerprint over another channel, for instance in person.
 
-### Manual fingerprint
+#### Manual fingerprint
 
 The manual fingerprint of a log is `HASH(OuterLink[0])`, the hash of its first link. It never
 changes, also if the actor replaces its keys. Bob's client shows the fingerprint of his own log, and
@@ -715,7 +736,7 @@ one has the same fingerprint.
 However, the first link does not say anything about later ones. The manual fingerprint does not show
 that the server hides newer links, or that someone added links with a stolen key.
 
-### Dynamic fingerprint
+#### Dynamic fingerprint
 
 The dynamic fingerprint also covers the current state of the log and of the tree. It is meant to be
 read by another device, for instance as a QR code:
@@ -746,24 +767,14 @@ check 2 fails, there is a [split view](#split-view-attack) of the tree, which af
 Alice's device learns the result. For Bob to check Alice's log, they do the same the other way
 around.
 
----
+## What does it not protect against?
 
-## Security considerations
-
-The following table lists attacks, and how they are defended against.
-
-| Attack                                        | Defeated by                                                                                              |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Insert a forged action                        | Signature over the outer link ([Chain validation](#chain-validation))                                    |
-| Delete an interior action                     | Contiguous sequence + hash chain ([Chain validation](#chain-validation))                                 |
-| Truncate the log                              | Merkle tree over all heads ([Finding an actor's log](#finding-an-actors-log))                            |
-| Show another log for an actor                 | Merkle tree with one entry per actor ([Finding an actor's log](#finding-an-actors-log))                  |
-| Show another version of the tree              | Witnessed epoch in each outer link ([Split view attack](#split-view-attack))                             |
-| Reorder actions                               | Hash chain ([Chain validation](#chain-validation))                                                       |
-| Swap an inner payload between links           | `inner_message_hash` + duplicated sequence number ([Chain validation](#chain-validation))                |
-| Hide a key revocation behind confidentiality  | Type→visibility binding ([Visibility](#visibility), [Chain validation](#chain-validation))               |
-| Misrepresent which key signed a link          | The signature names its own key, checked against the active keys ([Chain validation](#chain-validation)) |
-| Backdate an action to before a key revocation | Position-based key status — timestamps are not consulted ([Chain validation](#chain-validation))         |
+- The server can refuse to return a log, a message or the tree. Clients notice this, but cannot
+  prevent it.
+- The server can hide the newest links for about a day, until they have to be in the
+  [Merkle tree](#preventing-omission-by-the-server).
+- An actor can add an encryption key without having its [private key](#adding-a-key).
+- Someone with a stolen signature key can take over the log.
 
 ### Stolen signature key
 
@@ -777,8 +788,6 @@ the log of its own user, it should tell the user, unless the device made the cha
 
 A recovery key, which other keys cannot disallow, would let the actor take back the log. This is not
 part of this version.
-
----
 
 ## Related Reading
 
