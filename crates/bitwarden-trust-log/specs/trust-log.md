@@ -13,8 +13,8 @@ change, reorder or remove messages without the clients noticing.
 
 From the trust log, clients can confirm:
 
-- the currently valid keys of other users, organizations, and providers;
-- their own currently valid keys;
+- the currently active keys of other users, organizations, and providers;
+- their own currently active keys;
 - the organizations and providers they agreed to be part of;
 - the security-critical permissions an organization holds over a user;
 - the devices currently active for a user.
@@ -26,8 +26,8 @@ as the public keys, is still stored and synced as before. The trust log is only 
 
 | #   | Goal                                                                                                                                                   |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| G1  | An account holder can detect any modification, reordering, or omission of their own history.                                                           |
-| G2  | A relying party can determine which keys an account controlled _at a given point in its history_, without trusting the server.                         |
+| G1  | An actor can detect any modification, reordering, or omission of its own history.                                                                      |
+| G2  | A reader can determine which keys an actor controlled _at a given point in its history_, without trusting the server.                                  |
 | G3  | The server cannot suppress a security-critical action (key revocation, policy change)                                                                  |
 | G4  | Confidential actions (organization membership, device inventory) stay confidential from unauthorized readers while still being _counted_ in the chain. |
 
@@ -105,7 +105,7 @@ An example chain, with one inner message withheld from an unauthorized reader:
               |
               v
  +--------------------------+
- | seq 2  join_team         |  ----->  WITHHELD
+ | seq 2  join              |  ----->  WITHHELD
  |        privileged        |
  +--------------------------+
               |
@@ -123,7 +123,7 @@ consistent, not that it belongs to a given user or organization. The server coul
 entirely new log, with its own keys, and serve that instead.
 
 To prevent this, the initial connection to a log is made by user id / organization id, through a
-[merkle tree](./trust-log-sync-http.md#merkle-tree). The tree has one entry per actor, which commits
+[Merkle tree](./trust-log-sync-http.md#merkle-tree). The tree has one entry per actor, which commits
 to the length and the head hash of that actor's log. Since the tree is signed, the server cannot
 swap out the log, or truncate it below what the tree contains, without the client noticing.
 
@@ -185,8 +185,8 @@ with the link's position or content through the included hashes.
 
 The actor encodes the `OuterLink` as CBOR, and uploads these bytes, base64 encoded. The signature
 and `previous_outer_link_hash` are both over the CBOR bytes. The server stores and serves them
-unchanged, so a verifier checks both on the bytes it received. The same applies to the
-`InnerMessage` and `inner_message_hash`.
+unchanged, so a reader checks both on the bytes it received. The same applies to the `InnerMessage`
+and `inner_message_hash`.
 
 `witnessed_epoch` records which [Merkle tree](#finding-an-actors-log) the actor saw, so that others
 can compare it with theirs ([Split view attack](#split-view-attack)). It is `null` until the actor
@@ -230,7 +230,7 @@ Visibility = enum { public, privileged, private }
 | `privileged` | The actor, and the readers that the message type defines, for instance the recipient of a shared key. |
 | `private`    | The actor only.                                                                                       |
 
-Each message type has exactly one visibility ([Message types](#message-types)), and a verifier must
+Each message type has exactly one visibility ([Message types](#message-types)), and a reader must
 reject a link with another one. Otherwise, someone who stole a signature key could add a
 `set_key_status` that is marked as `private`, and others would not notice that they miss it.
 
@@ -281,7 +281,7 @@ skippable entry.
 Each link carries a message type. For this document, only three message types are relevant:
 `add_key`, `bind_actor` and `set_key_status`.
 
-| Type             | Description                                          | Principals                   | Visibility | Scopes    |
+| Type             | Description                                          | Actors                       | Visibility | Scopes    |
 | ---------------- | ---------------------------------------------------- | ---------------------------- | ---------- | --------- |
 | `add_key`        | The actor added a key it controls.                   | user, organization, provider | `public`   | `default` |
 | `bind_actor`     | The actor stated whose log this is.                  | user, organization, provider | `public`   | `default` |
@@ -351,9 +351,9 @@ created:
    own signature key, and appends `bind_actor`. An organization is bound as soon as its id is known.
 
 `bind_actor` must occur exactly once, and only `add_key` links may come before it. Until then, the
-log must not be used by others or added to the [merkle tree](./trust-log-sync-http.md#merkle-tree),
-so others get [`KeysNotAvailable`](./trust-log-sync-http.md#keys-not-available). A verifier must
-check that `actor_type` and `actor_id` are those of the actor it looked up.
+log must not be used by others or added to the [Merkle tree](./trust-log-sync-http.md#merkle-tree),
+so others get [`KeysNotAvailable`](./trust-log-sync-http.md#keys-not-available). A reader must check
+that `actor_type` and `actor_id` are those of the actor it looked up.
 
 ### Key status
 
@@ -498,7 +498,7 @@ A log therefore does not say whether its actor still exists.
 
 #### Chain validation
 
-A verifier processing a trust log must, in sequence order:
+A reader processing a trust log must, in sequence order:
 
 1. **Version.** `outer.version` is implemented. Reject otherwise.
 2. **Sequence.** `seq == 0` for the first link; `seq == prev.seq + 1` thereafter.
@@ -510,17 +510,17 @@ A verifier processing a trust log must, in sequence order:
    ([Algorithms](./algorithms.md#checks)). The genesis link is signed by the key that it adds.
 6. **Inner binding.** If the inner message was received: `HASH(inner) == outer.inner_message_hash`
    and `inner.sequence_number == outer.sequence_number` and `inner.type == outer.type`.
-7. **Visibility.** If the verifier is entitled to the inner message under `outer.visibility`,
+7. **Visibility.** If the reader is entitled to the inner message under `outer.visibility`,
    requested it ([Sparse replay](#sparse-replay)), and did not receive it: **fail**. Do not skip.
 8. **Body validity.** The body parses under `outer.type`, and its semantic preconditions hold
    against derived state ([Log application rules](#log-application-rules)).
-9. **Principal kind.** The type of the actor is one of the principals of `outer.type`
+9. **Actor type.** The type of the actor is allowed for `outer.type`
    ([Message types](#message-types)).
 10. **Actor.** Exactly one link has `outer.type == bind_actor`, and every link before it is
-    `add_key`. Its body names the actor that the verifier looked up.
+    `add_key`. Its body names the actor that the reader looked up.
 11. **Witnessed epoch.** `outer.witnessed_epoch` never goes back to an older epoch or to `null`, and
     the same epoch always has the same hash. The latest one must have the same history as the epoch
-    that the verifier uses ([Split view attack](#split-view-attack)).
+    that the reader uses ([Split view attack](#split-view-attack)).
 
 Failure of any check invalidates the log **from that link onward**.
 
@@ -608,11 +608,11 @@ link is either replayed, or _skipped_ if the reader did not ask for its type:
 | Inner binding         | must               | must, if the inner arrived   |
 | Visibility            | must               | relative to the types wanted |
 | Body validity + state | must               | may skip                     |
-| Principal kind        | must               | must                         |
+| Actor type            | must               | must                         |
 | Actor                 | must               | must                         |
 | Witnessed epoch       | must               | must                         |
 
-1. **`add_key`, `bind_actor` and `set_key_status` are never skippable.** A verifier must fully
+1. **`add_key`, `bind_actor` and `set_key_status` are never skippable.** A reader must fully
    validate every key event of the log it is replaying — signature, inner message, and body —
    whatever else it asked for. Skipping a `set_key_status` would leave a deprecated or disallowed
    key active in the derived state, and every signature check is evaluated against that state.
@@ -623,9 +623,9 @@ link is either replayed, or _skipped_ if the reader did not ask for its type:
    ([Why skipping signatures is sound](#why-skipping-signatures-is-sound)).
 3. **Only a key with the scope `default` can vouch for skipped links.** Otherwise, someone with an
    `invite_link` key could put a forged link into the log, for instance a `remove_member`, and sign
-   a valid one on top. A reader that skips the first signature would not notice. A verifier must
-   therefore verify the signature of the last link that was signed by a `default` key, and of every
-   link after it. If there is no such link, it must verify all signatures.
+   a valid one on top. A reader that skips the first signature would not notice. Therefore, every
+   reader must verify the signature of the last link that was signed by a `default` key, and of
+   every link after it. If there is no such link, it must verify all signatures.
 
 ##### Why skipping signatures is sound
 
@@ -769,13 +769,13 @@ The following table lists attacks, and how they are defended against.
 
 The trust log does not protect against someone who has an active signature key of the actor with the
 scope `default`, and can upload links. They can add their own key, and set the status of all other
-keys to `disallowed`. The owner can then not append to the log anymore. A new log is not possible
-either, since logs are never deleted, and are bound to one id. The owner needs a new account.
+keys to `disallowed`. The actor can then not append to the log anymore. A new log is not possible
+either, since logs are never deleted, and are bound to one id. The actor needs a new account.
 
-However, the owner can notice this. When a device finds a new `add_key` or `set_key_status` link in
+However, the actor can notice this. When a device finds a new `add_key` or `set_key_status` link in
 the log of its own user, it should tell the user, unless the device made the change itself.
 
-A recovery key, which other keys cannot disallow, would let the owner take back the log. This is not
+A recovery key, which other keys cannot disallow, would let the actor take back the log. This is not
 part of this version.
 
 ---

@@ -22,7 +22,7 @@ Logs are never deleted, and must stay secure for as long as the account exists. 
 keys are readable by others, and with a quantum computer, someone could compute the private key from
 a classical one, and add links to the log. Therefore, only a post-quantum algorithm is allowed.
 
-All three parameter sets of ML-DSA are allowed, and a verifier must support all of them. They differ
+All three parameter sets of ML-DSA are allowed, and a reader must support all of them. They differ
 in their security category, and in the size of the signatures. The size matters, since a log can
 have [many of them](./trust-log.md#sparse-replay):
 
@@ -40,7 +40,7 @@ still new, and ECDH on P-384, and is secure as long as one of the two is.
 
 RSA does not protect against this. It is only allowed because existing accounts and organizations
 have RSA keys, and need to add them to their log to
-[upgrade legacy pins](./organization-cryptography-v2.md#upgrading-a-legacy-pin). A verifier cannot
+[upgrade legacy pins](./organization-cryptography-v2.md#upgrading-a-legacy-pin). A reader cannot
 tell whether a key is new, so it accepts RSA keys, but clients must not generate new ones for a log.
 SHA-1 is only used within OAEP, where the known collision attacks do not apply.
 
@@ -65,13 +65,13 @@ a fixed encoding.
 
 ## Checks
 
-A verifier must check that
+A reader must check that
 
 1. the `algorithm` in `add_key` is allowed for the `type` of the key,
 2. the public key has the same algorithm as in `add_key`,
-3. a signature has the same algorithm as the key that signed it. The verifier must take the
-   algorithm from the log, and not from the signature. Otherwise, whoever makes the signature could
-   choose a weaker one.
+3. a signature has the same algorithm as the key that signed it. The reader must take the algorithm
+   from the log, and not from the signature. Otherwise, whoever makes the signature could choose a
+   weaker one.
 
 If one of these checks fails, the link is invalid
 ([Chain validation](./trust-log.md#chain-validation)).
