@@ -57,9 +57,7 @@ A reader must check that
 
 1. the `algorithm` in `add_key` is allowed for the `type` of the key,
 2. the public key has the same algorithm as in `add_key`,
-3. a signature has the same algorithm as the key that signed it. The reader must take the algorithm
-   from the log, and not from the signature. Otherwise, whoever makes the signature could choose a
-   weaker one.
+3. a signature has the same algorithm as the key that signed it.
 
 If one of these checks fails, the link is invalid
 ([Chain validation](./trust-log.md#chain-validation)).
