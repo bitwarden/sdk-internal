@@ -97,7 +97,7 @@ UpgradeMemberBody = {            // legacy -> non-legacy only
 ShareKeyBody = {
   recipient:        { kind: enum { user, organization }, id: uuid },
   purpose:          enum { organization_key, provider_key, account_recovery, emergency_access },
-  wrapped_key:      bytes,          // signcrypted: sealed to the recipient KEM / RSA key
+  wrapped_key:      bytes,          // IdentitySealedKeyEnvelope, see Signcryption
 }
 
 SetSecurityFlagBody = {
@@ -324,9 +324,13 @@ Both upgrades are the same message in opposite directions:
   `share_key { recipient: organization, purpose: account_recovery }` in the **user's** log.
 
 The sender re-verifies the recipient's log from the pinned position to its head, picks the
-recipient's active RSA/KEM key, signcrypts the shared key to it, and appends `share_key`. The
-message is `privileged`: the chain counts it, so the server cannot hide that a share happened, but
-only the recipient can unwrap it.
+recipient's active KEM key, [signcrypts](./signcryption.md) the shared key to it, and appends
+`share_key`. The content namespace of the envelope must be the one for the `purpose`, and the
+envelope must be signed by the same key as the link.
+
+RSA keys cannot be used for this. A recipient that only has an RSA key must first add a KEM key to
+its log. The message is `privileged`: the chain counts it, so the server cannot hide that a share
+happened, but only the recipient can unwrap it.
 
 ```mermaid
 sequenceDiagram
@@ -336,9 +340,9 @@ sequenceDiagram
     participant U as User (v2 member)
     A->>UL: verify join pins this org by log
     A->>OL: verify add_member pins this user by log
-    A->>UL: replay from pinned position to head, take active RSA/KEM key
+    A->>UL: replay from pinned position to head, take active KEM key
     A->>OL: share_key { recipient: user, purpose: organization_key, wrapped_key }
-    U->>OL: read share_key, unwrap, verify sender signature
+    U->>OL: read share_key, unseal with the sender key from the org log
 ```
 
 Replacing a shared key (organization key rotation, recovery key rotation) is a new `share_key` for

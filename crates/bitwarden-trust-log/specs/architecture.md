@@ -96,4 +96,5 @@ instance through external witnesses, comes later.
 | [Organizations on Trust Logs](./organization-cryptography-v2.md)   | Entries for organization membership                        |
 | [Versioned Merkle tree](./versioned-merkle-tree.md)                | Epochs, proofs and storage of the tree                     |
 | [Versioned Merkle tree over HTTP](./versioned-merkle-tree-http.md) | How a client reads the tree                                |
+| [Signcryption](./signcryption.md)                                  | How a key is shared, so that the sender is authenticated   |
 | [Algorithms](./algorithms.md)                                      | Which algorithms are allowed, and why                      |

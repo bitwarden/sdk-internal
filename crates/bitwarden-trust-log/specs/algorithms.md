@@ -2,19 +2,20 @@
 
 Status: draft
 
-The trust log and the Merkle tree only use the algorithms on this page. Everything that is not
-listed as allowed must be rejected.
+The trust log, the Merkle tree and the signcryption of shared keys only use the algorithms on this
+page. Everything that is not listed as allowed must be rejected.
 
 ## Allowed
 
-| Use                            | Algorithm                                    | Name in `add_key`                     | New keys |
-| ------------------------------ | -------------------------------------------- | ------------------------------------- | -------- |
-| Signature keys                 | ML-DSA-44, ML-DSA-65, ML-DSA-87 ([FIPS 204]) | `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` | Yes      |
-| Encryption keys                | MLKEM1024-ECDH-P384-SHA3-256 ([draft])       | `mlkem1024-ecdh-p384-sha3-256`        | Yes      |
-| Encryption keys                | RSA-2048 with OAEP and SHA-1                 | `rsa-2048-oaep-sha1`                  | No       |
-| Hashes of the log and the tree | SHA3-256 ([FIPS 202])                        |                                       |          |
-| Thumbprints of keys            | SHA-256 ([RFC 9679])                         |                                       |          |
-| Signature of the tree          | ML-DSA-44, ML-DSA-65, ML-DSA-87              |                                       |          |
+| Use                              | Algorithm                                    | Name in `add_key`                     | New keys |
+| -------------------------------- | -------------------------------------------- | ------------------------------------- | -------- |
+| Signature keys                   | ML-DSA-44, ML-DSA-65, ML-DSA-87 ([FIPS 204]) | `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` | Yes      |
+| Encryption keys                  | MLKEM1024-ECDH-P384-SHA3-256 ([draft])       | `mlkem1024-ecdh-p384-sha3-256`        | Yes      |
+| Encryption keys                  | RSA-2048 with OAEP and SHA-1                 | `rsa-2048-oaep-sha1`                  | No       |
+| Hashes of the log and the tree   | SHA3-256 ([FIPS 202])                        |                                       |          |
+| Thumbprints of keys              | SHA-256 ([RFC 9679])                         |                                       |          |
+| [Shared keys](./signcryption.md) | AES-256-GCM, with a key derived by KMAC256   |                                       |          |
+| Signature of the tree            | ML-DSA-44, ML-DSA-65, ML-DSA-87              |                                       |          |
 
 ### Signature keys
 
