@@ -49,6 +49,7 @@ describe("test vectors", () => {
       "v1-pbkdf2-min-iterations",
       "v1-pbkdf2-password",
       "v2-argon2id-blob",
+      "v2-argon2id-pq",
       "v2-argon2id-tde",
       "v2-pbkdf2-blob",
       "v2-pbkdf2-key-connector",

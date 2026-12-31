@@ -3,10 +3,15 @@ import { createHash } from "node:crypto";
 import type { Send } from "@bitwarden/sdk-internal";
 
 import type {
+  AuthRequestEntity,
   CipherEntity,
+  DeviceEntity,
   EmergencyAccessEntity,
   FolderEntity,
   OrganizationEntity,
+  OrganizationInviteLinkEntity,
+  PolicyEntity,
+  SessionEntity,
   UserEntity,
 } from "./entities";
 
@@ -112,8 +117,22 @@ export class Database {
   readonly ciphers = new Table<CipherEntity>(new SequentialUuidGenerator("ciphers"));
   readonly folders = new Table<FolderEntity>(new SequentialUuidGenerator("folders"));
   readonly sends = new Table<Send>(new SequentialUuidGenerator("sends"));
+  readonly policies = new Table<PolicyEntity>(new SequentialUuidGenerator("policies"));
+  readonly inviteLinks = new Table<OrganizationInviteLinkEntity>(
+    new SequentialUuidGenerator("invite-links"),
+  );
+  /** Membership ids. The organization holds its memberships inline, not in a table. */
+  readonly organizationUserIds = new SequentialUuidGenerator("organization-users");
+  /** Invite link codes, a sequence of their own so a code never reads as a link id. */
+  readonly inviteLinkCodes = new SequentialUuidGenerator("invite-link-codes");
   readonly emergencyAccess = new Table<EmergencyAccessEntity>(
     new SequentialUuidGenerator("emergency-access"),
   );
-  readonly sessions = new Table<string>(new SequentialUuidGenerator("sessions"));
+  readonly devices = new Table<DeviceEntity>(new SequentialUuidGenerator("devices"));
+  readonly authRequests = new Table<AuthRequestEntity>(
+    new SequentialUuidGenerator("auth-requests"),
+  );
+  readonly sessions = new Table<SessionEntity>(new SequentialUuidGenerator("sessions"));
+  /** Encrypted attachment files, keyed by `attachmentFileKey`. */
+  readonly attachmentFiles = new Map<string, Uint8Array<ArrayBuffer>>();
 }

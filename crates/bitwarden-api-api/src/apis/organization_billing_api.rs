@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -80,58 +79,46 @@ impl OrganizationBillingApi for OrganizationBillingApiClient {
         organization_id: uuid::Uuid,
         change_plan_frequency_request: Option<models::ChangePlanFrequencyRequest>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/change-frequency",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&change_plan_frequency_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/change-frequency",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&change_plan_frequency_request)
+            .send_empty()
+            .await
     }
 
     async fn get_billing<'a>(&self, organization_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_history<'a>(&self, organization_id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/history",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/history",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_invoices<'a>(
@@ -140,29 +127,19 @@ impl OrganizationBillingApi for OrganizationBillingApiClient {
         status: Option<&'a str>,
         start_after: Option<&'a str>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/invoices",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = status {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("status", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = start_after {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("startAfter", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/invoices",
+                    organizationId = organization_id
+                ),
+            )
+            .with_query("status", &status)
+            .with_query("startAfter", &start_after)
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_transactions<'a>(
@@ -170,25 +147,18 @@ impl OrganizationBillingApi for OrganizationBillingApiClient {
         organization_id: uuid::Uuid,
         start_after: Option<String>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/transactions",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start_after {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("startAfter", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/transactions",
+                    organizationId = organization_id
+                ),
+            )
+            .with_query("startAfter", &start_after)
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn setup_business_unit<'a>(
@@ -196,21 +166,17 @@ impl OrganizationBillingApi for OrganizationBillingApiClient {
         organization_id: uuid::Uuid,
         setup_business_unit_request_body: Option<models::SetupBusinessUnitRequestBody>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/setup-business-unit",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&setup_business_unit_request_body);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/setup-business-unit",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&setup_business_unit_request_body)
+            .send_empty()
+            .await
     }
 }

@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -80,23 +79,18 @@ impl TeamsIntegrationApi for TeamsIntegrationApiClient {
             models::OrganizationIntegrationOAuthCompleteRequestModel,
         >,
     ) -> Result<models::OrganizationIntegrationOAuthCompleteResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/integrations/teams/complete",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&organization_integration_o_auth_complete_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/integrations/teams/complete",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_integration_o_auth_complete_request_model)
+            .send_json()
+            .await
     }
 
     async fn create<'a>(
@@ -105,32 +99,14 @@ impl TeamsIntegrationApi for TeamsIntegrationApiClient {
         state: Option<&'a str>,
         error: Option<&'a str>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/integrations/teams/create",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = code {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("code", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = state {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("state", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = error {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("error", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/organizations/integrations/teams/create")
+            .with_query("code", &code)
+            .with_query("state", &state)
+            .with_query("error", &error)
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_channels<'a>(
@@ -138,59 +114,42 @@ impl TeamsIntegrationApi for TeamsIntegrationApiClient {
         organization_id: uuid::Uuid,
         integration_id: uuid::Uuid,
     ) -> Result<models::TeamsChannelResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/integrations/{integrationId}/teams/channels",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            integrationId = integration_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/integrations/{integrationId}/teams/channels",
+                    organizationId = organization_id,
+                    integrationId = integration_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn incoming_post(&self) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/integrations/teams/incoming",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/integrations/teams/incoming")
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn redirect<'a>(
         &self,
         organization_id: uuid::Uuid,
     ) -> Result<models::OrganizationIntegrationOAuthRedirectResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/integrations/teams/redirect",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/integrations/teams/redirect",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 }

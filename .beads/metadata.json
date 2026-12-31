@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "sdkinter",
+  "project_id": "237690a1-d7fb-41ef-954d-647427abcabe"
+}

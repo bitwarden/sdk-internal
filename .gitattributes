@@ -1,0 +1,7 @@
+# Normalize line endings to LF in the working tree on every platform, so Windows checkouts with
+# core.autocrlf don't show phantom diffs against LF output from rustfmt and the code generators.
+* text=auto eol=lf
+
+# Windows batch files need CRLF for cmd.exe label/goto handling.
+*.bat text eol=crlf
+*.cmd text eol=crlf

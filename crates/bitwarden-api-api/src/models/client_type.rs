@@ -86,6 +86,12 @@ impl std::fmt::Display for ClientType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for ClientType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for ClientType {
     fn default() -> ClientType {
         Self::All

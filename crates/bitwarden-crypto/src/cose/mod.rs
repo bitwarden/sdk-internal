@@ -5,8 +5,10 @@
 
 use std::fmt::Debug;
 
+pub(crate) mod composite_kem_key;
 pub(crate) mod symmetric;
 mod thumbprint;
+pub(crate) mod unsigned_shared_key;
 use coset::{
     ContentType, Header, Label,
     iana::{self, CoapContentFormat, KeyOperation},
@@ -15,13 +17,14 @@ use hybrid_array::Array;
 use thiserror::Error;
 pub(crate) use thumbprint::thumbprint_from_required_params;
 pub use thumbprint::{CoseKeyThumbprint, CoseKeyThumbprintExt};
-use typenum::U32;
+use typenum::{U32, U64};
 
 use crate::{
-    Aes256GcmKey, ContentFormat, CryptoError, SymmetricCryptoKey, XAes256GcmKey,
+    Aes256CbcHmacKey, Aes256GcmKey, ContentFormat, CryptoError, SymmetricCryptoKey, XAes256GcmKey,
     XChaCha20Poly1305Key,
     content_format::{Bytes, ConstContentFormat, CoseContentFormat},
     error::{EncStringParseError, EncodingError},
+    keys::AES256_CBC_HMAC_KEY_OPERATIONS,
 };
 
 // Custom COSE algorithm values
@@ -47,6 +50,11 @@ pub(crate) const ALG_ARGON2ID13: i64 = -71000;
 /// PBKDF2-HMAC-SHA256 KDF algorithm discriminant, used by the password protected key envelope in
 /// the FIPS cipher suite. PBKDF2 is FIPS-approved, unlike Argon2id ([`ALG_ARGON2ID13`]).
 pub(crate) const ALG_PBKDF2_SHA256: i64 = -71010;
+/// id-MLKEM1024-ECDH-P384-SHA3-256 composite KEM
+/// (<https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23>) in COSE direct
+/// key agreement mode (<https://datatracker.ietf.org/doc/html/draft-ietf-cose-pqc-kem-01>).
+/// draft-ietf-cose-pqc-kem-01 registers no composite algorithms.
+pub(crate) const ALG_MLKEM1024_P384: i64 = -72000;
 
 // Custom labels for COSE headers
 // NOTE: Any label below -65536 is reserved for private use in the IANA allocations and can be used
@@ -62,6 +70,10 @@ pub(crate) const CONTAINED_KEY_ID: i64 = -71005;
 /// suite.
 pub(crate) const PBKDF2_ITERATIONS: i64 = -71011;
 pub(crate) const PBKDF2_SALT: i64 = -71012;
+/// KEM ciphertext of a COSE recipient: the `ek` header parameter of
+/// <https://datatracker.ietf.org/doc/html/draft-ietf-cose-pqc-kem-01#section-6>, which has no
+/// registered label.
+pub(crate) const KEM_CIPHERTEXT: i64 = -72001;
 
 // Note: These are in the "unregistered" tree: https://datatracker.ietf.org/doc/html/rfc6838#section-3.4
 // These are only used within Bitwarden, and not meant for exchange with other systems.
@@ -96,6 +108,7 @@ pub(crate) enum SafeObjectNamespace {
     //PrivateKeyEnvelope = 4,
     //SigningKeyEnvelope = 5,
     SecretProtectedKeyEnvelope = 6,
+    UnsignedSharedKey = 7,
 }
 
 impl TryFrom<i128> for SafeObjectNamespace {
@@ -107,6 +120,7 @@ impl TryFrom<i128> for SafeObjectNamespace {
             2 => Ok(SafeObjectNamespace::DataEnvelope),
             3 => Ok(SafeObjectNamespace::SymmetricKeyEnvelope),
             6 => Ok(SafeObjectNamespace::SecretProtectedKeyEnvelope),
+            7 => Ok(SafeObjectNamespace::UnsignedSharedKey),
             _ => Err(()),
         }
     }
@@ -193,6 +207,21 @@ impl TryFrom<&coset::CoseKey> for SymmetricCryptoKey {
                     key_id,
                     supported_operations: key_opts,
                 }))
+            }
+            // Aes256CbcHmacKey derives its key ID from the key material and has fixed key
+            // operations.
+            coset::Algorithm::PrivateUse(AES_256_CBC_HMAC_SHA256_AEAD) => {
+                let key = Box::pin(
+                    Array::<u8, U64>::try_from(key_bytes).map_err(|_| CryptoError::InvalidKey)?,
+                );
+                let key = Aes256CbcHmacKey { key };
+                let key_ops = AES256_CBC_HMAC_KEY_OPERATIONS
+                    .map(coset::KeyOperation::Assigned)
+                    .into();
+                if cose_key.key_ops != key_ops || cose_key.key_id != Vec::from(&key.key_id()) {
+                    return Err(CryptoError::InvalidKey);
+                }
+                Ok(SymmetricCryptoKey::Aes256CbcHmacKey(key))
             }
             coset::Algorithm::Assigned(iana::Algorithm::A256GCM) => {
                 let enc_key = Box::pin(

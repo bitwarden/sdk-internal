@@ -89,6 +89,12 @@ impl std::fmt::Display for IntegrationType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for IntegrationType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for IntegrationType {
     fn default() -> IntegrationType {
         Self::CloudBillingSync

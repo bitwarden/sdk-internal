@@ -40,6 +40,12 @@ impl std::fmt::Display for CredentialProtectionPolicy {
     }
 }
 
+impl bitwarden_api_base::ParamValue for CredentialProtectionPolicy {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for CredentialProtectionPolicy {
     fn default() -> CredentialProtectionPolicy {
         Self::UserVerificationOptional

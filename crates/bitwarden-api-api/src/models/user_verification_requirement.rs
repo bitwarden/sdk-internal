@@ -38,6 +38,12 @@ impl std::fmt::Display for UserVerificationRequirement {
     }
 }
 
+impl bitwarden_api_base::ParamValue for UserVerificationRequirement {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for UserVerificationRequirement {
     fn default() -> UserVerificationRequirement {
         Self::Required

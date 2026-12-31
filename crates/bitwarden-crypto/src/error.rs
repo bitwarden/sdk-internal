@@ -51,6 +51,9 @@ pub enum CryptoError {
     #[error("The encrypted string is malformed and cannot be decrypted")]
     UnparseableEncString,
 
+    #[error("The unsigned shared key is malformed and cannot be decapsulated")]
+    UnparseableUnsignedSharedKey,
+
     #[error("Rsa error, {0}")]
     Rsa(#[from] RsaError),
 

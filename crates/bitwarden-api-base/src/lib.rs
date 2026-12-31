@@ -11,6 +11,7 @@ mod client;
 mod client_certificate;
 mod configuration;
 mod error;
+mod params;
 mod request;
 mod status_code_serializer;
 mod util;
@@ -20,9 +21,11 @@ pub use client::new_http_client_builder_with_client_certificate;
 pub use client::{new_http_client, new_http_client_builder};
 #[cfg(not(target_arch = "wasm32"))]
 pub use client_certificate::{
-    ClientCertSigner, ClientCertSignerError, ClientCertificate, TlsSigScheme,
+    ClientCertSigner, ClientCertSignerError, ClientCertificate, ClientCertificateError,
+    TlsSigScheme,
 };
 pub use configuration::Configuration;
 pub use error::{ApiError, Error, ResponseContent};
+pub use params::{FormExt, ParamValue, RequestBuilderExt};
 pub use request::{process_with_empty_response, process_with_json_response};
-pub use util::{AuthRequired, ContentType, parse_deep_object, urlencode};
+pub use util::{AuthRequired, ContentType, urlencode};

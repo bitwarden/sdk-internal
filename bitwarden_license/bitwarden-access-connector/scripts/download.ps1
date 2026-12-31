@@ -18,7 +18,7 @@
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
   # Updated by the version bump workflow (.github/workflows/version-bump.yml).
-  $defaultBwacVersion = "0.1.0"
+  $defaultBwacVersion = "2026.12.0"
   $version = if ($env:BWAC_VERSION) { $env:BWAC_VERSION } else { $defaultBwacVersion }
   # Not the current folder: an elevated PowerShell starts in C:\Windows\system32.
   # Desktop can be empty for accounts without a profile desktop (e.g. Server Core), so fall back to the home folder.
@@ -31,7 +31,7 @@
   # and the real architecture in PROCESSOR_ARCHITEW6432.
   $processorArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
   switch ($processorArch) {
-    "AMD64" { $arch = "x86_64" }
+    "AMD64" { $arch = "x64" }
     default { throw "Unsupported architecture: $processorArch. The Access Connector is released for 64-bit x86 Windows only." }
   }
 
@@ -39,8 +39,8 @@
     throw "$dir already exists and isn't empty. Remove it or set BWAC_DIR to another folder."
   }
 
-  $archive = "bwac-$arch-pc-windows-msvc-$version.zip"
-  $checksums = "bwac-sha256-checksums-$version.txt"
+  $archive = "bwac-windows-$arch.zip"
+  $checksums = "bwac-sha256-checksums.txt"
   $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
@@ -63,7 +63,10 @@
     }
     Write-Output "Checksum OK."
 
-    Expand-Archive -Path (Join-Path $tmpDir $archive) -DestinationPath $dir -Force
+    $unpacked = Join-Path $tmpDir "unpacked"
+    Expand-Archive -Path (Join-Path $tmpDir $archive) -DestinationPath $unpacked
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Copy-Item -Path (Join-Path $unpacked "bwac\*") -Destination $dir -Recurse
   }
   finally {
     Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue

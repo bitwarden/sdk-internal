@@ -18,6 +18,7 @@ mod login;
 mod ssh_key;
 #[cfg(test)]
 mod tests;
+pub(crate) mod v2;
 mod value;
 
 use bitwarden_exporters::{CipherType, Field, ImportingCipher, SecureNote, SecureNoteType};

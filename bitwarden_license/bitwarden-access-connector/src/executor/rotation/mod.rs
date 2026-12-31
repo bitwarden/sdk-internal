@@ -228,13 +228,13 @@ impl Attempt<'_> {
             )
         })?;
 
-        let rotate_ctx = RotateContext {
-            target_system_id: job.target_system_id(),
-            account_identity: job.account_identity().to_owned(),
+        let rotate_ctx = RotateContext::new(
+            job.target_system_id(),
+            job.account_identity().to_owned(),
             new_password,
             creds,
             rotation_started_at,
-        };
+        );
 
         self.run_required_step(&*integration, &rotate_ctx, TargetStep::Rotate)
             .await?;

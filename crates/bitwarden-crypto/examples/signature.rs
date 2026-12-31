@@ -14,10 +14,10 @@ fn main() {
     // Setup
     let mut mock_server = MockServer::new();
     let alice_signature_key =
-        bitwarden_crypto::SigningKey::make(bitwarden_crypto::SignatureAlgorithm::Ed25519);
+        bitwarden_crypto::SigningKey::make(bitwarden_crypto::SignatureAlgorithm::MlDsa44);
     let alice_verifying_key = alice_signature_key.to_verifying_key();
     let bob_signature_key =
-        bitwarden_crypto::SigningKey::make(bitwarden_crypto::SignatureAlgorithm::Ed25519);
+        bitwarden_crypto::SigningKey::make(bitwarden_crypto::SignatureAlgorithm::MlDsa44);
     let bob_verifying_key = bob_signature_key.to_verifying_key();
     // We assume bob knows and trusts this verifying key previously via e.g. fingerprints or
     // auditable key directory.

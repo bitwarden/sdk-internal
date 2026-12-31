@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -63,21 +62,14 @@ impl PamAccessConnectorRotationJobsApi for PamAccessConnectorRotationJobsApiClie
     /// job); 404 means this access connector was never eligible to claim it (no assignment, wrong
     /// organization, or a disabled target/config).
     async fn claim<'a>(&self, id: uuid::Uuid) -> Result<models::RotationClaimResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-connectors/rotation/jobs/{id}/claim",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/access-connectors/rotation/jobs/{id}/claim", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     /// The calling access connector's currently claimable jobs on its assigned targets -- the poll.
@@ -89,19 +81,10 @@ impl PamAccessConnectorRotationJobsApi for PamAccessConnectorRotationJobsApiClie
     async fn get_all(
         &self,
     ) -> Result<models::ClaimableRotationJobResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-connectors/rotation/jobs",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/access-connectors/rotation/jobs")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 }

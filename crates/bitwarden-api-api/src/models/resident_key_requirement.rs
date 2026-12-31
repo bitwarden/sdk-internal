@@ -38,6 +38,12 @@ impl std::fmt::Display for ResidentKeyRequirement {
     }
 }
 
+impl bitwarden_api_base::ParamValue for ResidentKeyRequirement {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for ResidentKeyRequirement {
     fn default() -> ResidentKeyRequirement {
         Self::Required

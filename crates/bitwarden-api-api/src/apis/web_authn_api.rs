@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -82,42 +81,24 @@ impl WebAuthnApi for WebAuthnApiClient {
         &self,
         secret_verification_request_model: Option<models::SecretVerificationRequestModel>,
     ) -> Result<models::WebAuthnLoginAssertionOptionsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/webauthn/assertion-options",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&secret_verification_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/webauthn/assertion-options")
+            .with_extension(AuthRequired::Bearer)
+            .json(&secret_verification_request_model)
+            .send_json()
+            .await
     }
 
     async fn attestation_options<'a>(
         &self,
         secret_verification_request_model: Option<models::SecretVerificationRequestModel>,
     ) -> Result<models::WebAuthnCredentialCreateOptionsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/webauthn/attestation-options",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&secret_verification_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/webauthn/attestation-options")
+            .with_extension(AuthRequired::Bearer)
+            .json(&secret_verification_request_model)
+            .send_json()
+            .await
     }
 
     async fn delete<'a>(
@@ -125,36 +106,20 @@ impl WebAuthnApi for WebAuthnApiClient {
         id: uuid::Uuid,
         secret_verification_request_model: Option<models::SecretVerificationRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/webauthn/{id}/delete",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&secret_verification_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, &format!("/webauthn/{id}/delete", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&secret_verification_request_model)
+            .send_empty()
+            .await
     }
 
     async fn get(&self) -> Result<models::WebAuthnCredentialResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/webauthn", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/webauthn")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn post<'a>(
@@ -163,19 +128,12 @@ impl WebAuthnApi for WebAuthnApiClient {
             models::WebAuthnLoginCredentialCreateRequestModel,
         >,
     ) -> Result<models::WebAuthnCredentialResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/webauthn", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&web_authn_login_credential_create_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/webauthn")
+            .with_extension(AuthRequired::Bearer)
+            .json(&web_authn_login_credential_create_request_model)
+            .send_json()
+            .await
     }
 
     async fn update_credential<'a>(
@@ -184,18 +142,11 @@ impl WebAuthnApi for WebAuthnApiClient {
             models::WebAuthnLoginCredentialUpdateRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/webauthn", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&web_authn_login_credential_update_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, "/webauthn")
+            .with_extension(AuthRequired::Bearer)
+            .json(&web_authn_login_credential_update_request_model)
+            .send_empty()
+            .await
     }
 }

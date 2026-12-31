@@ -77,6 +77,12 @@ impl std::fmt::Display for ProviderType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for ProviderType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for ProviderType {
     fn default() -> ProviderType {
         Self::Msp

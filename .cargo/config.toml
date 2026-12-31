@@ -1,3 +1,7 @@
+# Personal cargo settings that should not be committed, such as the kache wrapper described in the
+# README. The file is git-ignored and is skipped when it does not exist.
+include = [{ path = "config.local.toml", optional = true }]
+
 [resolver]
 incompatible-rust-versions = "fallback"
 

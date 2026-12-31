@@ -78,6 +78,12 @@ impl std::fmt::Display for AccessApprovalMode {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for AccessApprovalMode {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for AccessApprovalMode {
     fn default() -> AccessApprovalMode {
         Self::Automatic

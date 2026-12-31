@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -61,25 +60,15 @@ impl LicensesApi for LicensesApiClient {
         id: &'a str,
         key: Option<&'a str>,
     ) -> Result<models::UserLicense, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/licenses/user/{id}",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = key {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("key", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/licenses/user/{id}", id = crate::apis::urlencode(id)),
+            )
+            .with_query("key", &key)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn organization_sync<'a>(
@@ -89,22 +78,17 @@ impl LicensesApi for LicensesApiClient {
             models::SelfHostedOrganizationLicenseRequestModel,
         >,
     ) -> Result<models::OrganizationLicense, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/licenses/organization/{id}",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&self_hosted_organization_license_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/licenses/organization/{id}",
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&self_hosted_organization_license_request_model)
+            .send_json()
+            .await
     }
 }

@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -142,33 +141,17 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/ciphers/{id}/events",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/ciphers/{id}/events", id = crate::apis::urlencode(id)),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_organization<'a>(
@@ -178,33 +161,20 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{id}/events",
-            local_var_configuration.base_path,
-            id = crate::apis::urlencode(id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{id}/events",
+                    id = crate::apis::urlencode(id)
+                ),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_organization_user<'a>(
@@ -215,34 +185,21 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/users/{id}/events",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/users/{id}/events",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_projects<'a>(
@@ -253,34 +210,21 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/{orgId}/projects/{id}/events",
-            local_var_configuration.base_path,
-            id = id,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organization/{orgId}/projects/{id}/events",
+                    id = id,
+                    orgId = org_id
+                ),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_provider<'a>(
@@ -290,33 +234,17 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/events",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/providers/{providerId}/events", providerId = provider_id),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_provider_user<'a>(
@@ -327,34 +255,21 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/users/{id}/events",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/providers/{providerId}/users/{id}/events",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_secrets<'a>(
@@ -365,34 +280,21 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/{orgId}/secrets/{id}/events",
-            local_var_configuration.base_path,
-            id = id,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organization/{orgId}/secrets/{id}/events",
+                    id = id,
+                    orgId = org_id
+                ),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_send<'a>(
@@ -403,34 +305,21 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/sends/{id}/events",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/sends/{id}/events",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_service_accounts<'a>(
@@ -441,34 +330,21 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organization/{orgId}/service-account/{id}/events",
-            local_var_configuration.base_path,
-            orgId = org_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organization/{orgId}/service-account/{id}/events",
+                    orgId = org_id,
+                    id = id
+                ),
+            )
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_user<'a>(
@@ -477,28 +353,13 @@ impl EventsApi for EventsApiClient {
         end: Option<String>,
         continuation_token: Option<&'a str>,
     ) -> Result<models::EventResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/events", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("start", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("end", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/events")
+            .with_query("start", &start)
+            .with_query("end", &end)
+            .with_query("continuationToken", &continuation_token)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 }

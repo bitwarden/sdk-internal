@@ -44,6 +44,7 @@ pub enum PushType {
     PremiumStatusChanged,
     RefreshApproverInbox,
     RefreshAccessRequest,
+    SyncCipherUserFields,
 
     /// Unknown value returned from the server. This is used to handle forward compatibility.
     __Unknown(i64),
@@ -82,6 +83,7 @@ impl PushType {
             Self::PremiumStatusChanged => 27,
             Self::RefreshApproverInbox => 28,
             Self::RefreshAccessRequest => 29,
+            Self::SyncCipherUserFields => 30,
             Self::__Unknown(v) => *v,
         }
     }
@@ -118,6 +120,7 @@ impl PushType {
             27 => Self::PremiumStatusChanged,
             28 => Self::RefreshApproverInbox,
             29 => Self::RefreshAccessRequest,
+            30 => Self::SyncCipherUserFields,
             v => Self::__Unknown(v),
         }
     }
@@ -158,6 +161,12 @@ impl std::fmt::Display for PushType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for PushType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PushType {
     fn default() -> PushType {
         Self::SyncCipherUpdate

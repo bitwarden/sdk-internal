@@ -94,6 +94,7 @@ async fn internal_post_keys_for_jit_password_registration(
             request.salt.clone(),
             request.org_public_key.clone(),
         )
+        .await
         .map_err(|_| RegistrationError::Crypto)?;
 
     // TODO: Remove the legacy flow when the pm-34429-invite-link-auto-confirm flag is removed
@@ -240,6 +241,10 @@ async fn enroll_in_account_recovery(
             user_id.into(),
             Some(OrganizationUserResetPasswordEnrollmentRequestModel {
                 reset_password_key: Some(registration_crypto_result.reset_password_key.to_string()),
+                reset_password_key_contained_key_id: registration_crypto_result
+                    .user_key
+                    .key_id()
+                    .map(|key_id| key_id.to_string()),
                 master_password_hash: Some(
                     registration_crypto_result
                         .master_password_authentication_data
@@ -257,14 +262,21 @@ async fn enroll_in_account_recovery(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, num::NonZeroU32, str::FromStr};
+    use std::{
+        collections::HashMap,
+        num::NonZeroU32,
+        str::FromStr,
+        sync::{Arc, Mutex},
+    };
 
     use bitwarden_api_api::{
         apis::ApiClient,
         models::{KdfRequestModel, KdfType},
     };
     use bitwarden_core::Client;
-    use bitwarden_crypto::{EncString, Kdf, UnsignedSharedKey};
+    use bitwarden_crypto::{
+        BitwardenLegacyKeyBytes, EncString, Kdf, SymmetricCryptoKey, UnsignedSharedKey,
+    };
 
     use super::*;
 
@@ -296,8 +308,10 @@ mod tests {
         let registration_client = RegistrationClient::new(client);
 
         let expected_hint = "test hint";
+        let posted_key_id = Arc::new(Mutex::new(None::<String>));
+        let posted_key_id_mock = posted_key_id.clone();
 
-        let api_client = ApiClient::new_mocked(|mock| {
+        let api_client = ApiClient::new_mocked(move |mock| {
             mock.accounts_api
                 .expect_post_set_password()
                 .once()
@@ -386,6 +400,9 @@ mod tests {
                             )
                             .is_ok()
                         );
+                        *posted_key_id_mock.lock().unwrap() = enrollment_request
+                            .reset_password_key_contained_key_id
+                            .clone();
                         true
                     } else {
                         false
@@ -431,6 +448,12 @@ mod tests {
                 memory: NonZeroU32::new(32).unwrap(),
                 parallelism: NonZeroU32::new(4).unwrap(),
             }
+        );
+        let user_key =
+            SymmetricCryptoKey::try_from(&BitwardenLegacyKeyBytes::from(&result.user_key)).unwrap();
+        assert_eq!(
+            posted_key_id.lock().unwrap().as_deref(),
+            Some(user_key.key_id().unwrap().to_string().as_str())
         );
 
         // Assert that the mock expectations were met

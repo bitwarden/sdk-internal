@@ -11,7 +11,10 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 
 use crate::models;
-///
+/// PolicyType : The enterprise policies an organization can apply to its members. Each policy type
+/// corresponds to a setting or collection of settings that affect app behavior. The enterprise
+/// policies an organization can apply to its members. Each policy type corresponds to a setting or
+/// collection of settings that affect app behavior.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum PolicyType {
     TwoFactorAuthentication,
@@ -140,6 +143,12 @@ impl std::fmt::Display for PolicyType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for PolicyType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PolicyType {
     fn default() -> PolicyType {
         Self::TwoFactorAuthentication

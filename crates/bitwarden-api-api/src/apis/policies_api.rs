@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -81,38 +80,31 @@ impl PoliciesApi for PoliciesApiClient {
         org_id: uuid::Uuid,
         r#type: models::PolicyType,
     ) -> Result<models::PolicyStatusResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/organizations/{orgId}/policies/{type}", local_var_configuration.base_path, orgId=org_id, type=r#type.to_string());
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/policies/{type}", orgId = org_id, type = r#type),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_all<'a>(
         &self,
         org_id: &'a str,
     ) -> Result<models::PolicyStatusResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/policies",
-            local_var_configuration.base_path,
-            orgId = crate::apis::urlencode(org_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/policies",
+                    orgId = crate::apis::urlencode(org_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_by_token<'a>(
@@ -122,54 +114,34 @@ impl PoliciesApi for PoliciesApiClient {
         token: Option<&'a str>,
         organization_user_id: Option<uuid::Uuid>,
     ) -> Result<models::PolicyResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/policies/token",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = email {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("email", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("token", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = organization_user_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("organizationUserId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/organizations/{orgId}/policies/token", orgId = org_id),
+            )
+            .with_query("email", &email)
+            .with_query("token", &token)
+            .with_query("organizationUserId", &organization_user_id)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_master_password_policy<'a>(
         &self,
         org_id: uuid::Uuid,
     ) -> Result<models::PolicyResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{orgId}/policies/master-password",
-            local_var_configuration.base_path,
-            orgId = org_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{orgId}/policies/master-password",
+                    orgId = org_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn put<'a>(
@@ -178,17 +150,14 @@ impl PoliciesApi for PoliciesApiClient {
         r#type: models::PolicyType,
         save_policy_request: Option<models::SavePolicyRequest>,
     ) -> Result<models::PolicyResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/organizations/{orgId}/policies/{type}", local_var_configuration.base_path, orgId=org_id, type=r#type.to_string());
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&save_policy_request);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/organizations/{orgId}/policies/{type}", orgId = org_id, type = r#type),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&save_policy_request)
+            .send_json()
+            .await
     }
 }

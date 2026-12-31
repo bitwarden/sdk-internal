@@ -1,0 +1,7 @@
+{
+  "accountRecoveryKey": "4.UyRGo6J5YHHw1V0zxaJlsqjI3Evv/tvpdUxEYyRpzXFE9Hu+IgrngrY+zgH2E25JqsELbI5TXEleFW03tWMNPdtxXgIMdwmSOv9+lQh7ZjAu3s2x6RoS2wmrFPlwU9ZA7osiu7cLRw8Wse6YY2j4V36szaS8Xwer772pl8tN3SkZ7PlB5jsn3aasMajV9F31vA0MmAFgNhsHhct63Fln4QQgmHyIXufM0T2vRX/Wav8jGMVoDqEULBeJD+0f8jgTsKmb5oMh+CxLdk/L1bug0b9YQuKXCKlYT2idK7cuJyyMgh08hAGDXRQZQ+SACRzsKVtugpdKTdc51Z+dKx2cOw==",
+  "description": "A member of example-org with a V1 user key, enrolled in account recovery. Its vault has no V0 attachment, so it upgrades to user encryption V2 without changes.",
+  "memberVectorName": "v1-argon2id-password",
+  "name": "v1-argon2id",
+  "organizationVectorName": "example-org"
+}

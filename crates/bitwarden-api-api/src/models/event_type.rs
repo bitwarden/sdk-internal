@@ -190,6 +190,7 @@ pub enum EventType {
     Pam_AccessRule_Deleted,
     Pam_Rotation_Succeeded,
     Pam_Rotation_Failed,
+    Pam_AccessRequest_SubmissionRejected,
 
     /// Unknown value returned from the server. This is used to handle forward compatibility.
     __Unknown(i64),
@@ -374,6 +375,7 @@ impl EventType {
             Self::Pam_AccessRule_Deleted => 2611,
             Self::Pam_Rotation_Succeeded => 2612,
             Self::Pam_Rotation_Failed => 2613,
+            Self::Pam_AccessRequest_SubmissionRejected => 2614,
             Self::__Unknown(v) => *v,
         }
     }
@@ -560,6 +562,7 @@ impl EventType {
             2611 => Self::Pam_AccessRule_Deleted,
             2612 => Self::Pam_Rotation_Succeeded,
             2613 => Self::Pam_Rotation_Failed,
+            2614 => Self::Pam_AccessRequest_SubmissionRejected,
             v => Self::__Unknown(v),
         }
     }
@@ -600,6 +603,12 @@ impl std::fmt::Display for EventType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for EventType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for EventType {
     fn default() -> EventType {
         Self::User_LoggedIn

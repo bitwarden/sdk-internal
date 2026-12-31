@@ -1,0 +1,87 @@
+/// Generates a NIST-curve module body: scalar and point lengths, a secret key with its encodings
+/// and ECDH, and a public key.
+macro_rules! nist_curve_module {
+    ($module:ident, $scalar_len:expr) => {
+        use zeroize::Zeroizing;
+
+        use crate::{Error, backend};
+
+        /// Secret scalar length in bytes.
+        pub const SCALAR_LEN: usize = $scalar_len;
+        /// Uncompressed SEC1 point length in bytes (`0x04 || x || y`).
+        pub const SEC1_UNCOMPRESSED_LEN: usize = 1 + 2 * SCALAR_LEN;
+
+        /// Secret scalar.
+        #[derive(Clone)]
+        pub struct SecretKey(backend::$module::SecretKey);
+
+        impl zeroize::ZeroizeOnDrop for SecretKey where
+            backend::$module::SecretKey: zeroize::ZeroizeOnDrop
+        {
+        }
+
+        impl SecretKey {
+            /// Generates a fresh key.
+            pub fn generate() -> Self {
+                Self(backend::$module::SecretKey::generate())
+            }
+
+            /// Builds a key from a big-endian scalar.
+            pub fn from_bytes(scalar: &[u8; SCALAR_LEN]) -> Result<Self, Error> {
+                backend::$module::SecretKey::from_bytes(scalar).map(Self)
+            }
+
+            /// Returns the big-endian scalar.
+            pub fn to_bytes(&self) -> Zeroizing<[u8; SCALAR_LEN]> {
+                self.0.to_bytes()
+            }
+
+            /// Parses a PKCS#8 `PrivateKeyInfo`.
+            pub fn from_pkcs8_der(der: &[u8]) -> Result<Self, Error> {
+                backend::$module::SecretKey::from_pkcs8_der(der).map(Self)
+            }
+
+            /// Serializes as PKCS#8 `PrivateKeyInfo`.
+            pub fn to_pkcs8_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+                self.0.to_pkcs8_der()
+            }
+
+            /// Parses a SEC1 `ECPrivateKey`, with or without the optional public key field.
+            pub fn from_sec1_der(der: &[u8]) -> Result<Self, Error> {
+                backend::$module::SecretKey::from_sec1_der(der).map(Self)
+            }
+
+            /// Serializes as a SEC1 `ECPrivateKey` carrying the named curve and omitting the
+            /// optional public key field.
+            pub fn to_sec1_der(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+                self.0.to_sec1_der()
+            }
+
+            /// Returns the matching public key.
+            pub fn public_key(&self) -> PublicKey {
+                PublicKey(self.0.public_key())
+            }
+
+            /// ECDH with `peer`. Returns the shared point's x-coordinate.
+            pub fn diffie_hellman(&self, peer: &PublicKey) -> Zeroizing<[u8; SCALAR_LEN]> {
+                self.0.diffie_hellman(&peer.0)
+            }
+        }
+
+        /// Public point.
+        #[derive(Clone, PartialEq, Eq)]
+        pub struct PublicKey(backend::$module::PublicKey);
+
+        impl PublicKey {
+            /// Parses a SEC1 point (compressed or uncompressed).
+            pub fn from_sec1_bytes(bytes: &[u8]) -> Result<Self, Error> {
+                backend::$module::PublicKey::from_sec1_bytes(bytes).map(Self)
+            }
+
+            /// Returns the uncompressed SEC1 encoding.
+            pub fn to_sec1_uncompressed(&self) -> [u8; SEC1_UNCOMPRESSED_LEN] {
+                self.0.to_sec1_uncompressed()
+            }
+        }
+    };
+}

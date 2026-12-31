@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -75,84 +74,49 @@ impl SecretVersionsApi for SecretVersionsApiClient {
         &self,
         uuid_colon_colon_uuid: Option<Vec<uuid::Uuid>>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/secret-versions/delete",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&uuid_colon_colon_uuid);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/secret-versions/delete")
+            .with_extension(AuthRequired::Bearer)
+            .json(&uuid_colon_colon_uuid)
+            .send_empty()
+            .await
     }
 
     async fn get_by_id<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::SecretVersionResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/secret-versions/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, &format!("/secret-versions/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_many_by_ids<'a>(
         &self,
         uuid_colon_colon_uuid: Option<Vec<uuid::Uuid>>,
     ) -> Result<models::SecretVersionResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/secret-versions/get-by-ids",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&uuid_colon_colon_uuid);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/secret-versions/get-by-ids")
+            .with_extension(AuthRequired::Bearer)
+            .json(&uuid_colon_colon_uuid)
+            .send_json()
+            .await
     }
 
     async fn get_versions_by_secret_id<'a>(
         &self,
         secret_id: uuid::Uuid,
     ) -> Result<models::SecretVersionResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/secrets/{secretId}/versions",
-            local_var_configuration.base_path,
-            secretId = secret_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/secrets/{secretId}/versions", secretId = secret_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn restore_version<'a>(
@@ -160,21 +124,14 @@ impl SecretVersionsApi for SecretVersionsApiClient {
         secret_id: uuid::Uuid,
         restore_secret_version_request_model: Option<models::RestoreSecretVersionRequestModel>,
     ) -> Result<models::SecretResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/secrets/{secretId}/versions/restore",
-            local_var_configuration.base_path,
-            secretId = secret_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&restore_secret_version_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/secrets/{secretId}/versions/restore", secretId = secret_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&restore_secret_version_request_model)
+            .send_json()
+            .await
     }
 }

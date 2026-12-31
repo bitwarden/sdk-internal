@@ -23,12 +23,16 @@ use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClientExt as _;
 use bitwarden_crypto_sync_handler::CryptoSyncHandler;
 use bitwarden_crypto_sync_handler::CryptoSyncHandlerClientExt as _;
 use bitwarden_emergency_access::EmergencyAccessClientExt as _;
+#[cfg(feature = "wasm")]
 use bitwarden_encrypted_migrator::EncryptedMigratorClientExt as _;
 use bitwarden_exporters::ExporterClientExt as _;
 use bitwarden_generators::GeneratorClientsExt as _;
 use bitwarden_importers::ImporterClientExt as _;
 use bitwarden_managed_settings::{ManagedSettingsClient, ManagedSettingsClientExt as _};
 use bitwarden_member_administration::OrganizationUsersManagementClientExt as _;
+use bitwarden_organization_account_recovery::{
+    AccountRecoveryAdministratorClientExt as _, AccountRecoveryMemberClientExt as _,
+};
 use bitwarden_organization_crypto_management::OrganizationCryptoManagementClientExt as _;
 use bitwarden_organization_domains::OrganizationDomainsClientExt as _;
 use bitwarden_organization_invite_link::InviteLinkClientExt as _;
@@ -51,11 +55,13 @@ pub mod clients {
     pub use bitwarden_crypto_cipher_suite::CryptoCipherSuiteClient;
     pub use bitwarden_crypto_sync_handler::CryptoSyncHandlerClient;
     pub use bitwarden_emergency_access::EmergencyAccessClient;
-    pub use bitwarden_encrypted_migrator::EncryptedMigratorClient;
     pub use bitwarden_exporters::ExporterClient;
     pub use bitwarden_generators::GeneratorClient;
     pub use bitwarden_importers::ImporterClient;
     pub use bitwarden_member_administration::OrganizationUsersManagementClient;
+    pub use bitwarden_organization_account_recovery::{
+        AccountRecoveryAdministratorClient, AccountRecoveryMemberClient,
+    };
     pub use bitwarden_organization_crypto_management::OrganizationCryptoManagementClient;
     pub use bitwarden_organization_domains::OrganizationDomainsClient;
     pub use bitwarden_organization_invite_link::InviteLinkClient;
@@ -105,7 +111,10 @@ impl PasswordManagerClient {
         tokens: Arc<dyn ClientManagedTokens>,
         managed_settings: &ManagedSettingsClient,
     ) -> Self {
-        Self(Self::client_tokens_builder(settings, tokens, managed_settings).build())
+        let client = Self::client_tokens_builder(settings, tokens, managed_settings).build();
+        #[cfg(feature = "wasm")]
+        bitwarden_encrypted_migrator::setup_encrypted_migrator(&client);
+        Self(client)
     }
 
     /// Like [`new_with_client_tokens`](Self::new_with_client_tokens), and presents
@@ -199,6 +208,12 @@ impl PasswordManagerClient {
         self.0.crypto_sync_handler()
     }
 
+    /// Background encrypted migrations of the account
+    #[cfg(feature = "wasm")]
+    pub fn encrypted_migrator(&self) -> bitwarden_encrypted_migrator::EncryptedMigratorClient {
+        self.0.encrypted_migrator()
+    }
+
     /// Operations that manage the cryptographic machinery of a user account, including key-rotation
     pub fn user_crypto_management(
         &self,
@@ -286,9 +301,18 @@ impl PasswordManagerClient {
         self.0.organization_users_management()
     }
 
-    /// Encrypted migrations that bring the account's keys and encrypted data to the current format.
-    pub fn encrypted_migrator(&self) -> bitwarden_encrypted_migrator::EncryptedMigratorClient {
-        self.0.encrypted_migrator()
+    /// Account recovery operations of the signed-in organization member.
+    pub fn account_recovery_member(
+        &self,
+    ) -> bitwarden_organization_account_recovery::AccountRecoveryMemberClient {
+        self.0.account_recovery_member()
+    }
+
+    /// Account recovery operations of an organization's administrator.
+    pub fn account_recovery_administrator(
+        &self,
+    ) -> bitwarden_organization_account_recovery::AccountRecoveryAdministratorClient {
+        self.0.account_recovery_administrator()
     }
 
     /// Sync operations

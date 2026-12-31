@@ -4,7 +4,10 @@ import type {
   Folder,
   Kdf,
   KeyId,
+  MemberDecryptionType,
+  OrganizationUserStatusType,
   OrganizationUserType,
+  PolicyType,
   UnsignedSharedKey,
   V2UpgradeToken,
   WrappedAccountCryptographicState,
@@ -28,16 +31,19 @@ export type AccountId = string & { readonly __brand: "AccountId" };
 export interface UserEntity {
   userId: AccountId;
   email: string;
-  accountCryptographicState: WrappedAccountCryptographicState;
-  publicKey: string;
+  /** `null` for an account that SSO provisioned and that has not registered its keys yet. */
+  accountCryptographicState: WrappedAccountCryptographicState | null;
+  /** `null` when {@link accountCryptographicState} is `null`. */
+  publicKey: string | null;
   verifyingKey: string | null;
   /** Absent for a V1 account, which has no security state. */
   securityVersion?: number;
   /**
-   * The account's KDF settings, held separately from {@link masterPasswordUnlock} because an account
-   * with none — key connector, trusted device — still has them and still needs them to initialize.
+   * The KDF settings of the account's master password, or `null` for an account that has no master
+   * password. Prelogin answers with the server's default KDF for `null`, which the server stores for
+   * every new account.
    */
-  kdf: Kdf;
+  kdf: Kdf | null;
   /**
    * The id of the account's user key.
    *
@@ -56,6 +62,8 @@ export interface UserEntity {
   upgradeToken?: V2UpgradeToken;
   /** Organization keys sealed to this account, keyed by organization id. */
   organizationKeys: Record<string, string>;
+  /** Whether the account has verified its email address. Absent means verified. */
+  emailVerified?: boolean;
 }
 
 /**
@@ -80,14 +88,44 @@ export interface FolderEntity {
 
 /** A member of an organization, as the server holds it. */
 export interface OrganizationMember {
+  /** The id an admin addresses the membership by. */
+  organizationUserId: string;
   userId: string;
-  /** The member's role, which the server authorizes organization key changes by. */
+  /** The member's role, which the server authorizes administrative changes by. */
   type: OrganizationUserType;
-  /** The organization key sealed to this member's public key. */
-  organizationKeySealedToMember: string;
+  /**
+   * How far the member has joined. An accepted member belongs to the organization but holds no
+   * organization key until it is confirmed, so it cannot reach organization data yet.
+   */
+  status: OrganizationUserStatusType;
+  /** The organization key sealed to this member's public key, `null` until confirmed. */
+  organizationKeySealedToMember: string | null;
   /** Present only for a member enrolled in account recovery. */
   accountRecoveryKey?: string;
+  /**
+   * The id of the user key that {@link accountRecoveryKey} contains.
+   *
+   * The server stores only an id that it compared with the user's key id, so this is absent for a
+   * key stored before the server recorded ids, and for a member whose account has no user key id.
+   */
+  accountRecoveryKeyContainedKeyId?: KeyId;
+  /**
+   * Written by a V1 to V2 rotation, which leaves {@link accountRecoveryKey} wrapping the old user
+   * key. The membership is pending an admin upgrade while this is set.
+   */
+  v2UpgradeToken?: V2UpgradeToken;
+  /**
+   * The name of the member's default collection, encrypted with the organization key. Present only
+   * for a member that confirmed itself through an invite link, which names the collection.
+   */
+  defaultCollectionName?: string;
 }
+
+/** A confirmed member, which holds the organization key. */
+export type ConfirmedMember = OrganizationMember & {
+  status: OrganizationUserStatusType.Confirmed;
+  organizationKeySealedToMember: string;
+};
 
 /** An organization as the server holds it. */
 export interface OrganizationEntity {
@@ -97,6 +135,80 @@ export interface OrganizationEntity {
   wrappedPrivateKey?: string;
   organizationKeyId: string | null;
   members: OrganizationMember[];
+  /** A disabled organization answers as though it did not exist. */
+  enabled: boolean;
+  /** Whether the organization's plan includes invite links. */
+  useInviteLinks: boolean;
+  /** How many members the plan allows, `null` for no limit. */
+  seats: number | null;
+  /** Whether the organization's plan includes policies. */
+  usePolicies: boolean;
+  /** Whether the organization's plan includes account recovery. */
+  useResetPassword: boolean;
+  /** The organization's SSO configuration, absent when it has none. */
+  sso?: OrganizationSsoConfig;
+}
+
+/** An organization's SSO configuration, as the server holds it. */
+export interface OrganizationSsoConfig {
+  /** The identifier a member enters to start an SSO login. */
+  identifier: string;
+  enabled: boolean;
+  /** How members decrypt their vault once SSO authenticated them. */
+  memberDecryptionType: MemberDecryptionType;
+}
+
+/** A device an account logged in from, as the server holds it. */
+export interface DeviceEntity {
+  id: string;
+  userId: AccountId;
+  /** The identifier the client generated for itself, unique per account. */
+  identifier: string;
+  /**
+   * The keys that make the device trusted, absent until the account trusts it: the user key
+   * encrypted with the device's public key, and the device key pair, protected by the user key and
+   * by the device key.
+   */
+  encryptedUserKey?: string;
+  encryptedPublicKey?: string;
+  encryptedPrivateKey?: string;
+}
+
+/** An access token's session: the account it authenticates, from the device it was issued to. */
+export interface SessionEntity {
+  userId: AccountId;
+  deviceIdentifier: string;
+}
+
+/**
+ * An organization's policy, as the server holds it. An organization has at most one policy of each
+ * type.
+ */
+export interface PolicyEntity {
+  id: string;
+  organizationId: string;
+  type: PolicyType;
+  enabled: boolean;
+  /** The policy's settings, which the server stores as JSON. `null` for a policy with none. */
+  data: Record<string, unknown> | null;
+  revisionDate: string;
+}
+
+/**
+ * An organization's invite link, as the server holds it. An organization has at most one, so the
+ * table keys on the organization id.
+ */
+export interface OrganizationInviteLinkEntity {
+  id: string;
+  /** Generated by the server; invitees present it alongside the secret only the link carries. */
+  code: string;
+  organizationId: string;
+  allowedDomains: string[];
+  /** The sealed invite, opaque to the server. */
+  invite: string;
+  supportsConfirmation: boolean;
+  creationDate: string;
+  revisionDate: string;
 }
 
 /** An emergency access grant, as the server holds it. */
@@ -114,4 +226,36 @@ export interface EmergencyAccessEntity {
   keyEncrypted: UnsignedSharedKey | null;
   /** The token the invite email carries, which the grantee accepts with. */
   inviteToken: string;
+}
+
+/**
+ * A request from a device that is logged in but cannot unlock, as the server holds it.
+ *
+ * Only admin approval requests are modelled, so every request belongs to an organization. The
+ * server's other types, where the member's own devices answer, carry none.
+ */
+export interface AuthRequestEntity {
+  id: string;
+  userId: AccountId;
+  organizationId: string;
+  /** The requesting device's public key: base64, SPKI DER. */
+  publicKey: string;
+  requestDeviceIdentifier: string;
+  /**
+   * The device type's display name (`Android`, `Chrome`…), which is what the server serves. The
+   * server stores the numeric `DeviceType` and looks the name up on the way out.
+   */
+  requestDeviceType: string;
+  /** The numeric `DeviceType` the device sent. */
+  requestDeviceTypeValue: number;
+  requestIpAddress: string;
+  requestCountryName: string | null;
+  /** The code the device chose. The server holds it; an admin never sees it. */
+  accessCode: string;
+  creationDate: string;
+  /** The user key an admin shared with the device, encapsulated to its public key. */
+  key: string | null;
+  /** `true` or `false` once an admin answered, `null` before. */
+  approved: boolean | null;
+  responseDate: string | null;
 }

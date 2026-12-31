@@ -1,7 +1,9 @@
-/// Generates a hash module body: `DIGEST_LEN`, one-shot `digest()`, an incremental hasher, and
-/// tests against the FIPS 180 "abc" and empty-input known answers.
+/// Generates a hash module body: `DIGEST_LEN`, one-shot `digest()`, and an incremental hasher.
+///
+/// The four-argument form also generates tests against the "abc" and empty-input known answers;
+/// modules that pass only two write their own tests.
 macro_rules! hash_module {
-    ($hasher:ident, $len:expr, $abc_kat:expr, $empty_kat:expr) => {
+    ($hasher:ident, $len:expr) => {
         use crate::backend;
 
         /// Digest length in bytes.
@@ -34,6 +36,10 @@ macro_rules! hash_module {
                 self.0.finalize()
             }
         }
+    };
+
+    ($hasher:ident, $len:expr, $abc_kat:expr, $empty_kat:expr) => {
+        hash_module!($hasher, $len);
 
         #[cfg(test)]
         mod tests {

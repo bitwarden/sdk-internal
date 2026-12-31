@@ -35,6 +35,21 @@ pub struct WebAuthnCredentialResponseModel {
     )]
     pub prf_status: Option<models::WebAuthnPrfStatus>,
     #[serde(
+        rename = "algorithm",
+        alias = "Algorithm",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub algorithm: Option<models::Algorithm>,
+    /// Whether the credential's algorithm is in
+    /// Bit.Core.Settings.GlobalSettings.WebAuthnSettings.AlgorithmsNeedingReview. Informative
+    /// only: the credential still works for login.
+    #[serde(
+        rename = "needsReview",
+        alias = "NeedsReview",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub needs_review: Option<bool>,
+    #[serde(
         rename = "encryptedUserKey",
         alias = "EncryptedUserKey",
         skip_serializing_if = "Option::is_none"
@@ -55,6 +70,8 @@ impl WebAuthnCredentialResponseModel {
             id: None,
             name: None,
             prf_status: None,
+            algorithm: None,
+            needs_review: None,
             encrypted_user_key: None,
             encrypted_public_key: None,
         }

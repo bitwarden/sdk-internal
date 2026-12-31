@@ -42,6 +42,17 @@ type ProtocolLockHook = Box<dyn Fn(UserId) + Send + Sync>;
 /// outlives a process reload the way state on disk does.
 pub(crate) type PersistedManualLocks = Arc<Mutex<HashMap<UserId, u64>>>;
 
+/// Per user, the date of the latest activity. Owned by the device, like
+/// [`PersistedManualLocks`].
+pub(crate) type PersistedActivity = Arc<Mutex<HashMap<UserId, u64>>>;
+
+/// What the driver persists, owned by the device so it outlives a process reload.
+#[derive(Clone, Default)]
+pub(crate) struct PersistedState {
+    pub(crate) last_manual_locks: PersistedManualLocks,
+    pub(crate) activity: PersistedActivity,
+}
+
 /// In-memory lock state implementing [`SharedUnlockDriver`].
 ///
 /// Lock and unlock flip the state *immediately* and then await a settling tail. Because a peer's
@@ -64,6 +75,9 @@ struct StoreInner {
     delays: LockDelays,
     vault_url: Option<String>,
     last_manual_locks: PersistedManualLocks,
+    activity: PersistedActivity,
+    /// Per user, the activity date this device held when the protocol last unlocked that user.
+    activity_at_protocol_unlock: Mutex<HashMap<UserId, Option<u64>>>,
     topology: TopologyId,
     /// Called after a protocol-driven lock has fully settled. Used to implement device quirks.
     on_protocol_lock_settled: Mutex<Option<ProtocolLockHook>>,
@@ -76,7 +90,7 @@ impl LockStateStore {
         users: &[UserId],
         delays: LockDelays,
         vault_url: Option<String>,
-        last_manual_locks: PersistedManualLocks,
+        persisted: PersistedState,
         topology: TopologyId,
     ) -> Self {
         Self(Arc::new(StoreInner {
@@ -86,7 +100,9 @@ impl LockStateStore {
             in_flight: Mutex::new(HashMap::new()),
             delays,
             vault_url,
-            last_manual_locks,
+            last_manual_locks: persisted.last_manual_locks,
+            activity: persisted.activity,
+            activity_at_protocol_unlock: Mutex::new(HashMap::new()),
             topology,
             on_protocol_lock_settled: Mutex::new(None),
         }))
@@ -109,8 +125,34 @@ impl LockStateStore {
         }
     }
 
+    /// The user's latest activity date on this device.
+    pub(crate) fn activity(&self, user_id: UserId) -> Option<u64> {
+        self.lock_activity().get(&user_id).copied()
+    }
+
+    /// The activity date this device held when the protocol last unlocked the user. `None` when
+    /// the protocol never unlocked it; `Some(None)` when it held no activity date at the time.
+    pub(crate) fn activity_at_protocol_unlock(&self, user_id: UserId) -> Option<Option<u64>> {
+        self.0
+            .activity_at_protocol_unlock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&user_id)
+            .copied()
+    }
+
+    /// Records activity locally, as user interaction would.
+    pub(super) fn record_activity(&self, user_id: UserId, active_at: u64) {
+        self.lock_activity().insert(user_id, active_at);
+    }
+
     pub(crate) fn knows(&self, user_id: UserId) -> bool {
         self.lock_states().contains_key(&user_id)
+    }
+
+    /// Removes the user from this device.
+    pub(super) fn log_out(&self, user_id: UserId) {
+        self.lock_states().remove(&user_id);
     }
 
     /// Applies a lock (`None`) or unlock locally, as if the UI had done it.
@@ -212,6 +254,13 @@ impl LockStateStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn lock_activity(&self) -> std::sync::MutexGuard<'_, HashMap<UserId, u64>> {
+        self.0
+            .activity
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn lock_states(
         &self,
     ) -> std::sync::MutexGuard<'_, HashMap<UserId, Option<SymmetricCryptoKey>>> {
@@ -239,6 +288,13 @@ impl SharedUnlockDriver for LockStateStore {
     }
 
     async fn unlock_user(&self, user_id: UserId, user_key: SymmetricCryptoKey) -> Result<(), ()> {
+        let activity = self.activity(user_id);
+        self.0
+            .activity_at_protocol_unlock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(user_id, activity);
+
         self.apply(user_id, Some(user_key), LockOrigin::Protocol)
             .await
     }
@@ -280,6 +336,21 @@ impl SharedUnlockDriver for LockStateStore {
 
     async fn get_last_manual_lock(&self, user_id: UserId) -> Option<u64> {
         self.lock_manual_locks().get(&user_id).copied()
+    }
+
+    async fn get_last_activity(&self, user_id: UserId) -> Option<u64> {
+        self.activity(user_id)
+    }
+
+    async fn set_last_activity(&self, user_id: UserId, active_at: u64) {
+        emit_log(
+            self.0.topology,
+            &self.0.device_name,
+            kind::ACTIVITY,
+            Some(user_id),
+            &active_at.to_string(),
+        );
+        self.record_activity(user_id, active_at);
     }
 
     async fn discover_leader(&self) -> Option<Endpoint> {

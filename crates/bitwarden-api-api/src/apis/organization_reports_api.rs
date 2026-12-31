@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -146,20 +145,11 @@ impl OrganizationReportsApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl OrganizationReportsApi for OrganizationReportsApiClient {
     async fn azure_validate_file(&self) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/file/validate/azure",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/reports/organizations/file/validate/azure")
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn create_organization_report<'a>(
@@ -167,22 +157,18 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         organization_id: uuid::Uuid,
         add_organization_report_request_model: Option<models::AddOrganizationReportRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&add_organization_report_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/reports/organizations/{organizationId}",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&add_organization_report_request_model)
+            .send_empty()
+            .await
     }
 
     async fn delete_organization_report<'a>(
@@ -190,22 +176,18 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         organization_id: uuid::Uuid,
         report_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/{reportId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/reports/organizations/{organizationId}/{reportId}",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn download_report_file<'a>(
@@ -213,43 +195,35 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         organization_id: uuid::Uuid,
         report_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/{reportId}/file/download",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/reports/organizations/{organizationId}/{reportId}/file/download",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_latest_organization_report<'a>(
         &self,
         organization_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/latest",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/reports/organizations/{organizationId}/latest",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_organization_report<'a>(
@@ -257,22 +231,18 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         organization_id: uuid::Uuid,
         report_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/{reportId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/reports/organizations/{organizationId}/{reportId}",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_organization_report_application_data<'a>(
@@ -280,22 +250,18 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         organization_id: uuid::Uuid,
         report_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/data/application/{reportId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/reports/organizations/{organizationId}/data/application/{reportId}",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_organization_report_summary<'a>(
@@ -303,22 +269,18 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         organization_id: uuid::Uuid,
         report_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/data/summary/{reportId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/reports/organizations/{organizationId}/data/summary/{reportId}",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_organization_report_summary_data_by_date_range<'a>(
@@ -327,29 +289,19 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         start_date: Option<String>,
         end_date: Option<String>,
     ) -> Result<Vec<models::OrganizationReportSummaryDataResponse>, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/data/summary",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = start_date {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("startDate", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = end_date {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("endDate", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/reports/organizations/{organizationId}/data/summary",
+                    organizationId = organization_id
+                ),
+            )
+            .with_query("startDate", &start_date)
+            .with_query("endDate", &end_date)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn renew_file_upload_url<'a>(
@@ -358,26 +310,19 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         report_id: uuid::Uuid,
         report_file_id: Option<&'a str>,
     ) -> Result<models::OrganizationReportFileResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/{reportId}/file/renew",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = report_file_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("reportFileId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/reports/organizations/{organizationId}/{reportId}/file/renew",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_query("reportFileId", &report_file_id)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn update_organization_report<'a>(
@@ -388,24 +333,19 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
             models::UpdateOrganizationReportV2RequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/{reportId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PATCH, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&update_organization_report_v2_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PATCH,
+                &format!(
+                    "/reports/organizations/{organizationId}/{reportId}",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&update_organization_report_v2_request_model)
+            .send_empty()
+            .await
     }
 
     async fn update_organization_report_application_data<'a>(
@@ -416,24 +356,19 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
             models::UpdateOrganizationReportApplicationDataRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/data/application/{reportId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PATCH, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&update_organization_report_application_data_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PATCH,
+                &format!(
+                    "/reports/organizations/{organizationId}/data/application/{reportId}",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&update_organization_report_application_data_request_model)
+            .send_empty()
+            .await
     }
 
     async fn update_organization_report_summary<'a>(
@@ -444,24 +379,19 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
             models::UpdateOrganizationReportSummaryRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/data/summary/{reportId}",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PATCH, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&update_organization_report_summary_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PATCH,
+                &format!(
+                    "/reports/organizations/{organizationId}/data/summary/{reportId}",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&update_organization_report_summary_request_model)
+            .send_empty()
+            .await
     }
 
     async fn upload_report_file<'a>(
@@ -470,25 +400,18 @@ impl OrganizationReportsApi for OrganizationReportsApiClient {
         report_id: uuid::Uuid,
         report_file_id: Option<&'a str>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/reports/organizations/{organizationId}/{reportId}/file",
-            local_var_configuration.base_path,
-            organizationId = organization_id,
-            reportId = report_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = report_file_id {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("reportFileId", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/reports/organizations/{organizationId}/{reportId}/file",
+                    organizationId = organization_id,
+                    reportId = report_id
+                ),
+            )
+            .with_query("reportFileId", &report_file_id)
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 }

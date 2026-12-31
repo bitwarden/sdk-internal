@@ -1,6 +1,7 @@
 import type {
   Cipher,
   ClientSettings,
+  FeatureFlags,
   Folder,
   InitUserCryptoMethod,
   InitUserCryptoRequest,
@@ -94,6 +95,9 @@ export class LocalState {
 
   /** Applies to clients built after it is set. */
   unlockMigrations = UnlockMigrations.Perform;
+
+  /** The feature flags the host loads into each client it unlocks. */
+  featureFlags: FeatureFlags = new Map();
 
   private identity: LocalIdentity | undefined;
 
@@ -233,6 +237,7 @@ export class LocalState {
 
     if (client === undefined) {
       client = this.locked();
+      await client.platform().load_flags(this.featureFlags);
       await client.crypto().initialize_user_crypto(request);
     } else {
       await client.unlock().unlock({ legacy: request });

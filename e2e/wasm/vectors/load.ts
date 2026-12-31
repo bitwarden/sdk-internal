@@ -31,7 +31,7 @@ import type {
   WrappedAccountCryptographicState,
 } from "@bitwarden/sdk-internal";
 
-import type { SeedAccount, SeedOrganization } from "../server-emulator/server-emulator";
+import type { SeedAccount, SeedOrganization, SeedVault } from "../server-emulator/server-emulator";
 
 const VECTORS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../test-vectors");
 
@@ -73,12 +73,23 @@ export interface RawCryptographicStateVector {
  */
 export type AttachmentVersion = "V0" | "V1" | "V2";
 
+/** An attachment's file, base64: the bytes storage serves, and the plaintext they decrypt to. */
+export interface AttachmentContentsVector {
+  encrypted: string;
+  decrypted: string;
+}
+
 export interface CipherKeysVector {
   cipherKey: string | null;
   cipherKeyId: KeyId | null;
   attachments: Record<
     string,
-    { version: AttachmentVersion; key: string | null; keyId: KeyId | null }
+    {
+      version: AttachmentVersion;
+      key: string | null;
+      keyId: KeyId | null;
+      contents: AttachmentContentsVector;
+    }
   >;
 }
 
@@ -129,7 +140,6 @@ export interface OrganizationMemberVector {
   /** Name of the user vector this member is. */
   userVectorName: string;
   organizationKeySealedToMember: UnsignedSharedKey;
-  accountRecoveryKey?: UnsignedSharedKey;
 }
 
 export interface OrganizationVector {
@@ -156,6 +166,18 @@ export interface EmergencyAccessVector {
   grantorUserKeySealedToGrantee: UnsignedSharedKey;
 }
 
+/** An organization member's enrollment in the organization's account recovery. */
+export interface AccountRecoveryVector {
+  name: string;
+  description: string;
+  /** Name of the organization vector the member is enrolled in. */
+  organizationVectorName: string;
+  /** Name of the user vector of the enrolled member. */
+  memberVectorName: string;
+  /** The member's user key, sealed to the organization's public key. */
+  accountRecoveryKey: UnsignedSharedKey;
+}
+
 function loadDir<T extends { name: string }>(subdir: string): T[] {
   const directory = join(VECTORS_DIR, subdir);
   const files = readdirSync(directory)
@@ -174,6 +196,8 @@ export const loadOrganizationVectors = (): OrganizationVector[] =>
   loadDir<OrganizationVector>("organizations");
 export const loadEmergencyAccessVectors = (): EmergencyAccessVector[] =>
   loadDir<EmergencyAccessVector>("emergency-access");
+export const loadAccountRecoveryVectors = (): AccountRecoveryVector[] =>
+  loadDir<AccountRecoveryVector>("account-recovery");
 
 /** The named vector, or a listing of what is available. */
 function userVector(vectors: UserVector[], name: string): UserVector {
@@ -195,6 +219,21 @@ export function unlockMethodName(method: InitUserCryptoMethod): string {
     throw new Error("unlock method has no variant");
   }
   return name;
+}
+
+/** A vector's ciphers as the server emulator seeds them, with their attachment files. */
+function toSeedCiphers(ciphers: CipherVectorItem[]): SeedVault["ciphers"] {
+  return ciphers.map((cipher) => ({
+    id: cipher.id,
+    encrypted: cipher.encrypted,
+    decrypted: cipher.decrypted,
+    attachmentFiles: Object.fromEntries(
+      Object.entries(cipher.keys.attachments).map(([id, attachment]) => [
+        id,
+        { version: attachment.version, ...attachment.contents },
+      ]),
+    ),
+  }));
 }
 
 /** A user vector as the server emulator seeds it. */
@@ -223,7 +262,7 @@ export function toSeedAccount(vector: UserVector): SeedAccount {
       verifyingKey: raw.verifyingKey,
     },
     vault: {
-      ciphers: vector.vault.ciphers,
+      ciphers: toSeedCiphers(vector.vault.ciphers),
       folders: vector.vault.folders,
     },
   };
@@ -248,8 +287,7 @@ export function toSeedOrganization(
     members: vector.members.map((member) => ({
       userEmail: userVector(users, member.userVectorName).account.email,
       organizationKeySealedToMember: member.organizationKeySealedToMember,
-      accountRecoveryKey: member.accountRecoveryKey ?? undefined,
     })),
-    vault: { ciphers: vector.vault.ciphers },
+    vault: { ciphers: toSeedCiphers(vector.vault.ciphers) },
   };
 }

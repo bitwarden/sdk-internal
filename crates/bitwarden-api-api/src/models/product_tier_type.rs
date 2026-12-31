@@ -83,6 +83,12 @@ impl std::fmt::Display for ProductTierType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for ProductTierType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for ProductTierType {
     fn default() -> ProductTierType {
         Self::Free

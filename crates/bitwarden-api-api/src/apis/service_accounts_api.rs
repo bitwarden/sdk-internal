@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -97,21 +96,12 @@ impl ServiceAccountsApi for ServiceAccountsApiClient {
         &self,
         uuid_colon_colon_uuid: Option<Vec<uuid::Uuid>>,
     ) -> Result<models::BulkDeleteResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/delete",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&uuid_colon_colon_uuid);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/service-accounts/delete")
+            .with_extension(AuthRequired::Bearer)
+            .json(&uuid_colon_colon_uuid)
+            .send_json()
+            .await
     }
 
     async fn create<'a>(
@@ -119,22 +109,18 @@ impl ServiceAccountsApi for ServiceAccountsApiClient {
         organization_id: uuid::Uuid,
         service_account_create_request_model: Option<models::ServiceAccountCreateRequestModel>,
     ) -> Result<models::ServiceAccountResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/service-accounts",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&service_account_create_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/service-accounts",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&service_account_create_request_model)
+            .send_json()
+            .await
     }
 
     async fn create_access_token<'a>(
@@ -142,64 +128,40 @@ impl ServiceAccountsApi for ServiceAccountsApiClient {
         id: uuid::Uuid,
         access_token_create_request_model: Option<models::AccessTokenCreateRequestModel>,
     ) -> Result<models::AccessTokenCreationResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}/access-tokens",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&access_token_create_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/service-accounts/{id}/access-tokens", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&access_token_create_request_model)
+            .send_json()
+            .await
     }
 
     async fn get_access_tokens<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::AccessTokenResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}/access-tokens",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/service-accounts/{id}/access-tokens", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_by_service_account_id<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::ServiceAccountResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, &format!("/service-accounts/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn list_by_organization<'a>(
@@ -207,25 +169,18 @@ impl ServiceAccountsApi for ServiceAccountsApiClient {
         organization_id: uuid::Uuid,
         include_access_to_secrets: Option<bool>,
     ) -> Result<models::ServiceAccountSecretsDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/service-accounts",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = include_access_to_secrets {
-            local_var_req_builder = local_var_req_builder
-                .query(&[("includeAccessToSecrets", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/service-accounts",
+                    organizationId = organization_id
+                ),
+            )
+            .with_query("includeAccessToSecrets", &include_access_to_secrets)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn revoke_access_tokens<'a>(
@@ -233,22 +188,15 @@ impl ServiceAccountsApi for ServiceAccountsApiClient {
         id: uuid::Uuid,
         revoke_access_tokens_request: Option<models::RevokeAccessTokensRequest>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}/access-tokens/revoke",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&revoke_access_tokens_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/service-accounts/{id}/access-tokens/revoke", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&revoke_access_tokens_request)
+            .send_empty()
+            .await
     }
 
     async fn update<'a>(
@@ -256,21 +204,11 @@ impl ServiceAccountsApi for ServiceAccountsApiClient {
         id: uuid::Uuid,
         service_account_update_request_model: Option<models::ServiceAccountUpdateRequestModel>,
     ) -> Result<models::ServiceAccountResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&service_account_update_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PUT, &format!("/service-accounts/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&service_account_update_request_model)
+            .send_json()
+            .await
     }
 }

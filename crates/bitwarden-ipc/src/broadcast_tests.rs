@@ -3,11 +3,7 @@
 //! Each test encodes one property of broadcasting: how a group is resolved, when the client
 //! refuses to send, and how per-endpoint outcomes are reported.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, broadcast};
@@ -17,9 +13,10 @@ use crate::{
     IncomingMessage, IpcClient, IpcClientExt, IpcClientImpl, IpcErrorKind,
     NoEncryptionCryptoProvider, NoiseCryptoProvider, NoiseCryptoProviderState,
     NoopCommunicationBackend, OutgoingMessage, PayloadTypeName, SendError, Source,
+    crypto_provider::noise::crypto_provider::SessionsProbe,
     traits::{
         BroadcastResolution, CommunicationBackend, CommunicationBackendReceiver,
-        InMemorySessionRepository, SessionRepository, TestCommunicationBackend,
+        InMemorySessionRepository, TestCommunicationBackend,
     },
 };
 
@@ -298,50 +295,23 @@ impl CommunicationBackendReceiver for TestNetworkReceiver {
     }
 }
 
-/// A session repository whose contents stay inspectable after it is handed to a client.
-#[derive(Clone, Default)]
-struct SharedSessions(Arc<InMemorySessionRepository<NoiseCryptoProviderState>>);
-
-impl SharedSessions {
-    async fn endpoints(&self) -> HashSet<Endpoint> {
-        self.0.read().await.keys().cloned().collect()
-    }
-}
-
-impl SessionRepository<NoiseCryptoProviderState> for SharedSessions {
-    type GetError = ();
-    type SaveError = ();
-    type RemoveError = ();
-
-    async fn get(&self, destination: Endpoint) -> Result<Option<NoiseCryptoProviderState>, ()> {
-        self.0.get(destination).await
-    }
-
-    async fn save(
-        &self,
-        destination: Endpoint,
-        session: NoiseCryptoProviderState,
-    ) -> Result<(), ()> {
-        self.0.save(destination, session).await
-    }
-
-    async fn remove(&self, destination: Endpoint) -> Result<(), ()> {
-        self.0.remove(destination).await
-    }
-}
-
-type NetworkClient = IpcClientImpl<NoiseCryptoProvider, TestNetworkBackend, SharedSessions>;
+type NetworkClient = IpcClientImpl<
+    NoiseCryptoProvider,
+    TestNetworkBackend,
+    InMemorySessionRepository<NoiseCryptoProviderState>,
+>;
 
 async fn start_node(
     network: &TestNetwork,
     source: Source,
     resolution: BroadcastResolution,
-) -> (NetworkClient, SharedSessions) {
-    let sessions = SharedSessions::default();
+) -> (NetworkClient, SessionsProbe) {
+    let provider = NoiseCryptoProvider::new();
+    let sessions = provider.probe();
     let client = IpcClientImpl::new(
-        NoiseCryptoProvider::new(),
+        provider,
         network.join(source, resolution),
-        sessions.clone(),
+        InMemorySessionRepository::new(HashMap::new()),
     );
     client.start(None).await.expect("client should start");
     (client, sessions)
@@ -401,7 +371,7 @@ async fn broadcast_fans_out_over_per_peer_encrypted_sessions() {
         "every send should succeed, got {results:?}"
     );
     assert_eq!(
-        hub_sessions.endpoints().await,
+        hub_sessions.peers(),
         peer_ids.iter().map(|id| foreground(*id)).collect(),
         "the hub should hold exactly one session per resolved peer"
     );

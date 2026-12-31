@@ -2,23 +2,36 @@
 // hook that connects the emulator to the SDK's HTTP client.
 
 import { ApiServer } from "./api-server";
+import { AttachmentStorage, attachmentFileKey } from "./attachment-storage";
+import { AuthRequestServer } from "./auth-request-server";
 import { Database } from "./database";
 import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
 import type {
   AccountId,
+  DeviceEntity,
+  OrganizationEntity,
   OrganizationMember,
+  OrganizationSsoConfig,
+  PolicyEntity,
   StoredMasterPasswordUnlock,
   UserEntity,
 } from "./entities";
 import { installHttpMock, type HttpMock, type Routes } from "./http-mock";
 import { IdentityServer } from "./identity-server";
 import { KeyConnectorServer } from "./key-connector-server";
-import { API_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
+import { OrganizationInviteLinkServer } from "./organization-invite-link-server";
+import { policyOf } from "./policies";
+import { SsoJitProvisionFinishServer } from "./sso-jit-provision-finish-server";
+import { API_URL, ATTACHMENTS_URL, IDENTITY_URL, KEY_CONNECTOR_URL } from "./urls";
 
 import { asAccountId, asEncString, fromUuid } from "../tests/type-assertion-helpers";
 import {
   toSeedAccount,
+  toSeedOrganization,
+  type AccountRecoveryVector,
+  type AttachmentVersion,
+  type OrganizationVector,
   type EmergencyAccessVector,
   type PrivateKey,
   type UserVector,
@@ -35,16 +48,17 @@ import type {
   Kdf,
   KeyId,
   OrganizationId,
+  PolicyType,
   PublicKey,
   SymmetricKey,
   UserId,
   V2UpgradeToken,
   WrappedAccountCryptographicState,
 } from "@bitwarden/sdk-internal";
-import { OrganizationUserType } from "@bitwarden/sdk-internal";
+import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
 
 /** Binds every route key in `routes` to `origin`. */
-function bindToOrigin(routes: Routes, origin: string): Routes {
+export function bindToOrigin(routes: Routes, origin: string): Routes {
   return Object.fromEntries(
     Object.entries(routes).map(([key, handler]) => {
       const separator = key.indexOf(" ");
@@ -105,8 +119,22 @@ export function toMasterPasswordUnlock(vector: SeedAccount): StoredMasterPasswor
   return null;
 }
 
+/** An attachment's file: the bytes storage serves, and the plaintext they decrypt to. Base64. */
+export interface SeedAttachmentFile {
+  /** Which generation of attachment key the file was sealed with. */
+  version: AttachmentVersion;
+  encrypted: string;
+  decrypted: string;
+}
+
 export interface SeedVault {
-  ciphers?: { id: string; encrypted: Cipher; decrypted?: CipherView }[];
+  ciphers?: {
+    id: string;
+    encrypted: Cipher;
+    decrypted?: CipherView;
+    /** Files of the cipher's attachments, keyed by attachment id. */
+    attachmentFiles?: Record<string, SeedAttachmentFile>;
+  }[];
   folders?: { id: string; encrypted: Folder; decrypted?: FolderView }[];
 }
 
@@ -127,7 +155,36 @@ export interface SeedOrganization {
   vault?: SeedVault;
 }
 
-/** What {@link ApiServer.seedUser} hands back, so a test does not have to dig the account out again. */
+/**
+ * What a test sets on a seeded organization that the vectors do not record: the plan's limits.
+ * Members join an unlimited plan that includes invite links, policies, and account recovery.
+ */
+export interface SeedOrganizationOptions {
+  useInviteLinks?: boolean;
+  seats?: number | null;
+  usePolicies?: boolean;
+  useResetPassword?: boolean;
+}
+
+/**
+ * {@link SeedOrganizationOptions}, plus member roles keyed by user vector name, as the vector names
+ * its members. Members without one default to {@link OrganizationUserType.User}.
+ */
+export interface SeedOrganizationTestVectorOptions extends SeedOrganizationOptions {
+  roles?: Record<string, OrganizationUserType>;
+}
+
+/** A seeded organization, alongside its members and the vector it was seeded from. */
+export interface SeededOrganization {
+  organizationId: OrganizationId;
+  vector: OrganizationVector;
+  /** The seed, for the plaintext of the organization's ciphers. */
+  seed: SeedOrganization;
+  /** Each member's account, keyed by user vector name. */
+  members: Record<string, SeededTestVector>;
+}
+
+/** What {@link ServerEmulator.seedUser} hands back, so a test does not have to dig the account out again. */
 export interface SeededAccount {
   userId: AccountId;
   email: string;
@@ -164,15 +221,30 @@ export interface SeededTestVector<V extends UserVector = UserVector> extends See
 }
 
 export class ServerEmulator {
-  /** The rows every service reads and writes. Tests assert on these. */
+  /**
+   * The rows every service reads and writes.
+   *
+   * For setup a client can't do, such as replaying or corrupting a row. Don't assert on these when
+   * a client request can show the same outcome: verify through a fresh client instead, so the test
+   * can also run against a live server. When no client request exposes a value, a test may read it
+   * here, with a comment saying why.
+   */
   readonly db = new Database();
 
   readonly api = new ApiServer(this.db);
   readonly identity = new IdentityServer(this.db);
   readonly keyConnector = new KeyConnectorServer(this.db);
   readonly emergencyAccess = new EmergencyAccessServer(this.db);
+  readonly inviteLinks = new OrganizationInviteLinkServer(this.db);
+  readonly ssoJitProvisionFinish = new SsoJitProvisionFinishServer(this.db);
+  readonly authRequests = new AuthRequestServer(this.db);
+  readonly attachmentStorage = new AttachmentStorage(this.db);
 
-  /** The seeded account with this email. Throws if there is none. */
+  /**
+   * The seeded account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
   getUser(email: string): UserEntity {
     const [user] = this.db.users.filter((candidate) => candidate.email === email);
     if (user === undefined) {
@@ -186,8 +258,9 @@ export class ServerEmulator {
    * Inserts an account and the vault it owns: its profile and cryptographic state, plus every
    * cipher and folder the vector carries, each owned by that account and in no organization.
    *
-   * Returns handles onto the stored rows, so a test reads what the server holds now rather than
-   * what the vector held at seed time.
+   * Returns handles onto the stored rows, which reflect what the server holds now rather than what
+   * the vector held at seed time. Reading them is reading emulator state: see
+   * {@link ServerEmulator.db} for when a test may assert on it.
    */
   seedUser(vector: SeedAccount): SeededAccount {
     const { account } = vector;
@@ -216,6 +289,7 @@ export class ServerEmulator {
         organizationId: null,
         cipher: cipher.encrypted,
       });
+      this.seedAttachmentFiles(cipher.id, cipher.attachmentFiles);
     }
     for (const folder of vector.vault?.folders ?? []) {
       this.db.folders.set(folder.id, { userId: user.userId, folder: folder.encrypted });
@@ -250,16 +324,22 @@ export class ServerEmulator {
    * Members are named by email, as everything else in the harness is, and resolved against the
    * accounts already seeded.
    */
-  seedOrganization(vector: SeedOrganization): void {
+  seedOrganization(vector: SeedOrganization, options: SeedOrganizationOptions = {}): void {
     const members: OrganizationMember[] = [];
 
     for (const member of vector.members) {
       const user = this.getUser(member.userEmail);
       members.push({
+        organizationUserId: this.db.organizationUserIds.next(),
         userId: user.userId,
         type: member.type ?? OrganizationUserType.User,
+        status: OrganizationUserStatusType.Confirmed,
         organizationKeySealedToMember: member.organizationKeySealedToMember,
-        accountRecoveryKey: member.accountRecoveryKey,
+        // Spread rather than assigned: a member that is not enrolled carries no key at all,
+        // which is what distinguishes it from one whose key was stored and later cleared.
+        ...(member.accountRecoveryKey === undefined
+          ? {}
+          : { accountRecoveryKey: member.accountRecoveryKey }),
       });
     }
 
@@ -273,6 +353,11 @@ export class ServerEmulator {
       wrappedPrivateKey: vector.wrappedPrivateKey,
       organizationKeyId: vector.organizationKeyId ?? null,
       members,
+      enabled: true,
+      useInviteLinks: options.useInviteLinks ?? true,
+      seats: options.seats ?? null,
+      usePolicies: options.usePolicies ?? true,
+      useResetPassword: options.useResetPassword ?? true,
     });
 
     for (const cipher of vector.vault?.ciphers ?? []) {
@@ -282,7 +367,188 @@ export class ServerEmulator {
         // The row and the model have to agree: the response is built from the model.
         cipher: { ...cipher.encrypted, organizationId: vector.organizationId },
       });
+      this.seedAttachmentFiles(cipher.id, cipher.attachmentFiles);
     }
+  }
+
+  /** Puts a cipher's attachment files into storage. */
+  private seedAttachmentFiles(
+    cipherId: string,
+    files: Record<string, SeedAttachmentFile> = {},
+  ): void {
+    for (const [attachmentId, file] of Object.entries(files)) {
+      this.db.attachmentFiles.set(
+        attachmentFileKey(cipherId, attachmentId),
+        Buffer.from(file.encrypted, "base64"),
+      );
+    }
+  }
+
+  /**
+   * Seeds a committed organization vector: each member's account from its user vector, then the
+   * organization holding the recorded keys and ciphers.
+   */
+  seedOrganizationTestVector(
+    vector: OrganizationVector,
+    options: SeedOrganizationTestVectorOptions = {},
+  ): SeededOrganization {
+    const users = testVectors.users.all();
+    const members: Record<string, SeededTestVector> = {};
+    const roles: Record<string, OrganizationUserType> = {};
+
+    for (const member of vector.members) {
+      const seeded = this.seedUserTestVector(testVectors.users.get(member.userVectorName));
+      members[member.userVectorName] = seeded;
+
+      const role = options.roles?.[member.userVectorName];
+      if (role !== undefined) {
+        roles[seeded.email] = role;
+      }
+    }
+
+    const recorded = toSeedOrganization(vector, users);
+    const seed: SeedOrganization = {
+      ...recorded,
+      members: recorded.members.map((member) => ({
+        ...member,
+        type: roles[member.userEmail] ?? member.type,
+      })),
+    };
+    this.seedOrganization(seed, options);
+
+    return { organizationId: vector.organizationId, vector, seed, members };
+  }
+
+  /**
+   * The organization with this id. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
+  getOrganization(organizationId: OrganizationId | string): OrganizationEntity {
+    const organization = this.db.organizations.get(String(organizationId));
+    if (organization === undefined) {
+      throw new Error(`no seeded organization ${organizationId}`);
+    }
+
+    return organization;
+  }
+
+  /**
+   * The membership of the user with this email in the organization. Throws if the user is not a
+   * member.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
+  getOrganizationMember(
+    organizationId: OrganizationId | string,
+    email: string,
+  ): OrganizationMember {
+    const userId = this.getUser(email).userId;
+    const member = this.getOrganization(organizationId).members.find(
+      (candidate) => candidate.userId === userId,
+    );
+    if (member === undefined) {
+      throw new Error(`${email} is not a member of organization ${organizationId}`);
+    }
+
+    return member;
+  }
+
+  /** Changes a seeded organization's plan, as an upgrade or a downgrade would on the real server. */
+  setOrganizationPlan(
+    organizationId: OrganizationId | string,
+    plan: { useInviteLinks: boolean },
+  ): void {
+    const organization = this.getOrganization(organizationId);
+    this.db.organizations.update(organization.organizationId, { ...organization, ...plan });
+  }
+
+  /** Sets up SSO for a seeded organization, as an Owner or Admin does in the Admin Console. */
+  setOrganizationSso(organizationId: OrganizationId | string, sso: OrganizationSsoConfig): void {
+    const organization = this.getOrganization(organizationId);
+    this.db.organizations.update(organization.organizationId, { ...organization, sso });
+  }
+
+  /**
+   * Provisions an account the way an SSO login does the first time a member of `organizationId`
+   * logs in: an account with no keys and no master password, invited to the organization.
+   */
+  seedSsoProvisionedUser(organizationId: OrganizationId | string, email: string): SeededAccount {
+    const organization = this.getOrganization(organizationId);
+    const user: UserEntity = {
+      userId: asAccountId(this.db.users.newId()),
+      email,
+      accountCryptographicState: null,
+      publicKey: null,
+      verifyingKey: null,
+      kdf: null,
+      masterPasswordUnlock: null,
+      masterPasswordAuthenticationHash: null,
+      organizationKeys: {},
+    };
+    this.db.users.set(user.userId, user);
+
+    organization.members.push({
+      organizationUserId: this.db.organizationUserIds.next(),
+      userId: user.userId,
+      type: OrganizationUserType.User,
+      status: OrganizationUserStatusType.Invited,
+      organizationKeySealedToMember: null,
+    });
+
+    return {
+      userId: user.userId,
+      email,
+      ciphers: () => this.api.vaultFor(user).ciphers,
+      folders: () => this.api.vaultFor(user).folders,
+    };
+  }
+
+  /**
+   * The device `deviceIdentifier` of the account with this email. Throws if there is none.
+   *
+   * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
+   */
+  getDevice(email: string, deviceIdentifier: string): DeviceEntity {
+    const user = this.getUser(email);
+    const [device] = this.db.devices.filter(
+      (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
+    );
+    if (device == null) {
+      throw new Error(`${email} never logged in from device ${deviceIdentifier}`);
+    }
+
+    return device;
+  }
+
+  /**
+   * Saves an organization's policy of `type`, as an Owner or Admin does in the Admin Console, and
+   * returns the stored row.
+   *
+   * The server enforces the policy from then on, and members receive it with their next sync.
+   */
+  setPolicy(
+    organizationId: OrganizationId | string,
+    type: PolicyType,
+    policy: { enabled: boolean; data?: Record<string, unknown> | null },
+  ): PolicyEntity {
+    const organization = this.getOrganization(organizationId);
+    if (!organization.usePolicies) {
+      throw new Error(`the plan of organization ${organizationId} does not include policies`);
+    }
+
+    const existing = policyOf(this.db, organization.organizationId, type);
+    const stored: PolicyEntity = {
+      id: existing?.id ?? this.db.policies.newId(),
+      organizationId: organization.organizationId,
+      type,
+      enabled: policy.enabled,
+      data: policy.data ?? null,
+      revisionDate: this.db.revisions.next(),
+    };
+    this.db.policies.set(stored.id, stored);
+
+    return stored;
   }
 
   /**
@@ -315,6 +581,20 @@ export class ServerEmulator {
     return { id: vector.id, grantor, grantee };
   }
 
+  /**
+   * Enrolls an organization member in account recovery with the recorded key of a committed account
+   * recovery vector. Seed the organization vector first; this throws if the user is not a member.
+   */
+  seedAccountRecoveryTestVector(vector: AccountRecoveryVector): void {
+    const organization = testVectors.organizations.get(vector.organizationVectorName);
+    const member = testVectors.users.get(vector.memberVectorName);
+
+    this.getOrganizationMember(
+      organization.organizationId,
+      member.account.email,
+    ).accountRecoveryKey = vector.accountRecoveryKey;
+  }
+
   /** The newest invite sent to `email`. Throws if there is none. */
   inviteEmailFor(email: string): EmergencyAccessInviteEmail {
     const invites = this.db.emergencyAccess.filter((grant) => grant.email === email);
@@ -334,11 +614,23 @@ export class ServerEmulator {
    * on the result in `afterEach`, or the patch outlives the test.
    */
   installFetchHook(): HttpMock {
-    return installHttpMock({
+    return installHttpMock(this.routes());
+  }
+
+  /**
+   * Every service's routes, each bound to the origin its service answers on. A subclass that adds
+   * services overrides this to add their routes to these.
+   */
+  protected routes(): Routes {
+    return {
       ...bindToOrigin(this.api.routes(), API_URL),
       ...bindToOrigin(this.emergencyAccess.routes(), API_URL),
+      ...bindToOrigin(this.inviteLinks.routes(), API_URL),
+      ...bindToOrigin(this.ssoJitProvisionFinish.routes(), API_URL),
+      ...bindToOrigin(this.authRequests.routes(), API_URL),
       ...bindToOrigin(this.identity.routes(), IDENTITY_URL),
       ...bindToOrigin(this.keyConnector.routes(), KEY_CONNECTOR_URL),
-    });
+      ...bindToOrigin(this.attachmentStorage.routes(), ATTACHMENTS_URL),
+    };
   }
 }

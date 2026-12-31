@@ -11,7 +11,7 @@ use bitwarden_core::{
     key_management::{KeySlotIds, PrivateKeySlotId, SymmetricKeySlotId},
     require,
 };
-use bitwarden_crypto::{KeyStore, PrimitiveEncryptable, PublicKey, SpkiPublicKeyBytes};
+use bitwarden_crypto::{KeyStore, PrimitiveEncryptable, PublicKey};
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto::{
     account_recovery::{AccountRecovery, AccountRecoveryMakeError},
@@ -88,7 +88,7 @@ impl InviteLinkUserClient {
     ///
     /// # Errors
     /// Server-reported failures are mapped onto typed variants: a `404` from any of the acceptance
-    /// endpoints becomes [`AcceptInviteLinkError::LinkNotFound`], and a `400` validation
+    /// endpoints becomes [`AcceptInviteLinkError::LinkNotFound`], and a `400` or `422` validation
     /// problem becomes the variant matching its error code (or
     /// [`AcceptInviteLinkError::Unknown`], carrying the server's English description, for an
     /// unrecognized code). Responses in the legacy error format carry no code and remain
@@ -148,31 +148,34 @@ impl InviteLinkUserClient {
             // match the organization public-key thumbprint bound into the invite: a substituted
             // recovery key would not match, so the user key cannot be captured by an
             // attacker-supplied key.
-            let reset_password_key = recovery_public_key
+            let (reset_password_key, reset_password_key_contained_key_id) = recovery_public_key
                 .as_ref()
-                .map(
-                    |recovery_public_key| -> Result<String, AcceptInviteLinkError> {
-                        let recovery_public_key =
-                            PublicKey::from_der(&SpkiPublicKeyBytes::from(recovery_public_key))?;
-                        let bound_thumbprint =
-                            invite.get_public_key_thumbprint(invite_key, &mut ctx)?;
-                        let account_recovery = AccountRecovery::make(
-                            SymmetricKeySlotId::User,
-                            &recovery_public_key,
-                            &TrustProof::ManuallyTrustedThumbprint(bound_thumbprint),
-                            &ctx,
-                        )
-                        .map_err(|error| match error {
-                            AccountRecoveryMakeError::UntrustedPublicKey => {
-                                AcceptInviteLinkError::RecoveryKeyMismatch
-                            }
-                            error @ (AccountRecoveryMakeError::PrivateKeyNotInContext
-                            | AccountRecoveryMakeError::EncapsulationFailed) => error.into(),
-                        })?;
-                        Ok(String::from(&account_recovery))
-                    },
-                )
-                .transpose()?;
+                .map(|recovery_public_key| {
+                    let recovery_public_key =
+                        PublicKey::from_encoded(recovery_public_key.as_bytes())?;
+                    let bound_thumbprint =
+                        invite.get_public_key_thumbprint(invite_key, &mut ctx)?;
+                    let account_recovery = AccountRecovery::make(
+                        SymmetricKeySlotId::User,
+                        &recovery_public_key,
+                        &TrustProof::ManuallyTrustedThumbprint(bound_thumbprint),
+                        &ctx,
+                    )
+                    .map_err(|error| match error {
+                        AccountRecoveryMakeError::UntrustedPublicKey => {
+                            AcceptInviteLinkError::RecoveryKeyMismatch
+                        }
+                        error @ (AccountRecoveryMakeError::PrivateKeyNotInContext
+                        | AccountRecoveryMakeError::EncapsulationFailed) => error.into(),
+                    })?;
+                    Ok::<_, AcceptInviteLinkError>((
+                        String::from(&account_recovery),
+                        ctx.get_symmetric_key_id(SymmetricKeySlotId::User)
+                            .map(|key_id| key_id.to_string()),
+                    ))
+                })
+                .transpose()?
+                .unzip();
 
             if invite.supports_confirmation() {
                 // Self-confirm: recover the organization key and encapsulate it to the user.
@@ -195,6 +198,8 @@ impl InviteLinkUserClient {
                     code,
                     org_user_key,
                     reset_password_key,
+                    reset_password_key_contained_key_id: reset_password_key_contained_key_id
+                        .flatten(),
                     default_user_collection_name,
                 })
             } else {
@@ -202,6 +207,8 @@ impl InviteLinkUserClient {
                     organization_id: organization_id.into(),
                     code,
                     reset_password_key,
+                    reset_password_key_contained_key_id: reset_password_key_contained_key_id
+                        .flatten(),
                 })
             }
         };
@@ -243,7 +250,7 @@ mod tests {
         client::ApiConfigurations, key_management::create_test_crypto_with_user_and_org_key,
     };
     use bitwarden_crypto::{
-        PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+        PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
     };
 
     use super::*;
@@ -273,15 +280,23 @@ mod tests {
         client: &InviteLinkUserClient,
         org_id: OrganizationId,
     ) -> (InviteSecret, Invite, B64) {
+        build_invite_with(client, org_id, PublicKeyEncryptionAlgorithm::RsaOaepSha1)
+    }
+
+    /// Same as [`build_invite`], for an organization key pair of the given algorithm.
+    fn build_invite_with(
+        client: &InviteLinkUserClient,
+        org_id: OrganizationId,
+        algorithm: PublicKeyEncryptionAlgorithm,
+    ) -> (InviteSecret, Invite, B64) {
         let mut ctx = client.key_store.context();
         let org_key = SymmetricKeySlotId::Organization(org_id);
-        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+        let private_key = ctx.make_private_key(algorithm);
         let org_public_key = B64::from(
             ctx.get_public_key(private_key)
                 .unwrap()
-                .to_der()
-                .unwrap()
-                .as_ref(),
+                .to_encoded()
+                .unwrap(),
         );
         let wrapped = ctx.wrap_private_key(org_key, private_key).unwrap();
         let (secret, invite) = Invite::make_for_private_key(org_key, &wrapped, &mut ctx).unwrap();
@@ -295,8 +310,10 @@ mod tests {
         // serialized invite; both are filled after the invite is generated below.
         let recovery = Arc::new(std::sync::Mutex::new(None::<String>));
         let invite_cell = Arc::new(std::sync::Mutex::new(None::<String>));
+        let posted_key_id = Arc::new(std::sync::Mutex::new(None::<String>));
         let recovery_mock = recovery.clone();
         let invite_mock = invite_cell.clone();
+        let posted_key_id_mock = posted_key_id.clone();
         let client = make_client(
             org_id,
             ApiClient::new_mocked(move |mock| {
@@ -319,7 +336,11 @@ mod tests {
                     .once();
                 mock.organization_users_api
                     .expect_confirm_invite_link()
-                    .returning(|_model| Ok(()))
+                    .returning(move |model| {
+                        *posted_key_id_mock.lock().unwrap() =
+                            model.unwrap().reset_password_key_contained_key_id;
+                        Ok(())
+                    })
                     .once();
             }),
         );
@@ -340,6 +361,156 @@ mod tests {
             )
             .await
             .unwrap();
+
+        let user_key_id = client
+            .key_store
+            .context()
+            .get_symmetric_key_id(SymmetricKeySlotId::User)
+            .unwrap();
+        assert_eq!(
+            posted_key_id.lock().unwrap().as_deref(),
+            Some(user_key_id.to_string().as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn accept_with_enrollment_posts_the_key_id_of_the_user_key() {
+        let org_id = OrganizationId::new_v4();
+        let recovery = Arc::new(std::sync::Mutex::new(None::<String>));
+        let invite_cell = Arc::new(std::sync::Mutex::new(None::<String>));
+        let posted_key_id = Arc::new(std::sync::Mutex::new(None::<String>));
+        let recovery_mock = recovery.clone();
+        let invite_mock = invite_cell.clone();
+        let posted_key_id_mock = posted_key_id.clone();
+        let client = make_client(
+            org_id,
+            ApiClient::new_mocked(move |mock| {
+                mock.organizations_api
+                    .expect_get_public_key()
+                    .returning(move |_id| {
+                        Ok(OrganizationPublicKeyResponseModel {
+                            object: None,
+                            public_key: recovery_mock.lock().unwrap().clone(),
+                        })
+                    })
+                    .once();
+                mock.organization_users_api
+                    .expect_get_invite()
+                    .returning(move |_model| {
+                        Ok(OrganizationInviteResponseModel {
+                            invite: invite_mock.lock().unwrap().clone(),
+                        })
+                    })
+                    .once();
+                mock.organization_users_api
+                    .expect_accept_invite_link()
+                    .returning(move |model| {
+                        *posted_key_id_mock.lock().unwrap() =
+                            model.unwrap().reset_password_key_contained_key_id;
+                        Ok(())
+                    })
+                    .once();
+            }),
+        );
+
+        let (secret, mut invite, org_public_key) = build_invite(&client, org_id);
+        invite.disable_confirmation();
+        *recovery.lock().unwrap() = Some(String::from(&org_public_key));
+        *invite_cell.lock().unwrap() = Some(String::from(&invite));
+
+        client
+            .accept_and_optionally_confirm(
+                org_id,
+                uuid::Uuid::new_v4().to_string(),
+                secret,
+                "Default".to_string(),
+                true,
+            )
+            .await
+            .unwrap();
+
+        let user_key_id = client
+            .key_store
+            .context()
+            .get_symmetric_key_id(SymmetricKeySlotId::User)
+            .unwrap();
+        assert_eq!(
+            posted_key_id.lock().unwrap().as_deref(),
+            Some(user_key_id.to_string().as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn accept_with_enrollment_supports_a_composite_organization_key() {
+        let org_id = OrganizationId::new_v4();
+        let recovery = Arc::new(std::sync::Mutex::new(None::<String>));
+        let invite_cell = Arc::new(std::sync::Mutex::new(None::<String>));
+        let posted_key = Arc::new(std::sync::Mutex::new(None::<String>));
+        let recovery_mock = recovery.clone();
+        let invite_mock = invite_cell.clone();
+        let posted_key_mock = posted_key.clone();
+        let client = make_client(
+            org_id,
+            ApiClient::new_mocked(move |mock| {
+                mock.organizations_api
+                    .expect_get_public_key()
+                    .returning(move |_id| {
+                        Ok(OrganizationPublicKeyResponseModel {
+                            object: None,
+                            public_key: recovery_mock.lock().unwrap().clone(),
+                        })
+                    })
+                    .once();
+                mock.organization_users_api
+                    .expect_get_invite()
+                    .returning(move |_model| {
+                        Ok(OrganizationInviteResponseModel {
+                            invite: invite_mock.lock().unwrap().clone(),
+                        })
+                    })
+                    .once();
+                mock.organization_users_api
+                    .expect_accept_invite_link()
+                    .returning(move |model| {
+                        *posted_key_mock.lock().unwrap() = model.unwrap().reset_password_key;
+                        Ok(())
+                    })
+                    .once();
+            }),
+        );
+
+        let (secret, mut invite, org_public_key) = build_invite_with(
+            &client,
+            org_id,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+        );
+        invite.disable_confirmation();
+        *recovery.lock().unwrap() = Some(String::from(&org_public_key));
+        *invite_cell.lock().unwrap() = Some(String::from(&invite));
+
+        client
+            .accept_and_optionally_confirm(
+                org_id,
+                uuid::Uuid::new_v4().to_string(),
+                secret,
+                "Default".to_string(),
+                true,
+            )
+            .await
+            .unwrap();
+
+        let posted_key: UnsignedSharedKey = posted_key
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let org_public_key = PublicKey::from_encoded(org_public_key.as_bytes()).unwrap();
+        assert_eq!(
+            posted_key.encrypted_by_key_id().unwrap(),
+            Some(org_public_key.key_id())
+        );
     }
 
     #[tokio::test]
@@ -362,6 +533,11 @@ mod tests {
                     .once();
                 mock.organization_users_api
                     .expect_confirm_invite_link()
+                    .withf(|model| {
+                        let model = model.as_ref().unwrap();
+                        model.reset_password_key.is_none()
+                            && model.reset_password_key_contained_key_id.is_none()
+                    })
                     .returning(|_model| Ok(()))
                     .once();
             }),

@@ -12,6 +12,7 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::{
     Decryptable, EncString, KeyStoreContext, PrimitiveEncryptable, PublicKey, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
 };
 
 use crate::key_rotation::KeyRotationDataParseError;
@@ -23,6 +24,8 @@ pub(super) struct PartialRotateableKeyset {
     pub(super) id: uuid::Uuid,
     pub(super) encrypted_public_key: EncString,
     pub(super) encrypted_user_key: UnsignedSharedKey,
+    /// Namespace the user key is encapsulated under: trusted device or passkey PRF.
+    namespace: UnsignedSharedKeyNamespace,
 }
 
 impl From<PartialRotateableKeyset> for OtherDeviceKeysUpdateRequestModel {
@@ -53,6 +56,7 @@ impl TryFrom<TrustedDeviceKeyDataResponseModel> for PartialRotateableKeyset {
             id: require!(d.id),
             encrypted_public_key: EncString::from_str(&require!(d.encrypted_public_key))?,
             encrypted_user_key: UnsignedSharedKey::from_str(&require!(d.encrypted_user_key))?,
+            namespace: UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
         })
     }
 }
@@ -65,6 +69,7 @@ impl TryFrom<PasskeyKeyDataResponseModel> for PartialRotateableKeyset {
             id: require!(p.id),
             encrypted_public_key: EncString::from_str(&require!(p.encrypted_public_key))?,
             encrypted_user_key: UnsignedSharedKey::from_str(&require!(p.encrypted_user_key))?,
+            namespace: UnsignedSharedKeyNamespace::PasskeyPrf,
         })
     }
 }
@@ -90,12 +95,14 @@ impl PartialRotateableKeyset {
             );
         let pubkey = PublicKey::from_der(&pubkey_der).map_err(|_| ())?;
         let reencrypted_user_key =
-            UnsignedSharedKey::encapsulate(new_user_key_id, &pubkey, ctx).map_err(|_| ())?;
+            UnsignedSharedKey::encapsulate(new_user_key_id, &pubkey, self.namespace, ctx)
+                .map_err(|_| ())?;
         let reencrypted_public_key = pubkey_der.encrypt(ctx, new_user_key_id).map_err(|_| ())?;
         Ok(PartialRotateableKeyset {
             id: self.id,
             encrypted_public_key: reencrypted_public_key,
             encrypted_user_key: reencrypted_user_key,
+            namespace: self.namespace,
         })
     }
 
@@ -104,6 +111,7 @@ impl PartialRotateableKeyset {
     #[cfg(test)]
     pub(crate) fn make_test_keyset(
         downstream_key_id: SymmetricKeySlotId,
+        namespace: UnsignedSharedKeyNamespace,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> (Self, PrivateKeySlotId) {
         use bitwarden_crypto::PublicKeyEncryptionAlgorithm;
@@ -114,6 +122,7 @@ impl PartialRotateableKeyset {
         let encrypted_user_key = UnsignedSharedKey::encapsulate(
             downstream_key_id,
             &ctx.get_public_key(private_key).unwrap(),
+            namespace,
             ctx,
         )
         .unwrap();
@@ -122,6 +131,7 @@ impl PartialRotateableKeyset {
                 id: uuid::Uuid::new_v4(),
                 encrypted_public_key,
                 encrypted_user_key,
+                namespace,
             },
             private_key,
         )
@@ -145,8 +155,11 @@ mod tests {
         let key_id_2 = ctx.generate_symmetric_key();
 
         // Generate an asymmetric key pair and encapsulate a symmetric key
-        let (test_keyset, private_key) =
-            PartialRotateableKeyset::make_test_keyset(key_id_1, &mut ctx);
+        let (test_keyset, private_key) = PartialRotateableKeyset::make_test_keyset(
+            key_id_1,
+            UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+            &mut ctx,
+        );
         let pubkey_der = {
             let decrypted_pubkey_bytes: Vec<u8> = test_keyset
                 .encrypted_public_key
@@ -164,7 +177,11 @@ mod tests {
         let decapsulated = {
             let decapsulated = reencrypted
                 .encrypted_user_key
-                .decapsulate(private_key, &mut ctx)
+                .decapsulate(
+                    private_key,
+                    UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+                    &mut ctx,
+                )
                 .expect("decapsulation should succeed");
             #[expect(deprecated)]
             ctx.dangerous_get_symmetric_key(decapsulated)

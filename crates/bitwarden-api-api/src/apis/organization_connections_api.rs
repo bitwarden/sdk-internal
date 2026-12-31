@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -70,62 +69,40 @@ impl OrganizationConnectionsApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl OrganizationConnectionsApi for OrganizationConnectionsApiClient {
     async fn connections_enabled(&self) -> Result<bool, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/connections/enabled",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/organizations/connections/enabled")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn create_connection<'a>(
         &self,
         organization_connection_request_model: Option<models::OrganizationConnectionRequestModel>,
     ) -> Result<models::OrganizationConnectionResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/connections",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_connection_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/organizations/connections")
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_connection_request_model)
+            .send_json()
+            .await
     }
 
     async fn delete_connection<'a>(
         &self,
         organization_connection_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/connections/{organizationConnectionId}",
-            local_var_configuration.base_path,
-            organizationConnectionId = organization_connection_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organizations/connections/{organizationConnectionId}",
+                    organizationConnectionId = organization_connection_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_connection<'a>(
@@ -133,17 +110,11 @@ impl OrganizationConnectionsApi for OrganizationConnectionsApiClient {
         organization_id: uuid::Uuid,
         r#type: models::OrganizationConnectionType,
     ) -> Result<models::OrganizationConnectionResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/organizations/connections/{organizationId}/{type}", local_var_configuration.base_path, organizationId=organization_id, type=r#type.to_string());
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, &format!("/organizations/connections/{organizationId}/{type}", organizationId = organization_id, type = r#type))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn update_connection<'a>(
@@ -151,21 +122,17 @@ impl OrganizationConnectionsApi for OrganizationConnectionsApiClient {
         organization_connection_id: uuid::Uuid,
         organization_connection_request_model: Option<models::OrganizationConnectionRequestModel>,
     ) -> Result<models::OrganizationConnectionResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/connections/{organizationConnectionId}",
-            local_var_configuration.base_path,
-            organizationConnectionId = organization_connection_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&organization_connection_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/connections/{organizationConnectionId}",
+                    organizationConnectionId = organization_connection_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&organization_connection_request_model)
+            .send_json()
+            .await
     }
 }

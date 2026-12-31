@@ -23,12 +23,13 @@ pub(crate) fn required_suffixes(kind: SealedTargetSystemKind) -> &'static [&'sta
     }
 }
 
-/// Env var prefix for a target, e.g. `EC2C1D46_6A4B_4751_A310_AF9601317F2D_`.
+/// Env var prefix for a target, e.g. `BWAC_EC2C1D46_6A4B_4751_A310_AF9601317F2D_`. The `BWAC_`
+/// keeps the name from starting with a digit, which systemd rejects.
 pub(crate) fn prefix_for(id: Uuid) -> String {
     let mut s = id.to_string().to_uppercase();
     s = s.replace('-', "_");
     s.push('_');
-    s
+    format!("BWAC_{s}")
 }
 
 #[cfg(test)]
@@ -38,7 +39,7 @@ mod tests {
     #[test]
     fn prefix_plain_uuid() {
         let id: Uuid = "ec2c1d46-6a4b-4751-a310-af9601317f2d".parse().unwrap();
-        assert_eq!(prefix_for(id), "EC2C1D46_6A4B_4751_A310_AF9601317F2D_");
+        assert_eq!(prefix_for(id), "BWAC_EC2C1D46_6A4B_4751_A310_AF9601317F2D_");
     }
 
     #[test]

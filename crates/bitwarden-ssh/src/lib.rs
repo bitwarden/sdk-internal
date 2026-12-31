@@ -8,9 +8,9 @@ pub use export::export_pkcs8_der_key;
 pub mod generator;
 #[allow(missing_docs)]
 pub mod import;
+mod openssh;
 
 use error::SshKeyExportError;
-use pkcs8::LineEnding;
 use ssh_key::{HashAlg, PrivateKey};
 
 #[cfg(feature = "uniffi")]
@@ -28,12 +28,11 @@ pub struct SshKeyData {
 }
 
 fn ssh_private_key_to_data(value: PrivateKey) -> Result<SshKeyData, SshKeyExportError> {
-    let private_key_openssh = value
-        .to_openssh(LineEnding::LF)
-        .map_err(|_| SshKeyExportError::KeyConversion)?;
+    let private_key_openssh =
+        openssh::to_openssh(&value).map_err(|_| SshKeyExportError::KeyConversion)?;
 
     Ok(SshKeyData {
-        private_key: private_key_openssh.to_string(),
+        private_key: private_key_openssh,
         public_key: value.public_key().to_string(),
         fingerprint: value.fingerprint(HashAlg::Sha256).to_string(),
     })

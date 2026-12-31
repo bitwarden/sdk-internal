@@ -274,9 +274,8 @@ async fn internal_rotate_user_keys(
                 account_data: Box::new(account_data_model),
                 unlock_data: Box::new(common_unlock_data.clone()),
                 unlock_method_data: Box::new(unlock_method_data),
-                // Only V2 (COSE-encoded) user keys carry a key id; V1 keys omit the fields. The
-                // server rejects the rotation if `old_user_key_id` is not the user's current key
-                // id.
+                // The server rejects the rotation if `old_user_key_id` is not the user's current
+                // key id.
                 old_user_key_id: ctx
                     .get_symmetric_key_id(rotation_context.current_user_key_id)
                     .map(|id| id.to_string()),
@@ -345,7 +344,7 @@ mod tests {
     };
     use bitwarden_crypto::{
         Decryptable, EncString, Kdf, KeyStore, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm,
-        UnsignedSharedKey,
+        UnsignedSharedKey, UnsignedSharedKeyNamespace,
     };
     use bitwarden_vault::{Attachment, Cipher, CipherType};
     use chrono::DateTime;
@@ -423,7 +422,11 @@ mod tests {
             let user_key = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
             let _ = ctx.persist_symmetric_key(user_key, SymmetricKeySlotId::User);
             let (trusted_device_keyset, device_private_key) =
-                PartialRotateableKeyset::make_test_keyset(SymmetricKeySlotId::User, &mut ctx);
+                PartialRotateableKeyset::make_test_keyset(
+                    SymmetricKeySlotId::User,
+                    UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+                    &mut ctx,
+                );
             let _ = ctx.persist_private_key(device_private_key, PrivateKeySlotId::UserPrivateKey);
             let wrapped_private_key = ctx
                 .wrap_private_key(SymmetricKeySlotId::User, PrivateKeySlotId::UserPrivateKey)
@@ -502,7 +505,11 @@ mod tests {
                         .expect("encrypted public key should parse");
                     let mut ctx = key_store_clone.context_mut();
                     let rotated_user_key_id = encrypted_user_key
-                        .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)
+                        .decapsulate(
+                            PrivateKeySlotId::UserPrivateKey,
+                            UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+                            &mut ctx,
+                        )
                         .expect("rotated device user key should decapsulate");
                     let decrypted_public_key: Vec<u8> = encrypted_public_key
                         .decrypt(&mut ctx, rotated_user_key_id)

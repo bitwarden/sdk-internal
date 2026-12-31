@@ -55,6 +55,7 @@ bitwarden-encoding = { workspace = true }
 bitwarden-ipc = { workspace = true, features = ["test-support"] }
 # Self dependency so the integration tests are compiled against the crate with `test-support` on.
 bitwarden-shared-unlock = { path = ".", features = ["test-support"] }
+serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing-subscriber = { workspace = true }
 

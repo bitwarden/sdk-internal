@@ -19,7 +19,10 @@
 
 use std::str::FromStr;
 
-use bitwarden_crypto::{CryptoError, KeySlotIds, KeyStoreContext, PublicKey, UnsignedSharedKey};
+use bitwarden_crypto::{
+    CryptoError, KeySlotIds, KeyStoreContext, PublicKey, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace,
+};
 use thiserror::Error;
 
 use crate::{
@@ -102,9 +105,13 @@ impl AccountRecovery {
     ) -> Result<Self, AccountRecoveryMakeError> {
         trust_proof.verify(organization_public_key, ctx)?;
 
-        let encapsulated_key =
-            UnsignedSharedKey::encapsulate(member_user_key, organization_public_key, ctx)
-                .map_err(|_| AccountRecoveryMakeError::EncapsulationFailed)?;
+        let encapsulated_key = UnsignedSharedKey::encapsulate(
+            member_user_key,
+            organization_public_key,
+            UnsignedSharedKeyNamespace::AccountRecovery,
+            ctx,
+        )
+        .map_err(|_| AccountRecoveryMakeError::EncapsulationFailed)?;
 
         Ok(Self::V1(encapsulated_key))
     }
@@ -119,9 +126,13 @@ impl AccountRecovery {
         organization_public_key: &PublicKey,
         ctx: &KeyStoreContext<Ids>,
     ) -> Result<Self, AccountRecoveryMakeUntrustedError> {
-        let encapsulated_key =
-            UnsignedSharedKey::encapsulate(member_user_key, organization_public_key, ctx)
-                .map_err(|_| AccountRecoveryMakeUntrustedError::EncapsulationFailed)?;
+        let encapsulated_key = UnsignedSharedKey::encapsulate(
+            member_user_key,
+            organization_public_key,
+            UnsignedSharedKeyNamespace::AccountRecovery,
+            ctx,
+        )
+        .map_err(|_| AccountRecoveryMakeUntrustedError::EncapsulationFailed)?;
 
         Ok(Self::V1(encapsulated_key))
     }
@@ -135,7 +146,11 @@ impl AccountRecovery {
         let Self::V1(encapsulated_key) = self;
 
         organization_private_key
-            .decapsulate_key(encapsulated_key, ctx)
+            .decapsulate_key(
+                encapsulated_key,
+                UnsignedSharedKeyNamespace::AccountRecovery,
+                ctx,
+            )
             .map_err(|error| match error {
                 CryptoError::MissingKeyId(_) => AccountRecoveryUnsealError::PrivateKeyNotInContext,
                 _ => AccountRecoveryUnsealError::DecapsulationFailed,

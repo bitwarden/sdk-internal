@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@bitwarden/sdk-internal": ["./node_modules/@bitwarden/commercial-sdk-internal"]
+    }
+  },
+  "exclude": ["node_modules"]
+}

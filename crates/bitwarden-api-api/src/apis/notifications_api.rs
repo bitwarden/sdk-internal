@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -62,68 +61,33 @@ impl NotificationsApi for NotificationsApiClient {
         continuation_token: Option<&'a str>,
         page_size: Option<i32>,
     ) -> Result<models::NotificationResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/notifications", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = read_status_filter {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("readStatusFilter", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = deleted_status_filter {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("deletedStatusFilter", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = continuation_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("continuationToken", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = page_size {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("pageSize", &param_value.to_string())]);
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/notifications")
+            .with_query("readStatusFilter", &read_status_filter)
+            .with_query("deletedStatusFilter", &deleted_status_filter)
+            .with_query("continuationToken", &continuation_token)
+            .with_query("pageSize", &page_size)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn mark_as_deleted<'a>(&self, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/notifications/{id}/delete",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PATCH, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PATCH,
+                &format!("/notifications/{id}/delete", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn mark_as_read<'a>(&self, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/notifications/{id}/read",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PATCH, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::PATCH, &format!("/notifications/{id}/read", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 }

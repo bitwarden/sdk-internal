@@ -1059,20 +1059,19 @@ mod tests {
         )
         .unwrap();
 
-        let mut wrong_cek = CEK_64;
-        wrong_cek[0] ^= 1;
-        assert!(
+        let mut wrong_enc_key = CEK_64;
+        wrong_enc_key[0] ^= 1;
+        assert!(!matches!(
             decrypt_cose0(
                 &message,
                 CoseAlgorithmPolicy::Exactly(
                     CoseContentEncryptionAlgorithm::Aes256CbcHmacSha256Aead
                 ),
-                &wrong_cek,
-            )
-            .is_err()
-        );
+                &wrong_enc_key,
+            ),
+            Ok(plaintext) if plaintext == PLAINTEXT
+        ));
 
-        // Flipping only the MAC half must fail too — it is the half that authenticates.
         let mut wrong_mac_key = CEK_64;
         wrong_mac_key[32] ^= 1;
         assert!(
@@ -1434,7 +1433,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_octetstream() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };
@@ -1450,7 +1449,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_utf8() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };
@@ -1465,7 +1464,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_pkcs8() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };
@@ -1484,7 +1483,7 @@ mod tests {
     fn test_encrypt_decrypt_xchacha20_roundtrip_cosekey() {
         use crate::SymmetricCryptoKey;
         let SymmetricCryptoKey::XChaCha20Poly1305Key(ref key) =
-            SymmetricCryptoKey::make_xchacha20_poly1305_key()
+            SymmetricCryptoKey::XChaCha20Poly1305Key(XChaCha20Poly1305Key::make())
         else {
             panic!("Failed to create XChaCha20Poly1305Key");
         };

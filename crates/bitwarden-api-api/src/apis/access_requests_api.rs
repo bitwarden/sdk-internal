@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -93,21 +92,14 @@ impl AccessRequestsApi for AccessRequestsApiClient {
         &self,
         id: uuid::Uuid,
     ) -> Result<models::AccessLeaseResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-requests/{id}/activate",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/access-requests/{id}/activate", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn decide<'a>(
@@ -115,62 +107,36 @@ impl AccessRequestsApi for AccessRequestsApiClient {
         id: uuid::Uuid,
         access_decision_request_model: models::AccessDecisionRequestModel,
     ) -> Result<models::AccessRequestDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-requests/{id}/decision",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&access_decision_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/access-requests/{id}/decision", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&access_decision_request_model)
+            .send_json()
+            .await
     }
 
     async fn get_approved(
         &self,
     ) -> Result<models::AccessRequestDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-requests/approved",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/access-requests/approved")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_details<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::AccessRequestDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-requests/{id}",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, &format!("/access-requests/{id}", id = id))
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_history<'a>(
@@ -181,121 +147,36 @@ impl AccessRequestsApi for AccessRequestsApiClient {
         collection_id: Option<Vec<uuid::Uuid>>,
         requester_id: Option<Vec<uuid::Uuid>>,
     ) -> Result<models::AccessRequestHistoryPageResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-requests/history",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = page {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("page", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = page_size {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("pageSize", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = status {
-            local_var_req_builder = match "multi" {
-                "multi" => local_var_req_builder.query(
-                    &param_value
-                        .into_iter()
-                        .map(|p| ("status".to_owned(), p.to_string()))
-                        .collect::<Vec<(std::string::String, std::string::String)>>(),
-                ),
-                _ => local_var_req_builder.query(&[(
-                    "status",
-                    &param_value
-                        .into_iter()
-                        .map(|p| p.to_string())
-                        .collect::<Vec<String>>()
-                        .join(",")
-                        .to_string(),
-                )]),
-            };
-        }
-        if let Some(ref param_value) = collection_id {
-            local_var_req_builder = match "multi" {
-                "multi" => local_var_req_builder.query(
-                    &param_value
-                        .into_iter()
-                        .map(|p| ("collectionId".to_owned(), p.to_string()))
-                        .collect::<Vec<(std::string::String, std::string::String)>>(),
-                ),
-                _ => local_var_req_builder.query(&[(
-                    "collectionId",
-                    &param_value
-                        .into_iter()
-                        .map(|p| p.to_string())
-                        .collect::<Vec<String>>()
-                        .join(",")
-                        .to_string(),
-                )]),
-            };
-        }
-        if let Some(ref param_value) = requester_id {
-            local_var_req_builder = match "multi" {
-                "multi" => local_var_req_builder.query(
-                    &param_value
-                        .into_iter()
-                        .map(|p| ("requesterId".to_owned(), p.to_string()))
-                        .collect::<Vec<(std::string::String, std::string::String)>>(),
-                ),
-                _ => local_var_req_builder.query(&[(
-                    "requesterId",
-                    &param_value
-                        .into_iter()
-                        .map(|p| p.to_string())
-                        .collect::<Vec<String>>()
-                        .join(",")
-                        .to_string(),
-                )]),
-            };
-        }
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/access-requests/history")
+            .with_query("page", &page)
+            .with_query("pageSize", &page_size)
+            .with_query("status", &status)
+            .with_query("collectionId", &collection_id)
+            .with_query("requesterId", &requester_id)
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_inbox(
         &self,
     ) -> Result<models::AccessRequestDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-requests/inbox",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/access-requests/inbox")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_mine(
         &self,
     ) -> Result<models::AccessRequestDetailsResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str =
-            format!("{}/access-requests/mine", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/access-requests/mine")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn revoke<'a>(
@@ -303,21 +184,14 @@ impl AccessRequestsApi for AccessRequestsApiClient {
         id: uuid::Uuid,
         access_request_revoke_request_model: Option<models::AccessRequestRevokeRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-requests/{id}/revoke",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&access_request_revoke_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/access-requests/{id}/revoke", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&access_request_revoke_request_model)
+            .send_empty()
+            .await
     }
 }

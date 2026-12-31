@@ -1,19 +1,25 @@
 use bitwarden_crypto::{
-    CryptoError, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, SpkiPublicKeyBytes,
-    UnsignedSharedKey, fingerprint, generate_random_alphanumeric,
+    CryptoError, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, UnsignedSharedKey,
+    UnsignedSharedKeyNamespace, calculate_fingerprint, generate_random_alphanumeric,
 };
 #[cfg(feature = "internal")]
-use bitwarden_crypto::{EncString, SymmetricCryptoKey};
+use bitwarden_crypto::{KeyStore, SymmetricCryptoKey};
 #[cfg(feature = "internal")]
 use bitwarden_encoding::B64;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[cfg(feature = "internal")]
 use crate::client::encryption_settings::EncryptionSettingsError;
+#[cfg(feature = "internal")]
+use crate::key_management::KeySlotIds;
 use crate::{Client, key_management::SymmetricKeySlotId};
 
 /// Response for `new_auth_request`.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[bitwarden_ffi::wasm_record]
 pub struct AuthRequestResponse {
     /// Base64 encoded private key
     /// This key is temporarily passed back and will most likely not be available in the future
@@ -26,21 +32,34 @@ pub struct AuthRequestResponse {
     pub access_code: String,
 }
 
+/// Returns the auth request key pair algorithm selected by the `post-quantum-e2e-crypto-m1` flag.
+pub(crate) async fn auth_request_algorithm(client: &Client) -> PublicKeyEncryptionAlgorithm {
+    if client.flags().get().await.post_quantum_e2e_crypto_m1 {
+        PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+    } else {
+        PublicKeyEncryptionAlgorithm::RsaOaepSha1
+    }
+}
+
 /// Initiate a new auth request.
 ///
 /// Generates a private key and access code. The pulic key is uploaded to the server and transmitted
 /// to another device. Where the user confirms the validity by confirming the fingerprint. The user
 /// key is then encrypted using the public key and returned to the initiating device.
-pub(crate) fn new_auth_request(email: &str) -> Result<AuthRequestResponse, CryptoError> {
-    let key = PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+///
+/// Keys are encoded as SPKI / PKCS#8 DER for RSA and as COSE_Key for composite ML-KEM.
+pub(crate) fn new_auth_request(
+    email: &str,
+    algorithm: PublicKeyEncryptionAlgorithm,
+) -> Result<AuthRequestResponse, CryptoError> {
+    let key = PrivateKey::make(algorithm);
 
-    let spki = key.to_public_key().to_der()?;
-
-    let fingerprint = fingerprint(email, &spki)?;
+    let fingerprint = calculate_fingerprint(email, &key.to_public_key())?.to_string();
+    let public_key = key.to_public_key().to_encoded()?;
 
     Ok(AuthRequestResponse {
-        private_key: key.to_der()?.as_ref().into(),
-        public_key: spki.into(),
+        private_key: key.to_encoded()?.as_slice().into(),
+        public_key: public_key.as_slice().into(),
         fingerprint,
         access_code: generate_random_alphanumeric(25),
     })
@@ -52,27 +71,18 @@ pub(crate) fn auth_request_decrypt_user_key(
     private_key: B64,
     user_key: UnsignedSharedKey,
 ) -> Result<SymmetricCryptoKey, EncryptionSettingsError> {
-    let key = PrivateKey::from_der(&private_key.as_bytes().into())?;
-    #[expect(deprecated)]
-    let key: SymmetricCryptoKey = user_key.decapsulate_key_unsigned(&key)?;
-    Ok(key)
-}
+    let key_store: KeyStore<KeySlotIds> = KeyStore::default();
+    let mut ctx = key_store.context_mut();
 
-/// Decrypt the user key using the private key generated previously.
-#[cfg(feature = "internal")]
-pub(crate) fn auth_request_decrypt_master_key(
-    private_key: B64,
-    master_key: UnsignedSharedKey,
-    user_key: EncString,
-) -> Result<SymmetricCryptoKey, EncryptionSettingsError> {
-    use bitwarden_crypto::MasterKey;
+    let private_key = ctx.add_local_private_key(PrivateKey::from_encoded(private_key.as_bytes())?);
+    let user_key = user_key.decapsulate(
+        private_key,
+        UnsignedSharedKeyNamespace::AuthRequest,
+        &mut ctx,
+    )?;
 
-    let key = PrivateKey::from_der(&private_key.as_bytes().into())?;
-    #[expect(deprecated)]
-    let master_key: SymmetricCryptoKey = master_key.decapsulate_key_unsigned(&key)?;
-    let master_key = MasterKey::try_from(&master_key)?;
-
-    Ok(master_key.decrypt_user_key(user_key)?)
+    #[allow(deprecated)]
+    Ok(ctx.dangerous_get_symmetric_key(user_key)?.to_owned())
 }
 
 #[allow(missing_docs)]
@@ -85,24 +95,21 @@ pub enum ApproveAuthRequestError {
 
 /// Approve an auth request.
 ///
-/// Encrypts the user key with a public key.
+/// Encapsulates the user key to the requesting device's public key (SPKI DER or COSE_Key).
 pub(crate) fn approve_auth_request(
     client: &Client,
     public_key: B64,
 ) -> Result<UnsignedSharedKey, ApproveAuthRequestError> {
-    let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key))?;
+    let public_key = PublicKey::from_encoded(public_key.as_bytes())?;
 
     let key_store = client.internal.get_key_store();
     let ctx = key_store.context();
 
-    // FIXME: [PM-18110] This should be removed once the key store can handle public key encryption
-    #[allow(deprecated)]
-    let key = ctx.dangerous_get_symmetric_key(SymmetricKeySlotId::User)?;
-
-    #[expect(deprecated)]
-    Ok(UnsignedSharedKey::encapsulate_key_unsigned(
-        key,
+    Ok(UnsignedSharedKey::encapsulate(
+        SymmetricKeySlotId::User,
         &public_key,
+        UnsignedSharedKeyNamespace::AuthRequest,
+        &ctx,
     )?)
 }
 
@@ -110,7 +117,7 @@ pub(crate) fn approve_auth_request(
 mod tests {
     use std::num::NonZeroU32;
 
-    use bitwarden_crypto::{BitwardenLegacyKeyBytes, Kdf, SpkiPublicKeyBytes};
+    use bitwarden_crypto::{BitwardenLegacyKeyBytes, EncString, Kdf, SpkiPublicKeyBytes};
 
     use super::*;
     use crate::{
@@ -118,13 +125,17 @@ mod tests {
         key_management::{
             MasterPasswordUnlockData, SymmetricKeySlotId,
             account_cryptographic_state::WrappedAccountCryptographicState,
-            crypto::{AuthRequestMethod, InitUserCryptoMethod, InitUserCryptoRequest},
+            crypto::{InitUserCryptoMethod, InitUserCryptoRequest},
         },
     };
 
     #[test]
     fn test_auth_request() {
-        let request = new_auth_request("test@bitwarden.com").unwrap();
+        let request = new_auth_request(
+            "test@bitwarden.com",
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+        )
+        .unwrap();
 
         let secret = vec![
             111, 32, 97, 169, 4, 241, 174, 74, 239, 206, 113, 86, 174, 68, 216, 238, 52, 85, 156,
@@ -174,9 +185,12 @@ mod tests {
         let public_key: B64 = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvyLRDUwXB4BfQ507D4meFPmwn5zwy3IqTPJO4plrrhnclWahXa240BzyFW9gHgYu+Jrgms5xBfRTBMcEsqqNm7+JpB6C1B6yvnik0DpJgWQw1rwvy4SUYidpR/AWbQi47n/hvnmzI/sQxGddVfvWu1iTKOlf5blbKYAXnUE5DZBGnrWfacNXwRRdtP06tFB0LwDgw+91CeLSJ9py6dm1qX5JIxoO8StJOQl65goLCdrTWlox+0Jh4xFUfCkb+s3px+OhSCzJbvG/hlrSRcUz5GnwlCEyF3v5lfUtV96MJD+78d8pmH6CfFAp2wxKRAbGdk+JccJYO6y6oIXd3Fm7twIDAQAB".parse().unwrap();
 
         // Verify fingerprint
-        let pubkey = SpkiPublicKeyBytes::from(&public_key);
-        let fingerprint = fingerprint("test@bitwarden.com", &pubkey).unwrap();
-        assert_eq!(fingerprint, "childless-unfair-prowler-dropbox-designate");
+        let pubkey = PublicKey::from_der(&SpkiPublicKeyBytes::from(&public_key)).unwrap();
+        let fingerprint = calculate_fingerprint("test@bitwarden.com", &pubkey).unwrap();
+        assert_eq!(
+            fingerprint.to_string(),
+            "childless-unfair-prowler-dropbox-designate"
+        );
 
         approve_auth_request(&client, public_key).unwrap();
     }
@@ -199,27 +213,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_decrypt_master_key() {
-        let private_key = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCzLtEUdxfcLxDj84yaGFsVF5hZ8Hjlb08NMQDy1RnBma06I3ZESshLYzVz4r/gegMn9OOltfV/Yxlyvida8oW6qdlfJ7AVz6Oa8pV7BiL40C7b76+oqraQpyYw2HChANB1AhXL9SqWngKmLZwjA7qiCrmcc0kZHeOb4KnKtp9iVvPVs+8veFvKgYO4ba2AAOHKFdR0W55/agXfAy+fWUAkC8mc9ikyJdQWaPV6OZvC2XFkOseBQm9Rynudh3BQpoWiL6w620efe7t5k+02/EyOFJL9f/XEEjM/+Yo0t3LAfkuhHGeKiRST59Xc9hTEmyJTeVXROtz+0fjqOp3xkaObAgMBAAECggEACs4xhnO0HaZhh1/iH7zORMIRXKeyxP2LQiTR8xwN5JJ9wRWmGAR9VasS7EZFTDidIGVME2u/h4s5EqXnhxfO+0gGksVvgNXJ/qw87E8K2216g6ZNo6vSGA7H1GH2voWwejJ4/k/cJug6dz2S402rRAKh2Wong1arYHSkVlQp3diiMa5FHAOSE+Cy09O2ZsaF9IXQYUtlW6AVXFrBEPYH2kvkaPXchh8VETMijo6tbvoKLnUHe+wTaDMls7hy8exjtVyI59r3DNzjy1lNGaGb5QSnFMXR+eHhPZc844Wv02MxC15zKABADrl58gpJyjTl6XpDdHCYGsmGpVGH3X9TQQKBgQDz/9beFjzq59ve6rGwn+EtnQfSsyYT+jr7GN8lNEXb3YOFXBgPhfFIcHRh2R00Vm9w2ApfAx2cd8xm2I6HuvQ1Os7g26LWazvuWY0Qzb+KaCLQTEGH1RnTq6CCG+BTRq/a3J8M4t38GV5TWlzv8wr9U4dl6FR4efjb65HXs1GQ4QKBgQC7/uHfrOTEHrLeIeqEuSl0vWNqEotFKdKLV6xpOvNuxDGbgW4/r/zaxDqt0YBOXmRbQYSEhmO3oy9J6XfE1SUln0gbavZeW0HESCAmUIC88bDnspUwS9RxauqT5aF8ODKN/bNCWCnBM1xyonPOs1oT1nyparJVdQoG//Y7vkB3+wKBgBqLqPq8fKAp3XfhHLfUjREDVoiLyQa/YI9U42IOz9LdxKNLo6p8rgVthpvmnRDGnpUuS+KOWjhdqDVANjF6G3t3DG7WNl8Rh5Gk2H4NhFswfSkgQrjebFLlBy9gjQVCWXt8KSmjvPbiY6q52Aaa8IUjA0YJAregvXxfopxO+/7BAoGARicvEtDp7WWnSc1OPoj6N14VIxgYcI7SyrzE0d/1x3ffKzB5e7qomNpxKzvqrVP8DzG7ydh8jaKPmv1MfF8tpYRy3AhmN3/GYwCnPqT75YYrhcrWcVdax5gmQVqHkFtIQkRSCIftzPLlpMGKha/YBV8c1fvC4LD0NPh/Ynv0gtECgYEAyOZg95/kte0jpgUEgwuMrzkhY/AaUJULFuR5MkyvReEbtSBQwV5tx60+T95PHNiFooWWVXiLMsAgyI2IbkxVR1Pzdri3gWK5CTfqb7kLuaj/B7SGvBa2Sxo478KS5K8tBBBWkITqo+wLC0mn3uZi1dyMWO1zopTA+KtEGF2dtGQ=".parse().unwrap();
+    async fn test_algorithm_follows_flag() {
+        let client = Client::new(None);
+        assert!(matches!(
+            auth_request_algorithm(&client).await,
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1
+        ));
 
-        let enc_master_key = "4.dxbd5OMwi/Avy7DQxvLV+Z7kDJgHBtg/jAbgYNO7QU0Zii4rLFNco2lS5aS9z42LTZHc2p5HYwn2ZwkZNfHsQ6//d5q40MDgGYJMKBXOZP62ZHhct1XsvYBmtcUtIOm5j2HSjt2pjEuGAc1LbyGIWRJJQ3Lp1ULbL2m71I+P23GF36JyOM8SUWvpvxE/3+qqVhRFPG2VqMCYa2kLLxwVfUmpV+KKjX1TXsrq6pfJIwHNwHw4h7MSfD8xTy2bx4MiBt638Z9Vt1pGsSQkh9RgPvCbnhuCpZQloUgJ8ByLVEcrlKx3yaaxiQXvte+ZhuOI7rGdjmoVoOzisooje4JgYw==".parse().unwrap();
-        let enc_user_key = "2.Q/2PhzcC7GdeiMHhWguYAQ==|GpqzVdr0go0ug5cZh1n+uixeBC3oC90CIe0hd/HWA/pTRDZ8ane4fmsEIcuc8eMKUt55Y2q/fbNzsYu41YTZzzsJUSeqVjT8/iTQtgnNdpo=|dwI+uyvZ1h/iZ03VQ+/wrGEFYVewBUUl/syYgjsNMbE=".parse().unwrap();
-        let dec =
-            auth_request_decrypt_master_key(private_key, enc_master_key, enc_user_key).unwrap();
-
-        assert_eq!(
-            &dec.to_encoded().to_vec(),
-            &[
-                109, 128, 172, 147, 206, 123, 134, 95, 16, 36, 155, 113, 201, 18, 186, 230, 216,
-                212, 173, 188, 74, 11, 134, 131, 137, 242, 105, 178, 105, 126, 52, 139, 248, 91,
-                215, 21, 128, 91, 226, 222, 165, 67, 251, 34, 83, 81, 77, 147, 225, 76, 13, 41,
-                102, 45, 183, 218, 106, 89, 254, 208, 251, 101, 130, 10,
-            ]
-        );
+        let flags = std::collections::HashMap::from([("post-quantum-e2e-crypto-m1".into(), true)]);
+        client.flags().load(flags).await;
+        assert!(matches!(
+            auth_request_algorithm(&client).await,
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384
+        ));
     }
 
     #[tokio::test]
-    async fn test_device_login() {
+    async fn test_device_login_rsa() {
+        device_login(PublicKeyEncryptionAlgorithm::RsaOaepSha1).await;
+    }
+
+    #[tokio::test]
+    async fn test_device_login_composite() {
+        device_login(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384).await;
+    }
+
+    #[tokio::test]
+    async fn test_composite_auth_request_is_cose() {
+        let request = new_auth_request(
+            "test@bitwarden.com",
+            PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+        )
+        .unwrap();
+
+        let public_key = PublicKey::from_encoded(request.public_key.as_bytes()).unwrap();
+        // Composite ML-KEM keys have no SPKI DER encoding.
+        assert!(public_key.to_der().is_err());
+        assert!(PrivateKey::from_encoded(request.private_key.as_bytes()).is_ok());
+    }
+
+    async fn device_login(algorithm: PublicKeyEncryptionAlgorithm) {
         let kdf = Kdf::PBKDF2 {
             iterations: NonZeroU32::new(600_000).unwrap(),
         };
@@ -251,7 +284,7 @@ mod tests {
         let new_device = Client::new_test(None);
 
         // Initialize an auth request, and approve it on the existing device
-        let auth_req = new_auth_request(email).unwrap();
+        let auth_req = new_auth_request(email, algorithm).unwrap();
         let approved_req = approve_auth_request(&existing_device, auth_req.public_key).unwrap();
 
         // Unlock the vault using the approved request
@@ -264,9 +297,7 @@ mod tests {
                 account_cryptographic_state: WrappedAccountCryptographicState::V1 { private_key },
                 method: InitUserCryptoMethod::AuthRequest {
                     request_private_key: auth_req.private_key,
-                    method: AuthRequestMethod::UserKey {
-                        protected_user_key: approved_req,
-                    },
+                    protected_user_key: approved_req,
                 },
                 upgrade_token: None,
             })

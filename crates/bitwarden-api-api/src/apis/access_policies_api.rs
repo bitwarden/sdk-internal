@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -90,6 +89,13 @@ pub trait AccessPoliciesApi: Send + Sync {
         >,
     ) -> Result<models::ProjectServiceAccountsAccessPoliciesResponseModel, Error>;
 
+    /// PUT /secrets/{secretId}/access-policies
+    async fn put_secret_access_policies<'a>(
+        &self,
+        secret_id: uuid::Uuid,
+        secret_access_policies_requests_model: Option<models::SecretAccessPoliciesRequestsModel>,
+    ) -> Result<models::SecretAccessPoliciesResponseModel, Error>;
+
     /// PUT /service-accounts/{id}/granted-policies
     async fn put_service_account_granted_policies<'a>(
         &self,
@@ -124,168 +130,121 @@ impl AccessPoliciesApi for AccessPoliciesApiClient {
         &self,
         id: uuid::Uuid,
     ) -> Result<models::PotentialGranteeResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{id}/access-policies/people/potential-grantees",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{id}/access-policies/people/potential-grantees",
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_project_people_access_policies<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::ProjectPeopleAccessPoliciesResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/projects/{id}/access-policies/people",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/projects/{id}/access-policies/people", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_project_potential_grantees<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::PotentialGranteeResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{id}/access-policies/projects/potential-grantees",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{id}/access-policies/projects/potential-grantees",
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_project_service_accounts_access_policies<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::ProjectServiceAccountsAccessPoliciesResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/projects/{id}/access-policies/service-accounts",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/projects/{id}/access-policies/service-accounts", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_secret_access_policies<'a>(
         &self,
         secret_id: uuid::Uuid,
     ) -> Result<models::SecretAccessPoliciesResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/secrets/{secretId}/access-policies",
-            local_var_configuration.base_path,
-            secretId = secret_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/secrets/{secretId}/access-policies", secretId = secret_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_service_account_granted_policies<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::ServiceAccountGrantedPoliciesPermissionDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}/granted-policies",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/service-accounts/{id}/granted-policies", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_service_account_people_access_policies<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::ServiceAccountPeopleAccessPoliciesResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}/access-policies/people",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/service-accounts/{id}/access-policies/people", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_service_accounts_potential_grantees<'a>(
         &self,
         id: uuid::Uuid,
     ) -> Result<models::PotentialGranteeResponseModelListResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{id}/access-policies/service-accounts/potential-grantees",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{id}/access-policies/service-accounts/potential-grantees",
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn put_project_people_access_policies<'a>(
@@ -293,22 +252,15 @@ impl AccessPoliciesApi for AccessPoliciesApiClient {
         id: uuid::Uuid,
         people_access_policies_request_model: Option<models::PeopleAccessPoliciesRequestModel>,
     ) -> Result<models::ProjectPeopleAccessPoliciesResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/projects/{id}/access-policies/people",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&people_access_policies_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/projects/{id}/access-policies/people", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&people_access_policies_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_project_service_accounts_access_policies<'a>(
@@ -318,23 +270,31 @@ impl AccessPoliciesApi for AccessPoliciesApiClient {
             models::ProjectServiceAccountsAccessPoliciesRequestModel,
         >,
     ) -> Result<models::ProjectServiceAccountsAccessPoliciesResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/projects/{id}/access-policies/service-accounts", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&project_service_accounts_access_policies_request_model)
+            .send_json()
+            .await
+    }
 
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/projects/{id}/access-policies/service-accounts",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&project_service_accounts_access_policies_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+    async fn put_secret_access_policies<'a>(
+        &self,
+        secret_id: uuid::Uuid,
+        secret_access_policies_requests_model: Option<models::SecretAccessPoliciesRequestsModel>,
+    ) -> Result<models::SecretAccessPoliciesResponseModel, Error> {
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/secrets/{secretId}/access-policies", secretId = secret_id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&secret_access_policies_requests_model)
+            .send_json()
+            .await
     }
 
     async fn put_service_account_granted_policies<'a>(
@@ -344,23 +304,15 @@ impl AccessPoliciesApi for AccessPoliciesApiClient {
             models::ServiceAccountGrantedPoliciesRequestModel,
         >,
     ) -> Result<models::ServiceAccountGrantedPoliciesPermissionDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}/granted-policies",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&service_account_granted_policies_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/service-accounts/{id}/granted-policies", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&service_account_granted_policies_request_model)
+            .send_json()
+            .await
     }
 
     async fn put_service_account_people_access_policies<'a>(
@@ -368,21 +320,14 @@ impl AccessPoliciesApi for AccessPoliciesApiClient {
         id: uuid::Uuid,
         people_access_policies_request_model: Option<models::PeopleAccessPoliciesRequestModel>,
     ) -> Result<models::ServiceAccountPeopleAccessPoliciesResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/service-accounts/{id}/access-policies/people",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&people_access_policies_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/service-accounts/{id}/access-policies/people", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&people_access_policies_request_model)
+            .send_json()
+            .await
     }
 }

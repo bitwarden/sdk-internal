@@ -1,6 +1,6 @@
 use bitwarden_api_api::models::EmergencyAccessViewResponseModel;
 use bitwarden_core::{ApiError, MissingFieldError, key_management::PrivateKeySlotId, require};
-use bitwarden_crypto::{CryptoError, Decryptable, UnsignedSharedKey};
+use bitwarden_crypto::{CryptoError, Decryptable, UnsignedSharedKey, UnsignedSharedKeyNamespace};
 use bitwarden_error::bitwarden_error;
 use bitwarden_vault::{Cipher, DecryptCipherResult, VaultParseError};
 use thiserror::Error;
@@ -73,9 +73,11 @@ impl EmergencyAccessClient {
         // it only lives in the key store while the ciphers are decrypted. Ciphers that fail to
         // decrypt are returned in `failures`.
         let mut ctx = self.key_store.context();
-        let grantor_key_id = data
-            .grantor_key
-            .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)?;
+        let grantor_key_id = data.grantor_key.decapsulate(
+            PrivateKeySlotId::UserPrivateKey,
+            UnsignedSharedKeyNamespace::EmergencyAccess,
+            &mut ctx,
+        )?;
 
         let mut successes = Vec::with_capacity(data.ciphers.len());
         let mut failures = Vec::new();

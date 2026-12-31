@@ -95,6 +95,12 @@ impl std::fmt::Display for Saml2NameIdFormat {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for Saml2NameIdFormat {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for Saml2NameIdFormat {
     fn default() -> Saml2NameIdFormat {
         Self::NotConfigured

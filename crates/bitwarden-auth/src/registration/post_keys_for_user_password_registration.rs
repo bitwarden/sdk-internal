@@ -107,6 +107,7 @@ async fn internal_post_keys_for_user_password_registration(
         .client
         .crypto()
         .make_user_password_registration(request.master_password, request.salt)
+        .await
         .map_err(|_| RegistrationError::Crypto)?;
     let account_keys = Some(Box::new(
         internal_account_keys_from_api_model(&make_crypto_response.account_keys_request)

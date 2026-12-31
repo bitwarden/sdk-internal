@@ -59,6 +59,10 @@ pub struct SharedUnlockSync {
     pub user_id: UserId,
     /// The sending device's lock state for that user.
     pub state: TimestampedLockState,
+    /// Milliseconds since the Unix epoch of the user's latest activity the sending device knows
+    /// of. Absent from peers that predate activity sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity: Option<u64>,
 }
 
 impl PayloadTypeName for SharedUnlockSync {
@@ -125,5 +129,33 @@ mod tests {
     fn an_equal_date_with_the_same_state_is_a_no_op() {
         assert!(!locked_at(5).supersedes(Some(&locked_at(5))));
         assert!(!unlocked_at(5).supersedes(Some(&unlocked_at(5))));
+    }
+
+    #[test]
+    fn a_sync_without_activity_deserializes_as_none() {
+        let user_id = "00000000-0000-0000-0000-000000000001";
+        let json = format!(
+            r#"{{"user_id":"{user_id}","state":{{"lock_state":"Locked","changed_at":1}}}}"#
+        );
+
+        let sync: SharedUnlockSync =
+            serde_json::from_str(&json).expect("A sync from an older peer should deserialize");
+
+        assert_eq!(sync.last_activity, None);
+    }
+
+    #[test]
+    fn a_sync_without_activity_omits_the_field() {
+        let sync = SharedUnlockSync {
+            user_id: "00000000-0000-0000-0000-000000000001"
+                .parse()
+                .expect("Should be a valid user id"),
+            state: locked_at(1),
+            last_activity: None,
+        };
+
+        let json = serde_json::to_string(&sync).expect("A sync should serialize");
+
+        assert!(!json.contains("last_activity"));
     }
 }

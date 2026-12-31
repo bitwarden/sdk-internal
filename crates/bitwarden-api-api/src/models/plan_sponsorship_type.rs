@@ -71,6 +71,12 @@ impl std::fmt::Display for PlanSponsorshipType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for PlanSponsorshipType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PlanSponsorshipType {
     fn default() -> PlanSponsorshipType {
         Self::FamiliesForEnterprise

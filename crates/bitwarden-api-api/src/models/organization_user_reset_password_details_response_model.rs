@@ -65,11 +65,17 @@ pub struct OrganizationUserResetPasswordDetailsResponseModel {
     )]
     pub encrypted_private_key: Option<String>,
     #[serde(
-        rename = "isSoleOwnerOfOtherOrganization",
-        alias = "IsSoleOwnerOfOtherOrganization",
+        rename = "isMemberOfOtherOrganizations",
+        alias = "IsMemberOfOtherOrganizations",
         skip_serializing_if = "Option::is_none"
     )]
-    pub is_sole_owner_of_other_organization: Option<bool>,
+    pub is_member_of_other_organizations: Option<bool>,
+    #[serde(
+        rename = "v2UpgradeToken",
+        alias = "V2UpgradeToken",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub v2_upgrade_token: Option<Box<models::V2UpgradeTokenResponseModel>>,
 }
 
 impl OrganizationUserResetPasswordDetailsResponseModel {
@@ -84,7 +90,8 @@ impl OrganizationUserResetPasswordDetailsResponseModel {
             master_password_salt: None,
             reset_password_key: None,
             encrypted_private_key: None,
-            is_sole_owner_of_other_organization: None,
+            is_member_of_other_organizations: None,
+            v2_upgrade_token: None,
         }
     }
 }

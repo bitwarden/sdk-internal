@@ -1,10 +1,9 @@
 use bitwarden_encoding::B64;
 use serde::{Deserialize, Serialize};
 
-use super::{PrivateKey, PublicKeyEncryptionAlgorithm};
 use crate::{
-    CryptoError, EncString, KeyDecryptable, KeyEncryptable, Pkcs8PrivateKeyBytes,
-    SymmetricCryptoKey, UnsignedSharedKey, error::Result,
+    CryptoError, EncString, KeyDecryptable, KeyEncryptable, Pkcs8PrivateKeyBytes, PrivateKey,
+    PublicKeyEncryptionAlgorithm, SymmetricCryptoKey, UnsignedSharedKey, error::Result,
 };
 
 /// Device Key

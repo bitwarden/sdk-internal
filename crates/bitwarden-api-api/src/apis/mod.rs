@@ -19,6 +19,7 @@ pub mod devices_api;
 pub mod emergency_access_api;
 pub mod events_api;
 pub mod folders_api;
+pub mod governance_api;
 pub mod groups_api;
 pub mod hibp_api;
 pub mod import_ciphers_api;
@@ -37,6 +38,7 @@ pub mod organization_integration_api;
 pub mod organization_integration_configuration_api;
 pub mod organization_invite_links_api;
 pub mod organization_keys_api;
+pub mod organization_metadata_api;
 pub mod organization_reports_api;
 pub mod organization_sponsorships_api;
 pub mod organization_subscriptions_api;
@@ -69,6 +71,7 @@ pub mod self_hosted_account_billing_v_next_api;
 pub mod self_hosted_organization_billing_v_next_api;
 pub mod self_hosted_organization_licenses_api;
 pub mod self_hosted_organization_sponsorships_api;
+pub mod sends_access_api;
 pub mod sends_api;
 pub mod service_accounts_api;
 pub mod settings_api;
@@ -117,6 +120,7 @@ struct ApiClientReal {
     emergency_access_api: emergency_access_api::EmergencyAccessApiClient,
     events_api: events_api::EventsApiClient,
     folders_api: folders_api::FoldersApiClient,
+    governance_api: governance_api::GovernanceApiClient,
     groups_api: groups_api::GroupsApiClient,
     hibp_api: hibp_api::HibpApiClient,
     import_ciphers_api: import_ciphers_api::ImportCiphersApiClient,
@@ -135,6 +139,7 @@ struct ApiClientReal {
     organization_integration_configuration_api: organization_integration_configuration_api::OrganizationIntegrationConfigurationApiClient,
     organization_invite_links_api: organization_invite_links_api::OrganizationInviteLinksApiClient,
     organization_keys_api: organization_keys_api::OrganizationKeysApiClient,
+    organization_metadata_api: organization_metadata_api::OrganizationMetadataApiClient,
     organization_reports_api: organization_reports_api::OrganizationReportsApiClient,
     organization_sponsorships_api: organization_sponsorships_api::OrganizationSponsorshipsApiClient,
     organization_subscriptions_api: organization_subscriptions_api::OrganizationSubscriptionsApiClient,
@@ -168,6 +173,7 @@ struct ApiClientReal {
     self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::SelfHostedOrganizationLicensesApiClient,
     self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::SelfHostedOrganizationSponsorshipsApiClient,
     sends_api: sends_api::SendsApiClient,
+    sends_access_api: sends_access_api::SendsAccessApiClient,
     service_accounts_api: service_accounts_api::ServiceAccountsApiClient,
     settings_api: settings_api::SettingsApiClient,
     slack_integration_api: slack_integration_api::SlackIntegrationApiClient,
@@ -203,6 +209,7 @@ pub struct ApiClientMock {
     pub emergency_access_api: emergency_access_api::MockEmergencyAccessApi,
     pub events_api: events_api::MockEventsApi,
     pub folders_api: folders_api::MockFoldersApi,
+    pub governance_api: governance_api::MockGovernanceApi,
     pub groups_api: groups_api::MockGroupsApi,
     pub hibp_api: hibp_api::MockHibpApi,
     pub import_ciphers_api: import_ciphers_api::MockImportCiphersApi,
@@ -221,6 +228,7 @@ pub struct ApiClientMock {
     pub organization_integration_configuration_api: organization_integration_configuration_api::MockOrganizationIntegrationConfigurationApi,
     pub organization_invite_links_api: organization_invite_links_api::MockOrganizationInviteLinksApi,
     pub organization_keys_api: organization_keys_api::MockOrganizationKeysApi,
+    pub organization_metadata_api: organization_metadata_api::MockOrganizationMetadataApi,
     pub organization_reports_api: organization_reports_api::MockOrganizationReportsApi,
     pub organization_sponsorships_api: organization_sponsorships_api::MockOrganizationSponsorshipsApi,
     pub organization_subscriptions_api: organization_subscriptions_api::MockOrganizationSubscriptionsApi,
@@ -254,6 +262,7 @@ pub struct ApiClientMock {
     pub self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::MockSelfHostedOrganizationLicensesApi,
     pub self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::MockSelfHostedOrganizationSponsorshipsApi,
     pub sends_api: sends_api::MockSendsApi,
+    pub sends_access_api: sends_access_api::MockSendsAccessApi,
     pub service_accounts_api: service_accounts_api::MockServiceAccountsApi,
     pub settings_api: settings_api::MockSettingsApi,
     pub slack_integration_api: slack_integration_api::MockSlackIntegrationApi,
@@ -290,6 +299,7 @@ impl ApiClient {
             emergency_access_api: emergency_access_api::EmergencyAccessApiClient::new(configuration.clone()),
             events_api: events_api::EventsApiClient::new(configuration.clone()),
             folders_api: folders_api::FoldersApiClient::new(configuration.clone()),
+            governance_api: governance_api::GovernanceApiClient::new(configuration.clone()),
             groups_api: groups_api::GroupsApiClient::new(configuration.clone()),
             hibp_api: hibp_api::HibpApiClient::new(configuration.clone()),
             import_ciphers_api: import_ciphers_api::ImportCiphersApiClient::new(configuration.clone()),
@@ -308,6 +318,7 @@ impl ApiClient {
             organization_integration_configuration_api: organization_integration_configuration_api::OrganizationIntegrationConfigurationApiClient::new(configuration.clone()),
             organization_invite_links_api: organization_invite_links_api::OrganizationInviteLinksApiClient::new(configuration.clone()),
             organization_keys_api: organization_keys_api::OrganizationKeysApiClient::new(configuration.clone()),
+            organization_metadata_api: organization_metadata_api::OrganizationMetadataApiClient::new(configuration.clone()),
             organization_reports_api: organization_reports_api::OrganizationReportsApiClient::new(configuration.clone()),
             organization_sponsorships_api: organization_sponsorships_api::OrganizationSponsorshipsApiClient::new(configuration.clone()),
             organization_subscriptions_api: organization_subscriptions_api::OrganizationSubscriptionsApiClient::new(configuration.clone()),
@@ -341,6 +352,7 @@ impl ApiClient {
             self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::SelfHostedOrganizationLicensesApiClient::new(configuration.clone()),
             self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::SelfHostedOrganizationSponsorshipsApiClient::new(configuration.clone()),
             sends_api: sends_api::SendsApiClient::new(configuration.clone()),
+            sends_access_api: sends_access_api::SendsAccessApiClient::new(configuration.clone()),
             service_accounts_api: service_accounts_api::ServiceAccountsApiClient::new(configuration.clone()),
             settings_api: settings_api::SettingsApiClient::new(configuration.clone()),
             slack_integration_api: slack_integration_api::SlackIntegrationApiClient::new(configuration.clone()),
@@ -378,6 +390,7 @@ impl ApiClient {
             emergency_access_api: emergency_access_api::MockEmergencyAccessApi::new(),
             events_api: events_api::MockEventsApi::new(),
             folders_api: folders_api::MockFoldersApi::new(),
+            governance_api: governance_api::MockGovernanceApi::new(),
             groups_api: groups_api::MockGroupsApi::new(),
             hibp_api: hibp_api::MockHibpApi::new(),
             import_ciphers_api: import_ciphers_api::MockImportCiphersApi::new(),
@@ -396,6 +409,7 @@ impl ApiClient {
             organization_integration_configuration_api: organization_integration_configuration_api::MockOrganizationIntegrationConfigurationApi::new(),
             organization_invite_links_api: organization_invite_links_api::MockOrganizationInviteLinksApi::new(),
             organization_keys_api: organization_keys_api::MockOrganizationKeysApi::new(),
+            organization_metadata_api: organization_metadata_api::MockOrganizationMetadataApi::new(),
             organization_reports_api: organization_reports_api::MockOrganizationReportsApi::new(),
             organization_sponsorships_api: organization_sponsorships_api::MockOrganizationSponsorshipsApi::new(),
             organization_subscriptions_api: organization_subscriptions_api::MockOrganizationSubscriptionsApi::new(),
@@ -429,6 +443,7 @@ impl ApiClient {
             self_hosted_organization_licenses_api: self_hosted_organization_licenses_api::MockSelfHostedOrganizationLicensesApi::new(),
             self_hosted_organization_sponsorships_api: self_hosted_organization_sponsorships_api::MockSelfHostedOrganizationSponsorshipsApi::new(),
             sends_api: sends_api::MockSendsApi::new(),
+            sends_access_api: sends_access_api::MockSendsAccessApi::new(),
             service_accounts_api: service_accounts_api::MockServiceAccountsApi::new(),
             settings_api: settings_api::MockSettingsApi::new(),
             slack_integration_api: slack_integration_api::MockSlackIntegrationApi::new(),
@@ -579,6 +594,13 @@ impl ApiClient {
             ApiClient::Mock(mock) => &mock.folders_api,
         }
     }
+    pub fn governance_api(&self) -> &dyn governance_api::GovernanceApi {
+        match self {
+            ApiClient::Real(real) => &real.governance_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.governance_api,
+        }
+    }
     pub fn groups_api(&self) -> &dyn groups_api::GroupsApi {
         match self {
             ApiClient::Real(real) => &real.groups_api,
@@ -718,6 +740,15 @@ impl ApiClient {
             ApiClient::Real(real) => &real.organization_keys_api,
             #[cfg(feature = "mockall")]
             ApiClient::Mock(mock) => &mock.organization_keys_api,
+        }
+    }
+    pub fn organization_metadata_api(
+        &self,
+    ) -> &dyn organization_metadata_api::OrganizationMetadataApi {
+        match self {
+            ApiClient::Real(real) => &real.organization_metadata_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.organization_metadata_api,
         }
     }
     pub fn organization_reports_api(
@@ -983,6 +1014,13 @@ impl ApiClient {
             ApiClient::Real(real) => &real.sends_api,
             #[cfg(feature = "mockall")]
             ApiClient::Mock(mock) => &mock.sends_api,
+        }
+    }
+    pub fn sends_access_api(&self) -> &dyn sends_access_api::SendsAccessApi {
+        match self {
+            ApiClient::Real(real) => &real.sends_access_api,
+            #[cfg(feature = "mockall")]
+            ApiClient::Mock(mock) => &mock.sends_access_api,
         }
     }
     pub fn service_accounts_api(&self) -> &dyn service_accounts_api::ServiceAccountsApi {

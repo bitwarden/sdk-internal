@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -93,22 +92,15 @@ impl PamAccessConnectorRotationAttemptsApi for PamAccessConnectorRotationAttempt
         id: uuid::Uuid,
         report_rotation_failed_request_model: models::ReportRotationFailedRequestModel,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-connectors/rotation/attempts/{id}/failure",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&report_rotation_failed_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/access-connectors/rotation/attempts/{id}/failure", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&report_rotation_failed_request_model)
+            .send_empty()
+            .await
     }
 
     /// Returns the cipher of this access connector's claimed, executing attempt, with its full
@@ -117,21 +109,14 @@ impl PamAccessConnectorRotationAttemptsApi for PamAccessConnectorRotationAttempt
         &self,
         id: uuid::Uuid,
     ) -> Result<models::CipherMiniResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-connectors/rotation/attempts/{id}/cipher",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!("/access-connectors/rotation/attempts/{id}/cipher", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     /// Writes the rotated cipher (spec AcceptCipherUpdate): a Login cipher request without Data,
@@ -143,22 +128,15 @@ impl PamAccessConnectorRotationAttemptsApi for PamAccessConnectorRotationAttempt
         id: uuid::Uuid,
         cipher_request_model: models::CipherRequestModel,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-connectors/rotation/attempts/{id}/cipher",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&cipher_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!("/access-connectors/rotation/attempts/{id}/cipher", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&cipher_request_model)
+            .send_empty()
+            .await
     }
 
     /// Reports a successful rotation (spec RecordRotationSucceeded). Requires the attempt to
@@ -169,22 +147,14 @@ impl PamAccessConnectorRotationAttemptsApi for PamAccessConnectorRotationAttempt
         id: uuid::Uuid,
         report_rotation_succeeded_request_model: models::ReportRotationSucceededRequestModel,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/access-connectors/rotation/attempts/{id}/success",
-            local_var_configuration.base_path,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&report_rotation_succeeded_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!("/access-connectors/rotation/attempts/{id}/success", id = id),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&report_rotation_succeeded_request_model)
+            .send_empty()
+            .await
     }
 }

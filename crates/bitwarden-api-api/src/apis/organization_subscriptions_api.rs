@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -101,22 +100,18 @@ impl OrganizationSubscriptionsApi for OrganizationSubscriptionsApiClient {
         organization_id: uuid::Uuid,
         privileged_controls_seats_request: models::PrivilegedControlsSeatsRequest,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/subscription/privileged-controls",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&privileged_controls_seats_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{organizationId}/billing/subscription/privileged-controls",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&privileged_controls_seats_request)
+            .send_empty()
+            .await
     }
 
     /// Previews the organization's upcoming subscription renewal.
@@ -124,21 +119,17 @@ impl OrganizationSubscriptionsApi for OrganizationSubscriptionsApiClient {
         &self,
         organization_id: uuid::Uuid,
     ) -> Result<models::SubscriptionPreview, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/subscription/preview",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/subscription/preview",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     /// Previews the cost of changing the organization's plan.
@@ -147,23 +138,18 @@ impl OrganizationSubscriptionsApi for OrganizationSubscriptionsApiClient {
         organization_id: uuid::Uuid,
         preview_organization_plan_change_request: models::PreviewOrganizationPlanChangeRequest,
     ) -> Result<models::InvoicePreview, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/subscription/plan-change/preview",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&preview_organization_plan_change_request);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/subscription/plan-change/preview",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&preview_organization_plan_change_request)
+            .send_json()
+            .await
     }
 
     /// Previews the cost of restarting the organization's canceled subscription.
@@ -172,22 +158,18 @@ impl OrganizationSubscriptionsApi for OrganizationSubscriptionsApiClient {
         organization_id: uuid::Uuid,
         preview_organization_restart_request: models::PreviewOrganizationRestartRequest,
     ) -> Result<models::InvoicePreview, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/subscription/restart/preview",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&preview_organization_restart_request);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/subscription/restart/preview",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&preview_organization_restart_request)
+            .send_json()
+            .await
     }
 
     /// Previews the invoice for purchasing an organization subscription.
@@ -195,22 +177,15 @@ impl OrganizationSubscriptionsApi for OrganizationSubscriptionsApiClient {
         &self,
         preview_organization_subscription_purchase_request: models::PreviewOrganizationSubscriptionPurchaseRequest,
     ) -> Result<models::InvoicePreview, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/billing/subscription/purchase/preview",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&preview_organization_subscription_purchase_request);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                "/organizations/billing/subscription/purchase/preview",
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&preview_organization_subscription_purchase_request)
+            .send_json()
+            .await
     }
 
     /// Purchases Privileged Controls seats for an organization that does not have them yet.
@@ -219,22 +194,12 @@ impl OrganizationSubscriptionsApi for OrganizationSubscriptionsApiClient {
         organization_id: uuid::Uuid,
         purchase_privileged_controls_request: models::PurchasePrivilegedControlsRequest,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/subscription/privileged-controls/purchase",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&purchase_privileged_controls_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, &format!("/organizations/{organizationId}/billing/subscription/privileged-controls/purchase", organizationId = organization_id))
+            .with_extension(AuthRequired::Bearer)
+            .json(&purchase_privileged_controls_request)
+            .send_empty()
+            .await
     }
 
     /// Removes Privileged Controls from the organization's subscription.
@@ -242,20 +207,16 @@ impl OrganizationSubscriptionsApi for OrganizationSubscriptionsApiClient {
         &self,
         organization_id: uuid::Uuid,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/subscription/privileged-controls",
-            local_var_configuration.base_path,
-            organizationId = organization_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/organizations/{organizationId}/billing/subscription/privileged-controls",
+                    organizationId = organization_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 }

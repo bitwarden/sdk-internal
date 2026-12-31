@@ -28,6 +28,21 @@ pub struct KeyModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub migrated: Option<bool>,
+    #[serde(
+        rename = "algorithm",
+        alias = "Algorithm",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub algorithm: Option<models::Algorithm>,
+    /// Whether the key's algorithm is in
+    /// Bit.Core.Settings.GlobalSettings.WebAuthnSettings.AlgorithmsNeedingReview. Informative
+    /// only: the key still works for login.
+    #[serde(
+        rename = "needsReview",
+        alias = "NeedsReview",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub needs_review: Option<bool>,
 }
 
 impl KeyModel {
@@ -36,6 +51,8 @@ impl KeyModel {
             name: None,
             id: None,
             migrated: None,
+            algorithm: None,
+            needs_review: None,
         }
     }
 }

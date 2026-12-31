@@ -32,6 +32,15 @@ pub struct TwoFactorProviderResponseModel {
         skip_serializing_if = "Option::is_none"
     )]
     pub r#type: Option<models::TwoFactorProviderType>,
+    /// Whether one or more of the provider's WebAuthn keys use an algorithm in
+    /// Bit.Core.Settings.GlobalSettings.WebAuthnSettings.AlgorithmsNeedingReview. Informative
+    /// only: the keys still work for login. `null` for providers other than WebAuthn.
+    #[serde(
+        rename = "webAuthnKeysNeedReview",
+        alias = "WebAuthnKeysNeedReview",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub web_authn_keys_need_review: Option<bool>,
 }
 
 impl TwoFactorProviderResponseModel {
@@ -40,6 +49,7 @@ impl TwoFactorProviderResponseModel {
             object: None,
             enabled: None,
             r#type: None,
+            web_authn_keys_need_review: None,
         }
     }
 }

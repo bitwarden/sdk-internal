@@ -1,15 +1,12 @@
 //! Encrypted string types
 //!
-//! [EncString] and [UnsignedSharedKey] are Bitwarden specific primitive that represents a
-//! encrypted string. They are are used together with the [KeyDecryptable][crate::KeyDecryptable]
-//! and [KeyEncryptable][crate::KeyEncryptable] traits to encrypt and decrypt data using
-//! [SymmetricCryptoKey][crate::SymmetricCryptoKey] and
-//! [PrivateKey][crate::PrivateKey]s.
+//! [EncString] is a Bitwarden specific primitive that represents an encrypted string. It is used
+//! together with the [KeyDecryptable][crate::KeyDecryptable] and
+//! [KeyEncryptable][crate::KeyEncryptable] traits to encrypt and decrypt data using
+//! [SymmetricCryptoKey][crate::SymmetricCryptoKey]s.
 
-mod asymmetric;
 mod symmetric;
 
-pub use asymmetric::UnsignedSharedKey;
 use bitwarden_encoding::B64;
 pub use symmetric::EncString;
 
@@ -26,7 +23,7 @@ fn check_length(buf: &[u8], expected: usize) -> Result<()> {
     Ok(())
 }
 
-fn from_b64_vec(s: &str) -> Result<Vec<u8>> {
+pub(crate) fn from_b64_vec(s: &str) -> Result<Vec<u8>> {
     Ok(B64::try_from(s)
         .map_err(EncStringParseError::InvalidBase64)?
         .as_bytes()
@@ -42,7 +39,7 @@ fn from_b64<const N: usize>(s: &str) -> Result<[u8; N]> {
         })?)
 }
 
-fn split_enc_string(s: &str) -> (&str, Vec<&str>) {
+pub(crate) fn split_enc_string(s: &str) -> (&str, Vec<&str>) {
     let header_parts: Vec<_> = s.split('.').collect();
 
     if header_parts.len() == 2 {

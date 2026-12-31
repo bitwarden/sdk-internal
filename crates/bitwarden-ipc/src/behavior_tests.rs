@@ -127,12 +127,6 @@ impl SessionRepository<NoiseCryptoProviderState> for FailingSessionRepository {
 /// A failure in the session store should surface as a `SendError`, not a panic. The
 /// `CryptoProvider` trait docs promise exactly this.
 #[tokio::test]
-#[ignore = "Currently violated: NoiseCryptoProvider calls .expect() on every SessionRepository op \
-            (crypto_provider.rs:163,212,225,253,278,295,311,362,393,410). A failing client-managed \
-            session store panics; in WASM that aborts the whole module instead of returning a \
-            SendError. Latent today because production uses in-memory sessions \
-            (newWithSdkInMemorySessions), which never fail. Un-ignore when session errors are \
-            propagated instead of unwrapped."]
 async fn session_store_failure_surfaces_error_instead_of_crashing() {
     let client = IpcClientImpl::new(
         NoiseCryptoProvider::new(),
@@ -162,14 +156,9 @@ async fn session_store_failure_surfaces_error_instead_of_crashing() {
 /// peers. Hub backends (browser-background, desktop-main) share one client across many peers, so
 /// head-of-line blocking here stalls unrelated traffic.
 #[tokio::test]
-#[ignore = "Currently violated: NoiseCryptoProvider::send holds a single per-client mutex \
-            (crypto_state_guard, crypto_provider.rs:205) across the whole send, including a \
-            handshake that blocks up to HANDSHAKE_TIMEOUT_SECS (2s). Two sends to different peers \
-            are fully serialized, so this test takes ~4s instead of ~2s. Un-ignore when send \
-            concurrency is per-destination."]
 async fn independent_sends_are_not_serialized_behind_a_slow_handshake() {
     // The test backend never delivers a handshake response, so every send's handshake runs to its
-    // full 2s timeout. Concurrent sends would finish in ~2s; serialized ones in ~4s.
+    // full 1s timeout. Concurrent sends would finish in ~1s; serialized ones in ~2s.
     let client = IpcClientImpl::new(
         NoiseCryptoProvider::new(),
         TestCommunicationBackend::new(),
@@ -206,9 +195,9 @@ async fn independent_sends_are_not_serialized_behind_a_slow_handshake() {
     let elapsed = started.elapsed();
 
     assert!(
-        elapsed < Duration::from_secs(3),
+        elapsed < Duration::from_millis(1500),
         "independent sends were serialized behind crypto_state_guard: took {elapsed:?} \
-         (expected ~2s if concurrent, ~4s if serialized behind two 2s handshakes)"
+         (expected ~1s if concurrent, ~2s if serialized behind two 1s handshakes)"
     );
 }
 

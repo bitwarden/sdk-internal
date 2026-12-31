@@ -10,15 +10,13 @@
 //! 2. Responder -> Initiator: `HandshakeFinishMessage { noise_frame }`
 //!
 //! After both messages are processed, each side derives split transport keys from the
-//! handshake state and constructs a `PersistentTransportState`.
+//! handshake state and constructs a `TransportState`.
 
 use std::fmt::{Display, Formatter};
 
 use serde::{Deserialize, Serialize};
 
-use crate::crypto_provider::noise::transport_state::{
-    PersistentTransportState, SymmetricKey, TransportCipher,
-};
+use crate::crypto_provider::noise::transport_state::TransportState;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
 pub(crate) enum CipherSuite {
@@ -29,17 +27,6 @@ pub(crate) enum CipherSuite {
     #[allow(non_camel_case_types)]
     #[default]
     Noise_NN_P256_AESGCM_SHA256,
-}
-
-impl CipherSuite {
-    /// Returns the transport cipher corresponding to this cipher suite.
-    pub(crate) fn transport_cipher(&self) -> TransportCipher {
-        match self {
-            Self::Noise_NN_25519_ChaChaPoly_BLAKE2s => TransportCipher::ChaCha20Poly1305,
-            Self::Noise_NN_25519_AESGCM_SHA256 => TransportCipher::Aes256Gcm,
-            Self::Noise_NN_P256_AESGCM_SHA256 => TransportCipher::Aes256Gcm,
-        }
-    }
 }
 
 impl Display for CipherSuite {
@@ -121,21 +108,17 @@ impl HandshakeInitiator {
             .map_err(|_| ReadError)?;
         Ok(())
     }
-}
 
-impl From<&mut HandshakeInitiator> for PersistentTransportState {
-    fn from(initiator: &mut HandshakeInitiator) -> Self {
-        let (i2r, r2i) = initiator.state.dangerously_get_raw_split();
-        PersistentTransportState::new(
-            SymmetricKey(i2r),
-            SymmetricKey(r2i),
-            initiator.ciphersuite.transport_cipher(),
-        )
+    /// Returns the transport state. Call after the HandshakeFinish was read.
+    pub(crate) fn into_transport(self) -> TransportState {
+        self.state
+            .into_stateless_transport_mode()
+            .expect("Handshake should be finished")
+            .into()
     }
 }
 
 pub(crate) struct HandshakeResponder {
-    ciphersuite: CipherSuite,
     state: snow::HandshakeState,
 }
 
@@ -152,7 +135,6 @@ impl HandshakeResponder {
             .build_responder()
             .expect("Handshake state should be buildable");
         Self {
-            ciphersuite: *ciphersuite,
             state: handshake_state,
         }
     }
@@ -178,23 +160,19 @@ impl HandshakeResponder {
             noise_frame: buf[..len].to_vec(),
         })
     }
-}
 
-impl From<&mut HandshakeResponder> for PersistentTransportState {
-    fn from(responder: &mut HandshakeResponder) -> Self {
-        let (i2r, r2i) = responder.state.dangerously_get_raw_split();
-        PersistentTransportState::new(
-            SymmetricKey(r2i),
-            SymmetricKey(i2r),
-            responder.ciphersuite.transport_cipher(),
-        )
+    /// Returns the transport state. Call after the HandshakeFinish was written.
+    pub(crate) fn into_transport(self) -> TransportState {
+        self.state
+            .into_stateless_transport_mode()
+            .expect("Handshake should be finished")
+            .into()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto_provider::noise::transport_state::assert_matching_pair;
 
     fn run_handshake(ciphersuite: &CipherSuite) {
         let mut initiator = HandshakeInitiator::new(ciphersuite);
@@ -205,9 +183,13 @@ mod tests {
         let response_message = responder.write_response_message().unwrap();
         initiator.read_response_message(&response_message).unwrap();
 
-        let initiator_transport_state = (&mut initiator).into();
-        let responder_transport_state = (&mut responder).into();
-        assert_matching_pair(&initiator_transport_state, &responder_transport_state);
+        // Each side decrypts what the other encrypts.
+        let mut initiator = initiator.into_transport();
+        let mut responder = responder.into_transport();
+        let frame = initiator.send(b"ping".to_vec().into()).unwrap();
+        assert_eq!(responder.receive(&frame).unwrap().as_ref(), b"ping");
+        let frame = responder.send(b"pong".to_vec().into()).unwrap();
+        assert_eq!(initiator.receive(&frame).unwrap().as_ref(), b"pong");
     }
 
     #[test]

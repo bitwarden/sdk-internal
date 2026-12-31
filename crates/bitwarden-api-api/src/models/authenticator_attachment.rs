@@ -35,6 +35,12 @@ impl std::fmt::Display for AuthenticatorAttachment {
     }
 }
 
+impl bitwarden_api_base::ParamValue for AuthenticatorAttachment {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for AuthenticatorAttachment {
     fn default() -> AuthenticatorAttachment {
         Self::Platform

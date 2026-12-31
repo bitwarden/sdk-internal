@@ -95,6 +95,26 @@ impl LeasesClient {
         &self,
         cipher_id: CipherId,
     ) -> Result<Option<CipherView>, AccessLeaseError> {
+        match self.full_cipher(cipher_id).await? {
+            Some(cipher) => Ok(Some(self.key_store.decrypt(&cipher)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Like [`leased_cipher`](Self::leased_cipher), but still encrypted, for a client that shares
+    /// the copy between its processes. The SDK does not store it; the caller keeps it in memory
+    /// only and drops it when the lease lapses or the user locks.
+    pub async fn leased_cipher_encrypted(
+        &self,
+        cipher_id: CipherId,
+    ) -> Result<Option<Cipher>, AccessLeaseError> {
+        self.full_cipher(cipher_id).await
+    }
+}
+
+impl LeasesClient {
+    /// The cipher's full payload, or `None` while the server still restricts it.
+    async fn full_cipher(&self, cipher_id: CipherId) -> Result<Option<Cipher>, AccessLeaseError> {
         let response = self
             .api_configurations
             .api_client
@@ -104,11 +124,7 @@ impl LeasesClient {
 
         let cipher = Cipher::try_from(response)?;
 
-        if cipher.partial_data.is_some() {
-            return Ok(None);
-        }
-
-        Ok(Some(self.key_store.decrypt(&cipher)?))
+        Ok(cipher.partial_data.is_none().then_some(cipher))
     }
 }
 
@@ -328,6 +344,75 @@ mod tests {
         });
 
         let result = client(api_client).leased_cipher(cipher_id()).await;
+
+        assert!(matches!(result, Err(AccessLeaseError::Api(_))));
+    }
+
+    #[tokio::test]
+    async fn leased_cipher_encrypted_reports_no_access_when_the_server_still_restricts_the_cipher()
+    {
+        let api_client = ApiClient::new_mocked(move |mock| {
+            mock.ciphers_api
+                .expect_get_details()
+                .returning(move |_id| {
+                    Ok(CipherDetailsResponseModel {
+                        partial_data: Some(r#"{"name":"Prod DB root"}"#.to_string()),
+                        ..full_cipher_response()
+                    })
+                })
+                .once();
+        });
+
+        let result = client(api_client)
+            .leased_cipher_encrypted(cipher_id())
+            .await
+            .unwrap();
+
+        assert!(result.is_none());
+    }
+
+    #[tokio::test]
+    async fn leased_cipher_encrypted_returns_the_full_payload_still_encrypted() {
+        let api_client = ApiClient::new_mocked(move |mock| {
+            mock.ciphers_api
+                .expect_get_details()
+                .returning(move |_id| Ok(full_cipher_response()))
+                .once();
+        });
+
+        let cipher = client(api_client)
+            .leased_cipher_encrypted(cipher_id())
+            .await
+            .unwrap()
+            .expect("a full payload should resolve to a cipher");
+
+        assert_eq!(cipher.id, Some(cipher_id()));
+        assert!(cipher.partial_data.is_none());
+        assert_eq!(
+            cipher.name.map(|name| name.to_string()),
+            full_cipher_response().name
+        );
+    }
+
+    #[tokio::test]
+    async fn leased_cipher_encrypted_surfaces_api_errors() {
+        let api_client = ApiClient::new_mocked(move |mock| {
+            mock.ciphers_api
+                .expect_get_details()
+                .returning(move |_id| {
+                    Err(bitwarden_api_api::ApiError::Response(
+                        bitwarden_api_api::ResponseContent {
+                            status: reqwest::StatusCode::NOT_FOUND,
+                            message: String::new(),
+                        },
+                    ))
+                })
+                .once();
+        });
+
+        let result = client(api_client)
+            .leased_cipher_encrypted(cipher_id())
+            .await;
 
         assert!(matches!(result, Err(AccessLeaseError::Api(_))));
     }

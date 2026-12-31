@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -74,42 +73,33 @@ impl ProviderOrganizationsApi for ProviderOrganizationsApiClient {
             models::ProviderOrganizationAddRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/organizations/add",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&provider_organization_add_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/organizations/add",
+                    providerId = provider_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_organization_add_request_model)
+            .send_empty()
+            .await
     }
 
     async fn delete<'a>(&self, provider_id: uuid::Uuid, id: uuid::Uuid) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/organizations/{id}",
-            local_var_configuration.base_path,
-            providerId = provider_id,
-            id = id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::DELETE, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::DELETE,
+                &format!(
+                    "/providers/{providerId}/organizations/{id}",
+                    providerId = provider_id,
+                    id = id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get<'a>(
@@ -117,21 +107,17 @@ impl ProviderOrganizationsApi for ProviderOrganizationsApiClient {
         provider_id: uuid::Uuid,
     ) -> Result<models::ProviderOrganizationOrganizationDetailsResponseModelListResponseModel, Error>
     {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/organizations",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/providers/{providerId}/organizations",
+                    providerId = provider_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn post<'a>(
@@ -141,22 +127,17 @@ impl ProviderOrganizationsApi for ProviderOrganizationsApiClient {
             models::ProviderOrganizationCreateRequestModel,
         >,
     ) -> Result<models::ProviderOrganizationResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/providers/{providerId}/organizations",
-            local_var_configuration.base_path,
-            providerId = provider_id
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&provider_organization_create_request_model);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/providers/{providerId}/organizations",
+                    providerId = provider_id
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&provider_organization_create_request_model)
+            .send_json()
+            .await
     }
 }

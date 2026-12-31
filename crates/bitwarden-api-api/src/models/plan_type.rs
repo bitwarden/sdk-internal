@@ -137,6 +137,12 @@ impl std::fmt::Display for PlanType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for PlanType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PlanType {
     fn default() -> PlanType {
         Self::Free

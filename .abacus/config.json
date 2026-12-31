@@ -1,0 +1,15 @@
+{
+  "abacus_version": 1,
+  "default_branch": "main",
+  "gate": "cargo test --workspace --all-features",
+  "fast_check": "npm run lint:prettier",
+  "fix_rounds": {
+    "lite": 1,
+    "full": 2
+  },
+  "escalation_list": [],
+  "doctrine_docs": [".claude/CLAUDE.md"],
+  "context_ceiling_pct": 60,
+  "project": "sdk-internal",
+  "landing": "draft-pr"
+}

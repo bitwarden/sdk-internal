@@ -74,6 +74,12 @@ impl std::fmt::Display for SecurityTaskStatus {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for SecurityTaskStatus {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for SecurityTaskStatus {
     fn default() -> SecurityTaskStatus {
         Self::Pending

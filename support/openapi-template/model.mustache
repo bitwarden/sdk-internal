@@ -119,6 +119,12 @@ impl std::fmt::Display for {{{classname}}} {
 }
 
 {{/isInteger}}
+impl bitwarden_api_base::ParamValue for {{{classname}}} {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for {{{classname}}} {
     fn default() -> {{{classname}}} {
         {{#allowableValues}}

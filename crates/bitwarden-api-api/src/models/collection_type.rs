@@ -76,6 +76,12 @@ impl std::fmt::Display for CollectionType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for CollectionType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for CollectionType {
     fn default() -> CollectionType {
         Self::SharedCollection

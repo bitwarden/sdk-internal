@@ -75,6 +75,12 @@ impl std::fmt::Display for BitwardenDiscountType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for BitwardenDiscountType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for BitwardenDiscountType {
     fn default() -> BitwardenDiscountType {
         Self::AmountOff

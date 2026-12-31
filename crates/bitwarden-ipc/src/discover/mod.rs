@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Upper bound for a single discover attempt in [`wait_for_peer`], so a lost message cannot stall
-/// the wait. Must stay longer than the Noise handshake timeout (2s), so a handshake finishes or
+/// the wait. Must stay longer than the Noise handshake timeout (1s), so a handshake finishes or
 /// fails on its own first.
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Pause between failed discover attempts in [`wait_for_peer`].

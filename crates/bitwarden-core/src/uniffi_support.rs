@@ -15,11 +15,7 @@ uniffi::use_remote_type!(bitwarden_crypto::SymmetricCryptoKey);
 type DateTime = chrono::DateTime<chrono::Utc>;
 uniffi::custom_type!(DateTime, std::time::SystemTime, { remote });
 
-uniffi::custom_type!(Uuid, String, {
-    remote,
-    try_lift: |val| convert_result(Uuid::parse_str(&val)),
-    lower: |obj| obj.to_string(),
-});
+uniffi::use_remote_type!(bitwarden_uuid::Uuid);
 
 type NaiveDate = chrono::NaiveDate;
 uniffi::custom_type!(NaiveDate, String, {

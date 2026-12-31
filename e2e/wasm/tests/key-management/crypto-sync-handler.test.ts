@@ -1,4 +1,6 @@
-import { makeStateBridge, makeV2AccountClient } from "../utils";
+import { isCryptoSyncError } from "@bitwarden/sdk-internal";
+
+import { PRIVATE_KEY, encstring, makeStateBridge, makeV2AccountClient, rejection } from "../utils";
 import { CHANGED_KDF_PARAMS, SYNC_VECTOR, SYNC_VECTOR_USER_KEY_ID } from "./crypto-sync-fixtures";
 
 describe("crypto sync handler", () => {
@@ -123,6 +125,30 @@ describe("crypto sync handler", () => {
       });
 
       expect(await bridge.get_kdf_config()).toEqual(CHANGED_KDF_PARAMS);
+    });
+  });
+
+  describe("downgrade", () => {
+    it("rejects a V2 to V1 replay with RefusedReplay and keeps state", async () => {
+      const bridge = makeStateBridge();
+      const client = await makeV2AccountClient(bridge);
+      await client.crypto_sync_handler().on_sync(SYNC_VECTOR);
+
+      // A replayed V1 payload, with user decryption options that must not be applied either.
+      const { userKeyId: _dropped, ...userDecryption } = SYNC_VECTOR.userDecryption!;
+      const error = await rejection(
+        client.crypto_sync_handler().on_sync({
+          userDecryption,
+          accountCryptographicState: { V1: { private_key: encstring(PRIVATE_KEY) } },
+        }),
+        isCryptoSyncError,
+      );
+
+      expect(error.variant).toBe("RefusedReplay");
+      expect(await bridge.get_account_cryptographic_state()).toEqual(
+        SYNC_VECTOR.accountCryptographicState,
+      );
+      expect(await bridge.get_user_key_id()).toEqual(SYNC_VECTOR_USER_KEY_ID);
     });
   });
 });

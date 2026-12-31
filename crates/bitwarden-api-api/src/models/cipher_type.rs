@@ -92,6 +92,12 @@ impl std::fmt::Display for CipherType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for CipherType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for CipherType {
     fn default() -> CipherType {
         Self::Login

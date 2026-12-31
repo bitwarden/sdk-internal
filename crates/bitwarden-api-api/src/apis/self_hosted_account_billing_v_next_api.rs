@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -44,22 +43,12 @@ impl SelfHostedAccountBillingVNextApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl SelfHostedAccountBillingVNextApi for SelfHostedAccountBillingVNextApiClient {
     async fn upload_license<'a>(&self, license: std::path::PathBuf) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/account/billing/vnext/self-host/license",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        let mut local_var_form = reqwest::multipart::Form::new();
         // TODO: support file upload for 'license' parameter
-        local_var_req_builder = local_var_req_builder.multipart(local_var_form);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/account/billing/vnext/self-host/license")
+            .with_extension(AuthRequired::Bearer)
+            .multipart(reqwest::multipart::Form::new())
+            .send_empty()
+            .await
     }
 }

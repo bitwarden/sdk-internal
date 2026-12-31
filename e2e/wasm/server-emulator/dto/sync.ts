@@ -8,9 +8,10 @@ import {
 } from "@bitwarden/sdk-internal";
 
 import { asKeyId, asOrganizationId, asUserId } from "../../tests/type-assertion-helpers";
-import type { OrganizationEntity, OrganizationMember, UserEntity } from "../entities";
+import type { ConfirmedMember, OrganizationEntity, PolicyEntity, UserEntity } from "../entities";
 import { AccountKeysResponse } from "./account-keys";
 import { MasterPasswordUnlockResponse } from "./master-password";
+import { PolicyResponse } from "./policies";
 import { CipherResponse, FolderResponse } from "./vault";
 
 /** `V2UpgradeTokenResponseModel`. */
@@ -53,9 +54,9 @@ export class UserDecryptionResponse {
 export class KeysResponse {
   object!: "keys";
   key!: string | null;
-  publicKey!: string;
-  privateKey!: string;
-  accountKeys!: AccountKeysResponse;
+  publicKey!: string | null;
+  privateKey!: string | null;
+  accountKeys!: AccountKeysResponse | null;
 
   static fromUser(user: UserEntity): KeysResponse {
     return {
@@ -92,7 +93,7 @@ export class ProfileOrganizationResponse {
   /** The organization as `member` sees it. */
   static fromMembership(
     organization: OrganizationEntity,
-    member: OrganizationMember,
+    member: ConfirmedMember,
   ): ProfileOrganizationResponse {
     return {
       object: "profileOrganization",
@@ -235,8 +236,11 @@ export class ProfileResponse {
   privateKey!: string | null;
   securityStamp!: string | null;
   organizations!: ProfileOrganizationResponse[];
-  /** The account's cryptographic state, which a rotation reads the current keys from. */
-  accountKeys!: AccountKeysResponse;
+  /**
+   * The account's cryptographic state, which a rotation reads the current keys from. `null` for an
+   * account that has not registered its keys yet.
+   */
+  accountKeys!: AccountKeysResponse | null;
 
   static fromUser(user: UserEntity, organizations: ProfileOrganizationResponse[]): ProfileResponse {
     return {
@@ -260,14 +264,16 @@ export class SyncResponse {
   collections!: [];
   ciphers!: CipherResponse[];
   domains!: null;
-  policies!: [];
+  /** The policies of the organizations the account is a confirmed member of. */
+  policies!: PolicyResponse[];
   sends!: [];
 
-  /** `GET /sync` for one account, over the vault the caller can reach. */
+  /** `GET /sync` for one account, over the vault and the policies the caller can reach. */
   static forUser(
     user: UserEntity,
     vault: { ciphers: Cipher[]; folders: Folder[] },
     organizations: ProfileOrganizationResponse[],
+    policies: PolicyEntity[],
   ): SyncResponse {
     return {
       object: "sync",
@@ -277,7 +283,7 @@ export class SyncResponse {
       collections: [],
       ciphers: vault.ciphers.map(CipherResponse.fromCipher),
       domains: null,
-      policies: [],
+      policies: policies.map(PolicyResponse.fromPolicy),
       sends: [],
     };
   }

@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -44,9 +43,6 @@ pub trait OrganizationBillingVNextApi: Send + Sync {
 
     /// GET /organizations/{organizationId}/billing/vnext/credit
     async fn get_credit<'a>(&self, organization_id: &'a str) -> Result<(), Error>;
-
-    /// GET /organizations/{organizationId}/billing/vnext/metadata
-    async fn get_metadata<'a>(&self, organization_id: &'a str) -> Result<(), Error>;
 
     /// GET /organizations/{organizationId}/billing/vnext/payment-method
     async fn get_payment_method<'a>(&self, organization_id: &'a str) -> Result<(), Error>;
@@ -103,187 +99,133 @@ impl OrganizationBillingVNextApi for OrganizationBillingVNextApiClient {
         organization_id: &'a str,
         bit_pay_credit_request: Option<models::BitPayCreditRequest>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/credit/bitpay",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&bit_pay_credit_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/credit/bitpay",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&bit_pay_credit_request)
+            .send_empty()
+            .await
     }
 
     async fn get_annual_upgrade_offer<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/annual-upgrade-offer",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/annual-upgrade-offer",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_billing_address<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/address",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/address",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_churn_mitigation_offer<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/churn-mitigation-offer",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/churn-mitigation-offer",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_credit<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/credit",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
-    }
-
-    async fn get_metadata<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/metadata",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/credit",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_payment_method<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/payment-method",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/payment-method",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn get_warnings<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/warnings",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/warnings",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn redeem_annual_upgrade_offer<'a>(&self, organization_id: &'a str) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/annual-upgrade-offer/redeem",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/annual-upgrade-offer/redeem",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn redeem_churn_mitigation_offer<'a>(
         &self,
         organization_id: &'a str,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/churn-mitigation-offer/redeem",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/churn-mitigation-offer/redeem",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn restart_subscription<'a>(
@@ -291,22 +233,18 @@ impl OrganizationBillingVNextApi for OrganizationBillingVNextApiClient {
         organization_id: &'a str,
         restart_subscription_request: Option<models::RestartSubscriptionRequest>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/subscription/restart",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&restart_subscription_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/subscription/restart",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&restart_subscription_request)
+            .send_empty()
+            .await
     }
 
     async fn update_billing_address<'a>(
@@ -314,22 +252,18 @@ impl OrganizationBillingVNextApi for OrganizationBillingVNextApiClient {
         organization_id: &'a str,
         billing_address_request: Option<models::BillingAddressRequest>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/address",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&billing_address_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/address",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&billing_address_request)
+            .send_empty()
+            .await
     }
 
     async fn update_payment_method<'a>(
@@ -337,21 +271,17 @@ impl OrganizationBillingVNextApi for OrganizationBillingVNextApiClient {
         organization_id: &'a str,
         tokenized_payment_method_request: Option<models::TokenizedPaymentMethodRequest>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/organizations/{organizationId}/billing/vnext/payment-method",
-            local_var_configuration.base_path,
-            organizationId = crate::apis::urlencode(organization_id)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::PUT, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&tokenized_payment_method_request);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::PUT,
+                &format!(
+                    "/organizations/{organizationId}/billing/vnext/payment-method",
+                    organizationId = crate::apis::urlencode(organization_id)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&tokenized_payment_method_request)
+            .send_empty()
+            .await
     }
 }

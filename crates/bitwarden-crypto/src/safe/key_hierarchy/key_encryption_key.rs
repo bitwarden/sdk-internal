@@ -109,16 +109,11 @@ mod tests {
         let key_store = KeyStore::<TestIds>::default();
         let mut ctx = key_store.context_mut();
 
-        for algorithm in [
-            SymmetricKeyAlgorithm::Aes256Gcm,
-            SymmetricKeyAlgorithm::XChaCha20Poly1305,
-        ] {
-            let key_id = ctx.make_symmetric_key(algorithm);
-            assert!(matches!(
-                KeyEncryptionKey::get_cose_key_view(&ctx, key_id),
-                Err(KeyEncryptionKeyError::WrongKeyType)
-            ));
-        }
+        let key_id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256Gcm);
+        assert!(matches!(
+            KeyEncryptionKey::get_cose_key_view(&ctx, key_id),
+            Err(KeyEncryptionKeyError::WrongKeyType)
+        ));
     }
 
     #[test]

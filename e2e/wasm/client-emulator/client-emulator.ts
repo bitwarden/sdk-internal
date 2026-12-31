@@ -7,16 +7,26 @@ import type {
   Kdf,
   LoginClient,
   LoginRequest,
+  OrganizationId,
   PasswordManagerClient,
   WasmStateBridge,
 } from "@bitwarden/sdk-internal";
 
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
-import { toKdf } from "../server-emulator/dto/kdf";
+import {
+  AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
+  type AuthRequestResponse,
+} from "../server-emulator/dto/auth-requests";
+import { KdfModel, toKdf } from "../server-emulator/dto/kdf";
+import type {
+  OrganizationUserResetPasswordDetailsResponse,
+  OrganizationUserResetPasswordRequest,
+} from "../server-emulator/dto/organization-keys";
+import { PolicyResponse } from "../server-emulator/dto/policies";
 import { ProfileOrganizationResponse, type SyncResponse } from "../server-emulator/dto/sync";
 import { CipherResponse, FolderResponse } from "../server-emulator/dto/vault";
 import type { ServerEmulator } from "../server-emulator/server-emulator";
-import { asEncString, asKeyId } from "../tests/type-assertion-helpers";
+import { asB64, asEncString, asKeyId, asUnsignedSharedKey } from "../tests/type-assertion-helpers";
 
 import { LocalState } from "./local-state";
 
@@ -42,6 +52,19 @@ export const LOGIN_REQUEST: LoginRequest = {
   },
 };
 
+/** The number the server knows the `SDK` device type by, which a client sends as `Device-Type`. */
+const SDK_DEVICE_TYPE = 21;
+
+/** What a client keeps after asking an admin to approve its device. */
+export interface AdminApprovalRequest {
+  id: string;
+  /** The phrase the device shows the member. */
+  fingerprint: string;
+  /** Opens the user key an admin shares back. */
+  privateKey: string;
+  accessCode: string;
+}
+
 export class ClientEmulator {
   readonly local: LocalState;
 
@@ -54,7 +77,7 @@ export class ClientEmulator {
    * @param server the emulator, when there is one. Only {@link LoginMethod.Unimplemented} needs it.
    */
   constructor(
-    private readonly settings: ClientSettings,
+    readonly settings: ClientSettings,
     private readonly server?: ServerEmulator,
     private readonly loginRequest: LoginRequest = LOGIN_REQUEST,
   ) {
@@ -89,6 +112,9 @@ export class ClientEmulator {
     const unlock = synced.userDecryption.masterPasswordUnlock;
     const { v2UpgradeToken, userKeyId } = synced.userDecryption;
 
+    if (synced.profile.accountKeys == null) {
+      throw new Error("the synced account has no keys; register them before syncing");
+    }
     const accountKeys = AccountKeysResponse.fromAccountKeysResponse(synced.profile.accountKeys);
 
     // A login syncs before there is any client, so start from a locked one.
@@ -139,6 +165,7 @@ export class ClientEmulator {
       organizations: synced.profile.organizations.map((organization) =>
         ProfileOrganizationResponse.toProfileOrganization(organization, synced.profile.id),
       ),
+      policies: synced.policies.map(PolicyResponse.toPolicy),
     });
   }
 
@@ -163,10 +190,30 @@ export class ClientEmulator {
       // Prelogin still runs: it is unauthenticated, so a client with no master password reaches it
       // too, and it is the only place an account learns its KDF.
       this.preloginKdf = (await this.loginClient().get_password_prelogin(email)).kdf;
-      this.local.setAccessToken(this.server.identity.issueToken(email));
+      this.local.setAccessToken(
+        this.server.identity.issueToken(email, this.loginRequest.device.deviceIdentifier),
+      );
     }
 
     await this.sync();
+  }
+
+  /**
+   * Logs in an account that an SSO login provisioned without keys, and leaves it as that login
+   * does: authenticated on this device, with nothing to sync or unlock until the client registers
+   * the account's keys. The client loads the host's feature flags, as it does from `/config`.
+   */
+  async loginWithoutKeys(email: string): Promise<void> {
+    if (this.server == null) {
+      throw new Error("an SSO login needs the server emulator; a real server cannot mint a token");
+    }
+
+    this.preloginKdf = (await this.loginClient().get_password_prelogin(email)).kdf;
+    this.local.setAccessToken(
+      this.server.identity.issueToken(email, this.loginRequest.device.deviceIdentifier),
+    );
+    this.client = this.local.locked();
+    await this.client.platform().load_flags(this.local.featureFlags);
   }
 
   /**
@@ -193,6 +240,79 @@ export class ClientEmulator {
   /** An unauthenticated login client, which carries no account and so runs on a bridge of its own. */
   private loginClient(): LoginClient {
     return makePasswordManagerClient(makeStateBridge(), this.settings).auth().login();
+  }
+
+  /**
+   * Asks the member's organization admins to approve this device. Needs a login, not an unlock.
+   *
+   * The SDK generates the key pair, fingerprint phrase and access code; sending the request is the
+   * client's job, as it is in the real clients.
+   */
+  async requestAdminApproval(): Promise<AdminApprovalRequest> {
+    const { device } = this.loginRequest;
+    if (device.deviceType !== "SDK") {
+      throw new Error(`no Device-Type number known for device type ${device.deviceType}`);
+    }
+
+    const { email } = this.local.account;
+    // The device is locked, so it has no client of its own yet. Generating the keys needs no
+    // account, so a fresh client on a bridge of its own does it.
+    const authRequest = await makePasswordManagerClient(makeStateBridge(), this.settings)
+      .auth()
+      .new_auth_request(email);
+
+    const response = await fetch(`${this.settings.apiUrl}/auth-requests/admin-request`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.local.token}`,
+        "Content-Type": "application/json",
+        "Device-Type": String(SDK_DEVICE_TYPE),
+        "Device-Identifier": device.deviceIdentifier,
+      },
+      body: JSON.stringify({
+        email,
+        publicKey: authRequest.publicKey,
+        deviceIdentifier: device.deviceIdentifier,
+        accessCode: authRequest.accessCode,
+        type: AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`admin-request answered ${response.status}: ${await response.text()}`);
+    }
+
+    const created: { id: string } = await response.json();
+
+    return {
+      id: created.id,
+      fingerprint: authRequest.fingerprint,
+      privateKey: authRequest.privateKey,
+      accessCode: authRequest.accessCode,
+    };
+  }
+
+  /**
+   * Unlocks with the user key that an admin shared when approving `request`, as the device that
+   * made the request does after the approval.
+   */
+  async unlockWithAdminApproval(request: AdminApprovalRequest): Promise<void> {
+    const response = await fetch(`${this.settings.apiUrl}/auth-requests/${request.id}`, {
+      headers: { Authorization: `Bearer ${this.local.token}` },
+    });
+    if (!response.ok) {
+      throw new Error(`auth-requests answered ${response.status}: ${await response.text()}`);
+    }
+    const answered: AuthRequestResponse = await response.json();
+    if (!answered.requestApproved || answered.key === null) {
+      throw new Error(`auth request ${request.id} is not approved`);
+    }
+
+    await this.unlockWith({
+      authRequest: {
+        request_private_key: asB64(request.privateKey),
+        protected_user_key: asUnsignedSharedKey(answered.key),
+      },
+    });
   }
 
   /**
@@ -273,5 +393,80 @@ export class ClientEmulator {
   async restart(): Promise<void> {
     await this.local.clearEphemeral("Restart");
     this.client = this.local.locked();
+  }
+
+  /**
+   * Recovers an organization member's account with a new master password, as an account recovery
+   * administrator does in the web client: reads the member's account recovery details, makes the
+   * new master password data with the SDK, and sends it to the server.
+   */
+  async recoverOrganizationMemberAccount(
+    organizationId: OrganizationId,
+    organizationUserId: string,
+    newMasterPassword: string,
+  ): Promise<void> {
+    const membershipUrl = `${this.settings.apiUrl}/organizations/${organizationId}/users/${organizationUserId}`;
+    const detailsResponse = await fetch(`${membershipUrl}/reset-password-details`, {
+      headers: { Authorization: `Bearer ${this.local.token}` },
+    });
+    if (!detailsResponse.ok) {
+      throw new Error(
+        `reset-password-details answered ${detailsResponse.status}: ${await detailsResponse.text()}`,
+      );
+    }
+    const details: OrganizationUserResetPasswordDetailsResponse = await detailsResponse.json();
+    if (details.resetPasswordKey === null || details.encryptedPrivateKey === null) {
+      throw new Error("the organization member is not enrolled in account recovery");
+    }
+
+    const { authenticationData, unlockData } = this.getPasswordManagerClient()
+      .account_recovery_administrator()
+      .make_account_recovery_master_password(organizationId, {
+        wrappedOrganizationPrivateKey: asEncString(details.encryptedPrivateKey),
+        accountRecoveryKey: details.resetPasswordKey,
+        v2UpgradeToken:
+          details.v2UpgradeToken === null
+            ? undefined
+            : {
+                wrapped_user_key_1: asEncString(details.v2UpgradeToken.wrappedUserKey1),
+                wrapped_user_key_2: asEncString(details.v2UpgradeToken.wrappedUserKey2),
+              },
+        kdf: toKdf({
+          kdfType: details.kdf,
+          iterations: details.kdfIterations,
+          memory: details.kdfMemory ?? undefined,
+          parallelism: details.kdfParallelism ?? undefined,
+        }),
+        salt: details.masterPasswordSalt,
+        newMasterPassword,
+      });
+
+    const request: OrganizationUserResetPasswordRequest = {
+      resetMasterPassword: true,
+      resetTwoFactor: false,
+      authenticationData: {
+        kdf: KdfModel.fromKdf(authenticationData.kdf),
+        masterPasswordAuthenticationHash: authenticationData.masterPasswordAuthenticationHash,
+        salt: authenticationData.salt,
+      },
+      unlockData: {
+        kdf: KdfModel.fromKdf(unlockData.kdf),
+        masterKeyWrappedUserKey: unlockData.masterKeyWrappedUserKey,
+        salt: unlockData.salt,
+      },
+    };
+    const recoverResponse = await fetch(`${membershipUrl}/recover-account`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${this.local.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(request),
+    });
+    if (!recoverResponse.ok) {
+      throw new Error(
+        `recover-account answered ${recoverResponse.status}: ${await recoverResponse.text()}`,
+      );
+    }
   }
 }

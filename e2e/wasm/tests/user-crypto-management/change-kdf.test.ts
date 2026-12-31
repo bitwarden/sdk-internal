@@ -139,9 +139,20 @@ describe("change kdf", () => {
         // 2. Verify the SDK refused it
         expect(error.variant).toBe("MasterPassword");
 
-        // 3. Verify neither side moved
-        expect(harness.server.getUser(seeded.email).kdf).toEqual(V1_VECTOR.account.kdf);
+        // 3. Verify local state did not move
         expect(await client.bridge.get_kdf_config()).toEqual(V1_VECTOR.account.kdf);
+
+        // 4. Verify server state did not move: a fresh client logs in with the original password,
+        //    syncs the original KDF, and reads the vault
+        const reloginClient = harness.newClientEmulator();
+        await reloginClient.login(
+          seeded.email,
+          LoginMethod.Password,
+          seeded.vector.account.password,
+        );
+        await reloginClient.unlock(seeded.vector.account.password);
+        expect(await reloginClient.bridge.get_kdf_config()).toEqual(V1_VECTOR.account.kdf);
+        await validateVault(reloginClient, seeded.seed, []);
       },
       TIMEOUT,
     );

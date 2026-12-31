@@ -205,7 +205,7 @@ mod tests {
 
         // Create a V2-style wrapped state
         let (old_user_key_id, wrapped_state) =
-            WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+            WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
 
         // Get the public key before rotation
         let private_key_id = match &wrapped_state {
@@ -328,7 +328,7 @@ mod tests {
 
         // Create a V2-style wrapped state
         let (old_user_key_id, wrapped_state) =
-            WrappedAccountCryptographicState::make(&mut ctx).unwrap();
+            WrappedAccountCryptographicState::make(&mut ctx, false).unwrap();
 
         // Get the public key before rotation
         let private_key_id = match &wrapped_state {

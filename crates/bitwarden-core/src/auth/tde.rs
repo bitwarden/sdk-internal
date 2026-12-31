@@ -1,6 +1,6 @@
 use bitwarden_crypto::{
-    DeviceKey, EncString, Kdf, PublicKey, SpkiPublicKeyBytes, SymmetricCryptoKey,
-    SymmetricKeyAlgorithm, TrustDeviceResponse, UnsignedSharedKey, UserKey,
+    DeviceKey, EncString, Kdf, PublicKey, SymmetricCryptoKey, SymmetricKeyAlgorithm,
+    TrustDeviceResponse, UnsignedSharedKey, UnsignedSharedKeyNamespace, UserKey,
 };
 use bitwarden_encoding::B64;
 
@@ -18,15 +18,24 @@ pub(super) async fn make_register_tde_keys(
     org_public_key: B64,
     remember_device: bool,
 ) -> Result<RegisterTdeKeyResponse, EncryptionSettingsError> {
-    let public_key = PublicKey::from_der(&SpkiPublicKeyBytes::from(&org_public_key))?;
+    let public_key = PublicKey::from_encoded(org_public_key.as_bytes())?;
 
     let user_key = UserKey::new(SymmetricCryptoKey::make(
         SymmetricKeyAlgorithm::Aes256CbcHmac,
     ));
     let key_pair = user_key.make_key_pair()?;
 
-    #[expect(deprecated)]
-    let admin_reset = UnsignedSharedKey::encapsulate_key_unsigned(&user_key.0, &public_key)?;
+    // Account recovery enrollment
+    let admin_reset = {
+        let mut ctx = client.internal.get_key_store().context();
+        let user_key_id = ctx.add_local_symmetric_key(user_key.0.clone());
+        UnsignedSharedKey::encapsulate(
+            user_key_id,
+            &public_key,
+            UnsignedSharedKeyNamespace::AccountRecovery,
+            &ctx,
+        )?
+    };
 
     let device_key = if remember_device {
         Some(DeviceKey::trust_device(&user_key.0)?)
@@ -72,4 +81,62 @@ pub struct RegisterTdeKeyResponse {
 
     pub admin_reset: UnsignedSharedKey,
     pub device_key: Option<TrustDeviceResponse>,
+}
+
+#[cfg(test)]
+mod tests {
+    use bitwarden_crypto::{KeyStore, PrivateKey, PublicKeyEncryptionAlgorithm};
+
+    use super::*;
+    use crate::key_management::{KeySlotIds, SymmetricKeySlotId};
+
+    /// The organization decapsulates the user key the client was initialized with.
+    async fn assert_admin_reset_round_trip(algorithm: PublicKeyEncryptionAlgorithm) {
+        let client = Client::new_test(None);
+        let organization_key = PrivateKey::make(algorithm);
+        let org_public_key = B64::from(organization_key.to_public_key().to_encoded().unwrap());
+
+        let response = make_register_tde_keys(
+            &client,
+            "test@bitwarden.com".to_owned(),
+            org_public_key,
+            false,
+        )
+        .await
+        .unwrap();
+
+        let organization_store = KeyStore::<KeySlotIds>::default();
+        let mut organization_ctx = organization_store.context_mut();
+        let organization_key = organization_ctx.add_local_private_key(organization_key);
+        let decapsulated_key = response
+            .admin_reset
+            .decapsulate(
+                organization_key,
+                UnsignedSharedKeyNamespace::AccountRecovery,
+                &mut organization_ctx,
+            )
+            .unwrap();
+        let client_ctx = client.internal.get_key_store().context();
+
+        #[expect(deprecated)]
+        let (decapsulated_key, user_key) = (
+            organization_ctx
+                .dangerous_get_symmetric_key(decapsulated_key)
+                .unwrap(),
+            client_ctx
+                .dangerous_get_symmetric_key(SymmetricKeySlotId::User)
+                .unwrap(),
+        );
+        assert_eq!(decapsulated_key, user_key);
+    }
+
+    #[tokio::test]
+    async fn test_make_register_tde_keys_rsa_organization_key() {
+        assert_admin_reset_round_trip(PublicKeyEncryptionAlgorithm::RsaOaepSha1).await;
+    }
+
+    #[tokio::test]
+    async fn test_make_register_tde_keys_composite_organization_key() {
+        assert_admin_reset_round_trip(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384).await;
+    }
 }

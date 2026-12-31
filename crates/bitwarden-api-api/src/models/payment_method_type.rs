@@ -92,6 +92,12 @@ impl std::fmt::Display for PaymentMethodType {
         write!(f, "{}", self.as_i64())
     }
 }
+impl bitwarden_api_base::ParamValue for PaymentMethodType {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for PaymentMethodType {
     fn default() -> PaymentMethodType {
         Self::Card

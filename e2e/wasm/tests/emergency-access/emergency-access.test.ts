@@ -1,7 +1,11 @@
 import { EmergencyAccessStatus, EmergencyAccessType } from "@bitwarden/sdk-internal";
 
 import { LoginMethod } from "../../client-emulator/client-emulator";
-import { validateCiphers, validateVault } from "../../client-emulator/validate";
+import {
+  validateCiphers,
+  validateEmergencyAccessAttachments,
+  validateVault,
+} from "../../client-emulator/validate";
 import {
   EmergencyAccessStatus as ServerStatus,
   EmergencyAccessType as ServerType,
@@ -41,6 +45,21 @@ describe("emergency access", () => {
       ).toEqual(["v1-grants-v2", "v2-grants-v1"]);
     });
 
+    /**
+     * Each attachment generation must stay covered: keyed ones decrypt through emergency access,
+     * and keyless `V0` ones are refused.
+     */
+    it("the grantors' vaults hold every attachment version", () => {
+      const users = testVectors.users.withMasterPassword();
+      const versions = testVectors.emergencyAccess
+        .all()
+        .flatMap((vector) => users.get(vector.grantorVectorName).vault.ciphers)
+        .flatMap((cipher) => Object.values(cipher.keys.attachments))
+        .map((attachment) => attachment.version);
+
+      expect(new Set(versions)).toEqual(new Set(["V0", "V1", "V2"]));
+    });
+
     testVectors.emergencyAccess.each(
       "$name: the grantee decrypts the grantor's vault with the recorded key",
       async (vector) => {
@@ -64,6 +83,7 @@ describe("emergency access", () => {
 
         expect(result.successes).toHaveLength(seeded.grantor.ciphers().length);
         validateCiphers(result, seeded.grantor.seed, []);
+        await validateEmergencyAccessAttachments(grantee, id, result, seeded.grantor.seed);
       },
       UNLOCK_TIMEOUT,
     );
@@ -165,7 +185,7 @@ describe("emergency access", () => {
 
         // 2. The grantor seals their user key to the grantee. A real client reads the public key
         //    from `GET /users/{id}/public-key` and has the user verify its fingerprint first.
-        const granteePublicKey = asB64(harness.server.getUser(grantee.email).publicKey);
+        const granteePublicKey = asB64(harness.server.getUser(grantee.email).publicKey!);
         await grantorClient.confirm(id, granteePublicKey);
 
         // 3. The grantee requests access and the grantor approves it
@@ -187,6 +207,7 @@ describe("emergency access", () => {
         const result = await granteeClient.view_vault_items(id);
         expect(result.successes).toHaveLength(grantor.ciphers().length);
         validateCiphers(result, grantor.seed, []);
+        await validateEmergencyAccessAttachments(granteeEmulator, id, result, grantor.seed);
       },
       UNLOCK_TIMEOUT,
     );
@@ -348,14 +369,17 @@ describe("emergency access", () => {
         await grantee.unlock(users.get(vector.granteeVectorName).account.password);
         const granteeClient = grantee.getPasswordManagerClient().emergency_access();
 
-        const unlockBefore = harness.server.getUser(seeded.grantor.email).masterPasswordUnlock;
-
         await expect(
           granteeClient.takeover(id, NEW_PASSWORD, seeded.grantor.email),
         ).rejects.toBeDefined();
-        expect(harness.server.getUser(seeded.grantor.email).masterPasswordUnlock).toBe(
-          unlockBefore,
-        );
+
+        // Verify server state: the grantor still logs in and unlocks with the original password.
+        // If the takeover replaced the stored hash or unlock data, this login or unlock fails.
+        const grantorPassword = users.get(vector.grantorVectorName).account.password;
+        const grantor = harness.newClientEmulator();
+        await grantor.login(seeded.grantor.email, LoginMethod.Password, grantorPassword);
+        await grantor.unlock(grantorPassword);
+        await validateVault(grantor, seeded.grantor.seed, []);
       },
       UNLOCK_TIMEOUT,
     );

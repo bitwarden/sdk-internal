@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -96,38 +95,25 @@ impl AccountsKeyManagementApi for AccountsKeyManagementApiClient {
         &self,
         org_sso_identifier: &'a str,
     ) -> Result<models::KeyConnectorConfirmationDetailsResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/key-connector/confirmation-details/{orgSsoIdentifier}",
-            local_var_configuration.base_path,
-            orgSsoIdentifier = crate::apis::urlencode(org_sso_identifier)
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::GET,
+                &format!(
+                    "/accounts/key-connector/confirmation-details/{orgSsoIdentifier}",
+                    orgSsoIdentifier = crate::apis::urlencode(org_sso_identifier)
+                ),
+            )
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn get_key_rotation_data(&self) -> Result<models::KeyRotationDataResponseModel, Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/key-management/key-rotation-data",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_json_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/accounts/key-management/key-rotation-data")
+            .with_extension(AuthRequired::Bearer)
+            .send_json()
+            .await
     }
 
     async fn password_change_and_rotate_user_account_keys<'a>(
@@ -136,81 +122,47 @@ impl AccountsKeyManagementApi for AccountsKeyManagementApiClient {
             models::RotateUserAccountKeysAndDataRequestModel,
         >,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/key-management/rotate-user-account-keys",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder =
-            local_var_req_builder.json(&rotate_user_account_keys_and_data_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(
+                Method::POST,
+                "/accounts/key-management/rotate-user-account-keys",
+            )
+            .with_extension(AuthRequired::Bearer)
+            .json(&rotate_user_account_keys_and_data_request_model)
+            .send_empty()
+            .await
     }
 
     async fn post_convert_to_key_connector(&self) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/convert-to-key-connector",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/convert-to-key-connector")
+            .with_extension(AuthRequired::Bearer)
+            .send_empty()
+            .await
     }
 
     async fn post_enroll_to_key_connector<'a>(
         &self,
         key_connector_enrollment_request_model: Option<models::KeyConnectorEnrollmentRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/key-connector/enroll",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&key_connector_enrollment_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/key-connector/enroll")
+            .with_extension(AuthRequired::Bearer)
+            .json(&key_connector_enrollment_request_model)
+            .send_empty()
+            .await
     }
 
     async fn post_set_key_connector_key<'a>(
         &self,
         set_key_connector_key_request_model: Option<models::SetKeyConnectorKeyRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/set-key-connector-key",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&set_key_connector_key_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/set-key-connector-key")
+            .with_extension(AuthRequired::Bearer)
+            .json(&set_key_connector_key_request_model)
+            .send_empty()
+            .await
     }
 
     /// This is meant for backfilling the user-key id for existing users for whom the key id is not
@@ -219,62 +171,35 @@ impl AccountsKeyManagementApi for AccountsKeyManagementApiClient {
         &self,
         set_user_key_id_request_model: Option<models::SetUserKeyIdRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/key-management/user-key-id",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&set_user_key_id_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/key-management/user-key-id")
+            .with_extension(AuthRequired::Bearer)
+            .json(&set_user_key_id_request_model)
+            .send_empty()
+            .await
     }
 
     async fn regenerate_keys<'a>(
         &self,
         key_regeneration_request_model: Option<models::KeyRegenerationRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/key-management/regenerate-keys",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&key_regeneration_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/key-management/regenerate-keys")
+            .with_extension(AuthRequired::Bearer)
+            .json(&key_regeneration_request_model)
+            .send_empty()
+            .await
     }
 
     async fn rotate_user_keys<'a>(
         &self,
         rotate_user_keys_request_model: Option<models::RotateUserKeysRequestModel>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/accounts/key-management/rotate-user-keys",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::POST, local_var_uri_str.as_str());
-
-        local_var_req_builder = local_var_req_builder.with_extension(AuthRequired::Bearer);
-        local_var_req_builder = local_var_req_builder.json(&rotate_user_keys_request_model);
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::POST, "/accounts/key-management/rotate-user-keys")
+            .with_extension(AuthRequired::Bearer)
+            .json(&rotate_user_keys_request_model)
+            .send_empty()
+            .await
     }
 }

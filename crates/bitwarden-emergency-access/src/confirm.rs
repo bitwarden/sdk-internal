@@ -1,6 +1,6 @@
 use bitwarden_api_api::models::OrganizationUserConfirmRequestModel;
 use bitwarden_core::{ApiError, key_management::SymmetricKeySlotId};
-use bitwarden_crypto::{CryptoError, PublicKey, SpkiPublicKeyBytes, UnsignedSharedKey};
+use bitwarden_crypto::{CryptoError, PublicKey, UnsignedSharedKey, UnsignedSharedKeyNamespace};
 use bitwarden_encoding::B64;
 use bitwarden_error::bitwarden_error;
 use thiserror::Error;
@@ -23,8 +23,8 @@ pub enum EmergencyAccessConfirmError {
 impl EmergencyAccessClient {
     /// Shares the current user's user key with the grantee. Step 3 of the setup.
     ///
-    /// `grantee_public_key` is the base64 SPKI DER public key the user verified through the
-    /// grantee's fingerprint. It is never fetched here, so an unverified key can't slip in.
+    /// `grantee_public_key` is the base64 SPKI DER or COSE_Key public key the user verified through
+    /// the grantee's fingerprint. It is never fetched here, so an unverified key can't slip in.
     ///
     /// Called by the grantor.
     pub async fn confirm(
@@ -33,13 +33,13 @@ impl EmergencyAccessClient {
         grantee_public_key: B64,
     ) -> Result<(), EmergencyAccessConfirmError> {
         // TODO: Use the trust log / KM APIs instead of a caller-supplied key.
-        let grantee_public_key =
-            PublicKey::from_der(&SpkiPublicKeyBytes::from(&grantee_public_key))?;
+        let grantee_public_key = PublicKey::from_encoded(grantee_public_key.as_bytes())?;
 
         // Encapsulate inside the key store so the user key never leaves it.
         let key = UnsignedSharedKey::encapsulate(
             SymmetricKeySlotId::User,
             &grantee_public_key,
+            UnsignedSharedKeyNamespace::EmergencyAccess,
             &self.key_store.context(),
         )?;
 
@@ -119,10 +119,18 @@ mod tests {
         let key_store = grantee.internal.get_key_store();
         let mut ctx = key_store.context();
         let sent = sent_key
-            .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )
             .unwrap();
         let recorded = recorded_key
-            .decapsulate(PrivateKeySlotId::UserPrivateKey, &mut ctx)
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::EmergencyAccess,
+                &mut ctx,
+            )
             .unwrap();
 
         #[allow(deprecated)]
