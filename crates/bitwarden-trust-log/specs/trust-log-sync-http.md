@@ -101,11 +101,13 @@ Returns the links with the sequence numbers from `from` up to, but not including
 | Field       | Present for                                                                                   |
 | ----------- | --------------------------------------------------------------------------------------------- |
 | `outer`     | Every link                                                                                    |
-| `signature` | Selected links, `add_key`, `bind_actor`, `set_key_status`, and the last link of the range     |
+| `signature` | Selected links, `add_key`, `bind_actor`, `set_key_status`, and the end of the range, as below |
 | `inner`     | Selected links, `add_key`, `bind_actor` and `set_key_status`, if the reader is entitled to it |
 
-The last link of every range is signed, so that each range can be verified before the next one is
-read.
+The end of the range starts at its last link that was signed by a key with the
+[scope](./trust-log.md#adding-a-key) `default`, and includes every link after it. This is usually
+only the last link. If no link in the range was signed by such a key, all signatures are present.
+Each range can therefore be verified before the next one is read.
 
 ### Key
 
@@ -206,7 +208,7 @@ added later to prevent this.
    3. Do the [chain validation](./trust-log.md#chain-validation), starting from the state of the
       checkpoint. The `previous_outer_link_hash` of the first link MUST be the `headHash` of the
       checkpoint.
-   4. Verify the signature of the last link.
+   4. Verify the signatures at the [end of the range](#links). If one is missing, the check fails.
    5. Replace the checkpoint.
 6. Check that the `headHash` of the checkpoint is the one of the head.
 7. [Check the tree](#check-the-tree).
@@ -265,7 +267,7 @@ An actor that finds its own link missing from the tree after more than 24 hours 
 
 The client needs
 
-- every signature key that signed a link whose signature it verifies,
+- every signature key in the log, to check its proof of possession and the links that it signed,
 - every other key that it is going to use, such as an active encryption key.
 
 It MUST check that the thumbprint of the key is the one in the `add_key` body, and that the type and

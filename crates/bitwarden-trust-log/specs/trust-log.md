@@ -233,7 +233,7 @@ The entirety of `InnerMessage` is hashed to form `inner_message_hash`.
 ```
 SignedOuterLink = {
   outer:      OuterLink,
-  signature:  bytes,     // over the canonical encoding of `outer`
+  signature:  bytes,     // over the CBOR bytes of `outer`
 }
 ```
 
@@ -318,14 +318,29 @@ AddKeyBody = {
   key_id:      bytes[16],
   thumbprint:  bytes[32],
   type:        enum { public_key_encryption, signature },
-  algorithm:   enum { ml-dsa, rsa },
+  algorithm:   enum { ml-dsa, ml-kem, rsa },
   // What the key may sign. See the scopes of each message type
   scope:       enum { default, invite_link },   // absent => default
-  // For signature keys, you prove that you control the key by signing over the thumbprint
-  // seqno and chain
-  proof_of_possession: Signature({ thumbprint, id, timestamp, previous_outer_hash, seqno }) | null
+  // Signature by the added key. null for encryption keys and for the genesis link
+  proof_of_possession: bytes | null,
 }
 ```
+
+Someone could add the public key of another person to their own log, and claim what that person
+signed as their own. To prevent this, the added signature key must sign that it is added at this
+position:
+
+```
+proof_of_possession = Signature("bitwarden-trust-log-v1-possession" ‖ 0x00 ‖ cbor({
+  thumbprint:                bytes[32],   // of the added key
+  previous_outer_link_hash:  bytes[32],   // same as in the outer link
+}))
+```
+
+The hash of the previous link differs between logs and positions, so a proof cannot be copied to
+another one. The genesis link does not need a proof, because it is signed by the key that it adds.
+
+An encryption key cannot sign, so the log does not prove that the actor has the private key.
 
 A key can only sign the message types that allow its `scope`. For instance, an organization can add
 a key with the scope `invite_link`, and give the private key to everyone who has the link. Without
@@ -435,11 +450,11 @@ are deprecated or disallowed, since they are needed to verify older links.
 
 ### Log application rules
 
-| Message type     | Effect on state                                                                              |
-| ---------------- | -------------------------------------------------------------------------------------------- |
-| `add_key`        | Add a `KeyRecord` to `keys`. Genesis establishes the first signature key.                    |
-| `bind_actor`     | Set `actor`. Rejected if it is already set. Any type except `add_key` is rejected before it. |
-| `set_key_status` | Set `status` and `status_since` of that key in `keys`.                                       |
+| Message type     | Effect on state                                                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add_key`        | Add a `KeyRecord` to `keys`. Rejected if a required `proof_of_possession` is missing or invalid. Genesis establishes the first signature key. |
+| `bind_actor`     | Set `actor`. Rejected if it is already set. Any type except `add_key` is rejected before it.                                                  |
+| `set_key_status` | Set `status` and `status_since` of that key in `keys`.                                                                                        |
 
 ---
 
@@ -475,7 +490,7 @@ To append link `n + 1`, the actor:
 Links are write once, read many. Once the server accepts a link at a sequence number, it serves
 exactly that link from then on. It must reject a second link at the same sequence number, also if
 two devices append at the same time. The device whose link was rejected syncs the log, and builds a
-new link on top of the new head.
+new link on top of the new head. For a signature key, this includes a new `proof_of_possession`.
 
 A client does not rely on this. If the server replaces a link that the client already verified, the
 next sync fails.
@@ -515,9 +530,11 @@ A verifier processing a trust log must, in sequence order:
    requested it ([Sparse replay](#sparse-replay)), and did not receive it: **fail**. Do not skip.
 8. **Body validity.** The body parses under `outer.type`, and its semantic preconditions hold
    against derived state ([Log application rules](#log-application-rules)).
-9. **Actor.** Exactly one link has `outer.type == bind_actor`, and every link before it is
-   `add_key`. Its body names the actor that the verifier looked up.
-10. **Witnessed epoch.** `outer.witnessed_epoch` never goes back to an older epoch or to `null`, and
+9. **Principal kind.** The type of the actor is one of the principals of `outer.type`
+   ([Message types](#message-types)).
+10. **Actor.** Exactly one link has `outer.type == bind_actor`, and every link before it is
+    `add_key`. Its body names the actor that the verifier looked up.
+11. **Witnessed epoch.** `outer.witnessed_epoch` never goes back to an older epoch or to `null`, and
     the same epoch always has the same hash. The latest one must have the same history as the epoch
     that the verifier uses ([Split view attack](#split-view-attack)).
 
@@ -568,7 +585,7 @@ total                      25,003
 | Reader profile                                                    | Outer links | Signatures      | Inner messages | Total       |
 | ----------------------------------------------------------------- | ----------- | --------------- | -------------- | ----------- |
 | **Full replay** — every link, signature, inner message            | ~2.9 MB     | ~61 MB (25,003) | ~5.0 MB        | **~68 MB**  |
-| **Sparse, no types requested** — key events and `bind_actor` only | ~2.9 MB     | ~7.3 KB (3)     | ~0.6 KB (3)    | **~2.9 MB** |
+| **Sparse, no types requested** — key events and `bind_actor` only | ~2.9 MB     | ~9.7 KB (4)     | ~0.6 KB (3)    | **~2.9 MB** |
 | **Sparse + checkpoint** — one day's activity, ~50 new links       | ~5.8 KB     | ~121 KB (50)    | ~10 KB         | **~137 KB** |
 
 ##### Replay rules
@@ -585,7 +602,9 @@ and the server serves:
   [Preventing omission by the server](#preventing-omission-by-the-server) is unchanged and
   non-negotiable;
 - signatures and inner messages for the requested types, **plus every `add_key`, `bind_actor` and
-  `set_key_status` link, whether or not they were requested**.
+  `set_key_status` link, whether or not they were requested**;
+- the signature of the last link that was signed by a key with the scope `default`, and of every
+  link after it.
 
 A reader with a [checkpoint](#checkpoints-and-incremental-replay) gets the same, but only for the
 links after it.
@@ -601,7 +620,7 @@ link is either replayed, or _skipped_ if the reader did not ask for its type:
 | Sequence              | must               | **must**                     |
 | Outer hash chain      | must               | **must**                     |
 | Registry visibility   | must               | must                         |
-| Signature             | must               | may skip                     |
+| Signature             | must               | may skip, except in rule 3   |
 | Inner binding         | must               | must, if the inner arrived   |
 | Visibility            | must               | relative to the types wanted |
 | Body validity + state | must               | may skip                     |
@@ -618,6 +637,11 @@ link is either replayed, or _skipped_ if the reader did not ask for its type:
    outer hash chain must be checked over every link, including skipped ones. This is what makes
    skipping signatures sound at all
    ([Why skipping signatures is sound](#why-skipping-signatures-is-sound)).
+3. **Only a key with the scope `default` can vouch for skipped links.** Otherwise, someone with an
+   `invite_link` key could put a forged link into the log, for instance a `remove_member`, and sign
+   a valid one on top. A reader that skips the first signature would not notice. A verifier must
+   therefore verify the signature of the last link that was signed by a `default` key, and of every
+   link after it. If there is no such link, it must verify all signatures.
 
 ##### Why skipping signatures is sound
 
@@ -629,15 +653,15 @@ flowchart RL
 `HASH(L3)` is committed by `L4`, `HASH(L2)` by `L3`, and so on, so one valid signature at `L4` fixes
 the content of `L0..L3` as well. The verified link is normally the head.
 
-Each outer link commits to the hash of its predecessor, so a single verified signature authenticates
-the **entire prefix** below it, not merely the link it sits on. This follows by induction over the
-chain.
+Each outer link commits to the hash of its predecessor, so a single verified signature by a key with
+the scope `default` authenticates the **entire prefix** below it, not merely the link it sits on.
+This follows by induction over the chain.
 
 In practice this means a reader that
 
 1. checks the unbroken hash chain and contiguous sequence numbers over **every** outer link, and
-2. verifies the signature on at least one link at or after the highest sequence it relies on —
-   normally the head,
+2. verifies the signature of the last link signed by a `default` key, which is normally the head,
+   and of every link after it,
 
 has authenticated the content of every earlier link, including the ones whose signatures it never
 fetched. Note that step 2 is why key events are never skippable: the head's signature counts only if
@@ -667,10 +691,12 @@ flowchart LR
   B3 --> BV["View served to Alice"]
 ```
 
-The consequence is that a key revocation can be made effective for the account holder while never
-becoming effective for the relying parties encrypting to that account, and vice versa: an
-attacker-controlled key can be accepted by everyone except the account holder, who would notice it.
-Each party's view is self-consistent, so no local check fires.
+In this example, an attacker stole `K_old` and works together with the server. Alice disallows
+`K_old`, but the server hides this from Bob. Instead, Bob gets a link that adds `K_attacker`, signed
+with `K_old`. The server cannot do this without a stolen key, since it cannot sign links. Each view
+is valid by itself, so neither Alice nor Bob notices.
+
+Without a stolen key, the server can still show Bob a shorter log than Alice.
 
 Detecting a split view requires comparing views across parties — gossip between clients, a
 transparency log with an independent witness set, or a signed-tree-head auditing protocol as in
