@@ -1,0 +1,5 @@
+# This crate exposes UniFFI only to the Bitwarden server, which uses
+# https://github.com/NordSecurity/uniffi-bindgen-cs to generate C# bindings.
+# uniffi-bindgen-cs has no settings block in `uniffi.toml` of its own, so this
+# file stays empty. The repo's `missing_uniffi_config` dylint lint fails if
+# this file does not exist.

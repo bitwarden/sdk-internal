@@ -1,0 +1,35 @@
+[package]
+name = "bitwarden-enc-string-parser"
+description = """
+Internal crate for the bitwarden crate. Do not use.
+"""
+
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
+keywords.workspace = true
+
+[lib]
+# The server loads this crate as a shared library through uniffi-bindgen-cs, so the C# side can
+# `DllImport` the cdylib. `staticlib` kept for parity with `bitwarden-uniffi`.
+crate-type = ["lib", "staticlib", "cdylib"]
+bench = false
+
+[dependencies]
+bitwarden-crypto = { workspace = true }
+# NOT the workspace uniffi pin (=0.33). uniffi-bindgen-cs
+# (https://github.com/NordSecurity/uniffi-bindgen-cs) tracks uniffi behind head; this crate's
+# scaffolding must match the uniffi version the C# bindgen understands. Bump in lockstep with
+# uniffi-bindgen-cs on the server side; do not bump to match the workspace.
+uniffi = "=0.32.0"
+
+[dev-dependencies]
+bitwarden-crypto = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

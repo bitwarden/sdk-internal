@@ -49,6 +49,8 @@ mod signing;
 mod slow_crypto_span;
 pub use signing::*;
 mod hazmat;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_vectors;
 mod traits;
 pub use traits::{
     CompositeEncryptable, Decryptable, IdentifyKey, KeySlotId, KeySlotIds, LocalId,

@@ -562,10 +562,8 @@ mod tests {
         SymmetricCryptoKey, SymmetricKeyAlgorithm,
         cose::symmetric::{CoseContentEncryptionAlgorithm, encrypt_cose0},
         derive_symmetric_key,
+        test_vectors::{AES256_CBC_HMAC_COSE_ENC_STRING, AES256_CBC_HMAC_COSE_PLAINTEXT},
     };
-
-    const AES256_CBC_HMAC_COSE_PLAINTEXT: &str = "Type 7 AES-256-CBC-HMAC test vector";
-    const AES256_CBC_HMAC_COSE_ENC_STRING: &str = "7.g1g/owE6AAERegN4I2FwcGxpY2F0aW9uL3guYml0d2FyZGVuLnV0ZjgtcGFkZGVkBFCsTs/7Lgh6WRgNHdGZULjpoQVQXYJbsJat2eG+9CcclU7mqVhwKiZITE/+y7LqmpX+A+QS7iZ3Ng/0/+zZnW/TFQ//5t5qnJl6p0GV3t804h4rSfwEGtXvI27//Uaup0KEq+XU8kwx5m4VSq8JarD48spPgxlrmpLncTpFgIh+Z6YDPc300PsAbOj+bHT+dSLFH7cRHA==";
 
     /// Type 2 key with `enc_key = 0..32`, `mac_key = 32..64`.
     fn aes_cbc_hmac_key() -> Aes256CbcHmacKey {

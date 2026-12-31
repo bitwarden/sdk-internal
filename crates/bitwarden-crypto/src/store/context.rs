@@ -935,6 +935,10 @@ mod tests {
             KeyStore,
             tests::{Data, DataView},
         },
+        test_vectors::{
+            AES256_CBC_HMAC_COSE_ENC_STRING, AES256_CBC_HMAC_COSE_PLAINTEXT,
+            AES256_CBC_HMAC_COSE_WRAPPED_KEY,
+        },
         traits::tests::{TestIds, TestSigningKey, TestSymmKey},
     };
 
@@ -1336,13 +1340,6 @@ mod tests {
             "Expected decrypt to fail when using deprecated type 0 keys",
         );
     }
-
-    /// Type 7 EncString sealed with [`aes_cbc_hmac_key`]; same vector as in `enc_string`.
-    const AES256_CBC_HMAC_COSE_ENC_STRING: &str = "7.g1g/owE6AAERegN4I2FwcGxpY2F0aW9uL3guYml0d2FyZGVuLnV0ZjgtcGFkZGVkBFCsTs/7Lgh6WRgNHdGZULjpoQVQXYJbsJat2eG+9CcclU7mqVhwKiZITE/+y7LqmpX+A+QS7iZ3Ng/0/+zZnW/TFQ//5t5qnJl6p0GV3t804h4rSfwEGtXvI27//Uaup0KEq+XU8kwx5m4VSq8JarD48spPgxlrmpLncTpFgIh+Z6YDPc300PsAbOj+bHT+dSLFH7cRHA==";
-    const AES256_CBC_HMAC_COSE_PLAINTEXT: &str = "Type 7 AES-256-CBC-HMAC test vector";
-
-    /// Type 7 EncString wrapping [`wrapped_cbc_hmac_key`] with [`aes_cbc_hmac_key`].
-    const AES256_CBC_HMAC_COSE_WRAPPED_KEY: &str = "7.g1g+owE6AAERegN4ImFwcGxpY2F0aW9uL3guYml0d2FyZGVuLmxlZ2FjeS1rZXkEUKxOz/suCHpZGA0d0ZlQuOmhBVA/xHqu2ZfcJysRNmVH5qYlWHBIVgSz8gOKwZsPx3fPmRMza6dheBgQND7/vHtmRYVCp8UGYoT8WT2bgSl2vJy5QY782m9IzoXCLdLl21G0lGTRuwJtAOGfNwx1C8HR1ph44rgUug7rAP2qCc6Dfji2IXL6Y4qxblTC3LoelNcQsDgI";
 
     /// Type 2 key with `enc_key = 0..32`, `mac_key = 32..64`.
     fn aes_cbc_hmac_key() -> SymmetricCryptoKey {
