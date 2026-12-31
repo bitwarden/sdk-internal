@@ -19,7 +19,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in
      | GET .../links?from=120&to=123                      |
      | -------------------------------------------------> |
      | <----------------------------- links 120, 121, 122 |
-     | GET .../keys/{thumbprint}      only for a new key  |
+     | GET /keys/{thumbprint}         only for a new key  |
      | -------------------------------------------------> |
      | <--------------------------------------------- key |
      | GET .../entry?epoch=7                              |
@@ -56,9 +56,9 @@ The storage of the client is trusted.
 
 ## Requests
 
-All requests are `GET`, start with `{base}/trust-logs/{kind}/{id}`, and are authenticated. `{base}`
-is an `https` URL. `{kind}` is `user`, `organization` or `provider`. `{id}` is the lowercase UUID of
-the actor.
+All requests are `GET` and authenticated. They start with `{base}/trust-logs/{kind}/{id}`, except
+for the one for a [key](#key). `{base}` is an `https` URL. `{kind}` is `user`, `organization` or
+`provider`. `{id}` is the lowercase UUID of the actor.
 
 Binary values in JSON are base64, with padding.
 
@@ -112,12 +112,13 @@ Each range can therefore be verified before the next one is read.
 ### Key
 
 ```text
-GET /keys/{thumbprint}
+GET {base}/keys/{thumbprint}
 ```
 
-Returns the public key that an `add_key` link of this log names, as an encoded COSE key.
-`{thumbprint}` is 64 lowercase hex digits. The server MUST also return deprecated and disallowed
-keys, which are needed to verify older links.
+Returns the public key with this thumbprint from the [key storage](./architecture.md#key-storage),
+as an encoded COSE key. The path does not name a log, so each key has only one URL. `{thumbprint}`
+is 64 lowercase hex digits. The server MUST also return deprecated and disallowed keys, which are
+needed to verify older links.
 
 ### Tree entry
 
@@ -346,7 +347,7 @@ Cache-Control: private, max-age=31536000, immutable
   { "outer": "<add_member>", "signature": "..." }
 ] }
 
-GET /trust-logs/organization/{id}/keys/{thumbprint}
+GET /keys/{thumbprint}
 
 200
 Cache-Control: public, max-age=31536000, immutable
