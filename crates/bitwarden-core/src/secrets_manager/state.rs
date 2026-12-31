@@ -17,7 +17,7 @@ const STATE_VERSION: u32 = 1;
 
 /// The content of the state file.
 #[cfg(feature = "secrets")]
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct ClientState {
     pub(crate) version: u32,
     pub(crate) token: String,
@@ -36,6 +36,14 @@ pub enum StateFileError {
 
     #[error("The state file version is invalid")]
     InvalidStateFileVersion,
+}
+
+impl Debug for ClientState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientState")
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ClientState {
@@ -78,4 +86,21 @@ pub(crate) fn set(
     let state_string: String = encrypted_state.to_string();
 
     Ok(std::fs::write(state_file, state_string)?)
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+
+    #[test]
+    fn debug_does_not_leak_secrets() {
+        let state = ClientState::new(
+            "SECRET-TOKEN".into(),
+            B64::from(b"SECRET-KEY-BYTES".as_slice()),
+        );
+        let d = format!("{state:?}");
+        assert!(!d.contains("SECRET-TOKEN"));
+        assert!(!d.contains("SECRET-KEY-BYTES"));
+        assert!(!d.contains(&B64::from(b"SECRET-KEY-BYTES".as_slice()).to_string()));
+    }
 }

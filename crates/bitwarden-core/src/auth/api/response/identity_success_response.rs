@@ -1,4 +1,4 @@
-use std::{collections::HashMap, num::NonZeroU32};
+use std::{collections::HashMap, fmt, num::NonZeroU32};
 
 use bitwarden_api_identity::models::KdfType;
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::auth::api::response::user_decryption_options_response::UserDecryptionOptionsResponseModel;
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq)]
 pub(crate) struct IdentityTokenSuccessResponse {
     pub access_token: String,
     pub expires_in: u64,
@@ -43,11 +43,51 @@ pub(crate) struct IdentityTokenSuccessResponse {
     extra: Option<HashMap<String, Value>>,
 }
 
+impl fmt::Debug for IdentityTokenSuccessResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Tokens, keys and unknown extra fields are never printed.
+        f.debug_struct("IdentityTokenSuccessResponse")
+            .field("expires_in", &self.expires_in)
+            .field("kdf", &self.kdf)
+            .field("kdf_iterations", &self.kdf_iterations)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod test {
     use bitwarden_crypto::Kdf;
 
     use super::*;
+
+    #[test]
+    fn debug_does_not_leak_secrets() {
+        let r = IdentityTokenSuccessResponse {
+            access_token: "SECRET-AT".into(),
+            refresh_token: Some("SECRET-RT".into()),
+            private_key: Some("SECRET-PK".into()),
+            key: Some("SECRET-KEY".into()),
+            two_factor_token: Some("SECRET-2FA".into()),
+            key_connector_url: Some("https://SECRET-KC".into()),
+            extra: Some(HashMap::from([(
+                "x".to_string(),
+                Value::from("SECRET-EXTRA"),
+            )])),
+            ..Default::default()
+        };
+        let d = format!("{r:?}");
+        for n in [
+            "SECRET-AT",
+            "SECRET-RT",
+            "SECRET-PK",
+            "SECRET-KEY",
+            "SECRET-2FA",
+            "SECRET-KC",
+            "SECRET-EXTRA",
+        ] {
+            assert!(!d.contains(n), "Debug leaked {n}");
+        }
+    }
 
     impl Default for IdentityTokenSuccessResponse {
         fn default() -> Self {
