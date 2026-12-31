@@ -18,8 +18,8 @@ listed as allowed must be rejected.
 
 ### Signature keys
 
-RSA and elliptic curve based signature schemes are being deprecated soon, and should not be allowed.
-The trust log is post-quantum from the start.
+RSA and elliptic curve based signature schemes are being deprecated soon ([NIST transition
+timelines]), and should not be allowed. The trust log is post-quantum from the start.
 
 All three parameter sets of ML-DSA are allowed, and a reader must support all of them. They differ
 in their security category, and in the size of the signatures. The size matters, since a log can
@@ -33,15 +33,15 @@ have [many of them](./trust-log.md#sparse-replay):
 
 ### Encryption keys
 
-Someone can record encrypted keys today, and decrypt them once they have a quantum computer. New
-keys therefore use the hybrid KEM MLKEM1024-ECDH-P384-SHA3-256. It combines ML-KEM-1024, which is
-still new, and ECDH on P-384, and is secure as long as one of the two is.
+RSA and elliptic curve based key establishment is also being deprecated soon ([NIST transition
+timelines]), and should not be used for new keys. New keys use the hybrid KEM
+MLKEM1024-ECDH-P384-SHA3-256, which is post-quantum from the start. Its ECDH part is deprecated as
+well after 2028. From then on, the claimed security relies on ML-KEM alone.
 
-RSA does not protect against this. It is only allowed because existing accounts and organizations
-have RSA keys, and need to add them to their log to
-[upgrade legacy pins](./organization-cryptography-v2.md#upgrading-a-legacy-pin). A reader cannot
-tell whether a key is new, so it accepts RSA keys, but clients must not generate new ones for a log.
-SHA-1 is only used within OAEP, where the known collision attacks do not apply.
+RSA is only allowed because existing accounts and organizations have RSA keys, and need to add them
+to their log to [upgrade legacy pins](./organization-cryptography-v2.md#upgrading-a-legacy-pin). A
+reader cannot tell whether a key is new, so it accepts RSA keys, but clients must not generate new
+ones for a log. SHA-1 is only used within OAEP, where the known collision attacks do not apply.
 
 ### Hashes
 
@@ -93,5 +93,6 @@ covers [all links before it](./trust-log.md#why-skipping-signatures-is-sound).
 
 [FIPS 202]: https://csrc.nist.gov/pubs/fips/202/final
 [FIPS 204]: https://csrc.nist.gov/pubs/fips/204/final
+[NIST transition timelines]: https://csrc.nist.gov/projects/crypto-transitions/timelines
 [RFC 9679]: https://www.rfc-editor.org/rfc/rfc9679
 [draft]: https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/
