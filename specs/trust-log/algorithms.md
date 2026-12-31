@@ -40,7 +40,7 @@ MLKEM1024-ECDH-P384-SHA3-256, which is post-quantum from the start. Its ECDH par
 well after 2028. From then on, the claimed security relies on ML-KEM alone.
 
 RSA is only allowed because existing accounts and organizations have RSA keys, and need to add them
-to their log to [upgrade legacy pins](./organization-cryptography-v2.md#upgrading-a-legacy-pin). A
+to their log to [upgrade legacy pins](./organizations-on-trust-logs.md#upgrading-a-legacy-pin). A
 reader cannot tell whether a key is new, so it accepts RSA keys, but clients must not generate new
 ones for a log. SHA-1 is only used within OAEP, where the known collision attacks do not apply.
 

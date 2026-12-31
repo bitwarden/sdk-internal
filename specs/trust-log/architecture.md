@@ -40,7 +40,7 @@ used. It does not contain the keys themselves.
 
 For other relationships, an application defines its own entries. For instance, a user records that
 they joined an organization, and the organization records that the user is a member. These are
-defined in [Organizations on Trust Logs](./organization-cryptography-v2.md).
+defined in [Organizations on Trust Logs](./organizations-on-trust-logs.md).
 
 The server stores the logs, but cannot change an entry, or remove one from the middle, without
 clients noticing.
@@ -93,7 +93,7 @@ instance through external witnesses, comes later.
 | ------------------------------------------------------------------------------ | ---------------------------------------------------------- |
 | [Trust log](./trust-log.md)                                                    | Entries, signatures, key status, verification              |
 | [Trust log sync over HTTP](./trust-log-sync-http.md)                           | How a client downloads logs, and keys from the key storage |
-| [Organizations on Trust Logs](./organization-cryptography-v2.md)               | Entries for organization membership                        |
+| [Organizations on Trust Logs](./organizations-on-trust-logs.md)                | Entries for organization membership                        |
 | [Versioned Merkle tree](./versioned-merkle-tree.md)                            | Epochs, proofs and storage of the tree                     |
 | [Versioned Merkle tree over HTTP](./versioned-merkle-tree-http.md)             | How a client reads the tree                                |
 | [Signed Shared Key Envelope](../safe-primitives/signed-shared-key-envelope.md) | How a key is shared, so that the sender is authenticated   |

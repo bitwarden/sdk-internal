@@ -13,7 +13,7 @@ The crate implements the protocol only. It does not implement the sync layer.
 - [Trust log](../../specs/trust-log/trust-log.md): the signed log of one actor.
 - [Trust log sync over HTTP](../../specs/trust-log/trust-log-sync-http.md): how a client downloads a
   log and its keys.
-- [Organizations on Trust Logs](../../specs/trust-log/organization-cryptography-v2.md): messages for
+- [Organizations on Trust Logs](../../specs/trust-log/organizations-on-trust-logs.md): messages for
   organization membership.
 - [Versioned Merkle tree](../../specs/trust-log/versioned-merkle-tree.md): maps keys to hashes, with
   signed epochs and proofs.

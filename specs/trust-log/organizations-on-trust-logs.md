@@ -1,5 +1,7 @@
 # Organizations on Trust Logs
 
+Status: draft
+
 ## Introduction
 
 When a user joins an organization, the two share keys with each other. Throughout the lifecycle of
@@ -27,8 +29,8 @@ public key that it got.
 The log of an organization is signed by the signature key of the organization, and its admins can
 add links. The log of a user is signed by the user's own signature key.
 
-**Scope:** v1 of the protocol. Key revocation and automatic policy enablement are possible
-extensions, but not part of the initial rollout.
+**Scope:** Key revocation and automatic policy enablement are possible extensions, but not part of
+the initial rollout.
 
 ## Messages
 
@@ -109,9 +111,9 @@ SetSecurityFlagBody = {
 
 ## Flows
 
-Invite (the organization inviting a user) carries no trust log message in v1 of the protocol. The
-two logged steps are **accept** (the user agrees, in the user's log) and **confirm** (the
-organization admits the user, in the organization's log).
+Invite (the organization inviting a user) carries no trust log message in this version. The two
+logged steps are **accept** (the user agrees, in the user's log) and **confirm** (the organization
+admits the user, in the organization's log).
 
 > **Note:** invite is not recorded for the first release — for either invite flow, invite email or
 > invite link. Recording it in the organization's log would give autoconfirm something to check
@@ -358,8 +360,8 @@ sequenceDiagram
 ```
 
 Replacing a shared key (organization key rotation, recovery key rotation) is a new `share_key` for
-the same `purpose` — the latest one in the log wins. Revoking a share is out of scope for v1; it
-follows key revocation.
+the same `purpose` — the latest one in the log wins. Revoking a share is out of scope; it follows
+key revocation.
 
 ### Invite link (follow-up)
 

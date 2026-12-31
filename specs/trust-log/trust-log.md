@@ -1,4 +1,6 @@
-# Trust Log v1
+# Trust Log
+
+Status: draft
 
 ## Introduction
 
@@ -230,7 +232,7 @@ Each link carries a message type. For this document, only three message types ar
 | `set_key_status` | The actor changed the status of one of its own keys. | user, organization, provider | `public`   | `default` |
 
 Applications specify their own message types on top of these, for instance those in
-[Organizations on Trust Logs](./organization-cryptography-v2.md).
+[Organizations on Trust Logs](./organizations-on-trust-logs.md).
 
 ### Visibility
 
@@ -412,8 +414,7 @@ next sync fails.
 
 Application-specific message types carry their own effects on the rest of the state — memberships,
 policies, and the positions at which this log has witnessed another actor's log. Those are specified
-by the application, for instance in
-[Organizations on Trust Logs](./organization-cryptography-v2.md).
+by the application, for instance in [Organizations on Trust Logs](./organizations-on-trust-logs.md).
 
 ### Deletion
 
@@ -591,7 +592,7 @@ skip most of the signatures with a sparse replay, and start from a checkpoint.
 ##### Example
 
 A concrete log: an organization with **25,000 current members**. `add_member` is defined in
-[Organizations on Trust Logs](./organization-cryptography-v2.md).
+[Organizations on Trust Logs](./organizations-on-trust-logs.md).
 
 Per-link sizes, ML-DSA-44:
 
