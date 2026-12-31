@@ -126,8 +126,8 @@ mod tests {
     /// ```
     ///
     /// EC2 is not a key type we otherwise support, but validating against it exercises the shared
-    /// canonicalization + CBOR + SHA-256 pipeline against the RFC's own test vector. Note the
-    /// `kid` above happens to equal the thumbprint (the RFC reuses it as a worked example of a
+    /// canonicalization + CBOR + SHA-256 pipeline against the RFC's test vector. Note the
+    /// `kid` above happens to equal the thumbprint (the RFC reuses it as an example of a
     /// `kid` set from a key's own thumbprint), but it is not itself hashed — like any other
     /// non-required parameter, it's excluded from the input.
     #[test]
@@ -149,6 +149,22 @@ mod tests {
 
         let thumbprint = thumbprint_from_required_params(params);
         assert_eq!(thumbprint.to_hex(), expected_thumbprint);
+    }
+
+    /// Label 24 encodes to `18 18` and -1 to `20`. [RFC 8949 §4.2.1](https://www.rfc-editor.org/rfc/rfc8949#section-4.2.1)
+    /// sorts 24 first, the length-first order of [RFC 7049 §3.9](https://www.rfc-editor.org/rfc/rfc7049#section-3.9)
+    /// sorts -1 first.
+    #[test]
+    fn test_sorts_labels_bytewise() {
+        // {24: 2, -1: 1}
+        const EXPECTED_MAP: [u8; 6] = [0xa2, 0x18, 0x18, 0x02, 0x20, 0x01];
+
+        let thumbprint = thumbprint_from_required_params(vec![
+            (-1i64, Value::Integer(Integer::from(1))),
+            (24i64, Value::Integer(Integer::from(2))),
+        ]);
+
+        assert_eq!(thumbprint.as_bytes(), &sha256::digest(&EXPECTED_MAP));
     }
 
     #[test]
