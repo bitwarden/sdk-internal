@@ -22,7 +22,20 @@ pub(crate) type SharedSecret = Zeroizing<[u8; SHARED_SECRET_LEN]>;
 /// ss = SHA3-256(mlkemSS || tradSS || tradCT || tradPK || Label)
 /// ```
 ///
+/// # FIPS compliance
+///
+/// This is the key combiner of [SP 800-227] (equation 14), instantiated with the one-step key
+/// derivation of [SP 800-56C Rev. 2] and SHA3-256. SP 800-227 requires at least one shared secret
+/// from an approved scheme. ML-KEM ([FIPS 203]) is the approved scheme.
+///
+/// NIST deprecates ECDH on P-384 and P-521 after December 31, 2028 ([transition timelines]). From
+/// then on, we attribute no security to ECDH, and the composite relies on ML-KEM alone.
+///
 /// [§3.4]: https://datatracker.ietf.org/doc/html/draft-ietf-lamps-pq-composite-kem-23#section-3.4
+/// [SP 800-227]: https://csrc.nist.gov/pubs/sp/800/227/final
+/// [SP 800-56C Rev. 2]: https://csrc.nist.gov/pubs/sp/800/56/c/r2/final
+/// [FIPS 203]: https://csrc.nist.gov/pubs/fips/203/final
+/// [transition timelines]: https://csrc.nist.gov/projects/crypto-transitions/timelines
 pub(crate) fn kem_combiner(
     mlkem_ss: &[u8],
     trad_ss: &[u8],
