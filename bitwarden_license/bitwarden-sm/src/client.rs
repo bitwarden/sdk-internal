@@ -4,10 +4,17 @@ use std::sync::Arc;
 
 use bitwarden_auth::token_management::SecretsManagerTokenHandler;
 pub use bitwarden_core::ClientSettings;
-use bitwarden_core::{OrganizationId, auth::auth_client::AuthClient};
+use bitwarden_core::{
+    OrganizationId, auth::auth_client::AuthClient, key_management::SymmetricKeySlotId,
+};
 use bitwarden_generators::GeneratorClientsExt;
 
-use crate::{ProjectsClient, SecretsClient};
+use crate::{ProjectsClient, SecretsClient, error::SecretsManagerError};
+
+#[cfg(feature = "member")]
+mod member_login;
+#[cfg(feature = "member")]
+pub use member_login::*;
 
 /// The main struct for interacting with the Secrets Manager service through the SM SDK.
 #[derive(Clone)]
@@ -49,6 +56,26 @@ impl SecretsManagerClient {
     /// Get the Organization ID for the access token
     pub fn get_access_token_organization(&self) -> Option<OrganizationId> {
         self.token_handler.get_access_token_organization()
+    }
+
+    /// Key slot of an organization whose key is loaded, either by an access token login or by
+    /// a member login.
+    pub(crate) fn org_key(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<SymmetricKeySlotId, SecretsManagerError> {
+        let slot = SymmetricKeySlotId::Organization(organization_id);
+        if self
+            .client
+            .internal
+            .get_key_store()
+            .context()
+            .has_symmetric_key(slot)
+        {
+            Ok(slot)
+        } else {
+            Err(SecretsManagerError::MissingOrganizationKey(organization_id))
+        }
     }
 
     pub(crate) fn client(&self) -> &bitwarden_core::Client {

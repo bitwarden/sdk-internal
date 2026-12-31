@@ -1,5 +1,5 @@
 use bitwarden_api_api::models::SecretCreateRequestModel;
-use bitwarden_core::key_management::SymmetricKeySlotId;
+use bitwarden_core::OrganizationId;
 use bitwarden_crypto::PrimitiveEncryptable;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -38,11 +38,13 @@ pub(crate) async fn create_secret(
     input.validate()?;
 
     let key_store = core_client.internal.get_key_store();
+    // Access token logins have always created secrets in the token's organization, regardless of
+    // the request. Keep that for existing callers; only member logins use the request's
+    // organization.
     let organization_id = client
         .get_access_token_organization()
-        .expect("Access token isn't associated with an organization");
-
-    let key = SymmetricKeySlotId::Organization(organization_id);
+        .unwrap_or_else(|| OrganizationId::new(input.organization_id));
+    let key = client.org_key(organization_id)?;
 
     let secret = {
         let mut ctx = key_store.context();

@@ -20,9 +20,10 @@ use crate::{
         },
         key_connector::{KeyConnectorResponse, make_key_connector_keys},
         login::{
-            ApiKeyLoginRequest, ApiKeyLoginResponse, NewAuthRequestResponse, PasswordLoginRequest,
-            PasswordLoginResponse, PreloginError, TwoFactorEmailError, TwoFactorEmailRequest,
-            login_api_key, login_password, send_two_factor_email,
+            ApiKeyLoginRequest, ApiKeyLoginResponse, ApiKeyUnlockLoginRequest,
+            NewAuthRequestResponse, PasswordLoginRequest, PasswordLoginResponse, PreloginError,
+            TwoFactorEmailError, TwoFactorEmailRequest, login_api_key, login_api_key_with_unlock,
+            login_password, send_two_factor_email,
         },
         password::{
             MasterPasswordPolicyOptions, password_strength, satisfies_policy, validate_password,
@@ -121,6 +122,14 @@ impl AuthClient {
         input: &ApiKeyLoginRequest,
     ) -> Result<ApiKeyLoginResponse, LoginError> {
         login_api_key(&self.client, input).await
+    }
+
+    /// Login with a personal API key and unlock the account with the requested method.
+    pub async fn login_api_key_with_unlock(
+        &self,
+        input: &ApiKeyUnlockLoginRequest,
+    ) -> Result<ApiKeyLoginResponse, LoginError> {
+        login_api_key_with_unlock(&self.client, input).await
     }
 
     #[allow(missing_docs)]
