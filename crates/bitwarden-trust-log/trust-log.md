@@ -228,19 +228,23 @@ SignedOuterLink = {
 Visibility = enum { public, privileged, private }
 ```
 
-| Value        | Who may read the inner message                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `public`     | Anyone who may read the outer chain.                                                                                                      |
-| `privileged` | The account holder, and principals sharing the relevant scope (e.g. members/admins of the organization named in the body and the server). |
-| `private`    | The account holder only.                                                                                                                  |
+| Value        | Who may read the inner message                                                                        |
+| ------------ | ----------------------------------------------------------------------------------------------------- |
+| `public`     | Anyone who may read the outer chain.                                                                  |
+| `privileged` | The actor, and the readers that the message type defines, for instance the recipient of a shared key. |
+| `private`    | The actor only.                                                                                       |
 
-Each message type maps statically to one visibility ([Message types](#message-types)), so a verifier
-must reject any link whose `outer.visibility` disagrees with that mapping; the server therefore
-cannot claim an action is more confidential than it is in order to withhold it (G3).
+Each message type has exactly one visibility ([Message types](#message-types)), and a verifier must
+reject a link with another one. Otherwise, someone who stole a signature key could add a
+`set_key_status` that is marked as `private`, and others would not notice that they miss it.
 
-Link types with private or privileged visibility are not yet specified in this document. If they are
-implemented, then the body would be encrypted when stored on the server, so that the server cannot
-read the body, but the intended recipients could.
+A reader therefore knows from the outer link whether it should get the inner message. If it should,
+but does not, the server withheld it, and the _Visibility_ check fails
+([Chain validation](#chain-validation)). For `privileged` messages, this only works if the reader
+can tell that it is one of the defined readers without the inner message.
+
+The message types in this document are all `public`. The body of a `privileged` or `private` message
+must be encrypted, so that the server cannot read it, but the intended readers can.
 
 ### Preventing omission by the server
 
@@ -280,8 +284,6 @@ Each link carries a message type. For this document, only three message types ar
 
 Applications specify their own message types on top of these, for instance those in
 [Organization Cryptography V2](./organization-cryptography-v2.md).
-
-The `private` visibility value is currently unused.
 
 ### Adding a key
 
