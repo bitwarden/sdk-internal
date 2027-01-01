@@ -18,6 +18,7 @@ keywords.workspace = true
 default = []
 wasm = [
     "bitwarden-core/wasm",
+    "bitwarden-crypto/wasm",
     "bitwarden-ffi/wasm",
     "bitwarden-organization-account-recovery/wasm",
     "bitwarden-organizations/wasm",
@@ -28,19 +29,25 @@ wasm = [
 # Note: dependencies must be alphabetized to pass the cargo sort check in the CI pipeline.
 [dependencies]
 async-trait = { workspace = true }
+bitwarden-api-api = { workspace = true }
 bitwarden-core = { workspace = true, features = ["internal"] }
+bitwarden-crypto = { workspace = true }
 bitwarden-ffi = { workspace = true }
 bitwarden-organization-account-recovery = { workspace = true }
 bitwarden-organizations = { workspace = true }
 bitwarden-sensitive-value = { workspace = true }
 bitwarden-threading = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 bitwarden-api-api = { workspace = true, features = ["mockall"] }
-bitwarden-core = { workspace = true, features = ["internal", "test-fixtures"] }
-bitwarden-crypto = { workspace = true }
+bitwarden-core = { workspace = true, features = [
+    "internal",
+    "internal-test-utils",
+    "test-fixtures",
+] }
 bitwarden-state = { workspace = true }
 bitwarden-test = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util"] }
