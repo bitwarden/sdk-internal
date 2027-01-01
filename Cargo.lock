@@ -1530,6 +1530,7 @@ version = "4.0.0"
 dependencies = [
  "bitwarden-core",
  "bitwarden-crypto",
+ "bitwarden-encoding",
  "bitwarden-organization-crypto",
  "thiserror",
  "tokio",
