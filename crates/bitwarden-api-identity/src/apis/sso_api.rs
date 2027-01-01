@@ -13,12 +13,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 #[cfg(feature = "mockall")]
 use mockall::automock;
-use reqwest;
-use serde::{Deserialize, Serialize, de::Error as _};
+use reqwest::{self, Method};
 
 use super::{Error, configuration};
 use crate::{
-    apis::{AuthRequired, ContentType, ResponseContent},
+    apis::{AuthRequired, FormExt, RequestBuilderExt, ResponseContent},
     models,
 };
 
@@ -59,16 +58,10 @@ impl SsoApiClient {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl SsoApi for SsoApiClient {
     async fn external_callback(&self) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str =
-            format!("{}/sso/ExternalCallback", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/sso/ExternalCallback")
+            .send_empty()
+            .await
     }
 
     async fn external_challenge<'a>(
@@ -78,68 +71,29 @@ impl SsoApi for SsoApiClient {
         user_identifier: Option<&'a str>,
         sso_token: Option<&'a str>,
     ) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!(
-            "{}/sso/ExternalChallenge",
-            local_var_configuration.base_path
-        );
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = domain_hint {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("domainHint", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = return_url {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("returnUrl", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = user_identifier {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("userIdentifier", &param_value.to_string())]);
-        }
-        if let Some(ref param_value) = sso_token {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("ssoToken", &param_value.to_string())]);
-        }
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/sso/ExternalChallenge")
+            .with_query("domainHint", &domain_hint)
+            .with_query("returnUrl", &return_url)
+            .with_query("userIdentifier", &user_identifier)
+            .with_query("ssoToken", &sso_token)
+            .send_empty()
+            .await
     }
 
     async fn login<'a>(&self, return_url: Option<&'a str>) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/sso/Login", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = return_url {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("returnUrl", &param_value.to_string())]);
-        }
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/sso/Login")
+            .with_query("returnUrl", &return_url)
+            .send_empty()
+            .await
     }
 
     async fn pre_validate<'a>(&self, domain_hint: Option<&'a str>) -> Result<(), Error> {
-        let local_var_configuration = &self.configuration;
-
-        let local_var_client = &local_var_configuration.client;
-
-        let local_var_uri_str = format!("{}/sso/PreValidate", local_var_configuration.base_path);
-        let mut local_var_req_builder =
-            local_var_client.request(reqwest::Method::GET, local_var_uri_str.as_str());
-
-        if let Some(ref param_value) = domain_hint {
-            local_var_req_builder =
-                local_var_req_builder.query(&[("domainHint", &param_value.to_string())]);
-        }
-
-        bitwarden_api_base::process_with_empty_response(local_var_req_builder).await
+        self.configuration
+            .request(Method::GET, "/sso/PreValidate")
+            .with_query("domainHint", &domain_hint)
+            .send_empty()
+            .await
     }
 }

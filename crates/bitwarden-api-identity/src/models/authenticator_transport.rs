@@ -47,6 +47,12 @@ impl std::fmt::Display for AuthenticatorTransport {
     }
 }
 
+impl bitwarden_api_base::ParamValue for AuthenticatorTransport {
+    fn append_to(&self, values: &mut Vec<String>) {
+        values.push(self.to_string());
+    }
+}
+
 impl Default for AuthenticatorTransport {
     fn default() -> AuthenticatorTransport {
         Self::Usb
