@@ -72,6 +72,7 @@ impl TryFrom<EmergencyAccessTakeoverResponseModel> for EmergencyAccessTakeoverDa
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Sets a new master password on the grantor's account of an approved takeover emergency
     /// access.

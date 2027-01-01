@@ -17,6 +17,7 @@ pub enum EmergencyAccessListTrustedError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Lists the emergency accesses the current user granted, one per trusted contact.
     ///

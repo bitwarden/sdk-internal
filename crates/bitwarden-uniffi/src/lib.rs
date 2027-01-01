@@ -177,6 +177,18 @@ impl Client {
         self.0.0.gov_mode()
     }
 
+    /// Emergency access operations
+    pub fn emergency_access(&self) -> bitwarden_emergency_access::EmergencyAccessClient {
+        self.0.emergency_access()
+    }
+
+    /// Account recovery operations for the signed-in member
+    pub fn account_recovery_member(
+        &self,
+    ) -> bitwarden_organization_account_recovery::AccountRecoveryMemberClient {
+        self.0.account_recovery_member()
+    }
+
     /// Policy operations
     pub fn policies(&self) -> policies::PoliciesClient {
         use bitwarden_policies::PoliciesClientExt;

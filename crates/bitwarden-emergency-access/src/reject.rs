@@ -14,6 +14,7 @@ pub enum EmergencyAccessRejectError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Rejects the grantee's access request.
     ///

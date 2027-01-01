@@ -12,6 +12,7 @@ uuid_newtype!(pub EmergencyAccessId);
 
 /// What the grantee may do once access is granted.
 #[derive(Serialize_repr, Deserialize_repr, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[bitwarden_ffi::wasm_object]
 #[repr(u8)]
 pub enum EmergencyAccessType {
@@ -23,6 +24,7 @@ pub enum EmergencyAccessType {
 
 /// Where an emergency access is in its lifecycle.
 #[derive(Serialize_repr, Deserialize_repr, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[bitwarden_ffi::wasm_object]
 #[repr(u8)]
 pub enum EmergencyAccessStatus {
@@ -41,6 +43,7 @@ pub enum EmergencyAccessStatus {
 /// An emergency access seen by the grantor, describing the trusted grantee.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[bitwarden_ffi::wasm_record]
 pub struct GranteeEmergencyAccess {
     /// The emergency access ID.
@@ -64,6 +67,7 @@ pub struct GranteeEmergencyAccess {
 /// An emergency access seen by the grantee, describing the grantor who trusts them.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[bitwarden_ffi::wasm_record]
 pub struct GrantorEmergencyAccess {
     /// The emergency access ID.

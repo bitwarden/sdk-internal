@@ -14,6 +14,7 @@ pub enum EmergencyAccessApproveError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Approves the grantee's access request before the wait time passes.
     ///

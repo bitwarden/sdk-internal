@@ -17,6 +17,7 @@ pub enum EmergencyAccessGetError {
 }
 
 #[bitwarden_ffi::wasm_export]
+#[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl EmergencyAccessClient {
     /// Fetches an emergency access the current user granted.
     ///
