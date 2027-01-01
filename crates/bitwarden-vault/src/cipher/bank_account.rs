@@ -101,6 +101,27 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, BankAccountView> for BankAccoun
     }
 }
 
+impl Decryptable<KeySlotIds, SymmetricKeySlotId, BankAccountView> for StrictDecrypt<&BankAccount> {
+    fn decrypt(
+        &self,
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+        key: SymmetricKeySlotId,
+    ) -> Result<BankAccountView, CryptoError> {
+        Ok(BankAccountView {
+            bank_name: self.0.bank_name.decrypt(ctx, key)?,
+            name_on_account: self.0.name_on_account.decrypt(ctx, key)?,
+            account_type: self.0.account_type.decrypt(ctx, key)?,
+            account_number: self.0.account_number.decrypt(ctx, key)?,
+            routing_number: self.0.routing_number.decrypt(ctx, key)?,
+            branch_number: self.0.branch_number.decrypt(ctx, key)?,
+            pin: self.0.pin.decrypt(ctx, key)?,
+            swift_code: self.0.swift_code.decrypt(ctx, key)?,
+            iban: self.0.iban.decrypt(ctx, key)?,
+            bank_contact_phone: self.0.bank_contact_phone.decrypt(ctx, key)?,
+        })
+    }
+}
+
 impl Decryptable<KeySlotIds, SymmetricKeySlotId, BankAccountListView> for BankAccount {
     fn decrypt(
         &self,

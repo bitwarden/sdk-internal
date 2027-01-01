@@ -7,7 +7,7 @@ use bitwarden_crypto::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::VaultParseError;
+use crate::{VaultParseError, cipher::cipher::StrictDecrypt};
 
 /// Maximum number of password history entries to retain
 pub(crate) const MAX_PASSWORD_HISTORY_ENTRIES: usize = 5;
@@ -65,6 +65,21 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, PasswordHistoryView> for Passwo
         Ok(PasswordHistoryView {
             password: self.password.decrypt(ctx, key).ok().unwrap_or_default(),
             last_used_date: self.last_used_date,
+        })
+    }
+}
+
+impl Decryptable<KeySlotIds, SymmetricKeySlotId, PasswordHistoryView>
+    for StrictDecrypt<&PasswordHistory>
+{
+    fn decrypt(
+        &self,
+        ctx: &mut KeyStoreContext<KeySlotIds>,
+        key: SymmetricKeySlotId,
+    ) -> Result<PasswordHistoryView, CryptoError> {
+        Ok(PasswordHistoryView {
+            password: self.0.password.decrypt(ctx, key)?,
+            last_used_date: self.0.last_used_date,
         })
     }
 }
