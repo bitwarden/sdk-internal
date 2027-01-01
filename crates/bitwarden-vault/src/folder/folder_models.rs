@@ -23,6 +23,7 @@ uuid_newtype!(pub FolderId);
 pub struct Folder {
     pub id: Option<FolderId>,
     pub name: EncString,
+    pub icon: Option<EncString>,
     pub revision_date: DateTime<Utc>,
 }
 
@@ -36,6 +37,7 @@ bitwarden_state::register_repository_item!(FolderId => Folder, "Folder");
 pub struct FolderView {
     pub id: Option<FolderId>,
     pub name: String,
+    pub icon: Option<String>,
     pub revision_date: DateTime<Utc>,
 }
 
@@ -59,6 +61,11 @@ impl CompositeEncryptable<KeySlotIds, SymmetricKeySlotId, Folder> for FolderView
         Ok(Folder {
             id: self.id,
             name: self.name.encrypt(ctx, key)?,
+            icon: self
+                .icon
+                .as_ref()
+                .map(|value| value.encrypt(ctx, key))
+                .transpose()?,
             revision_date: self.revision_date,
         })
     }
@@ -73,6 +80,11 @@ impl Decryptable<KeySlotIds, SymmetricKeySlotId, FolderView> for Folder {
         Ok(FolderView {
             id: self.id,
             name: self.name.decrypt(ctx, key).ok().unwrap_or_default(),
+            icon: self
+                .icon
+                .as_ref()
+                .map(|value| value.decrypt(ctx, key))
+                .transpose()?,
             revision_date: self.revision_date,
         })
     }
@@ -85,6 +97,7 @@ impl TryFrom<FolderResponseModel> for Folder {
         Ok(Folder {
             id: folder.id.map(FolderId::new),
             name: require!(EncString::try_from_optional(folder.name)?),
+            icon: EncString::try_from_optional(folder.icon)?,
             revision_date: require!(folder.revision_date).parse()?,
         })
     }
@@ -94,6 +107,7 @@ impl From<&Folder> for FolderWithIdRequestModel {
     fn from(val: &Folder) -> Self {
         FolderWithIdRequestModel {
             name: val.name.to_string(),
+            icon: val.icon.as_ref().map(ToString::to_string),
             id: val.id.map(|id| id.0),
         }
     }

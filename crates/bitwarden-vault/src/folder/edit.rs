@@ -89,6 +89,7 @@ mod tests {
         let folder_view = FolderView {
             id: Some(folder_id),
             name: name.to_string(),
+            icon: None,
             revision_date: "2024-01-01T00:00:00Z".parse().unwrap(),
         };
         let folder: Folder = client.key_store.encrypt(folder_view).unwrap();
@@ -114,6 +115,7 @@ mod tests {
                         object: Some("folder".to_string()),
                         id: Some(folder_id.into()),
                         name: Some(model.unwrap().name),
+                        icon: None,
                         revision_date: Some("2025-01-01T00:00:00Z".to_string()),
                     })
                 })
@@ -137,6 +139,7 @@ mod tests {
             FolderView {
                 id: Some(folder_id),
                 name: "test".to_string(),
+                icon: None,
                 revision_date: "2025-01-01T00:00:00Z".parse().unwrap(),
             }
         );

@@ -473,6 +473,7 @@ mod tests {
         let folder = bitwarden_vault::FolderView {
             id: None,
             name: "Test Folder".to_string(),
+            icon: Some("travel".to_string()),
             revision_date: Utc::now(),
         };
         let encrypted_folder = folder.encrypt_composite(&mut ctx, user_key_old).unwrap();
