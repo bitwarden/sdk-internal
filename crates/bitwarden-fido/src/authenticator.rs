@@ -50,8 +50,53 @@ pub enum MakeCredentialError {
     /// None of the requested algorithms are supported, or enabled for new passkeys.
     #[error("No supported algorithms")]
     NoSupportedAlgorithms,
+    /// The vault holds a credential from the request's exclude list, and the user cancelled after
+    /// being told about it, whether on that notice or after choosing to create a passkey anyway.
+    ///
+    /// Like CTAP's `CTAP2_ERR_CREDENTIAL_EXCLUDED`, this tells the relying party that the user
+    /// already has a passkey for it, so it relies on the caller having asked for consent first. See
+    /// [`Fido2Authenticator::make_credential`].
+    #[error("A credential from the exclude list already exists")]
+    CredentialExcluded,
+    /// The user cancelled.
+    #[error("The user cancelled the operation")]
+    OperationCancelled,
+    /// The user wasn't verified when that was required.
+    #[error("The user denied the operation")]
+    OperationDenied,
+    /// The consumer needs to show a user interface to continue.
+    #[error("The operation requires user interaction")]
+    UserInterfaceRequired,
+    /// Any other failure, with its cause.
     #[error("make_credential error: {0}")]
     Other(String),
+}
+
+impl MakeCredentialError {
+    /// The error for a failed passkey-rs operation: the recorded callback failure that stopped it,
+    /// if any, or else the status code. `excluded_credential_found` says whether the user was told
+    /// about a credential from the exclude list during the operation.
+    fn from_failure(
+        failure: Option<CallbackFailure>,
+        excluded_credential_found: bool,
+        status: StatusCode,
+    ) -> Self {
+        match (failure, status) {
+            (_, StatusCode::Known(Ctap2Error::UnsupportedAlgorithm)) => Self::NoSupportedAlgorithms,
+            // If a credential was excluded, and the client cancels the request
+            // (e.g., after attempting to overwrite the excluded credential
+            // anyway) then the final error reported should be
+            // CredentialExcluded, not OperationCancelled.
+            (Some(CallbackFailure::Cancelled), _) if excluded_credential_found => {
+                Self::CredentialExcluded
+            }
+            (Some(CallbackFailure::Cancelled), _) => Self::OperationCancelled,
+            (Some(CallbackFailure::UserInterfaceRequired), _) => Self::UserInterfaceRequired,
+            (Some(CallbackFailure::Other(reason)), _) => Self::Other(reason),
+            (None, StatusCode::Known(Ctap2Error::OperationDenied)) => Self::OperationDenied,
+            (None, status) => Self::Other(format!("{status:?}")),
+        }
+    }
 }
 
 #[allow(missing_docs)]
@@ -66,8 +111,54 @@ pub enum GetAssertionError {
     InvalidGuid(#[from] InvalidGuidError),
     #[error("missing user")]
     MissingUser,
+    /// The user cancelled.
+    #[error("The user cancelled the operation")]
+    OperationCancelled,
+    /// The user wasn't verified when that was required.
+    #[error("The user denied the operation")]
+    OperationDenied,
+    /// The consumer needs to show a user interface to continue.
+    #[error("The operation requires user interaction")]
+    UserInterfaceRequired,
+    /// Any other failure, with its cause.
     #[error("get_assertion error: {0}")]
     Other(String),
+}
+
+impl GetAssertionError {
+    /// The error for a failed passkey-rs operation: the recorded callback failure that stopped it,
+    /// if any, or else the status code.
+    fn from_failure(failure: Option<CallbackFailure>, status: StatusCode) -> Self {
+        match (failure, status) {
+            (Some(CallbackFailure::Cancelled), _) => Self::OperationCancelled,
+            (Some(CallbackFailure::UserInterfaceRequired), _) => Self::UserInterfaceRequired,
+            (Some(CallbackFailure::Other(reason)), _) => Self::Other(reason),
+            (None, StatusCode::Known(Ctap2Error::OperationDenied)) => Self::OperationDenied,
+            (None, status) => Self::Other(format!("{status:?}")),
+        }
+    }
+}
+
+/// Why one of the consumer's callbacks, or the SDK's work around it, failed. passkey-rs only passes
+/// on a CTAP status code, so the authenticator records this to report the actual cause.
+#[derive(Debug)]
+pub(crate) enum CallbackFailure {
+    /// The user cancelled.
+    Cancelled,
+    /// The consumer needs to show a user interface to continue.
+    UserInterfaceRequired,
+    /// Anything else, with its message.
+    Other(String),
+}
+
+impl CallbackFailure {
+    fn from_callback_error(error: &Fido2CallbackError) -> Self {
+        match error {
+            Fido2CallbackError::OperationCancelled => Self::Cancelled,
+            Fido2CallbackError::UserInterfaceRequired => Self::UserInterfaceRequired,
+            Fido2CallbackError::Unknown(_) => Self::Other(error.to_string()),
+        }
+    }
 }
 
 #[allow(missing_docs)]
@@ -109,6 +200,11 @@ pub struct Fido2Authenticator<'a> {
     /// The algorithm of the credential being created, shown to the user when picking the item to
     /// save it to.
     pub(crate) new_credential_algorithm: Mutex<Option<PasskeyAlgorithm>>,
+    /// The first callback failure of the current operation, which is what stopped it.
+    pub(crate) callback_failure: Mutex<Option<CallbackFailure>>,
+    /// Whether the user was told about a credential from the exclude list during the current
+    /// operation.
+    pub(crate) excluded_credential_found: Mutex<bool>,
 }
 
 impl<'a> Fido2Authenticator<'a> {
@@ -125,14 +221,28 @@ impl<'a> Fido2Authenticator<'a> {
             selected_cipher: Mutex::new(None),
             requested_uv: Mutex::new(None),
             new_credential_algorithm: Mutex::new(None),
+            callback_failure: Mutex::new(None),
+            excluded_credential_found: Mutex::new(false),
         }
     }
 
-    #[allow(missing_docs)]
+    /// Creates a passkey, following CTAP's `authenticatorMakeCredential`.
+    ///
+    /// The caller must have asked the user for consent to create a passkey for the relying party
+    /// before calling this. WebAuthn only lets the relying party learn that the user already has a
+    /// passkey for it ([`MakeCredentialError::CredentialExcluded`]) after the user consented.
     pub async fn make_credential(
         &mut self,
         request: MakeCredentialRequest,
     ) -> Result<MakeCredentialResult, MakeCredentialError> {
+        *self
+            .callback_failure
+            .get_mut()
+            .expect("Mutex is not poisoned") = None;
+        *self
+            .excluded_credential_found
+            .get_mut()
+            .expect("Mutex is not poisoned") = false;
         // Insert the received UV to be able to return it later in check_user
         self.requested_uv
             .get_mut()
@@ -187,13 +297,15 @@ impl<'a> Fido2Authenticator<'a> {
             })
             .await;
 
-        let response = match response {
-            Ok(x) => x,
-            Err(StatusCode::Known(Ctap2Error::UnsupportedAlgorithm)) => {
-                return Err(MakeCredentialError::NoSupportedAlgorithms);
-            }
-            Err(e) => return Err(MakeCredentialError::Other(format!("{e:?}"))),
-        };
+        let failure = self.take_callback_failure();
+        let excluded_credential_found = std::mem::take(
+            self.excluded_credential_found
+                .get_mut()
+                .expect("Mutex is not poisoned"),
+        );
+        let response = response.map_err(|status| {
+            MakeCredentialError::from_failure(failure, excluded_credential_found, status)
+        })?;
 
         let attestation_object = response.as_webauthn_bytes().to_vec();
         let authenticator_data = response.auth_data.to_vec();
@@ -217,6 +329,10 @@ impl<'a> Fido2Authenticator<'a> {
         &mut self,
         request: GetAssertionRequest,
     ) -> Result<GetAssertionResult, GetAssertionError> {
+        *self
+            .callback_failure
+            .get_mut()
+            .expect("Mutex is not poisoned") = None;
         // Insert the received UV to be able to return it later in check_user
         self.requested_uv
             .get_mut()
@@ -252,10 +368,9 @@ impl<'a> Fido2Authenticator<'a> {
             })
             .await;
 
-        let response = match response {
-            Ok(x) => x,
-            Err(e) => return Err(GetAssertionError::Other(format!("{e:?}"))),
-        };
+        let failure = self.take_callback_failure();
+        let response =
+            response.map_err(|status| GetAssertionError::from_failure(failure, status))?;
 
         let credential_id: Vec<u8> = response
             .credential
@@ -361,6 +476,22 @@ impl<'a> Fido2Authenticator<'a> {
         }
 
         authenticator
+    }
+
+    /// Records why a callback failed. Only the first failure of an operation is kept: that's what
+    /// stopped it.
+    pub(super) fn record_callback_failure(&self, failure: CallbackFailure) {
+        let mut slot = self.callback_failure.lock().expect("Mutex is not poisoned");
+        if slot.is_none() {
+            *slot = Some(failure);
+        }
+    }
+
+    fn take_callback_failure(&mut self) -> Option<CallbackFailure> {
+        self.callback_failure
+            .get_mut()
+            .expect("Mutex is not poisoned")
+            .take()
     }
 
     /// Records the algorithm of the key the authenticator will create for `params`, so the new
@@ -501,6 +632,10 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
 
         inner(self, ids, rp_id, user_handle).await.map_err(|error| {
             error!(%error, "Error finding credentials.");
+            self.authenticator.record_callback_failure(match &error {
+                InnerError::Fido2Callback(error) => CallbackFailure::from_callback_error(error),
+                error => CallbackFailure::Other(error.to_string()),
+            });
             VendorError::try_from(0xF0)
                 .expect("Valid vendor error code")
                 .into()
@@ -576,6 +711,10 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
 
         inner(self, cred, user, rp, options).await.map_err(|error| {
             error!(%error, "Error saving credential.");
+            self.authenticator.record_callback_failure(match &error {
+                InnerError::Fido2Callback(error) => CallbackFailure::from_callback_error(error),
+                error => CallbackFailure::Other(error.to_string()),
+            });
             VendorError::try_from(0xF1)
                 .expect("Valid vendor error code")
                 .into()
@@ -649,6 +788,10 @@ impl passkey::authenticator::CredentialStore for CredentialStoreImpl<'_> {
 
         inner(self, item).await.map_err(|error| {
             error!(%error, "Error updating credential.");
+            self.authenticator.record_callback_failure(match &error {
+                InnerError::Fido2Callback(error) => CallbackFailure::from_callback_error(error),
+                error => CallbackFailure::Other(error.to_string()),
+            });
             VendorError::try_from(0xF2)
                 .expect("Valid vendor error code")
                 .into()
@@ -684,6 +827,13 @@ impl passkey::authenticator::UserValidationMethod for UserValidationMethodImpl<'
             require_verification: verification.into(),
         };
 
+        if matches!(hint, UiHint::InformExcludedCredentialFound(_)) {
+            *self
+                .authenticator
+                .excluded_credential_found
+                .lock()
+                .expect("Mutex is not poisoned") = true;
+        }
         let result = match hint {
             UiHint::RequestNewCredential(user, rp) => {
                 let algorithm = self
@@ -700,7 +850,12 @@ impl passkey::authenticator::UserValidationMethod for UserValidationMethodImpl<'
                     .user_interface
                     .check_user_and_pick_credential_for_creation(options, new_credential)
                     .await
-                    .map_err(|_| Ctap2Error::OperationDenied)?;
+                    .map_err(|error| {
+                        error!(%error, "Error checking user for a new credential.");
+                        self.authenticator
+                            .record_callback_failure(CallbackFailure::from_callback_error(&error));
+                        Ctap2Error::OperationDenied
+                    })?;
 
                 self.authenticator
                     .selected_cipher
@@ -720,6 +875,8 @@ impl passkey::authenticator::UserValidationMethod for UserValidationMethodImpl<'
 
         let result = result.map_err(|error| {
             error!(%error, "Error checking user.");
+            self.authenticator
+                .record_callback_failure(CallbackFailure::from_callback_error(&error));
             Ctap2Error::UserVerificationInvalid
         })?;
 
