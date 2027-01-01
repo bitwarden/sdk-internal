@@ -27,11 +27,14 @@ use bitwarden_core::{
 };
 use bitwarden_crypto::{
     CryptoError, EncString, EncodingError, Kdf, KeyId, PublicKey, SignedPublicKey,
-    UnsignedSharedKey,
+    SymmetricCryptoKey, UnsignedSharedKey,
 };
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto_management::OrganizationKeyPair;
-use bitwarden_vault::{CipherView, FolderAddEditRequest, FolderId, FolderView};
+use bitwarden_vault::{
+    Attachment, AttachmentEncryptResult, AttachmentView, CipherView, FolderAddEditRequest,
+    FolderId, FolderView,
+};
 
 use crate::VaultCryptoError;
 
@@ -60,6 +63,12 @@ uniffi::custom_type!(EncString, String, {
     remote,
     try_lift: |val| Ok(EncString::from_str(&val)?),
     lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(SymmetricCryptoKey, String, {
+    remote,
+    try_lift: |val| Ok(SymmetricCryptoKey::try_from(val)?),
+    lower: |obj| obj.to_base64().to_string(),
 });
 
 uniffi::custom_type!(SignedPublicKey, String, {
@@ -253,6 +262,32 @@ pub struct Collection {
     pub default_user_collection_email: Option<String>,
     pub r#type: CollectionType,
     pub has_enabled_access_rule: Option<bool>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Attachment {
+    pub id: Option<String>,
+    pub url: Option<String>,
+    pub size: Option<String>,
+    pub size_name: Option<String>,
+    pub file_name: Option<EncString>,
+    pub key: Option<EncString>,
+}
+
+#[uniffi::remote(Record)]
+pub struct AttachmentView {
+    pub id: Option<String>,
+    pub url: Option<String>,
+    pub size: Option<String>,
+    pub size_name: Option<String>,
+    pub file_name: Option<String>,
+    pub key: Option<SymmetricCryptoKey>,
+}
+
+#[uniffi::remote(Record)]
+pub struct AttachmentEncryptResult {
+    pub attachment: Attachment,
+    pub contents: Vec<u8>,
 }
 
 #[cfg(test)]

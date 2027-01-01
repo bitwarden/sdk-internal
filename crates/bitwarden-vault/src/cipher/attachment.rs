@@ -128,28 +128,56 @@ impl CompositeEncryptable<KeySlotIds, SymmetricKeySlotId, AttachmentEncryptResul
     ) -> Result<AttachmentEncryptResult, CryptoError> {
         let ciphers_key = Cipher::decrypt_cipher_key(ctx, key, &self.cipher.key)?;
 
-        let mut attachment = self.attachment.clone();
+        encrypt_attachment(
+            ctx,
+            ciphers_key,
+            self.attachment.clone(),
+            self.contents,
+            None,
+        )
+    }
+}
 
+/// Encrypts a new attachment. This sets its key and size.
+///
+/// `cipher_key` encrypts the file name and wraps the attachment key. It is the user or organization
+/// key if the cipher has no cipher key.
+///
+/// Only test data sets `legacy_contents_key`. It represents legacy attachments without an
+/// attachment key, whose contents are encrypted directly with the user or organization key. The
+/// contents stay encrypted with that key when the cipher gets a cipher key later.
+pub fn encrypt_attachment(
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+    cipher_key: SymmetricKeySlotId,
+    mut attachment: AttachmentView,
+    contents: &[u8],
+    legacy_contents_key: Option<SymmetricKeySlotId>,
+) -> Result<AttachmentEncryptResult, CryptoError> {
+    let contents_key = if let Some(legacy_contents_key) = legacy_contents_key {
+        attachment.key = None;
+        legacy_contents_key
+    } else {
         // Because this is a new attachment, we have to generate a key for it, encrypt the contents
         // with it, and then encrypt the key with the cipher key
         let attachment_key = ctx.generate_symmetric_key();
-        let encrypted_contents =
-            OctetStreamBytes::from(self.contents).encrypt(ctx, attachment_key)?;
         #[allow(deprecated)]
         let raw_attachment_key = ctx.dangerous_get_symmetric_key(attachment_key)?.clone();
         attachment.key = Some(raw_attachment_key);
+        attachment_key
+    };
 
-        let contents = encrypted_contents.to_buffer()?;
+    let contents = OctetStreamBytes::from(contents)
+        .encrypt(ctx, contents_key)?
+        .to_buffer()?;
 
-        // Once we have the encrypted contents, we can set the size of the attachment
-        attachment.size = Some(contents.len().to_string());
-        attachment.size_name = Some(size_name(contents.len()));
+    // Once we have the encrypted contents, we can set the size of the attachment
+    attachment.size = Some(contents.len().to_string());
+    attachment.size_name = Some(size_name(contents.len()));
 
-        Ok(AttachmentEncryptResult {
-            attachment: attachment.encrypt_composite(ctx, ciphers_key)?,
-            contents,
-        })
-    }
+    Ok(AttachmentEncryptResult {
+        attachment: attachment.encrypt_composite(ctx, cipher_key)?,
+        contents,
+    })
 }
 
 fn size_name(size: usize) -> String {
@@ -310,10 +338,11 @@ impl TryFrom<bitwarden_api_api::models::AttachmentResponseModel> for Attachment 
 
 #[cfg(test)]
 mod tests {
-    use bitwarden_core::key_management::create_test_crypto_with_user_key;
-    use bitwarden_crypto::{EncString, SymmetricCryptoKey};
+    use bitwarden_core::key_management::{SymmetricKeySlotId, create_test_crypto_with_user_key};
+    use bitwarden_crypto::{Decryptable, EncString, SymmetricCryptoKey, SymmetricKeyAlgorithm};
     use bitwarden_encoding::B64;
 
+    use super::{AttachmentEncryptResult, AttachmentEncryptionVersion, encrypt_attachment};
     use crate::{
         AttachmentFile, AttachmentFileView, AttachmentView, Cipher,
         cipher::cipher::{CipherRepromptType, CipherType},
@@ -473,6 +502,51 @@ mod tests {
             .unwrap();
 
         assert_eq!(dec, original.as_bytes());
+    }
+
+    #[test]
+    fn test_encrypt_attachment_without_attachment_key() {
+        let key_store = create_test_crypto_with_user_key(SymmetricCryptoKey::make(
+            SymmetricKeyAlgorithm::Aes256CbcHmac,
+        ));
+        let mut ctx = key_store.context();
+        let cipher_key = ctx.generate_symmetric_key();
+        let attachment = AttachmentView {
+            id: None,
+            url: None,
+            size: None,
+            size_name: None,
+            file_name: Some("legacy.txt".into()),
+            key: None,
+        };
+
+        let AttachmentEncryptResult {
+            attachment,
+            contents,
+        } = encrypt_attachment(
+            &mut ctx,
+            cipher_key,
+            attachment,
+            b"legacy contents",
+            Some(SymmetricKeySlotId::User),
+        )
+        .unwrap();
+
+        assert_eq!(
+            attachment.encryption_version(),
+            AttachmentEncryptionVersion::LegacyNoKeyV1
+        );
+        let file_name: String = attachment
+            .file_name
+            .unwrap()
+            .decrypt(&mut ctx, cipher_key)
+            .unwrap();
+        let contents: Vec<u8> = EncString::from_buffer(&contents)
+            .unwrap()
+            .decrypt(&mut ctx, SymmetricKeySlotId::User)
+            .unwrap();
+        assert_eq!(file_name, "legacy.txt");
+        assert_eq!(contents, b"legacy contents");
     }
 
     #[test]

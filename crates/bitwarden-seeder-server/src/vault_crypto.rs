@@ -10,11 +10,13 @@ use bitwarden_collections::{
     error::CollectionEncryptError,
 };
 use bitwarden_core::{
-    FromClient, client::internal::InternalClient, key_management::SymmetricKeySlotId,
+    FromClient, OrganizationId, client::internal::InternalClient,
+    key_management::SymmetricKeySlotId,
 };
-use bitwarden_crypto::{CryptoError, Decryptable};
+use bitwarden_crypto::{CryptoError, Decryptable, EncString};
 use bitwarden_vault::{
-    Cipher, CipherView, EncryptMode, Folder, FolderAddEditRequest, FolderView, decrypt_cipher,
+    AttachmentEncryptResult, AttachmentView, AttachmentsClient, Cipher, CipherView, EncryptMode,
+    Folder, FolderAddEditRequest, FolderView, VaultClientExt, decrypt_cipher, encrypt_attachment,
     encrypt_cipher_request, should_use_blob_encryption,
 };
 use thiserror::Error;
@@ -28,6 +30,20 @@ use crate::SeederClient;
 pub struct VaultCryptoClient {
     internal: Arc<InternalClient>,
     collections: CollectionsClient,
+    attachments: AttachmentsClient,
+}
+
+/// An attachment to encrypt.
+#[derive(uniffi::Record)]
+pub struct AttachmentEncryptRequest {
+    /// The organization that owns the cipher, or `None` for a personal cipher.
+    pub organization_id: Option<OrganizationId>,
+    /// The wrapped cipher key, or `None` if the cipher has no cipher key.
+    pub wrapped_cipher_key: Option<EncString>,
+    /// The attachment. The encryption sets its key and size.
+    pub attachment: AttachmentView,
+    /// The contents of the file.
+    pub contents: Vec<u8>,
 }
 
 /// Errors that can occur when encrypting or decrypting vault data.
@@ -46,6 +62,9 @@ pub enum VaultCryptoError {
     /// The format of the cipher always has a cipher key.
     #[error("The cipher must be encrypted with a cipher key")]
     CipherKeyRequired,
+    /// The loaded key does not unwrap the cipher key.
+    #[error("The cipher key could not be unwrapped with the loaded key")]
+    CipherKeyUnwrapFailed,
     /// The SDK could not encrypt the data with the loaded key.
     #[error("The data could not be encrypted")]
     EncryptionFailed,
@@ -55,6 +74,12 @@ pub enum VaultCryptoError {
     /// The loaded keys do not decrypt the data.
     #[error("The data could not be decrypted with the loaded keys")]
     DecryptionFailed,
+    /// The cipher has no readable attachment with the id.
+    #[error("The attachment could not be found in the cipher")]
+    AttachmentNotFound,
+    /// The format of the cipher always has attachment keys.
+    #[error("The attachment must be encrypted with an attachment key")]
+    AttachmentKeyRequired,
 }
 
 #[uniffi::export]
@@ -64,6 +89,7 @@ impl SeederClient {
         VaultCryptoClient {
             internal: self.0.internal.clone(),
             collections: CollectionsClient::from_client(&self.0),
+            attachments: self.0.vault().attachments(),
         }
     }
 }
@@ -181,12 +207,85 @@ impl VaultCryptoClient {
         decrypt_cipher(self.internal.get_key_store(), cipher, true)
             .map_err(|_| VaultCryptoError::DecryptionFailed)
     }
+
+    /// Encrypts an attachment, by default with its own attachment key.
+    ///
+    /// The formats are:
+    /// - v2: the cipher key wraps the attachment key.
+    /// - v1: the cipher has no cipher key, so the user or organization key wraps the attachment
+    ///   key.
+    /// - v0: `use_attachment_key` is false, and the user or organization key encrypts the contents
+    ///   directly. The cipher can have a cipher key, which then encrypts only the file name.
+    ///   Clients create this state when they add a cipher key to an old cipher.
+    ///
+    /// Blob-encrypted ciphers have only v2 attachments.
+    #[uniffi::method(default(use_attachment_key = true))]
+    pub fn encrypt_attachment(
+        &self,
+        request: AttachmentEncryptRequest,
+        use_attachment_key: bool,
+    ) -> Result<AttachmentEncryptResult, VaultCryptoError> {
+        let key = match request.organization_id {
+            Some(organization_id) => SymmetricKeySlotId::Organization(organization_id),
+            None => SymmetricKeySlotId::User,
+        };
+        let mut ctx = self.internal.get_key_store().context();
+        if !ctx.has_symmetric_key(key) {
+            return Err(match request.organization_id {
+                Some(_) => VaultCryptoError::MissingOrganizationKey,
+                None => VaultCryptoError::MissingUserKey,
+            });
+        }
+        if should_use_blob_encryption(&ctx, request.organization_id) {
+            if request.wrapped_cipher_key.is_none() {
+                return Err(VaultCryptoError::CipherKeyRequired);
+            }
+            if !use_attachment_key {
+                return Err(VaultCryptoError::AttachmentKeyRequired);
+            }
+        }
+        let cipher_key = match request.wrapped_cipher_key {
+            Some(wrapped_cipher_key) => ctx
+                .unwrap_symmetric_key(key, &wrapped_cipher_key)
+                .map_err(|_| VaultCryptoError::CipherKeyUnwrapFailed)?,
+            None => key,
+        };
+
+        encrypt_attachment(
+            &mut ctx,
+            cipher_key,
+            request.attachment,
+            &request.contents,
+            (!use_attachment_key).then_some(key),
+        )
+        .map_err(|_| VaultCryptoError::EncryptionFailed)
+    }
+
+    /// Decrypts the contents of an attachment.
+    pub fn decrypt_attachment(
+        &self,
+        response: CipherDetailsResponseModel,
+        attachment_id: String,
+        contents: Vec<u8>,
+    ) -> Result<Vec<u8>, VaultCryptoError> {
+        let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
+        let attachment = decrypt_cipher(self.internal.get_key_store(), cipher.clone(), true)
+            .map_err(|_| VaultCryptoError::DecryptionFailed)?
+            .attachments
+            .into_iter()
+            .flatten()
+            .find(|attachment| attachment.id.as_ref() == Some(&attachment_id))
+            .ok_or(VaultCryptoError::AttachmentNotFound)?;
+        self.attachments
+            .decrypt_buffer(cipher, attachment, &contents)
+            .map_err(|_| VaultCryptoError::DecryptionFailed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use bitwarden_collections::collection::CollectionType;
-    use bitwarden_core::OrganizationId;
+    use bitwarden_core::key_management::BLOB_SECURITY_VERSION;
     use bitwarden_crypto::{PrivateKey, PublicKeyEncryptionAlgorithm};
     use serde_json::{Value, json};
 
@@ -386,5 +485,117 @@ mod tests {
             .decrypt_cipher(response);
 
         assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
+    }
+
+    fn attachment_request(
+        organization_id: Option<OrganizationId>,
+        wrapped_cipher_key: Option<&str>,
+    ) -> AttachmentEncryptRequest {
+        AttachmentEncryptRequest {
+            organization_id,
+            wrapped_cipher_key: wrapped_cipher_key.map(|key| key.parse().unwrap()),
+            attachment: AttachmentView {
+                id: Some("attachment".to_string()),
+                url: None,
+                size: None,
+                size_name: None,
+                file_name: Some("file.txt".to_string()),
+                key: None,
+            },
+            contents: b"contents".to_vec(),
+        }
+    }
+
+    #[tokio::test]
+    async fn encrypted_attachment_decrypts() {
+        let client = client_with_new_account().await;
+        let vault_crypto = client.vault_crypto();
+
+        for (use_cipher_key, use_attachment_key) in
+            [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let mut response = seed_cipher(&client, use_cipher_key);
+            let encrypted = vault_crypto
+                .encrypt_attachment(
+                    attachment_request(None, response.key.as_deref()),
+                    use_attachment_key,
+                )
+                .unwrap();
+            assert_eq!(encrypted.attachment.key.is_some(), use_attachment_key);
+            response.attachments =
+                Some(serde_json::from_value(json!([encrypted.attachment])).unwrap());
+
+            let cipher = vault_crypto.decrypt_cipher(response.clone()).unwrap();
+            assert_eq!(
+                cipher.attachments.unwrap()[0].file_name.as_deref(),
+                Some("file.txt")
+            );
+            let contents = vault_crypto
+                .decrypt_attachment(response, "attachment".to_string(), encrypted.contents)
+                .unwrap();
+            assert_eq!(contents, b"contents");
+        }
+    }
+
+    #[tokio::test]
+    async fn attachment_of_another_account_is_not_found() {
+        let client = client_with_new_account().await;
+        let other_client = client_with_new_account().await;
+        let vault_crypto = client.vault_crypto();
+        let encrypted = other_client
+            .vault_crypto()
+            .encrypt_attachment(attachment_request(None, None), true)
+            .unwrap();
+        let mut response = seed_cipher(&client, false);
+        response.attachments = Some(serde_json::from_value(json!([encrypted.attachment])).unwrap());
+
+        let result =
+            vault_crypto.decrypt_attachment(response, "attachment".to_string(), encrypted.contents);
+
+        assert!(matches!(result, Err(VaultCryptoError::AttachmentNotFound)));
+    }
+
+    #[tokio::test]
+    async fn attachment_that_is_not_in_the_cipher_is_not_found() {
+        let client = client_with_new_account().await;
+
+        let result = client.vault_crypto().decrypt_attachment(
+            seed_cipher(&client, true),
+            "attachment".to_string(),
+            Vec::new(),
+        );
+
+        assert!(matches!(result, Err(VaultCryptoError::AttachmentNotFound)));
+    }
+
+    #[tokio::test]
+    async fn attachment_of_a_blob_encrypted_cipher_requires_both_keys() {
+        let client = client_with_new_account().await;
+        let organization_id = load_new_organization(&client).await;
+        let cipher_key = seed_cipher(&client, true).key;
+        let cipher_key = cipher_key.as_deref();
+        client
+            .0
+            .internal
+            .get_key_store()
+            .set_security_state_version(BLOB_SECURITY_VERSION);
+        let encrypt = |organization_id, cipher_key, use_attachment_key| {
+            client.vault_crypto().encrypt_attachment(
+                attachment_request(organization_id, cipher_key),
+                use_attachment_key,
+            )
+        };
+
+        assert!(encrypt(None, cipher_key, true).is_ok());
+        assert!(matches!(
+            encrypt(None, cipher_key, false),
+            Err(VaultCryptoError::AttachmentKeyRequired)
+        ));
+        assert!(matches!(
+            encrypt(None, None, true),
+            Err(VaultCryptoError::CipherKeyRequired)
+        ));
+        // Organization ciphers do not use blob encryption.
+        assert!(encrypt(Some(organization_id), None, false).is_ok());
     }
 }
