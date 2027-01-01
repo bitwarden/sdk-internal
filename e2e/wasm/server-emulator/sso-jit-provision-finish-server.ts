@@ -15,6 +15,7 @@ import { OrganizationUserStatusType } from "@bitwarden/sdk-internal";
 import { updateResetPasswordEnrollment, usesTrustedDeviceEncryption } from "./account-recovery";
 import { authenticatedRoute } from "./authentication";
 import type { Database } from "./database";
+import { deviceOf, storeDeviceKeys } from "./devices";
 import type { AccountKeysRequest } from "./dto/key-rotation";
 import { MasterPasswordUnlockDataModel } from "./dto/master-password";
 import type {
@@ -137,10 +138,7 @@ export class SsoJitProvisionFinishServer {
       );
     }
 
-    const [device] = this.db.devices.filter(
-      (candidate) =>
-        candidate.userId === user.userId && candidate.identifier === session.deviceIdentifier,
-    );
+    const device = deviceOf(this.db, user, session.deviceIdentifier);
     if (posted.deviceKeys != null && device == null) {
       return error(HTTP_NOT_FOUND, `no device ${session.deviceIdentifier}`);
     }
@@ -159,9 +157,7 @@ export class SsoJitProvisionFinishServer {
     }
 
     if (posted.deviceKeys != null) {
-      device!.encryptedUserKey = posted.deviceKeys.encryptedUserKey;
-      device!.encryptedPublicKey = posted.deviceKeys.encryptedPublicKey;
-      device!.encryptedPrivateKey = posted.deviceKeys.encryptedPrivateKey;
+      storeDeviceKeys(device!, posted.deviceKeys);
     }
     this.db.revisions.next();
 

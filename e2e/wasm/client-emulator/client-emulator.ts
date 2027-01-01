@@ -9,9 +9,11 @@ import type {
   LoginRequest,
   OrganizationId,
   PasswordManagerClient,
+  SymmetricKey,
   WasmStateBridge,
 } from "@bitwarden/sdk-internal";
 
+import { CHROME_BROWSER_DEVICE_TYPE } from "../server-emulator/devices";
 import { AccountKeysResponse } from "../server-emulator/dto/account-keys";
 import {
   AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
@@ -41,19 +43,19 @@ export enum LoginMethod {
   Unimplemented = "unimplemented",
 }
 
-/** The device a test logs in from. Identity records it; nothing here depends on the values. */
+/**
+ * The device a test logs in from. Its identifier selects the trusted device encryption (TDE)
+ * enrollment that a login returns, and an admin approval request sends its device type.
+ */
 export const LOGIN_REQUEST: LoginRequest = {
   clientId: "web",
   device: {
-    deviceType: "SDK",
+    deviceType: "ChromeBrowser",
     deviceIdentifier: "integration-test-device",
     deviceName: "Integration Tests",
     devicePushToken: undefined,
   },
 };
-
-/** The number the server knows the `SDK` device type by, which a client sends as `Device-Type`. */
-const SDK_DEVICE_TYPE = 21;
 
 /** What a client keeps after asking an admin to approve its device. */
 export interface AdminApprovalRequest {
@@ -190,8 +192,11 @@ export class ClientEmulator {
       // Prelogin still runs: it is unauthenticated, so a client with no master password reaches it
       // too, and it is the only place an account learns its KDF.
       this.preloginKdf = (await this.loginClient().get_password_prelogin(email)).kdf;
-      this.local.setAccessToken(
-        this.server.identity.issueToken(email, this.loginRequest.device.deviceIdentifier),
+      const { deviceIdentifier } = this.loginRequest.device;
+      this.local.setAccessToken(this.server.identity.issueToken(email, deviceIdentifier));
+      this.local.trustedDeviceOption = this.server.identity.trustedDeviceOption(
+        email,
+        deviceIdentifier,
       );
     }
 
@@ -250,7 +255,7 @@ export class ClientEmulator {
    */
   async requestAdminApproval(): Promise<AdminApprovalRequest> {
     const { device } = this.loginRequest;
-    if (device.deviceType !== "SDK") {
+    if (device.deviceType !== "ChromeBrowser") {
       throw new Error(`no Device-Type number known for device type ${device.deviceType}`);
     }
 
@@ -266,7 +271,7 @@ export class ClientEmulator {
       headers: {
         Authorization: `Bearer ${this.local.token}`,
         "Content-Type": "application/json",
-        "Device-Type": String(SDK_DEVICE_TYPE),
+        "Device-Type": String(CHROME_BROWSER_DEVICE_TYPE),
         "Device-Identifier": device.deviceIdentifier,
       },
       body: JSON.stringify({
@@ -344,6 +349,42 @@ export class ClientEmulator {
     }
 
     return { masterPasswordUnlock: { password, master_password_unlock: unlockData } };
+  }
+
+  /**
+   * Stores the device key of a trusted device, as a client does when it trusts the device.
+   *
+   * A new account gets its device key from `post_keys_for_tde_registration`, the only method in the
+   * WASM bindings that trusts a device. For an account from a test vector, the test passes the
+   * device key that `ServerEmulator.seedTrustedDevice` returns.
+   */
+  async storeDeviceKey(deviceKey: SymmetricKey): Promise<void> {
+    await this.local.bridge.set_device_key(deviceKey);
+  }
+
+  /**
+   * Unlocks with the stored device key and the enrollment that the last login returned.
+   *
+   * The SDK does not write the user key to the state bridge for this unlock method, so this method
+   * writes it. Without the user key there, the encrypted migrator treats the client as locked.
+   */
+  async unlockWithDeviceKey(): Promise<void> {
+    const deviceKey = await this.local.bridge.get_device_key();
+    const { encryptedPrivateKey, encryptedUserKey } = this.local.trustedDeviceOption;
+    if (deviceKey === null || encryptedPrivateKey === undefined || encryptedUserKey === undefined) {
+      throw new Error("this device is not trusted");
+    }
+
+    await this.unlockWith({
+      deviceKey: {
+        device_key: String(deviceKey),
+        protected_device_private_key: encryptedPrivateKey,
+        device_protected_user_key: encryptedUserKey,
+      },
+    });
+
+    const userKey = await this.getPasswordManagerClient().crypto().get_user_encryption_key();
+    await this.local.bridge.set_user_key(userKey as unknown as SymmetricKey);
   }
 
   /** Brings a client up with an unlock method the test supplies rather than the account's own. */

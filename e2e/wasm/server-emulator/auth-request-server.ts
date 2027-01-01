@@ -11,6 +11,7 @@
 // requests this service stores.
 
 import type { Database } from "./database";
+import { deviceOf } from "./devices";
 import {
   AUTH_REQUEST_TYPE_ADMIN_APPROVAL,
   AuthRequestCreateRequest,
@@ -34,7 +35,7 @@ export const REQUEST_IP_ADDRESS = "192.0.2.1";
  */
 const DEVICE_TYPE_NAMES: Record<number, string> = {
   0: "Android",
-  21: "SDK",
+  9: "Chrome",
 };
 
 export class AuthRequestServer {
@@ -69,9 +70,7 @@ export class AuthRequestServer {
    * answers with the first. The checks it makes and their order are the server's, from
    * `AuthRequestsController.PostAdminRequest` and `AuthRequestService.CreateAuthRequestAsync`.
    *
-   * One server check is not modelled: with `PasswordlessAuth.KnownDevicesOnly` on, which is the
-   * default, the server refuses a `deviceIdentifier` that is not one of the account's devices. The
-   * emulator records no devices, so it accepts any identifier.
+   * The check for a known device follows the server's default, `PasswordlessAuth.KnownDevicesOnly`.
    */
   private createAdminRequest(user: UserEntity, request: MockRequest): MockReply {
     const posted = request.json<AuthRequestCreateRequest>();
@@ -85,7 +84,10 @@ export class AuthRequestServer {
     }
 
     // The server looks the account up by email, which its database matches without regard to case.
-    if (posted.email.toLowerCase() !== user.email.toLowerCase()) {
+    if (
+      posted.email.toLowerCase() !== user.email.toLowerCase() ||
+      deviceOf(this.db, user, posted.deviceIdentifier) == null
+    ) {
       return error(HTTP_BAD_REQUEST, "User or known device not found.");
     }
 

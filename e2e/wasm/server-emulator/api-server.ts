@@ -12,6 +12,7 @@ import {
   asSignedPublicKey,
   asSignedSecurityState,
   asString,
+  asUnsignedSharedKey,
 } from "../tests/type-assertion-helpers";
 
 import {
@@ -32,6 +33,8 @@ const PBKDF2_MIN_ITERATIONS = 600_000;
 /** Key ids travel as a lowercase hex encoding of 16 bytes. */
 const KEY_ID_PATTERN = /^[0-9a-f]{32}$/;
 import { Database } from "./database";
+import { deviceOf, storeDeviceKeys, trustedDevicesOf } from "./devices";
+import { DeviceKeysRequest, DeviceResponse } from "./dto/devices";
 import { DEFAULT_KDF, KdfModel, KdfType } from "./dto/kdf";
 import {
   type AccountDataRequest,
@@ -44,6 +47,7 @@ import {
   UserKeyIdRequest,
   type ChangeKdfRequest,
   type OrganizationAccountRecoveryRequest,
+  type OtherDeviceKeysUpdateRequest,
 } from "./dto/key-rotation";
 import { MasterPasswordUnlockDataModel } from "./dto/master-password";
 import { ListResponse } from "./dto/common";
@@ -75,6 +79,7 @@ import type {
   OrganizationEntity,
   OrganizationMember,
   PolicyEntity,
+  TrustedDeviceEntity,
   UserEntity,
 } from "./entities";
 import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND } from "./replies";
@@ -83,6 +88,12 @@ import { error, HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND 
 interface ResolvedAccountData {
   ciphers: { posted: CipherRequest & { id: string }; stored: CipherEntity }[];
   folders: { posted: { id: string; name: string }; stored: FolderEntity }[];
+}
+
+/** A trusted device, paired with the enrollment a rotation posted for it. */
+interface ResolvedTrustedDevice {
+  posted: OtherDeviceKeysUpdateRequest;
+  stored: TrustedDeviceEntity;
 }
 
 export class ApiServer {
@@ -116,7 +127,10 @@ export class ApiServer {
       ),
 
       "GET /accounts/key-management/key-rotation-data": authenticatedRoute(this.db, (user) => ({
-        json: KeyRotationDataResponse.forOrganizations(this.enrolledOrganizations(user)),
+        json: KeyRotationDataResponse.forAccount(
+          this.enrolledOrganizations(user),
+          trustedDevicesOf(this.db, user),
+        ),
       })),
 
       "POST /accounts/key-management/rotate-user-keys": authenticatedRoute(
@@ -180,6 +194,13 @@ export class ApiServer {
             user,
             request.json<RotateUserAccountKeysAndDataRequest>(),
           ),
+      ),
+
+      "GET /devices/identifier/:identifier": authenticatedRoute(this.db, (user, request) =>
+        this.getDeviceByIdentifier(user, request.params.identifier),
+      ),
+      "PUT /devices/:identifier/keys": authenticatedRoute(this.db, (user, request) =>
+        this.putDeviceKeys(user, request.params.identifier, request.json<DeviceKeysRequest>()),
       ),
 
       "POST /ciphers": authenticatedRoute(this.db, (user, request) =>
@@ -375,6 +396,10 @@ export class ApiServer {
     if ("reply" in accountData) {
       return accountData.reply;
     }
+    const trustedDevices = this.resolveTrustedDevices(user, posted.unlockData.deviceKeyUnlockData);
+    if ("reply" in trustedDevices) {
+      return trustedDevices.reply;
+    }
 
     user.accountCryptographicState = {
       V2: {
@@ -410,6 +435,7 @@ export class ApiServer {
       token,
     );
 
+    this.writeTrustedDevices(trustedDevices);
     this.writeAccountData(accountData);
 
     return {};
@@ -735,6 +761,13 @@ export class ApiServer {
     if ("reply" in accountData) {
       return accountData.reply;
     }
+    const trustedDevices = this.resolveTrustedDevices(
+      user,
+      posted.accountUnlockData.deviceKeyUnlockData,
+    );
+    if ("reply" in trustedDevices) {
+      return trustedDevices.reply;
+    }
 
     if (isV2) {
       user.accountCryptographicState = {
@@ -764,9 +797,85 @@ export class ApiServer {
     user.kdf = user.masterPasswordUnlock.kdf;
     user.masterPasswordAuthenticationHash = password.masterKeyAuthenticationHash;
 
+    this.writeTrustedDevices(trustedDevices);
     this.writeAccountData(accountData);
 
     return {};
+  }
+
+  private getDeviceByIdentifier(user: UserEntity, identifier: string): MockReply {
+    const device = deviceOf(this.db, user, identifier);
+    if (device === undefined) {
+      return error(HTTP_NOT_FOUND, `no device ${identifier}`);
+    }
+
+    return { json: DeviceResponse.fromDevice(device) };
+  }
+
+  /**
+   * Stores the TDE enrollment of a device.
+   *
+   * Like the server, accepts an enrollment for any user key, and for a device that is not trusted.
+   */
+  private putDeviceKeys(
+    user: UserEntity,
+    identifier: string,
+    posted: DeviceKeysRequest,
+  ): MockReply {
+    const device = deviceOf(this.db, user, identifier);
+    if (device === undefined) {
+      return error(HTTP_NOT_FOUND, `no device ${identifier}`);
+    }
+
+    if (!posted.encryptedUserKey || !posted.encryptedPublicKey || !posted.encryptedPrivateKey) {
+      return error(HTTP_BAD_REQUEST, "all three device keys are required");
+    }
+
+    storeDeviceKeys(device, posted);
+    this.db.revisions.next();
+
+    return { json: DeviceResponse.fromDevice(device) };
+  }
+
+  /**
+   * Pairs every trusted device of the user with the enrollment a rotation posted for it, or the
+   * reply that rejects the rotation. A rotation has to include all of them: a device left out would
+   * keep an enrollment for the previous user key.
+   */
+  private resolveTrustedDevices(
+    user: UserEntity,
+    posted: OtherDeviceKeysUpdateRequest[] | null,
+  ): ResolvedTrustedDevice[] | { reply: MockReply } {
+    const resolved: ResolvedTrustedDevice[] = [];
+    for (const stored of trustedDevicesOf(this.db, user)) {
+      const update = posted?.find((candidate) => candidate.deviceId === stored.id);
+      if (update === undefined) {
+        return {
+          reply: error(
+            HTTP_BAD_REQUEST,
+            "All existing trusted devices must be included in the rotation.",
+          ),
+        };
+      }
+      if (!update.encryptedUserKey || !update.encryptedPublicKey) {
+        return {
+          reply: error(
+            HTTP_BAD_REQUEST,
+            "Rotated encryption keys must be provided for all devices that are trusted.",
+          ),
+        };
+      }
+      resolved.push({ posted: update, stored });
+    }
+
+    return resolved;
+  }
+
+  private writeTrustedDevices(trustedDevices: ResolvedTrustedDevice[]): void {
+    for (const { posted, stored } of trustedDevices) {
+      stored.encryptedPublicKey = asEncString(posted.encryptedPublicKey);
+      stored.encryptedUserKey = asUnsignedSharedKey(posted.encryptedUserKey);
+    }
   }
 
   /**

@@ -158,21 +158,35 @@ export interface OrganizationSsoConfig {
   memberDecryptionType: MemberDecryptionType;
 }
 
-/** A device an account logged in from, as the server holds it. */
+/**
+ * A device an account logged in from, as the server holds it.
+ *
+ * The three keys are the device's trusted device encryption (TDE) enrollment. All of them are
+ * absent until the account trusts the device.
+ */
 export interface DeviceEntity {
   id: string;
   userId: AccountId;
   /** The identifier the client generated for itself, unique per account. */
   identifier: string;
-  /**
-   * The keys that make the device trusted, absent until the account trusts it: the user key
-   * encrypted with the device's public key, and the device key pair, protected by the user key and
-   * by the device key.
-   */
-  encryptedUserKey?: string;
-  encryptedPublicKey?: string;
-  encryptedPrivateKey?: string;
+  name: string;
+  /** The numeric `DeviceType`. */
+  type: number;
+  creationDate: string;
+  /** The user key, encapsulated to the device's public key. */
+  encryptedUserKey?: UnsignedSharedKey;
+  /** The device's public key, encrypted with the user key. */
+  encryptedPublicKey?: EncString;
+  /** The device's private key, encrypted with the device key, which never leaves the device. */
+  encryptedPrivateKey?: EncString;
 }
+
+/** A device with a TDE enrollment. */
+export type TrustedDeviceEntity = DeviceEntity & {
+  encryptedUserKey: UnsignedSharedKey;
+  encryptedPublicKey: EncString;
+  encryptedPrivateKey: EncString;
+};
 
 /** An access token's session: the account it authenticates, from the device it was issued to. */
 export interface SessionEntity {

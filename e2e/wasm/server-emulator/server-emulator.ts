@@ -5,6 +5,7 @@ import { ApiServer } from "./api-server";
 import { AttachmentStorage, attachmentFileKey } from "./attachment-storage";
 import { AuthRequestServer } from "./auth-request-server";
 import { Database } from "./database";
+import { deviceOf, recordDevice } from "./devices";
 import { EmergencyAccessServer } from "./emergency-access-server";
 import type { EmergencyAccessStatusValue, EmergencyAccessTypeValue } from "./dto/emergency-access";
 import type {
@@ -55,7 +56,11 @@ import type {
   V2UpgradeToken,
   WrappedAccountCryptographicState,
 } from "@bitwarden/sdk-internal";
-import { OrganizationUserStatusType, OrganizationUserType } from "@bitwarden/sdk-internal";
+import {
+  OrganizationUserStatusType,
+  OrganizationUserType,
+  PureCrypto,
+} from "@bitwarden/sdk-internal";
 
 /** Binds every route key in `routes` to `origin`. */
 export function bindToOrigin(routes: Routes, origin: string): Routes {
@@ -220,6 +225,13 @@ export interface SeededTestVector<V extends UserVector = UserVector> extends See
   seed: SeedAccount;
 }
 
+/** A seeded trusted device, alongside the device key that only the device itself holds. */
+export interface SeededTrustedDevice {
+  email: string;
+  identifier: string;
+  deviceKey: SymmetricKey;
+}
+
 export class ServerEmulator {
   /**
    * The rows every service reads and writes.
@@ -316,6 +328,50 @@ export class ServerEmulator {
     const seed = modify(toSeedAccount(vector));
 
     return { vector, seed, ...this.seedUser(seed) };
+  }
+
+  /**
+   * Seeds a device of a seeded account with the trusted device encryption (TDE) enrollment its
+   * vector records.
+   *
+   * The vector does not record the device's encrypted public key, so it is made here from the
+   * recorded keys. Devices seeded from one vector share a key pair, which real devices do not.
+   */
+  seedTrustedDevice(vector: UserVector, deviceIdentifier: string): SeededTrustedDevice {
+    const method = vector.unlockMethods.find((candidate) => "deviceKey" in candidate);
+    if (method === undefined || !("deviceKey" in method)) {
+      throw new Error(`user vector ${vector.name} records no trusted device`);
+    }
+    const { device_key, protected_device_private_key, device_protected_user_key } =
+      method.deviceKey;
+
+    const privateKey = PureCrypto.unwrap_public_key_encryption_private_key(
+      String(protected_device_private_key),
+      Buffer.from(device_key, "base64"),
+    );
+    const encryptedPublicKey = PureCrypto.wrap_public_key_encryption_public_key(
+      PureCrypto.derive_public_key_encryption_public_key(privateKey),
+      Buffer.from(String(vector.rawCryptographicState.userKey), "base64"),
+    );
+
+    const device = recordDevice(this.db, this.getUser(vector.account.email), deviceIdentifier);
+    device.encryptedUserKey = device_protected_user_key;
+    device.encryptedPublicKey = asEncString(encryptedPublicKey);
+    device.encryptedPrivateKey = protected_device_private_key;
+
+    return {
+      email: vector.account.email,
+      identifier: deviceIdentifier,
+      deviceKey: device_key as unknown as SymmetricKey,
+    };
+  }
+
+  /** Removes a device's TDE enrollment, as `POST /devices/untrust` does. */
+  untrustDevice(email: string, deviceIdentifier: string): void {
+    const device = this.getDevice(email, deviceIdentifier);
+    delete device.encryptedUserKey;
+    delete device.encryptedPublicKey;
+    delete device.encryptedPrivateKey;
   }
 
   /**
@@ -510,12 +566,9 @@ export class ServerEmulator {
    * Reads emulator state: see {@link ServerEmulator.db} for when a test may assert on it.
    */
   getDevice(email: string, deviceIdentifier: string): DeviceEntity {
-    const user = this.getUser(email);
-    const [device] = this.db.devices.filter(
-      (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
-    );
+    const device = deviceOf(this.db, this.getUser(email), deviceIdentifier);
     if (device == null) {
-      throw new Error(`${email} never logged in from device ${deviceIdentifier}`);
+      throw new Error(`${email} has no device ${deviceIdentifier}`);
     }
 
     return device;

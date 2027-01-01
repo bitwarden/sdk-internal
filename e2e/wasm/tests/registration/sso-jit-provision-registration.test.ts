@@ -6,6 +6,7 @@ import {
   OrganizationUserType,
   PolicyType,
   type JitMasterPasswordRegistrationRequest,
+  type SymmetricKey,
   type TdeRegistrationRequest,
 } from "@bitwarden/sdk-internal";
 
@@ -18,7 +19,7 @@ import type { DeviceEntity, OrganizationMember } from "../../server-emulator/ent
 import type { SeededAccount, SeededOrganization } from "../../server-emulator/server-emulator";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { testVectors } from "../../vectors/test-vectors";
-import { asB64, asEncString, asUnsignedSharedKey, asUserId } from "../type-assertion-helpers";
+import { asB64, asUserId } from "../type-assertion-helpers";
 
 const TIMEOUT = 120_000;
 
@@ -109,8 +110,8 @@ describe("registration after an SSO login", () => {
   }
 
   /**
-   * The device the member registered from, read from emulator state: a client receives the device
-   * keys in its login response, which the emulator does not model.
+   * The device the member registered from, read from emulator state: no response carries all three
+   * device keys.
    */
   function registeredDevice(): DeviceEntity {
     return harness.server.getDevice(EMAIL, LOGIN_REQUEST.device.deviceIdentifier);
@@ -325,18 +326,11 @@ describe("registration after an SSO login", () => {
         await client.unlockWithUserKey(registered.user_key);
 
         // 3. Verify server state: a fresh login on the trusted device unlocks an encryption V2
-        //    account with the device key the registration returned and the device keys the server
-        //    holds
-        const device = registeredDevice();
+        //    account with the device key the registration returned
         const relogin = harness.newClientEmulator();
         await relogin.login(EMAIL, LoginMethod.Unimplemented);
-        await relogin.unlockWith({
-          deviceKey: {
-            device_key: registered.device_key,
-            protected_device_private_key: asEncString(device.encryptedPrivateKey!),
-            device_protected_user_key: asUnsignedSharedKey(device.encryptedUserKey!),
-          },
-        });
+        await relogin.storeDeviceKey(registered.device_key as unknown as SymmetricKey);
+        await relogin.unlockWithDeviceKey();
         await expectRegisteredEncryptionV2Account(relogin, registered.user_key);
 
         // 4. Verify server state: an accepted membership, and an account recovery key that contains

@@ -1,25 +1,16 @@
+import { LOGIN_REQUEST } from "../../client-emulator/client-emulator";
 import { SETTINGS } from "../../client-emulator/local-state";
 import { testHarness, type TestHarness } from "../../test-harness";
 import { makePasswordManagerClient, makeStateBridge } from "../utils";
 import { toSeedAccount } from "../../vectors/load";
 import { testVectors } from "../../vectors/test-vectors";
 
-import type { LoginClient, LoginRequest } from "@bitwarden/sdk-internal";
+import type { LoginClient } from "@bitwarden/sdk-internal";
 
 /** A real KDF derivation per login, and one of the accounts uses argon2id. */
 const TIMEOUT = 120_000;
 
 const HTTP_OK = 200;
-
-const LOGIN_REQUEST: LoginRequest = {
-  clientId: "web",
-  device: {
-    deviceType: "SDK",
-    deviceIdentifier: "integration-test-device",
-    deviceName: "Integration Tests",
-    devicePushToken: undefined,
-  },
-};
 
 describe("login via password", () => {
   let harness: TestHarness;

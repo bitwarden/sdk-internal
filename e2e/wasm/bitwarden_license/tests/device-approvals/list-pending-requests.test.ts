@@ -84,7 +84,7 @@ describe("device approvals client", () => {
           organizationUserId: membership?.organizationUserId,
           email: org.members[MEMBER].email,
           requestDeviceIdentifier: LOGIN_REQUEST.device.deviceIdentifier,
-          requestDeviceType: "SDK",
+          requestDeviceType: "Chrome",
           requestIpAddress: REQUEST_IP_ADDRESS,
           creationDate: stored?.creationDate,
           deviceFingerprint: request.fingerprint,

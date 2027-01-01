@@ -1,11 +1,13 @@
 // An in-memory model of the identity service, which issues and refreshes access tokens.
 
 import type { Database } from "./database";
+import { deviceOf, isTrusted, recordDevice } from "./devices";
 import {
   OAuth2ErrorResponse,
   PasswordPreloginRequest,
   PasswordPreloginResponse,
   TokenResponse,
+  type TrustedDeviceOption,
 } from "./dto/identity";
 import type { MockReply, Routes } from "./http-mock";
 import type { UserEntity } from "./entities";
@@ -81,18 +83,35 @@ export class IdentityServer {
       throw new Error(`no seeded account with email ${email}`);
     }
 
-    const [device] = this.db.devices.filter(
-      (candidate) => candidate.userId === user.userId && candidate.identifier === deviceIdentifier,
-    );
-    if (device == null) {
-      const id = this.db.devices.newId();
-      this.db.devices.set(id, { id, userId: user.userId, identifier: deviceIdentifier });
-    }
+    recordDevice(this.db, user, deviceIdentifier);
 
     const token = this.db.sessions.newId();
     this.db.sessions.set(token, { userId: user.userId, deviceIdentifier });
 
     return token;
+  }
+
+  /**
+   * The trusted device option that a login of the account from this device returns.
+   *
+   * The real server sends it in the token response of an SSO login, which is not modelled. Like
+   * {@link issueToken}, this is emulator-only.
+   */
+  trustedDeviceOption(email: string, deviceIdentifier: string): TrustedDeviceOption {
+    const user = this.userFor(email);
+    if (user === undefined) {
+      throw new Error(`no seeded account with email ${email}`);
+    }
+
+    const device = deviceOf(this.db, user, deviceIdentifier);
+    if (device === undefined || !isTrusted(device)) {
+      return {};
+    }
+
+    return {
+      encryptedPrivateKey: device.encryptedPrivateKey,
+      encryptedUserKey: device.encryptedUserKey,
+    };
   }
 
   private userFor(email: string): UserEntity | undefined {
