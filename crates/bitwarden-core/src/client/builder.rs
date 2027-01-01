@@ -204,6 +204,7 @@ impl ClientBuilder {
         #[cfg(not(feature = "test-fixtures"))]
         let api_configurations = ApiConfigurations::new(identity, api, settings.device_type);
 
+        let device_identifier = settings.device_identifier;
         let managed_profile = self
             .managed_profile
             .unwrap_or_else(|| Arc::new(RwLock::new(None)));
@@ -211,6 +212,7 @@ impl ClientBuilder {
         let client = Client {
             internal: Arc::new(InternalClient {
                 user_id: OnceLock::new(),
+                device_identifier,
                 token_handler: self.token_handler,
                 api_configurations,
                 external_http_client,
@@ -312,6 +314,20 @@ mod tests {
     fn test_client_builder_with_settings_builds() {
         let settings = ClientSettings::default();
         let _client = ClientBuilder::new().with_settings(settings).build();
+    }
+
+    #[test]
+    fn test_client_builder_keeps_device_identifier() {
+        let settings = ClientSettings {
+            device_identifier: Some("device-identifier".to_owned()),
+            ..ClientSettings::default()
+        };
+        let client = ClientBuilder::new().with_settings(settings).build();
+
+        assert_eq!(
+            client.internal.get_device_identifier(),
+            Some("device-identifier")
+        );
     }
 
     #[test]

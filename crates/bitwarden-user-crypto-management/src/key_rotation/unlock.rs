@@ -598,6 +598,7 @@ mod tests {
         let new_user_key_id = ctx.generate_symmetric_key();
 
         let (device_keyset, device_private_key) = PartialRotateableKeyset::make_test_keyset(
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1,
             current_user_key_id,
             UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
             &mut ctx,
@@ -646,6 +647,7 @@ mod tests {
         let new_user_key_id = ctx.generate_symmetric_key();
 
         let (credential_keyset, credential_private_key) = PartialRotateableKeyset::make_test_keyset(
+            PublicKeyEncryptionAlgorithm::RsaOaepSha1,
             current_user_key_id,
             UnsignedSharedKeyNamespace::PasskeyPrf,
             &mut ctx,

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{KeyEncoding, PublicKeyEncryptionAlgorithm};
 use crate::{
-    CoseKeyThumbprint, KeyId, SpkiPublicKeyBytes,
+    CoseKeyBytes, CoseKeyThumbprint, Decryptable, EncString, KeyId, KeySlotIds, KeyStoreContext,
+    PrimitiveEncryptable, SpkiPublicKeyBytes,
     cose::{
         ALG_MLKEM1024_P384, CoseKeyThumbprintExt, composite_kem_key::CompositeKemCosePublicKey,
         thumbprint_from_required_params,
@@ -33,6 +34,33 @@ bitwarden_ffi::impl_wire_string!(
         PublicKey::from_encoded(&bytes).map_err(|err| err.to_string())
     },
 );
+
+/// Serialized public key, typed by its format.
+enum EncodedPublicKey {
+    /// SubjectPublicKeyInfo DER, for RSA.
+    Spki(SpkiPublicKeyBytes),
+    /// COSE_Key, for composite ML-KEM.
+    CoseKey(CoseKeyBytes),
+}
+
+/// A [RotateableKeySet](crate::RotateableKeySet) encrypts its public key, so that the server cannot
+/// overwrite the key that the key set unlocks.
+impl<Ids: KeySlotIds> PrimitiveEncryptable<Ids, Ids::Symmetric, EncString> for PublicKey {
+    fn encrypt(&self, ctx: &mut KeyStoreContext<Ids>, key: Ids::Symmetric) -> Result<EncString> {
+        match self.to_typed_encoded()? {
+            EncodedPublicKey::Spki(bytes) => bytes.encrypt(ctx, key),
+            EncodedPublicKey::CoseKey(bytes) => bytes.encrypt(ctx, key),
+        }
+    }
+}
+
+impl<Ids: KeySlotIds> Decryptable<Ids, Ids::Symmetric, PublicKey> for EncString {
+    #[bitwarden_logging::instrument(err, level = "debug")]
+    fn decrypt(&self, ctx: &mut KeyStoreContext<Ids>, key: Ids::Symmetric) -> Result<PublicKey> {
+        let encoded: Vec<u8> = self.decrypt(ctx, key)?;
+        PublicKey::from_encoded(&encoded)
+    }
+}
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum RawPublicKey {
@@ -111,6 +139,16 @@ impl PublicKey {
                 public: key.to_bytes().to_vec(),
             }
             .encode()),
+        }
+    }
+
+    /// Serializes the public key, typed by its format.
+    fn to_typed_encoded(&self) -> Result<EncodedPublicKey> {
+        match &self.inner {
+            RawPublicKey::RsaOaepSha1(_) => Ok(EncodedPublicKey::Spki(self.to_der()?)),
+            RawPublicKey::MlKem1024EcdhP384(_) => Ok(EncodedPublicKey::CoseKey(
+                CoseKeyBytes::from(self.to_encoded()?),
+            )),
         }
     }
 
@@ -224,7 +262,34 @@ impl Serialize for PublicKey {
 mod tests {
     use bitwarden_encoding::B64;
 
-    use crate::{PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm};
+    use crate::{
+        Decryptable, KeyStore, PrimitiveEncryptable, PrivateKey, PublicKey,
+        PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm, traits::tests::TestIds,
+    };
+
+    #[test]
+    fn test_encrypt_decrypt() {
+        let store: KeyStore<TestIds> = KeyStore::default();
+        let mut ctx = store.context_mut();
+
+        for key_algorithm in [
+            SymmetricKeyAlgorithm::Aes256CbcHmac,
+            SymmetricKeyAlgorithm::XAes256Gcm,
+        ] {
+            let key = ctx.make_symmetric_key(key_algorithm);
+            for algorithm in [
+                PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+                PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384,
+            ] {
+                let public_key = PrivateKey::make(algorithm).to_public_key();
+
+                let encrypted = public_key.encrypt(&mut ctx, key).unwrap();
+
+                let decrypted: PublicKey = encrypted.decrypt(&mut ctx, key).unwrap();
+                assert_eq!(decrypted, public_key);
+            }
+        }
+    }
 
     #[test]
     fn test_algorithm() {

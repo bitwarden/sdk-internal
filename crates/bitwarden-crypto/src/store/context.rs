@@ -414,9 +414,7 @@ impl<Ids: KeySlotIds> KeyStoreContext<'_, Ids> {
         wrapped_key: &EncString,
     ) -> Result<Ids::Private> {
         let wrapping_key = self.get_symmetric_key(wrapping_key)?;
-        let private_key_bytes: Zeroizing<Vec<u8>> =
-            Zeroizing::new(wrapped_key.decrypt_with_key(wrapping_key)?);
-        let private_key = PrivateKey::from_encoded(&private_key_bytes)?;
+        let private_key: PrivateKey = wrapped_key.decrypt_with_key(wrapping_key)?;
         Ok(self.add_local_private_key(private_key))
     }
 

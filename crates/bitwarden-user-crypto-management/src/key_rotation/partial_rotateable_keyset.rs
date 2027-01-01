@@ -10,6 +10,8 @@ use bitwarden_core::{
     key_management::{KeySlotIds, SymmetricKeySlotId},
     require,
 };
+#[cfg(test)]
+use bitwarden_crypto::PublicKeyEncryptionAlgorithm;
 use bitwarden_crypto::{
     Decryptable, EncString, KeyStoreContext, PrimitiveEncryptable, PublicKey, UnsignedSharedKey,
     UnsignedSharedKeyNamespace,
@@ -85,19 +87,14 @@ impl PartialRotateableKeyset {
         new_user_key_id: SymmetricKeySlotId,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> Result<PartialRotateableKeyset, ()> {
-        let pubkey_bytes: Vec<u8> = self
+        let public_key: PublicKey = self
             .encrypted_public_key
             .decrypt(ctx, current_user_key_id)
             .map_err(|_| ())?;
-        let pubkey_der =
-            bitwarden_crypto::Bytes::<bitwarden_crypto::SpkiPublicKeyDerContentFormat>::from(
-                pubkey_bytes,
-            );
-        let pubkey = PublicKey::from_der(&pubkey_der).map_err(|_| ())?;
         let reencrypted_user_key =
-            UnsignedSharedKey::encapsulate(new_user_key_id, &pubkey, self.namespace, ctx)
+            UnsignedSharedKey::encapsulate(new_user_key_id, &public_key, self.namespace, ctx)
                 .map_err(|_| ())?;
-        let reencrypted_public_key = pubkey_der.encrypt(ctx, new_user_key_id).map_err(|_| ())?;
+        let reencrypted_public_key = public_key.encrypt(ctx, new_user_key_id).map_err(|_| ())?;
         Ok(PartialRotateableKeyset {
             id: self.id,
             encrypted_public_key: reencrypted_public_key,
@@ -110,22 +107,16 @@ impl PartialRotateableKeyset {
     /// The private key is stored on the context since it is no present on the partial keyset.
     #[cfg(test)]
     pub(crate) fn make_test_keyset(
+        algorithm: PublicKeyEncryptionAlgorithm,
         downstream_key_id: SymmetricKeySlotId,
         namespace: UnsignedSharedKeyNamespace,
         ctx: &mut KeyStoreContext<KeySlotIds>,
     ) -> (Self, PrivateKeySlotId) {
-        use bitwarden_crypto::PublicKeyEncryptionAlgorithm;
-
-        let private_key = ctx.make_private_key(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
-        let pubkey_der = ctx.get_public_key(private_key).unwrap().to_der().unwrap();
-        let encrypted_public_key = pubkey_der.encrypt(ctx, downstream_key_id).unwrap();
-        let encrypted_user_key = UnsignedSharedKey::encapsulate(
-            downstream_key_id,
-            &ctx.get_public_key(private_key).unwrap(),
-            namespace,
-            ctx,
-        )
-        .unwrap();
+        let private_key = ctx.make_private_key(algorithm);
+        let public_key = ctx.get_public_key(private_key).unwrap();
+        let encrypted_public_key = public_key.encrypt(ctx, downstream_key_id).unwrap();
+        let encrypted_user_key =
+            UnsignedSharedKey::encapsulate(downstream_key_id, &public_key, namespace, ctx).unwrap();
         (
             PartialRotateableKeyset {
                 id: uuid::Uuid::new_v4(),
@@ -141,67 +132,57 @@ impl PartialRotateableKeyset {
 #[cfg(test)]
 mod tests {
     use bitwarden_core::key_management::KeySlotIds;
-    use bitwarden_crypto::{Bytes, KeyStore, SpkiPublicKeyDerContentFormat};
+    use bitwarden_crypto::KeyStore;
 
     use super::*;
 
-    #[test]
-    fn test_keyset_reencrypt() {
+    fn assert_keyset_reencrypt(algorithm: PublicKeyEncryptionAlgorithm) {
         let store: KeyStore<KeySlotIds> = KeyStore::default();
         let mut ctx = store.context_mut();
-
-        // Generate two symmetric keys, old and new
-        let key_id_1 = ctx.generate_symmetric_key();
-        let key_id_2 = ctx.generate_symmetric_key();
-
-        // Generate an asymmetric key pair and encapsulate a symmetric key
-        let (test_keyset, private_key) = PartialRotateableKeyset::make_test_keyset(
-            key_id_1,
+        let old_user_key = ctx.generate_symmetric_key();
+        let new_user_key = ctx.generate_symmetric_key();
+        let (keyset, private_key) = PartialRotateableKeyset::make_test_keyset(
+            algorithm,
+            old_user_key,
             UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
             &mut ctx,
         );
-        let pubkey_der = {
-            let decrypted_pubkey_bytes: Vec<u8> = test_keyset
-                .encrypted_public_key
-                .decrypt(&mut ctx, key_id_1)
-                .expect("decryption should succeed");
-            Bytes::<SpkiPublicKeyDerContentFormat>::from(decrypted_pubkey_bytes)
-        };
 
-        // Re-encrypt the keyset with the new key
-        let reencrypted = test_keyset
-            .rotate_userkey(key_id_1, key_id_2, &mut ctx)
+        let reencrypted = keyset
+            .rotate_userkey(old_user_key, new_user_key, &mut ctx)
             .expect("reencrypt should succeed");
 
-        // Check that the re-encrypted user key can be decapsulated and is the same symmetric key
-        let decapsulated = {
-            let decapsulated = reencrypted
-                .encrypted_user_key
-                .decapsulate(
-                    private_key,
-                    UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
-                    &mut ctx,
-                )
-                .expect("decapsulation should succeed");
-            #[expect(deprecated)]
-            ctx.dangerous_get_symmetric_key(decapsulated)
-                .expect("key should exist")
-                .to_owned()
-        };
+        // The private key of the keyset decapsulates the new user key
+        let decapsulated = reencrypted
+            .encrypted_user_key
+            .decapsulate(
+                private_key,
+                UnsignedSharedKeyNamespace::TrustedDeviceEncryption,
+                &mut ctx,
+            )
+            .expect("decapsulation should succeed");
+        #[expect(deprecated)]
+        let (decapsulated, new_user_key_value) = (
+            ctx.dangerous_get_symmetric_key(decapsulated).unwrap(),
+            ctx.dangerous_get_symmetric_key(new_user_key).unwrap(),
+        );
+        assert_eq!(decapsulated, new_user_key_value);
 
-        let key_2 = {
-            #[expect(deprecated)]
-            ctx.dangerous_get_symmetric_key(key_id_2)
-                .expect("key should exist")
-                .to_owned()
-        };
-        assert_eq!(decapsulated, key_2);
-
-        // Check that the re-encyrpted public-key can be decrypted with the new key
-        let decrypted_pubkey_bytes: Vec<u8> = reencrypted
+        // The new user key decrypts the unchanged public key
+        let public_key: PublicKey = reencrypted
             .encrypted_public_key
-            .decrypt(&mut ctx, key_id_2)
+            .decrypt(&mut ctx, new_user_key)
             .expect("decryption should succeed");
-        assert_eq!(decrypted_pubkey_bytes, pubkey_der.as_ref());
+        assert_eq!(public_key, ctx.get_public_key(private_key).unwrap());
+    }
+
+    #[test]
+    fn test_keyset_reencrypt_rsa() {
+        assert_keyset_reencrypt(PublicKeyEncryptionAlgorithm::RsaOaepSha1);
+    }
+
+    #[test]
+    fn test_keyset_reencrypt_post_quantum() {
+        assert_keyset_reencrypt(PublicKeyEncryptionAlgorithm::MlKem1024EcdhP384);
     }
 }
