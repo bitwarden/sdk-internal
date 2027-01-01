@@ -1,5 +1,5 @@
 use bitwarden_core::{
-    auth::auth_client::AuthClient,
+    auth::{AuthRequestResponse, auth_client::AuthClient},
     key_management::{
         KeySlotIds, MasterPasswordAuthenticationData, MasterPasswordUnlockData,
         account_cryptographic_state::WrappedAccountCryptographicState,
@@ -88,7 +88,7 @@ impl SeederClient {
     }
 }
 
-#[uniffi::export]
+#[uniffi::export(async_runtime = "tokio")]
 impl KeyCreationClient {
     /// Makes the keys of a new master password account with user encryption V1.
     pub fn make_v1_master_password_registration(
@@ -174,6 +174,17 @@ impl KeyCreationClient {
             key_pair: keys.key_pair,
             organization_key,
         })
+    }
+
+    /// Makes the key pair and the access code of a new auth request.
+    pub async fn make_auth_request(
+        &self,
+        email: String,
+    ) -> Result<AuthRequestResponse, KeyCreationError> {
+        self.auth
+            .new_auth_request(&email)
+            .await
+            .map_err(|_| KeyCreationError::KeyCreationFailed)
     }
 }
 
