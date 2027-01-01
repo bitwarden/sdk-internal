@@ -60,6 +60,8 @@ bitwarden-logging-macro = { path = "crates/bitwarden-logging-macro", version = "
 bitwarden-managed-settings = { path = "crates/bitwarden-managed-settings", version = "=4.0.0" }
 bitwarden-managed-settings-types = { path = "crates/bitwarden-managed-settings-types", version = "=4.0.0" }
 bitwarden-member-administration = { path = "crates/bitwarden-member-administration", version = "=4.0.0" }
+bitwarden-model-check = { path = "crates/bitwarden-model-check", version = "=4.0.0", default-features = false }
+bitwarden-model-check-macro = { path = "crates/bitwarden-model-check-macro", version = "=4.0.0" }
 bitwarden-organization-account-recovery = { path = "crates/bitwarden-organization-account-recovery", version = "=4.0.0" }
 bitwarden-organization-crypto = { path = "crates/bitwarden-organization-crypto", version = "=4.0.0" }
 bitwarden-organization-crypto-management = { path = "crates/bitwarden-organization-crypto-management", version = "=4.0.0" }
@@ -126,6 +128,7 @@ prost = "0.14.4"
 quote = ">=1.0.37, <2"
 rand = ">=0.10.0, <0.11"
 rand_chacha = ">=0.10.0, <0.11"
+rayon = ">=1.8.1, <2.0"
 reqwest = { version = "0.13.3", features = [
     "json",
     "multipart",
