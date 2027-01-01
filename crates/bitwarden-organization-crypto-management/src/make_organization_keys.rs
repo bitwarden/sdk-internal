@@ -56,9 +56,11 @@ pub struct OrganizationKeyPair {
 }
 
 /// Algorithms of an organization's keys.
-struct OrganizationKeyAlgorithms {
-    organization_key: SymmetricKeyAlgorithm,
-    key_pair: PublicKeyEncryptionAlgorithm,
+pub struct OrganizationKeyAlgorithms {
+    /// The algorithm of the organization key.
+    pub organization_key: SymmetricKeyAlgorithm,
+    /// The algorithm of the organization's key pair.
+    pub key_pair: PublicKeyEncryptionAlgorithm,
 }
 
 #[bitwarden_ffi::wasm_export]
@@ -77,22 +79,8 @@ impl OrganizationCryptoManagementClient {
             .get_public_key(PrivateKeySlotId::UserPrivateKey)
             .map_err(|_| MakeOrganizationKeysError::NotUnlocked)?;
 
-        let organization_root_symmetric_key = ctx.make_symmetric_key(algorithms.organization_key);
-        let public_key_encryption_key_pair = make_public_key_encryption_key_pair(
-            organization_root_symmetric_key,
-            algorithms.key_pair,
-            &mut ctx,
-        )?;
-
-        Ok(MakeOrganizationKeysResponse {
-            organization_key: UnsignedSharedKey::encapsulate(
-                organization_root_symmetric_key,
-                &user_public_key,
-                UnsignedSharedKeyNamespace::OrganizationKey,
-                &ctx,
-            )?,
-            key_pair: public_key_encryption_key_pair,
-        })
+        let (_, keys) = make_new_organization_keys(&user_public_key, algorithms, &mut ctx)?;
+        Ok(keys)
     }
 
     /// Makes a key pair for an existing organization that has none. The private key is wrapped
@@ -142,6 +130,35 @@ impl OrganizationCryptoManagementClient {
             }
         }
     }
+}
+
+/// Makes the keys of a new organization, and encapsulates the organization key to
+/// `owner_public_key`. Also returns the slot of the organization key in `ctx`.
+///
+/// This function does not verify `owner_public_key`. Whoever holds its private key can read the
+/// organization key, so the caller must trust the public key.
+pub fn make_new_organization_keys(
+    owner_public_key: &PublicKey,
+    algorithms: OrganizationKeyAlgorithms,
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+) -> Result<(SymmetricKeySlotId, MakeOrganizationKeysResponse), MakeOrganizationKeysError> {
+    let organization_root_symmetric_key = ctx.make_symmetric_key(algorithms.organization_key);
+    let public_key_encryption_key_pair = make_public_key_encryption_key_pair(
+        organization_root_symmetric_key,
+        algorithms.key_pair,
+        ctx,
+    )?;
+
+    let keys = MakeOrganizationKeysResponse {
+        organization_key: UnsignedSharedKey::encapsulate(
+            organization_root_symmetric_key,
+            owner_public_key,
+            UnsignedSharedKeyNamespace::OrganizationKey,
+            ctx,
+        )?,
+        key_pair: public_key_encryption_key_pair,
+    };
+    Ok((organization_root_symmetric_key, keys))
 }
 
 /// Makes a key pair of `algorithm` and wraps its private key with

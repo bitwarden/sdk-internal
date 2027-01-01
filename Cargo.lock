@@ -1532,6 +1532,7 @@ dependencies = [
  "bitwarden-crypto",
  "bitwarden-encoding",
  "bitwarden-organization-crypto",
+ "bitwarden-organization-crypto-management",
  "thiserror",
  "tokio",
  "uniffi 0.32.0",

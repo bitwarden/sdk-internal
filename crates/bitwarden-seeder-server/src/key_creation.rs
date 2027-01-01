@@ -5,7 +5,13 @@ use bitwarden_core::{
         account_cryptographic_state::WrappedAccountCryptographicState,
     },
 };
-use bitwarden_crypto::{CryptoError, Kdf, KeyStore};
+use bitwarden_crypto::{
+    CryptoError, Kdf, KeyStore, PublicKey, PublicKeyEncryptionAlgorithm, SymmetricKeyAlgorithm,
+    UnsignedSharedKey,
+};
+use bitwarden_organization_crypto_management::{
+    OrganizationKeyAlgorithms, OrganizationKeyPair, make_new_organization_keys,
+};
 use thiserror::Error;
 
 use crate::SeederClient;
@@ -44,6 +50,18 @@ pub struct V1MasterPasswordRegistrationResponse {
     pub user_key: String,
 }
 
+/// The keys of a new organization.
+#[derive(uniffi::Record)]
+pub struct OrganizationKeysResponse {
+    /// The organization key, encapsulated to the public key of the owner.
+    pub encapsulated_organization_key: UnsignedSharedKey,
+    /// The key pair of the organization.
+    pub key_pair: OrganizationKeyPair,
+    /// The raw organization key, base64 encoded. A client never sends it to the server. The Seeder
+    /// API returns it, and its callers pass it back to seed more data for the organization.
+    pub organization_key: String,
+}
+
 /// Errors that can occur when making keys.
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -51,8 +69,8 @@ pub enum KeyCreationError {
     /// The SDK does not accept the KDF settings. For PBKDF2, it accepts 5,000 iterations or more.
     #[error("The KDF settings must not be below the minimum")]
     InsufficientKdf,
-    /// The SDK could not create or wrap the account keys.
-    #[error("The account keys could not be created")]
+    /// The SDK could not create or wrap the keys.
+    #[error("The keys could not be created")]
     KeyCreationFailed,
     /// The new user key could not be unwrapped with the master password.
     #[error("The user key could not be unwrapped with the master password")]
@@ -127,18 +145,49 @@ impl KeyCreationClient {
             user_key,
         })
     }
+
+    /// Makes the keys of a new organization: an AES-256-CBC-HMAC organization key and an RSA-2048
+    /// key pair. The keys of the owner do not have to be loaded.
+    pub fn make_organization_keys(
+        &self,
+        owner_public_key: PublicKey,
+    ) -> Result<OrganizationKeysResponse, KeyCreationError> {
+        let mut ctx = self.key_store.context();
+        let (organization_key, keys) = make_new_organization_keys(
+            &owner_public_key,
+            OrganizationKeyAlgorithms {
+                organization_key: SymmetricKeyAlgorithm::Aes256CbcHmac,
+                key_pair: PublicKeyEncryptionAlgorithm::RsaOaepSha1,
+            },
+            &mut ctx,
+        )
+        .map_err(|_| KeyCreationError::KeyCreationFailed)?;
+        #[expect(deprecated)]
+        let organization_key = ctx
+            .dangerous_get_symmetric_key(organization_key)
+            .expect("The key is in the context")
+            .to_base64()
+            .to_string();
+
+        Ok(OrganizationKeysResponse {
+            encapsulated_organization_key: keys.organization_key,
+            key_pair: keys.key_pair,
+            organization_key,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
 
-    use bitwarden_core::{UserId, key_management::PrivateKeySlotId};
+    use bitwarden_core::{OrganizationId, UserId, key_management::PrivateKeySlotId};
+    use bitwarden_crypto::UnsignedSharedKeyNamespace;
 
     use super::*;
+    use crate::OrganizationAccountKeys;
 
-    #[tokio::test]
-    async fn registered_v1_account_loads_with_the_returned_keys() {
+    async fn client_with_new_account() -> SeederClient {
         let client = SeederClient::new();
         let registration = client
             .key_creation()
@@ -152,7 +201,6 @@ mod tests {
                 },
             )
             .unwrap();
-
         client
             .key_loading()
             .load_user_keys(
@@ -163,6 +211,18 @@ mod tests {
             )
             .await
             .unwrap();
+        client
+    }
+
+    fn user_public_key(client: &SeederClient) -> PublicKey {
+        let ctx = client.0.internal.get_key_store().context();
+        ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn registered_v1_account_loads_with_the_returned_keys() {
+        let client = client_with_new_account().await;
 
         let ctx = client.0.internal.get_key_store().context();
         assert!(ctx.has_private_key(PrivateKeySlotId::UserPrivateKey));
@@ -190,6 +250,57 @@ mod tests {
         assert_eq!(
             registration.master_password_unlock.salt,
             "owner@example.com"
+        );
+    }
+
+    #[tokio::test]
+    async fn new_organization_loads_with_the_returned_keys() {
+        let client = client_with_new_account().await;
+        let organization_id = OrganizationId::new_v4();
+
+        let keys = client
+            .key_creation()
+            .make_organization_keys(user_public_key(&client))
+            .unwrap();
+        client
+            .key_loading()
+            .load_organization_keys(
+                organization_id,
+                keys.organization_key,
+                OrganizationAccountKeys::V1 {
+                    wrapped_private_key: keys.key_pair.wrapped_private_key.to_string(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let ctx = client.0.internal.get_key_store().context();
+        assert!(ctx.has_private_key(PrivateKeySlotId::Organization(organization_id)));
+    }
+
+    #[tokio::test]
+    async fn owner_opens_the_organization_key_made_without_the_owner_keys() {
+        let owner = client_with_new_account().await;
+
+        let keys = SeederClient::new()
+            .key_creation()
+            .make_organization_keys(user_public_key(&owner))
+            .unwrap();
+
+        let mut ctx = owner.0.internal.get_key_store().context();
+        let organization_key = keys
+            .encapsulated_organization_key
+            .decapsulate(
+                PrivateKeySlotId::UserPrivateKey,
+                UnsignedSharedKeyNamespace::OrganizationKey,
+                &mut ctx,
+            )
+            .unwrap();
+        #[expect(deprecated)]
+        let organization_key = ctx.dangerous_get_symmetric_key(organization_key).unwrap();
+        assert_eq!(
+            organization_key.to_base64().to_string(),
+            keys.organization_key
         );
     }
 }
