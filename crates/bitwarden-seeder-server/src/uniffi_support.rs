@@ -33,7 +33,7 @@ use bitwarden_encoding::B64;
 use bitwarden_organization_crypto_management::OrganizationKeyPair;
 use bitwarden_vault::{
     Attachment, AttachmentEncryptResult, AttachmentView, CipherView, FolderAddEditRequest,
-    FolderId, FolderView,
+    FolderId, FolderView, SshKeyView,
 };
 
 use crate::VaultCryptoError;
@@ -288,6 +288,13 @@ pub struct AttachmentView {
 pub struct AttachmentEncryptResult {
     pub attachment: Attachment,
     pub contents: Vec<u8>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SshKeyView {
+    pub private_key: String,
+    pub public_key: String,
+    pub fingerprint: String,
 }
 
 #[cfg(feature = "bitwarden-license")]
