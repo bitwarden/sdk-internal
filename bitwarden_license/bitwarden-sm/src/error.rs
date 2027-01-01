@@ -2,6 +2,8 @@ use thiserror::Error;
 use tracing::debug;
 use validator::ValidationErrors;
 
+/// Errors of the Secrets Manager operations.
+#[allow(missing_docs)]
 #[derive(Debug, thiserror::Error)]
 pub enum SecretsManagerError {
     #[error(transparent)]

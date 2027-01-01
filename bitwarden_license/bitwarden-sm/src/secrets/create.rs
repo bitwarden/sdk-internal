@@ -1,6 +1,6 @@
 use bitwarden_api_api::models::SecretCreateRequestModel;
-use bitwarden_core::key_management::SymmetricKeySlotId;
-use bitwarden_crypto::PrimitiveEncryptable;
+use bitwarden_core::key_management::{KeySlotIds, SymmetricKeySlotId};
+use bitwarden_crypto::{CryptoError, KeyStoreContext, PrimitiveEncryptable};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,6 +30,21 @@ pub struct SecretCreateRequest {
     pub project_ids: Option<Vec<Uuid>>,
 }
 
+/// Encrypts a request to create a secret with the organization key.
+pub fn encrypt_secret(
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+    key: SymmetricKeySlotId,
+    input: &SecretCreateRequest,
+) -> Result<SecretCreateRequestModel, CryptoError> {
+    Ok(SecretCreateRequestModel {
+        key: input.key.clone().trim().encrypt(ctx, key)?.to_string(),
+        value: input.value.clone().encrypt(ctx, key)?.to_string(),
+        note: input.note.clone().trim().encrypt(ctx, key)?.to_string(),
+        project_ids: input.project_ids.clone(),
+        access_policies_requests: None,
+    })
+}
+
 pub(crate) async fn create_secret(
     client: &SecretsManagerClient,
     input: &SecretCreateRequest,
@@ -44,21 +59,7 @@ pub(crate) async fn create_secret(
 
     let key = SymmetricKeySlotId::Organization(organization_id);
 
-    let secret = {
-        let mut ctx = key_store.context();
-        Some(SecretCreateRequestModel {
-            key: input.key.clone().trim().encrypt(&mut ctx, key)?.to_string(),
-            value: input.value.clone().encrypt(&mut ctx, key)?.to_string(),
-            note: input
-                .note
-                .clone()
-                .trim()
-                .encrypt(&mut ctx, key)?
-                .to_string(),
-            project_ids: input.project_ids.clone(),
-            access_policies_requests: None,
-        })
-    };
+    let secret = Some(encrypt_secret(&mut key_store.context(), key, input)?);
 
     let config = core_client.internal.get_api_configurations();
     let res = config
@@ -72,7 +73,47 @@ pub(crate) async fn create_secret(
 
 #[cfg(test)]
 mod tests {
+    use bitwarden_core::{
+        OrganizationId, key_management::create_test_crypto_with_user_and_org_key,
+    };
+    use bitwarden_crypto::{Decryptable, EncString, SymmetricCryptoKey, SymmetricKeyAlgorithm};
+
     use super::*;
+
+    #[test]
+    fn test_encrypt_secret_trims_key_and_note() {
+        let organization_id = OrganizationId::new(Uuid::new_v4());
+        let key_store = create_test_crypto_with_user_and_org_key(
+            SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
+            organization_id,
+            SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
+        );
+
+        let organization_key = SymmetricKeySlotId::Organization(organization_id);
+        let mut ctx = key_store.context();
+
+        let request = encrypt_secret(
+            &mut ctx,
+            organization_key,
+            &SecretCreateRequest {
+                organization_id: organization_id.into(),
+                key: " key ".into(),
+                value: " value ".into(),
+                note: " note ".into(),
+                project_ids: None,
+            },
+        )
+        .unwrap();
+
+        let [key, value, note] = [request.key, request.value, request.note].map(|encrypted| {
+            let encrypted: EncString = encrypted.parse().unwrap();
+            let decrypted: String = encrypted.decrypt(&mut ctx, organization_key).unwrap();
+            decrypted
+        });
+        assert_eq!(key, "key");
+        assert_eq!(value, " value ");
+        assert_eq!(note, "note");
+    }
 
     async fn create_secret(
         key: Option<String>,

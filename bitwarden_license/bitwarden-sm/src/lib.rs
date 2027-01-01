@@ -10,6 +10,7 @@ mod error;
 pub mod projects;
 #[allow(missing_docs)]
 pub mod secrets;
+pub mod service_accounts;
 
 pub use bitwarden_core::{
     DeviceType,
@@ -21,3 +22,4 @@ pub use bitwarden_core::{
 pub use client::{ClientSettings, SecretsManagerClient};
 pub use client_projects::ProjectsClient;
 pub use client_secrets::SecretsClient;
+pub use error::SecretsManagerError;

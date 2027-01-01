@@ -290,6 +290,132 @@ pub struct AttachmentEncryptResult {
     pub contents: Vec<u8>,
 }
 
+#[cfg(feature = "bitwarden-license")]
+mod secrets_manager {
+    use bitwarden_api_api::models::{
+        AccessTokenCreateRequestModel, ProjectCreateRequestModel, ProjectResponseModel,
+        SecretCreateRequestModel, SecretResponseModel, ServiceAccountCreateRequestModel,
+        ServiceAccountResponseModel,
+    };
+    use bitwarden_sm::{
+        projects::{ProjectCreateRequest, ProjectResponse},
+        secrets::{SecretCreateRequest, SecretResponse},
+        service_accounts::{ServiceAccountCreateRequest, ServiceAccountResponse},
+    };
+    use uuid::Uuid;
+
+    use super::DateTime;
+    use crate::SecretsManagerCryptoError;
+
+    uniffi::custom_type!(Uuid, String, {
+        remote,
+        try_lift: |val| Ok(Uuid::parse_str(&val)?),
+        lower: |obj| obj.to_string(),
+    });
+
+    // Crosses the FFI boundary as the JSON body that a client sends to the server.
+    uniffi::custom_type!(SecretCreateRequestModel, String, {
+        remote,
+        try_lift: |val| Ok(serde_json::from_str(&val)?),
+        lower: |obj| serde_json::to_string(&obj).expect("The request model is serializable"),
+    });
+
+    // Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+    // UniFFI returns the conversion error to the caller, if it is the error type of the function.
+    uniffi::custom_type!(SecretResponseModel, String, {
+        remote,
+        try_lift: |val| {
+            Ok(serde_json::from_str(&val).map_err(|_| SecretsManagerCryptoError::InvalidResponse)?)
+        },
+        lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+    });
+
+    uniffi::custom_type!(ProjectResponseModel, String, {
+        remote,
+        try_lift: |val| {
+            Ok(serde_json::from_str(&val).map_err(|_| SecretsManagerCryptoError::InvalidResponse)?)
+        },
+        lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+    });
+
+    uniffi::custom_type!(ServiceAccountResponseModel, String, {
+        remote,
+        try_lift: |val| {
+            Ok(serde_json::from_str(&val).map_err(|_| SecretsManagerCryptoError::InvalidResponse)?)
+        },
+        lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+    });
+
+    #[uniffi::remote(Record)]
+    pub struct SecretResponse {
+        pub id: Uuid,
+        pub organization_id: Uuid,
+        pub project_id: Option<Uuid>,
+        pub key: String,
+        pub value: String,
+        pub note: String,
+        pub creation_date: DateTime,
+        pub revision_date: DateTime,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ProjectResponse {
+        pub id: Uuid,
+        pub organization_id: Uuid,
+        pub name: String,
+        pub creation_date: DateTime,
+        pub revision_date: DateTime,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ServiceAccountResponse {
+        pub id: Uuid,
+        pub organization_id: Uuid,
+        pub name: String,
+        pub creation_date: DateTime,
+        pub revision_date: DateTime,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct SecretCreateRequest {
+        pub organization_id: Uuid,
+        pub key: String,
+        pub value: String,
+        pub note: String,
+        pub project_ids: Option<Vec<Uuid>>,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ProjectCreateRequest {
+        pub organization_id: Uuid,
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ProjectCreateRequestModel {
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ServiceAccountCreateRequest {
+        pub organization_id: Uuid,
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct ServiceAccountCreateRequestModel {
+        pub name: String,
+    }
+
+    #[uniffi::remote(Record)]
+    pub struct AccessTokenCreateRequestModel {
+        pub name: String,
+        pub encrypted_payload: String,
+        pub key: String,
+        pub expire_at: Option<String>,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use uniffi::{Lift, LiftArgsError, Lower, LowerReturn, RustCallError};

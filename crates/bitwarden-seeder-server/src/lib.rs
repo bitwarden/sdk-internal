@@ -8,6 +8,8 @@ mod key_sharing;
 mod master_password;
 mod organization_invite;
 mod provider;
+#[cfg(feature = "bitwarden-license")]
+mod secrets_manager;
 mod seeder_client;
 mod uniffi_support;
 mod vault_crypto;
@@ -23,5 +25,9 @@ pub use organization_invite::{
     OrganizationInviteClient, OrganizationInviteError, OrganizationInviteResponse,
 };
 pub use provider::{ProviderClient, ProviderError};
+#[cfg(feature = "bitwarden-license")]
+pub use secrets_manager::{
+    AccessTokenResponse, SecretsManagerCryptoClient, SecretsManagerCryptoError,
+};
 pub use seeder_client::SeederClient;
 pub use vault_crypto::{AttachmentEncryptRequest, VaultCryptoClient, VaultCryptoError};

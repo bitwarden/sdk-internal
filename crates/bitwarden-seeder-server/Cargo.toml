@@ -15,9 +15,14 @@ repository.workspace = true
 license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
 keywords.workspace = true
 
+[features]
+# Secrets Manager operations, which use commercial crates.
+bitwarden-license = ["dep:bitwarden-access-token-crypto", "dep:bitwarden-sm", "dep:uuid"]
+
 [dependencies]
 # Keep the `uniffi` feature of the SDK crates off while this crate pins its own version of UniFFI.
 # See the README.
+bitwarden-access-token-crypto = { workspace = true, optional = true }
 bitwarden-api-api = { workspace = true }
 bitwarden-collections = { workspace = true }
 bitwarden-core = { workspace = true, features = ["internal"] }
@@ -25,12 +30,14 @@ bitwarden-crypto = { workspace = true }
 bitwarden-encoding = { workspace = true }
 bitwarden-organization-crypto = { workspace = true }
 bitwarden-organization-crypto-management = { workspace = true }
+bitwarden-sm = { workspace = true, optional = true }
 bitwarden-vault = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 # Pinned to the version that `uniffi-bindgen-cs` supports. See the README.
 uniffi = { version = "=0.32.0", features = ["tokio"] }
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt"] }

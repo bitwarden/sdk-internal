@@ -1,6 +1,9 @@
 use bitwarden_api_api::models::ProjectCreateRequestModel;
-use bitwarden_core::{OrganizationId, key_management::SymmetricKeySlotId};
-use bitwarden_crypto::PrimitiveEncryptable;
+use bitwarden_core::{
+    OrganizationId,
+    key_management::{KeySlotIds, SymmetricKeySlotId},
+};
+use bitwarden_crypto::{CryptoError, KeyStoreContext, PrimitiveEncryptable};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -22,6 +25,17 @@ pub struct ProjectCreateRequest {
     pub name: String,
 }
 
+/// Encrypts a request to create a project with the organization key.
+pub fn encrypt_project(
+    ctx: &mut KeyStoreContext<KeySlotIds>,
+    key: SymmetricKeySlotId,
+    input: &ProjectCreateRequest,
+) -> Result<ProjectCreateRequestModel, CryptoError> {
+    Ok(ProjectCreateRequestModel {
+        name: input.name.clone().trim().encrypt(ctx, key)?.to_string(),
+    })
+}
+
 pub(crate) async fn create_project(
     client: &SecretsManagerClient,
     input: &ProjectCreateRequest,
@@ -32,14 +46,7 @@ pub(crate) async fn create_project(
     let key_store = client.internal.get_key_store();
     let key = SymmetricKeySlotId::Organization(OrganizationId::new(input.organization_id));
 
-    let project = Some(ProjectCreateRequestModel {
-        name: input
-            .name
-            .clone()
-            .trim()
-            .encrypt(&mut key_store.context(), key)?
-            .to_string(),
-    });
+    let project = Some(encrypt_project(&mut key_store.context(), key, input)?);
 
     let config = client.internal.get_api_configurations();
     let res = config
@@ -53,7 +60,37 @@ pub(crate) async fn create_project(
 
 #[cfg(test)]
 mod tests {
+    use bitwarden_core::key_management::create_test_crypto_with_user_and_org_key;
+    use bitwarden_crypto::{Decryptable, EncString, SymmetricCryptoKey, SymmetricKeyAlgorithm};
+
     use super::*;
+
+    #[test]
+    fn test_encrypt_project_trims_name() {
+        let organization_id = OrganizationId::new(Uuid::new_v4());
+        let key_store = create_test_crypto_with_user_and_org_key(
+            SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
+            organization_id,
+            SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac),
+        );
+
+        let organization_key = SymmetricKeySlotId::Organization(organization_id);
+        let mut ctx = key_store.context();
+
+        let request = encrypt_project(
+            &mut ctx,
+            organization_key,
+            &ProjectCreateRequest {
+                organization_id: organization_id.into(),
+                name: " project ".into(),
+            },
+        )
+        .unwrap();
+
+        let name: EncString = request.name.parse().unwrap();
+        let name: String = name.decrypt(&mut ctx, organization_key).unwrap();
+        assert_eq!(name, "project");
+    }
 
     async fn create_project(name: String) -> Result<ProjectResponse, SecretsManagerError> {
         let input = ProjectCreateRequest {
