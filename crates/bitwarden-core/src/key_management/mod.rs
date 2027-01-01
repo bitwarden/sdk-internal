@@ -20,6 +20,7 @@ mod master_password;
 #[cfg(feature = "internal")]
 pub use master_password::{
     MasterPasswordAuthenticationData, MasterPasswordError, MasterPasswordUnlockData,
+    kdf_from_api_parts,
 };
 #[cfg(feature = "internal")]
 mod security_state;
