@@ -1,6 +1,11 @@
 // No Kotlin or Swift counterpart: account recovery enrollment is only exported to WASM, and these
 // tests need the server and client emulators, which only `e2e/wasm` has.
-import { isAccountRecoveryMemberError, PolicyType } from "@bitwarden/sdk-internal";
+import {
+  isAccountRecoveryMemberError,
+  OrganizationUserType,
+  PolicyType,
+  PureCrypto,
+} from "@bitwarden/sdk-internal";
 
 import { LoginMethod, type ClientEmulator } from "../../client-emulator/client-emulator";
 import type { SeededOrganization } from "../../server-emulator/server-emulator";
@@ -14,6 +19,9 @@ const TIMEOUT = 120_000;
 /** The organization whose members enroll here; its recorded public key is the one trusted. */
 const ORGANIZATION = testVectors.organizations.get("example-org");
 
+/** A member that the seed makes the organization's Owner, who recovers accounts. */
+const OWNER = testVectors.users.withMasterPassword().get("v1-pbkdf2-password");
+
 /**
  * A V1 member, whose account has no user key id on the server, and its password.
  *
@@ -26,6 +34,8 @@ const V1_MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(V1_MEMBER)
 /** A V2 member, whose account has a user key id on the server. */
 const V2_MEMBER = "v2-argon2id-blob";
 const V2_MEMBER_PASSWORD = testVectors.users.withMasterPassword().get(V2_MEMBER).account.password;
+
+const RECOVERED_PASSWORD = "recovered-master-password";
 
 // The Rust unit tests cover the crypto and the request building in detail. These tests exist for
 // what only the full stack can show: that the enums cross the FFI boundary in their TypeScript
@@ -54,7 +64,9 @@ describe("account recovery", () => {
     autoEnroll?: boolean;
     membersEnrolledInAccountRecovery?: string[];
   } = {}): SeededOrganization {
-    const seeded = harness.server.seedOrganizationTestVector(ORGANIZATION);
+    const seeded = harness.server.seedOrganizationTestVector(ORGANIZATION, {
+      roles: { [OWNER.name]: OrganizationUserType.Owner },
+    });
     for (const member of membersEnrolledInAccountRecovery) {
       harness.server.seedAccountRecoveryTestVector(accountRecoveryVector(member));
     }
@@ -127,6 +139,38 @@ describe("account recovery", () => {
     return memberRecord(organizationId, userId).accountRecoveryKeyContainedKeyId;
   }
 
+  /**
+   * Checks that the Owner can recover the account of the member `vectorName` with its account
+   * recovery key, that the key contained `expectedUserKey`, and that the member then unlocks with
+   * the new master password.
+   */
+  async function expectOwnerRecoversAccount(
+    seeded: SeededOrganization,
+    vectorName: string,
+    expectedUserKey: string,
+  ): Promise<void> {
+    const { email } = seeded.members[vectorName];
+    const owner = await signIn(seeded, OWNER.name, OWNER.account.password);
+    await owner.recoverOrganizationMemberAccount(
+      seeded.organizationId,
+      harness.server.getOrganizationMember(seeded.organizationId, email).organizationUserId,
+      RECOVERED_PASSWORD,
+    );
+
+    const recovered = await signIn(seeded, vectorName, RECOVERED_PASSWORD);
+    // The recovery wraps the user key it found in the account recovery key. No public call exposes
+    // that wrapped key, and `get_user_encryption_key` returns the V2 user key even when it wraps
+    // the V1 user key of an upgraded account.
+    const unlockData = await recovered.bridge.get_masterpassword_unlock_data();
+    const recoveredUserKey = PureCrypto.decrypt_user_key_with_master_password(
+      String(unlockData!.masterKeyWrappedUserKey),
+      RECOVERED_PASSWORD,
+      unlockData!.salt,
+      unlockData!.kdf,
+    );
+    expect(Buffer.from(recoveredUserKey).toString("base64")).toBe(expectedUserKey);
+  }
+
   /** Rotates the user key, trusting the organization's public key as a member who confirmed it. */
   async function rotateUserKey(client: ClientEmulator, password: string): Promise<void> {
     const sdk = client.getPasswordManagerClient().user_crypto_management();
@@ -166,10 +210,16 @@ describe("account recovery", () => {
 
         // 3. Verify server state: the organization now holds a new encapsulation of the user key,
         //    with the id of the user key it contains.
-        expect(storedKey(organizationId, userId)).toMatch(/^4\./);
         expect(storedKey(organizationId, userId)).not.toBe(seededKey);
         expect(storedContainedKeyId(organizationId, userId)).toBe(
           harness.server.getUser(seeded.members[V2_MEMBER].email).userKeyId,
+        );
+
+        // 4. Verify server state: the Owner recovers the account with the new key
+        await expectOwnerRecoversAccount(
+          seeded,
+          V2_MEMBER,
+          await client.getPasswordManagerClient().crypto().get_user_encryption_key(),
         );
       },
       TIMEOUT,
@@ -205,18 +255,25 @@ describe("account recovery", () => {
     it(
       "enrolls without a fingerprint when the flow cannot show one",
       async () => {
-        const { seeded, client, userId } = await signedInMember();
-        const organizationId = seeded.organizationId;
-        const sdk = client.getPasswordManagerClient().account_recovery_member();
+        const { seeded, client } = await signedInMember();
+        const sdk = client.getPasswordManagerClient();
 
-        // Auto-enrollment shows the member no prompt, so it has nothing to trust against.
-        await sdk.enroll_in_account_recovery(
-          organizationId,
-          { masterPassword: V1_MEMBER_PASSWORD },
-          "untrusted",
+        // 1. Enroll. Auto-enrollment shows the member no prompt, so it has nothing to trust
+        //    against.
+        await sdk
+          .account_recovery_member()
+          .enroll_in_account_recovery(
+            seeded.organizationId,
+            { masterPassword: V1_MEMBER_PASSWORD },
+            "untrusted",
+          );
+
+        // 2. Verify server state: the Owner recovers the account with the stored key
+        await expectOwnerRecoversAccount(
+          seeded,
+          V1_MEMBER,
+          await sdk.crypto().get_user_encryption_key(),
         );
-
-        expect(storedKey(organizationId as unknown as string, userId)).toMatch(/^4\./);
       },
       TIMEOUT,
     );
@@ -346,6 +403,11 @@ describe("account recovery", () => {
         // 5. Verify server state: the new key contains the rotated user key
         expect(storedKey(organizationId, userId)).not.toBe(rotated.accountRecoveryKey);
         expect(storedContainedKeyId(organizationId, userId)).toBe(rotatedUserKeyId);
+        await expectOwnerRecoversAccount(
+          seeded,
+          V2_MEMBER,
+          await stale.getPasswordManagerClient().crypto().get_user_encryption_key(),
+        );
       },
       TIMEOUT,
     );
@@ -408,8 +470,12 @@ describe("account recovery", () => {
           );
 
         // 5. Verify server state: the key contains the V2 user key
-        expect(storedKey(organizationId, userId)).toMatch(/^4\./);
         expect(storedContainedKeyId(organizationId, userId)).toBe(upgradedUserKeyId);
+        await expectOwnerRecoversAccount(
+          seeded,
+          V1_MEMBER,
+          await stale.getPasswordManagerClient().crypto().get_user_encryption_key(),
+        );
       },
       TIMEOUT,
     );
@@ -535,6 +601,12 @@ describe("account recovery", () => {
         const userKeyId = harness.server.getUser(email).userKeyId;
         expect(userKeyId).not.toBe(seededUserKeyId);
         expect(storedContainedKeyId(organizationId, userId)).toBe(userKeyId);
+        const relogin = await signIn(seeded, V2_MEMBER, V2_MEMBER_PASSWORD);
+        await expectOwnerRecoversAccount(
+          seeded,
+          V2_MEMBER,
+          await relogin.getPasswordManagerClient().crypto().get_user_encryption_key(),
+        );
       },
       TIMEOUT,
     );

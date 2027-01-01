@@ -10,8 +10,6 @@
 // Either route can also move the membership on to Accepted. Only V2 accounts are modelled, since a
 // new registration always creates one.
 
-import { OrganizationUserStatusType } from "@bitwarden/sdk-internal";
-
 import { updateResetPasswordEnrollment, usesTrustedDeviceEncryption } from "./account-recovery";
 import { authenticatedRoute } from "./authentication";
 import type { Database } from "./database";
@@ -23,6 +21,7 @@ import type {
 } from "./dto/sso-jit-provision-finish";
 import type { OrganizationMember, SessionEntity, UserEntity } from "./entities";
 import type { MockReply, Routes } from "./http-mock";
+import { acceptInvite } from "./memberships";
 import { error, HTTP_BAD_REQUEST, HTTP_NOT_FOUND } from "./replies";
 
 import {
@@ -97,7 +96,7 @@ export class SsoJitProvisionFinishServer {
     this.db.revisions.next();
 
     if (posted.acceptOrganizationInvite) {
-      accept(member);
+      acceptInvite(member);
     }
 
     return {};
@@ -181,7 +180,7 @@ export class SsoJitProvisionFinishServer {
     if (enrollmentRefused != null) {
       return enrollmentRefused;
     }
-    accept(member);
+    acceptInvite(member);
 
     return {};
   }
@@ -191,13 +190,6 @@ export class SsoJitProvisionFinishServer {
     user: UserEntity,
   ): OrganizationMember | undefined {
     return members.find((candidate) => candidate.userId === user.userId);
-  }
-}
-
-/** Moves an invited membership on to Accepted. An admin still has to confirm it. */
-function accept(member: OrganizationMember): void {
-  if (member.status === OrganizationUserStatusType.Invited) {
-    member.status = OrganizationUserStatusType.Accepted;
   }
 }
 

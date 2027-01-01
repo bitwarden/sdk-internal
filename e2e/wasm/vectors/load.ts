@@ -31,12 +31,10 @@ import type {
   WrappedAccountCryptographicState,
 } from "@bitwarden/sdk-internal";
 
+import { DEFAULT_KDF } from "../server-emulator/dto/kdf";
 import type { SeedAccount, SeedOrganization, SeedVault } from "../server-emulator/server-emulator";
 
 const VECTORS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../test-vectors");
-
-/** The server's default, for a vector that records no KDF. */
-const DEFAULT_KDF: Kdf = { pBKDF2: { iterations: 600_000 } };
 
 /**
  * Plaintext signature keys, base64 COSE. The SDK exports no type for these, so they are branded

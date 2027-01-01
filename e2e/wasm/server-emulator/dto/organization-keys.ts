@@ -21,8 +21,9 @@ export class OrganizationKeyIdRequest {
  * `resetPasswordKeyContainedKeyId` skips the server's check of which user key the key contains.
  *
  * Enrolling verifies `masterPasswordHash` against the account's stored hash, since enrollment
- * shares the member's user key. The one-time code a member without a master password would send
- * instead is not modelled here, so an account with no stored hash enrolls without the check.
+ * shares the member's user key. The server skips this check in an organization that uses trusted
+ * device encryption. The one-time code a member without a master password would send instead is not
+ * modelled here, so an account with no stored hash also enrolls without the check.
  */
 export class ResetPasswordEnrollmentRequest {
   resetPasswordKey?: string | null;
