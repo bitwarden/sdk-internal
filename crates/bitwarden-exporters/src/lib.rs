@@ -21,6 +21,7 @@ mod encrypted_json;
 mod exporter_client;
 mod json;
 mod models;
+mod repository_export;
 pub use exporter_client::{ExporterClient, ExporterClientExt};
 mod error;
 mod export;

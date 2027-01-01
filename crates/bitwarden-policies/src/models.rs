@@ -3,7 +3,9 @@
 use std::{any::TypeId, collections::HashMap};
 
 use bitwarden_core::OrganizationId;
-use bitwarden_organizations::{OrganizationUserStatusType, OrganizationUserType};
+use bitwarden_organizations::{
+    OrganizationUserStatusType, OrganizationUserType, ProfileOrganization,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{Policy, PolicyDefinition, policy_type::PolicyDataType};
@@ -29,6 +31,21 @@ pub struct OrganizationUserPolicyContext {
     /// Whether the user is acting on behalf of a provider
     /// that manages the organization.
     pub is_provider_user: bool,
+}
+
+impl From<&ProfileOrganization> for OrganizationUserPolicyContext {
+    /// Builds the policy context from an organization in SDK state, using the same fields the
+    /// TypeScript clients map from their `Organization` model.
+    fn from(organization: &ProfileOrganization) -> Self {
+        Self {
+            id: organization.details.id,
+            status: organization.membership.status.clone(),
+            role: organization.membership.r#type.clone(),
+            enabled: organization.details.enabled,
+            use_policies: organization.plan.use_policies,
+            is_provider_user: organization.membership.is_provider_user,
+        }
+    }
 }
 
 /// A per-organization enforcement decision for a single policy type.
@@ -184,5 +201,46 @@ impl<P: PolicyDefinition> PolicyView<P> {
         } else {
             PolicyDecision::not_enforced(self.organization_id)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bitwarden_organizations::{
+        OrganizationDetails, OrganizationMembership, OrganizationPlan, ProfileOrganization,
+    };
+
+    use super::*;
+
+    #[test]
+    fn context_from_profile_organization() {
+        let id = OrganizationId::new_v4();
+        let organization = ProfileOrganization {
+            details: OrganizationDetails {
+                id,
+                enabled: false,
+                ..Default::default()
+            },
+            plan: OrganizationPlan {
+                use_policies: true,
+                ..Default::default()
+            },
+            membership: OrganizationMembership {
+                status: OrganizationUserStatusType::Accepted,
+                r#type: OrganizationUserType::Admin,
+                is_provider_user: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let context = OrganizationUserPolicyContext::from(&organization);
+
+        assert_eq!(context.id, id);
+        assert_eq!(context.status, OrganizationUserStatusType::Accepted);
+        assert_eq!(context.role, OrganizationUserType::Admin);
+        assert!(!context.enabled);
+        assert!(context.use_policies);
+        assert!(context.is_provider_user);
     }
 }

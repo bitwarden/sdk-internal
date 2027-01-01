@@ -29,6 +29,7 @@ src/
 ├── lib.rs                 # Public types and re-exports
 ├── exporter_client.rs     # ExporterClient + ExporterClientExt trait (entry point)
 ├── export.rs              # Orchestrates decrypt → format → output
+├── repository_export.rs   # State-backed personal export with filtering
 ├── models.rs              # Conversions between vault models and export types
 ├── error.rs               # ExportError (aggregates per-format errors)
 ├── csv.rs                 # CSV formatter
@@ -59,6 +60,52 @@ async fn export(client: &Client, folders: Vec<Folder>, ciphers: Vec<Cipher>) {
     let export = client
         .exporters()
         .export_vault(folders, ciphers, ExportFormat::Json)
+        .await
+        .unwrap();
+}
+```
+
+### Personal export from state (CSV & JSON)
+
+[`ExporterClient::export_personal_vault`] takes only the [`ExportFormat`]. It reads the
+**encrypted** ciphers, folders, policies, and organizations from the SDK state repositories
+(`client.platform().state()`), filters the ciphers on their plaintext metadata, and then hands the
+remaining data to the same decrypt → format path as `export_vault`. Excluded ciphers are never
+decrypted. The filtering matches the legacy client's individual vault export:
+
+- Deleted ciphers (`deleted_date` set) are skipped.
+- Organization-owned ciphers (`organization_id` set) are skipped.
+- Cipher types restricted by a Restricted Item Types policy that applies to the user are skipped.
+  Applicability uses the shared policy enforcement logic (`PolicyClient::filter_by_type`, with an
+  `OrganizationUserPolicyContext` built from each `ProfileOrganization`): the policy and the
+  organization must be enabled, the organization must use policies, and the user must be an Accepted
+  or Confirmed member who is not a provider user. A policy whose organization is missing from the
+  organization repository is enforced. A policy without a `restrictedTypes` list restricts cards;
+  the effective set is the union across applicable policies.
+- All folders are kept, even when every cipher in them is filtered out.
+- CSV still contains only logins and secure notes (applied by the CSV formatter).
+
+Partial (gated) ciphers are not filtered: the legacy client only drops them from its
+account-encrypted export, which this crate does not produce. `export_vault` and `export_cxf` are
+unchanged and apply none of these rules. This entry point is exposed to WASM only.
+
+**Required state.** The `Cipher`, `Folder`, `Policy`, and `ProfileOrganization` repositories must be
+populated. Clients that do not run the SDK sync must register client-managed repositories for all of
+them, including `Folder`; otherwise the SDK-managed folder store stays empty. If the folder
+repository is empty while at least one exported cipher has a `folder_id`, the export fails with
+`ExportError::MissingFolders` rather than producing an export without folders. Filtered-out ciphers
+do not count. A non-empty folder repository never triggers the error: an exported cipher whose
+folder is not in it exports normally, keeping its `folderId` in JSON and getting an empty `folder`
+column in CSV.
+
+```rust,no_run
+use bitwarden_core::Client;
+use bitwarden_exporters::{ExporterClientExt, ExportFormat};
+
+async fn export(client: &Client) {
+    let export = client
+        .exporters()
+        .export_personal_vault(ExportFormat::Csv)
         .await
         .unwrap();
 }

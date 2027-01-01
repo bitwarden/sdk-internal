@@ -23,4 +23,11 @@ pub enum ExportError {
     BitwardenCrypto(#[from] bitwarden_crypto::CryptoError),
     #[error(transparent)]
     Cipher(#[from] bitwarden_vault::CipherError),
+    #[error(transparent)]
+    Repository(#[from] bitwarden_state::repository::RepositoryError),
+    #[error(
+        "Exported items reference folders, but the folder repository is empty; it is likely not \
+         populated"
+    )]
+    MissingFolders,
 }
