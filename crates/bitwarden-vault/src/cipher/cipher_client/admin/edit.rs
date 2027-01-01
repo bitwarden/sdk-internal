@@ -1,12 +1,9 @@
-use bitwarden_api_api::{
-    apis::ApiClient,
-    models::{CipherRequestModel, CipherSharedFoldersRequestModel},
-};
+use bitwarden_api_api::{apis::ApiClient, models::CipherSharedFoldersRequestModel};
 use bitwarden_collections::collection::CollectionId;
 use bitwarden_core::{
     ApiError, MissingFieldError, NotAuthenticatedError, UserId, key_management::KeySlotIds,
 };
-use bitwarden_crypto::{CryptoError, IdentifyKey, KeyStore};
+use bitwarden_crypto::{CryptoError, KeyStore};
 use bitwarden_error::bitwarden_error;
 use bitwarden_state::repository::RepositoryError;
 use thiserror::Error;
@@ -17,7 +14,7 @@ use crate::{
     cipher::cipher::{EncryptMode, PartialCipher, StrictDecrypt},
     cipher_client::{
         edit::{CipherEditRequest, convert_request_to_cipher_view},
-        should_use_blob_encryption,
+        encrypt_cipher_request, should_use_blob_encryption,
     },
 };
 
@@ -78,19 +75,12 @@ async fn edit_cipher(
     // returns `false` for any `Some(org)` today. Routing through the same
     // dispatcher means org blob support (PM-32430) flips on automatically
     // here when the helper learns to return `true` for orgs.
-    let encrypted_by_key_id = key_store
-        .context()
-        .get_symmetric_key_id(view.key_identifier())
-        .map(|id| id.to_string());
     let mode = if use_blob {
         EncryptMode::Blob(view)
     } else {
         EncryptMode::Legacy(view)
     };
-    let cipher: Cipher = key_store.encrypt(mode)?;
-    let mut cipher_request: CipherRequestModel = cipher.try_into()?;
-    cipher_request.encrypted_for = Some(encrypted_for.into());
-    cipher_request.encrypted_by_key_id = encrypted_by_key_id;
+    let cipher_request = encrypt_cipher_request(key_store, encrypted_for, mode)?;
 
     let orig_mode = if use_blob {
         EncryptMode::Blob(original_cipher_view)

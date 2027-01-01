@@ -688,6 +688,7 @@ impl CipherView {
         &mut self,
         ctx: &mut KeyStoreContext<KeySlotIds>,
         key: SymmetricKeySlotId,
+        use_cipher_key: bool,
     ) -> Result<Cipher, CryptoError> {
         // Fail closed: a restricted (partial) view has all secret fields stripped; re-encrypting it
         // would overwrite the item's secrets with empty values. See
@@ -696,7 +697,12 @@ impl CipherView {
             return Err(CryptoError::EncryptRestrictedView);
         }
 
-        let ciphers_key = self.load_cipher_key_slot(ctx)?;
+        let (ciphers_key, wrapped_cipher_key) = if use_cipher_key {
+            let cipher_key = self.load_cipher_key_slot(ctx)?;
+            (cipher_key, Some(ctx.wrap_symmetric_key(key, cipher_key)?))
+        } else {
+            (key, None)
+        };
 
         self.generate_checksums();
 
@@ -706,7 +712,7 @@ impl CipherView {
             organization_id: self.organization_id,
             folder_id: self.folder_id,
             collection_ids: self.collection_ids.clone(),
-            key: Some(ctx.wrap_symmetric_key(key, ciphers_key)?),
+            key: wrapped_cipher_key,
             name: Some(self.name.encrypt(ctx, ciphers_key)?),
             notes: self.notes.encrypt(ctx, ciphers_key)?,
             r#type: self.r#type,
@@ -1968,12 +1974,17 @@ pub enum EncryptMode<T> {
     Blob(T),
     /// Encrypt using the legacy field-level format.
     Legacy(T),
+    /// Encrypt using the legacy field-level format, directly with the user or organization key.
+    ///
+    /// Only for test data that represents ciphers from before cipher keys. Clients always encrypt
+    /// with a cipher key.
+    LegacyWithoutCipherKey(T),
 }
 
 impl<T> EncryptMode<T> {
     pub(crate) fn inner(&self) -> &T {
         match self {
-            Self::Blob(t) | Self::Legacy(t) => t,
+            Self::Blob(t) | Self::Legacy(t) | Self::LegacyWithoutCipherKey(t) => t,
         }
     }
 }
@@ -2004,7 +2015,11 @@ impl CompositeEncryptable<KeySlotIds, SymmetricKeySlotId, Cipher> for EncryptMod
             }
             Self::Legacy(view) => {
                 let mut owned = view.clone();
-                owned.encrypt_legacy_field_encryption(ctx, key)
+                owned.encrypt_legacy_field_encryption(ctx, key, true)
+            }
+            Self::LegacyWithoutCipherKey(view) => {
+                let mut owned = view.clone();
+                owned.encrypt_legacy_field_encryption(ctx, key, false)
             }
         }
     }
@@ -4875,6 +4890,28 @@ mod tests {
             assert!(
                 cipher.key.is_some(),
                 "legacy encrypt must always emit a cipher key"
+            );
+        }
+
+        /// The fields are encrypted directly with the user key, also when the view has a cipher
+        /// key.
+        #[test]
+        fn legacy_without_cipher_key_variant_encrypts_with_the_user_key() {
+            let key_store = make_key_store();
+            let mut view = base_login_view();
+            let _ = view.load_cipher_key_slot(&mut key_store.context()).unwrap();
+
+            let cipher: Cipher = key_store
+                .encrypt(EncryptMode::LegacyWithoutCipherKey(view.clone()))
+                .unwrap();
+
+            assert!(cipher.key.is_none());
+            let decrypted: CipherView = key_store.decrypt(&StrictDecrypt(cipher)).unwrap();
+            assert!(decrypted.key.is_none());
+            assert_eq!(decrypted.name, view.name);
+            assert_eq!(
+                decrypted.login.unwrap().password,
+                view.login.unwrap().password
             );
         }
 

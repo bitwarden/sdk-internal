@@ -44,7 +44,8 @@ pub use cipher_client::{
     BulkUpdateCollectionsCipherError, CipherCreateRequest, CipherEditRequest,
     CipherPartialEditRequest, CiphersClient, CreateCipherError, DeleteCipherError, EditCipherError,
     GetAssignedOrgCiphersAdminError, GetCipherError, GetOrganizationCiphersAdminError,
-    MoveCipherError, RestoreCipherError, should_use_blob_encryption,
+    MoveCipherError, RestoreCipherError, decrypt_cipher, encrypt_cipher_request,
+    should_use_blob_encryption,
 };
 pub use cipher_view_type::CipherViewType;
 pub use drivers_license::DriversLicenseView;

@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use bitwarden_api_api::models::{
-    CollectionDetailsResponseModel, FolderRequestModel, FolderResponseModel,
+    CipherDetailsResponseModel, CipherRequestModel, CollectionDetailsResponseModel,
+    FolderRequestModel, FolderResponseModel,
 };
 use bitwarden_collections::{
     collection::{Collection, CollectionView},
@@ -7,11 +10,13 @@ use bitwarden_collections::{
     error::CollectionEncryptError,
 };
 use bitwarden_core::{
-    FromClient,
-    key_management::{KeySlotIds, SymmetricKeySlotId},
+    FromClient, client::internal::InternalClient, key_management::SymmetricKeySlotId,
 };
-use bitwarden_crypto::{CryptoError, Decryptable, KeyStore};
-use bitwarden_vault::{Folder, FolderAddEditRequest, FolderView};
+use bitwarden_crypto::{CryptoError, Decryptable};
+use bitwarden_vault::{
+    Cipher, CipherView, EncryptMode, Folder, FolderAddEditRequest, FolderView, decrypt_cipher,
+    encrypt_cipher_request, should_use_blob_encryption,
+};
 use thiserror::Error;
 
 use crate::SeederClient;
@@ -21,7 +26,7 @@ use crate::SeederClient;
 /// The decryption takes the response that the server sends to a client.
 #[derive(uniffi::Object)]
 pub struct VaultCryptoClient {
-    key_store: KeyStore<KeySlotIds>,
+    internal: Arc<InternalClient>,
     collections: CollectionsClient,
 }
 
@@ -29,12 +34,18 @@ pub struct VaultCryptoClient {
 #[derive(Debug, Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum VaultCryptoError {
+    /// The client has no user id. Loading the keys sets it.
+    #[error("The user id is not set, the keys must be loaded first")]
+    MissingUserId,
     /// The client has no user key.
     #[error("The user keys must be loaded first")]
     MissingUserKey,
     /// The client has no key for the organization.
     #[error("The organization keys must be loaded first")]
     MissingOrganizationKey,
+    /// The format of the cipher always has a cipher key.
+    #[error("The cipher must be encrypted with a cipher key")]
+    CipherKeyRequired,
     /// The SDK could not encrypt the data with the loaded key.
     #[error("The data could not be encrypted")]
     EncryptionFailed,
@@ -51,7 +62,7 @@ impl SeederClient {
     /// Vault encryption and decryption operations.
     pub fn vault_crypto(&self) -> VaultCryptoClient {
         VaultCryptoClient {
-            key_store: self.0.internal.get_key_store().clone(),
+            internal: self.0.internal.clone(),
             collections: CollectionsClient::from_client(&self.0),
         }
     }
@@ -64,7 +75,8 @@ impl VaultCryptoClient {
         &self,
         request: FolderAddEditRequest,
     ) -> Result<FolderRequestModel, VaultCryptoError> {
-        self.key_store
+        self.internal
+            .get_key_store()
             .encrypt(request)
             .map_err(|error| match error {
                 CryptoError::MissingKeyId(_) => VaultCryptoError::MissingUserKey,
@@ -85,7 +97,10 @@ impl VaultCryptoClient {
 
         // The SDK folder decryption returns an empty name if the name does not decrypt.
         let name = name
-            .decrypt(&mut self.key_store.context(), SymmetricKeySlotId::User)
+            .decrypt(
+                &mut self.internal.get_key_store().context(),
+                SymmetricKeySlotId::User,
+            )
             .map_err(|_| VaultCryptoError::DecryptionFailed)?;
 
         Ok(FolderView {
@@ -121,16 +136,64 @@ impl VaultCryptoClient {
             .decrypt(collection)
             .map_err(|_| VaultCryptoError::DecryptionFailed)
     }
+
+    /// Encrypts a cipher, by default with its own cipher key.
+    ///
+    /// The user key protects a personal cipher, and the organization key protects an organization
+    /// cipher. That key wraps the cipher key, or encrypts the fields directly if `use_cipher_key`
+    /// is false.
+    #[uniffi::method(default(use_cipher_key = true))]
+    pub fn encrypt_cipher(
+        &self,
+        cipher: CipherView,
+        use_cipher_key: bool,
+    ) -> Result<CipherRequestModel, VaultCryptoError> {
+        let user_id = self
+            .internal
+            .get_user_id()
+            .ok_or(VaultCryptoError::MissingUserId)?;
+        let key_store = self.internal.get_key_store();
+        let organization_id = cipher.organization_id;
+
+        let use_blob = should_use_blob_encryption(&key_store.context(), organization_id);
+        let mode = match (use_blob, use_cipher_key) {
+            (true, true) => EncryptMode::Blob(cipher),
+            (true, false) => return Err(VaultCryptoError::CipherKeyRequired),
+            (false, true) => EncryptMode::Legacy(cipher),
+            (false, false) => EncryptMode::LegacyWithoutCipherKey(cipher),
+        };
+
+        encrypt_cipher_request(key_store, user_id, mode).map_err(|error| match error {
+            CryptoError::MissingKeyId(_) if organization_id.is_some() => {
+                VaultCryptoError::MissingOrganizationKey
+            }
+            CryptoError::MissingKeyId(_) => VaultCryptoError::MissingUserKey,
+            _ => VaultCryptoError::EncryptionFailed,
+        })
+    }
+
+    /// Decrypts a cipher and the file names of its attachments.
+    pub fn decrypt_cipher(
+        &self,
+        response: CipherDetailsResponseModel,
+    ) -> Result<CipherView, VaultCryptoError> {
+        let cipher = Cipher::try_from(response).map_err(|_| VaultCryptoError::InvalidResponse)?;
+        decrypt_cipher(self.internal.get_key_store(), cipher, true)
+            .map_err(|_| VaultCryptoError::DecryptionFailed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use bitwarden_collections::collection::CollectionType;
     use bitwarden_core::OrganizationId;
-    use serde_json::json;
+    use bitwarden_crypto::{PrivateKey, PublicKeyEncryptionAlgorithm};
+    use serde_json::{Value, json};
 
     use super::*;
-    use crate::key_creation::tests::{client_with_new_account, load_new_organization};
+    use crate::key_creation::tests::{
+        client_with_new_account, load_new_organization, load_new_organization_of,
+    };
 
     /// Encrypts a folder and returns the response that the server sends for it.
     fn seed_folder(client: &SeederClient) -> FolderResponseModel {
@@ -215,6 +278,112 @@ mod tests {
         collection.organization_id = Some(other_organization_id.into());
 
         let result = client.vault_crypto().decrypt_collection(collection);
+
+        assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
+    }
+
+    /// Encrypts a cipher and returns the response that the server sends for it.
+    fn seed_cipher(client: &SeederClient, use_cipher_key: bool) -> CipherDetailsResponseModel {
+        seed_cipher_with(client, json!({}), use_cipher_key)
+    }
+
+    /// Like [`seed_cipher`], with `extra` set on top of the cipher.
+    fn seed_cipher_with(
+        client: &SeederClient,
+        extra: Value,
+        use_cipher_key: bool,
+    ) -> CipherDetailsResponseModel {
+        let mut cipher = json!({
+            "collectionIds": [],
+            "name": "Login",
+            "type": 1,
+            "login": { "username": "user", "password": "password" },
+            "favorite": false,
+            "reprompt": 0,
+            "organizationUseTotp": false,
+            "edit": true,
+            "viewPassword": true,
+            "creationDate": "2026-01-01T00:00:00Z",
+            "revisionDate": "2026-01-01T00:00:00Z",
+        });
+        cipher
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let request = client
+            .vault_crypto()
+            .encrypt_cipher(serde_json::from_value(cipher).unwrap(), use_cipher_key)
+            .unwrap();
+
+        let mut response = serde_json::to_value(request).unwrap();
+        response["creationDate"] = json!("2026-01-01T00:00:00Z");
+        response["revisionDate"] = json!("2026-01-01T00:00:00Z");
+        serde_json::from_value(response).unwrap()
+    }
+
+    #[tokio::test]
+    async fn encrypted_cipher_decrypts() {
+        let client = client_with_new_account().await;
+
+        for use_cipher_key in [true, false] {
+            let response = seed_cipher(&client, use_cipher_key);
+            assert_eq!(response.key.is_some(), use_cipher_key);
+
+            let cipher = client.vault_crypto().decrypt_cipher(response).unwrap();
+            assert_eq!(cipher.name, "Login");
+            assert_eq!(cipher.login.unwrap().password.as_deref(), Some("password"));
+        }
+    }
+
+    #[tokio::test]
+    async fn encrypted_passkey_decrypts() {
+        let client = client_with_new_account().await;
+        let passkey = json!({
+            "credentialId": "b8a2a1b5-3d5c-4d3c-9d55-0f6b8f6a3c11",
+            "keyType": "public-key",
+            "keyAlgorithm": "ECDSA",
+            "keyCurve": "P-256",
+            "keyValue": "private key",
+            "rpId": "example.com",
+            "counter": "0",
+            "discoverable": "true",
+            "creationDate": "2026-01-01T00:00:00Z",
+        });
+
+        let response = seed_cipher_with(
+            &client,
+            json!({ "login": { "fido2Credentials": [passkey] } }),
+            true,
+        );
+        let cipher = client.vault_crypto().decrypt_cipher(response).unwrap();
+
+        let decrypted = cipher.login.unwrap().fido2_credentials.unwrap();
+        assert_eq!(serde_json::to_value(decrypted).unwrap(), json!([passkey]));
+    }
+
+    #[tokio::test]
+    async fn client_with_only_organization_keys_encrypts_a_cipher() {
+        let owner_public_key =
+            PrivateKey::make(PublicKeyEncryptionAlgorithm::RsaOaepSha1).to_public_key();
+        let client = SeederClient::new();
+        let organization_id = load_new_organization_of(&client, owner_public_key).await;
+
+        let response =
+            seed_cipher_with(&client, json!({ "organizationId": organization_id }), true);
+        let cipher = client.vault_crypto().decrypt_cipher(response).unwrap();
+
+        assert_eq!(cipher.organization_id, Some(organization_id));
+        assert_eq!(cipher.name, "Login");
+    }
+
+    #[tokio::test]
+    async fn cipher_of_another_account_does_not_decrypt() {
+        let response = seed_cipher(&client_with_new_account().await, false);
+
+        let result = client_with_new_account()
+            .await
+            .vault_crypto()
+            .decrypt_cipher(response);
 
         assert!(matches!(result, Err(VaultCryptoError::DecryptionFailed)));
     }
