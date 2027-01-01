@@ -12,6 +12,10 @@
 
 use std::{num::NonZeroU32, str::FromStr};
 
+use bitwarden_api_api::models::{
+    CollectionDetailsResponseModel, FolderRequestModel, FolderResponseModel,
+};
+use bitwarden_collections::collection::{Collection, CollectionId, CollectionType, CollectionView};
 use bitwarden_core::{
     OrganizationId, UserId,
     key_management::{
@@ -25,6 +29,12 @@ use bitwarden_crypto::{
 };
 use bitwarden_encoding::B64;
 use bitwarden_organization_crypto_management::OrganizationKeyPair;
+use bitwarden_vault::{FolderAddEditRequest, FolderId, FolderView};
+
+use crate::VaultCryptoError;
+
+type DateTime = chrono::DateTime<chrono::Utc>;
+uniffi::custom_type!(DateTime, std::time::SystemTime, { remote });
 
 uniffi::custom_type!(NonZeroU32, u32, {
     remote,
@@ -86,6 +96,36 @@ uniffi::custom_type!(UserId, String, {
     lower: |obj| obj.to_string(),
 });
 
+uniffi::custom_type!(CollectionId, String, {
+    remote,
+    try_lift: |val| Ok(CollectionId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+uniffi::custom_type!(FolderId, String, {
+    remote,
+    try_lift: |val| Ok(FolderId::from_str(&val)?),
+    lower: |obj| obj.to_string(),
+});
+
+// Server responses cross the FFI boundary as the JSON body that the server sends to a client.
+// UniFFI returns the conversion error to the caller, if it is the error type of the function.
+uniffi::custom_type!(FolderResponseModel, String, {
+    remote,
+    try_lift: |val| {
+        Ok(serde_json::from_str(&val).map_err(|_| VaultCryptoError::InvalidResponse)?)
+    },
+    lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+});
+
+uniffi::custom_type!(CollectionDetailsResponseModel, String, {
+    remote,
+    try_lift: |val| {
+        Ok(serde_json::from_str(&val).map_err(|_| VaultCryptoError::InvalidResponse)?)
+    },
+    lower: |obj| serde_json::to_string(&obj).expect("The response model is serializable"),
+});
+
 #[uniffi::remote(Enum)]
 pub enum WrappedAccountCryptographicState {
     V1 {
@@ -130,4 +170,77 @@ pub struct MasterPasswordUnlockData {
 pub struct OrganizationKeyPair {
     pub public_key: PublicKey,
     pub wrapped_private_key: EncString,
+}
+
+#[uniffi::remote(Record)]
+pub struct FolderAddEditRequest {
+    pub name: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct FolderRequestModel {
+    pub name: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct FolderView {
+    pub id: Option<FolderId>,
+    pub name: String,
+    pub revision_date: DateTime,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CollectionType {
+    SharedCollection,
+    DefaultUserCollection,
+}
+
+#[uniffi::remote(Record)]
+pub struct CollectionView {
+    pub id: Option<CollectionId>,
+    pub organization_id: OrganizationId,
+    pub name: String,
+    pub external_id: Option<String>,
+    pub hide_passwords: bool,
+    pub read_only: bool,
+    pub manage: bool,
+    pub r#type: CollectionType,
+    #[uniffi(default = None)]
+    pub has_enabled_access_rule: Option<bool>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Collection {
+    pub id: Option<CollectionId>,
+    pub organization_id: OrganizationId,
+    pub name: EncString,
+    pub external_id: Option<String>,
+    pub hide_passwords: bool,
+    pub read_only: bool,
+    pub manage: bool,
+    pub default_user_collection_email: Option<String>,
+    pub r#type: CollectionType,
+    pub has_enabled_access_rule: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use uniffi::{Lift, LiftArgsError, Lower, LowerReturn, RustCallError};
+
+    use super::*;
+
+    #[test]
+    fn malformed_response_json_returns_a_typed_error() {
+        let json = <String as Lower<crate::UniFfiTag>>::lower("{".to_string());
+        let error = <FolderResponseModel as Lift<crate::UniFfiTag>>::try_lift(json).unwrap_err();
+
+        let result = <Result<FolderView, VaultCryptoError> as LowerReturn<
+            crate::UniFfiTag,
+        >>::handle_failed_lift(LiftArgsError {
+            arg_name: "response",
+            error,
+        });
+
+        assert!(matches!(result, Err(RustCallError::Error(_))));
+    }
 }

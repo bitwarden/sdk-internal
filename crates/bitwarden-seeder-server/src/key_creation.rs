@@ -178,7 +178,7 @@ impl KeyCreationClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::num::NonZeroU32;
 
     use bitwarden_core::{OrganizationId, UserId, key_management::PrivateKeySlotId};
@@ -187,7 +187,7 @@ mod tests {
     use super::*;
     use crate::OrganizationAccountKeys;
 
-    async fn client_with_new_account() -> SeederClient {
+    pub(crate) async fn client_with_new_account() -> SeederClient {
         let client = SeederClient::new();
         let registration = client
             .key_creation()
@@ -218,6 +218,27 @@ mod tests {
         let ctx = client.0.internal.get_key_store().context();
         ctx.get_public_key(PrivateKeySlotId::UserPrivateKey)
             .unwrap()
+    }
+
+    /// Makes an organization that the user of the client owns, and loads its keys.
+    pub(crate) async fn load_new_organization(client: &SeederClient) -> OrganizationId {
+        let organization_id = OrganizationId::new_v4();
+        let keys = client
+            .key_creation()
+            .make_organization_keys(user_public_key(client))
+            .unwrap();
+        client
+            .key_loading()
+            .load_organization_keys(
+                organization_id,
+                keys.organization_key,
+                OrganizationAccountKeys::V1 {
+                    wrapped_private_key: keys.key_pair.wrapped_private_key.to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        organization_id
     }
 
     #[tokio::test]
@@ -256,23 +277,7 @@ mod tests {
     #[tokio::test]
     async fn new_organization_loads_with_the_returned_keys() {
         let client = client_with_new_account().await;
-        let organization_id = OrganizationId::new_v4();
-
-        let keys = client
-            .key_creation()
-            .make_organization_keys(user_public_key(&client))
-            .unwrap();
-        client
-            .key_loading()
-            .load_organization_keys(
-                organization_id,
-                keys.organization_key,
-                OrganizationAccountKeys::V1 {
-                    wrapped_private_key: keys.key_pair.wrapped_private_key.to_string(),
-                },
-            )
-            .await
-            .unwrap();
+        let organization_id = load_new_organization(&client).await;
 
         let ctx = client.0.internal.get_key_store().context();
         assert!(ctx.has_private_key(PrivateKeySlotId::Organization(organization_id)));
