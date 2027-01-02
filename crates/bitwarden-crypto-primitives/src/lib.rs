@@ -4,6 +4,8 @@
 // callers never see backend types.
 //
 //   caller ──► bitwarden_crypto_primitives::<module> ──► backend::<module> ──► RustCrypto
+//
+// `sha3_tuple_hash` has no backend module. It is built on `sha3_256`.
 mod rustcrypto;
 use rustcrypto as backend;
 
@@ -42,6 +44,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod sha384;
 pub mod sha3_256;
+pub mod sha3_tuple_hash;
 pub mod sha512;
 pub mod xaes_256_gcm;
 pub mod xchacha20_poly1305;
